@@ -9,6 +9,7 @@ private struct CommunityCatalog: Decodable {
         let id: String
         let name: String
         let downloadURL: String
+        let version: Int
     }
 }
 
@@ -17,9 +18,14 @@ struct CommunitySourcesView: View {
     @State private var installedSources: [InstalledCommunitySource] = []
     @State private var catalogError: String?
     @State private var sourceError: String?
+    @State private var sourceNotice: String?
     @State private var loadingID: String?
+    @State private var updatingID: String?
+    @State private var isLoadingCatalog = false
     @State private var loadedSource: LoadedCommunitySource?
     @State private var uninstallCandidate: InstalledCommunitySource?
+
+    private var isBusy: Bool { loadingID != nil || updatingID != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,12 +37,26 @@ struct CommunitySourcesView: View {
             } else {
                 if let sourceError {
                     Text(sourceError).foregroundStyle(.red)
+                } else if let sourceNotice {
+                    Text(sourceNotice).foregroundStyle(.secondary)
                 }
                 sourcesList
             }
         }
         .padding()
         .navigationTitle(loadedSource?.source.name ?? "浏览")
+        .toolbar {
+            if loadedSource == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("刷新图源列表", systemImage: "arrow.clockwise") {
+                        refreshInstalled()
+                        Task { await loadCatalog() }
+                    }
+                    .disabled(isBusy || isLoadingCatalog)
+                    .help("刷新社区索引并查看可更新的图源")
+                }
+            }
+        }
         .alert(
             "卸载图源？",
             isPresented: Binding(
@@ -58,6 +78,10 @@ struct CommunitySourcesView: View {
 
     private var sourcesList: some View {
         let installedIDs = Set(installedSources.map(\.id))
+        let catalogByID = Dictionary(
+            (catalog?.sources ?? []).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         return List {
             Section("已安装") {
@@ -65,20 +89,17 @@ struct CommunitySourcesView: View {
                     Text("还没有安装图源。").foregroundStyle(.secondary)
                 }
                 ForEach(installedSources) { source in
-                    sourceRow(id: source.id, name: source.name)
-                        .contentShape(Rectangle())
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                uninstallCandidate = source
-                            } label: {
-                                Label("卸载图源…", systemImage: "trash")
-                            }
-                            .disabled(loadingID != nil)
-                        }
+                    let candidate = catalogByID[source.id].flatMap { entry in
+                        entry.version > source.version ? entry : nil
+                    }
+                    installedSourceRow(source, update: candidate)
                 }
             }
 
             Section(catalog?.name ?? "社区图源") {
+                if let catalogError {
+                    Text(catalogError).foregroundStyle(.red)
+                }
                 if let catalog {
                     let available = catalog.sources.filter { !installedIDs.contains($0.id) }
                     ForEach(available) { source in
@@ -88,9 +109,7 @@ struct CommunitySourcesView: View {
                             downloadPath: source.downloadURL
                         )
                     }
-                } else if let catalogError {
-                    Text(catalogError).foregroundStyle(.red)
-                } else {
+                } else if catalogError == nil {
                     ProgressView("正在加载图源列表…")
                 }
             }
@@ -98,26 +117,83 @@ struct CommunitySourcesView: View {
         .listStyle(.inset)
     }
 
+    private func installedSourceRow(
+        _ source: InstalledCommunitySource,
+        update: CommunityCatalog.Entry?
+    ) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(source.name)
+                Text("v\(source.version)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let update {
+                Button(updatingID == source.id ? "更新中…" : "更新到 v\(update.version)") {
+                    Task { await updateSource(source, using: update) }
+                }
+                .disabled(isBusy)
+            }
+            Button(loadingID == source.id ? "加载中…" : "打开") {
+                Task { await openSource(id: source.id, downloadPath: nil) }
+            }
+            .disabled(isBusy)
+        }
+        .buttonStyle(.bordered)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button(role: .destructive) {
+                uninstallCandidate = source
+            } label: {
+                Label("卸载图源…", systemImage: "trash")
+            }
+            .disabled(isBusy)
+        }
+    }
+
+    private func updateSource(_ source: InstalledCommunitySource, using entry: CommunityCatalog.Entry) async {
+        guard !isBusy else { return }
+        updatingID = source.id
+        sourceError = nil
+        sourceNotice = nil
+        defer { updatingID = nil }
+
+        do {
+            try await CommunitySourceLoader.update(
+                downloadPath: entry.downloadURL,
+                sourceID: source.id,
+                expectedVersion: entry.version
+            )
+            refreshInstalled()
+            sourceNotice = "已将「\(source.name)」更新到 v\(entry.version)。"
+        } catch {
+            sourceError = "更新失败，未替换已安装的插件：\(error.localizedDescription)"
+            refreshInstalled()
+        }
+    }
+
     private func sourceRow(
         id: String,
         name: String,
-        downloadPath: String? = nil
+        downloadPath: String
     ) -> some View {
-        let title = loadingID == id ? "加载中…" : (downloadPath == nil ? "打开" : "安装")
+        let title = loadingID == id ? "加载中…" : "安装"
         return HStack {
             Text(name)
             Spacer()
             Button(title) {
                 Task { await openSource(id: id, downloadPath: downloadPath) }
             }
-            .disabled(loadingID != nil)
+            .disabled(isBusy)
         }
     }
 
     private func openSource(id: String, downloadPath: String?) async {
-        guard loadingID == nil else { return }
+        guard !isBusy else { return }
         loadingID = id
         sourceError = nil
+        sourceNotice = nil
         defer { loadingID = nil }
 
         do {
@@ -136,8 +212,9 @@ struct CommunitySourcesView: View {
     }
 
     private func uninstall(_ source: InstalledCommunitySource) {
-        guard loadingID == nil else { return }
+        guard !isBusy else { return }
         sourceError = nil
+        sourceNotice = nil
         do {
             try CommunitySourceLoader.uninstall(source.id)
             refreshInstalled()
@@ -155,9 +232,17 @@ struct CommunitySourcesView: View {
     }
 
     private func loadCatalog() async {
-        let url = CommunitySourceLoader.catalogURL
+        guard !isLoadingCatalog else { return }
+        isLoadingCatalog = true
+        catalogError = nil
+        defer { isLoadingCatalog = false }
+
+        let request = URLRequest(
+            url: CommunitySourceLoader.catalogURL,
+            cachePolicy: .reloadIgnoringLocalCacheData
+        )
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
@@ -168,6 +253,7 @@ struct CommunitySourcesView: View {
                 from: data
             )
         } catch {
+            guard !Task.isCancelled else { return }
             catalogError = "加载图源列表失败：\(error.localizedDescription)"
         }
     }
