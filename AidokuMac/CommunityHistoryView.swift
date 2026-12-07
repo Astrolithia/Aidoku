@@ -5,7 +5,8 @@ struct CommunityHistoryView: View {
     private struct Selection {
         let loaded: LoadedCommunitySource
         let manga: AidokuRunner.Manga
-        let chapter: AidokuRunner.Chapter
+        let chapters: [AidokuRunner.Chapter]
+        var chapter: AidokuRunner.Chapter
     }
 
     @EnvironmentObject private var history: CommunityReadingHistory
@@ -20,10 +21,13 @@ struct CommunityHistoryView: View {
                     loaded: selection.loaded,
                     manga: selection.manga,
                     chapter: selection.chapter,
-                    backTitle: "返回历史"
+                    chapters: selection.chapters,
+                    backTitle: "返回历史",
+                    onSelectChapter: { self.selection?.chapter = $0 }
                 ) {
                     self.selection = nil
                 }
+                .id(selection.chapter.key)
             } else {
                 historyList
             }
@@ -112,7 +116,8 @@ struct CommunityHistoryView: View {
                 needsDetails: false,
                 needsChapters: true
             )
-            guard let chapter = update.chapters?.first(where: { $0.key == entry.chapterKey }) else {
+            guard let chapters = update.chapters,
+                  let chapter = chapters.first(where: { $0.key == entry.chapterKey }) else {
                 openError = "图源不再提供这话。"
                 return
             }
@@ -121,7 +126,7 @@ struct CommunityHistoryView: View {
                 return
             }
 
-            selection = Selection(loaded: loaded, manga: manga, chapter: chapter)
+            selection = Selection(loaded: loaded, manga: manga, chapters: chapters, chapter: chapter)
         } catch {
             openError = "打开历史章节失败：\(error.localizedDescription)"
         }

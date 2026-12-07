@@ -26,11 +26,14 @@ struct CommunityChaptersView: View {
                 CommunityPageView(
                     loaded: loaded,
                     manga: manga,
-                    chapter: selectedChapter
+                    chapter: selectedChapter,
+                    chapters: chapters,
+                    onSelectChapter: { self.selectedChapter = $0 }
                 ) {
                     self.selectedChapter = nil
                     refreshContinuation()
                 }
+                .id(selectedChapter.key)
             } else {
                 chapterList
             }

@@ -34,7 +34,9 @@ struct CommunityPageView: View {
     let loaded: LoadedCommunitySource
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
+    let chapters: [AidokuRunner.Chapter]
     var backTitle = "返回章节"
+    let onSelectChapter: (AidokuRunner.Chapter) -> Void
     let onBack: () -> Void
 
     @EnvironmentObject private var history: CommunityReadingHistory
@@ -80,6 +82,8 @@ struct CommunityPageView: View {
                         pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset)
                     }
                 }
+
+                chapterNavigation
 
                 if readingMode == .webtoon, let pageIndex {
                     CommunityWebtoonView(
@@ -131,6 +135,62 @@ struct CommunityPageView: View {
                 pagedFocusRequest &+= 1
             }
         }
+    }
+
+    private var chapterNavigation: some View {
+        let previous = adjacentChapter(newer: false)
+        let next = adjacentChapter(newer: true)
+
+        return HStack(spacing: 8) {
+            Button("上一话", systemImage: "chevron.left") {
+                if let previous { selectChapter(previous) }
+            }
+            .disabled(previous == nil)
+
+            Spacer(minLength: 4)
+            Menu {
+                ForEach(chapters) { item in
+                    Button {
+                        selectChapter(item)
+                    } label: {
+                        if item.key == chapter.key {
+                            Label(item.communityDisplayTitle, systemImage: "checkmark")
+                        } else if item.locked {
+                            Label(item.communityDisplayTitle, systemImage: "lock")
+                        } else {
+                            Text(item.communityDisplayTitle)
+                        }
+                    }
+                    .disabled(item.locked || item.key == chapter.key)
+                }
+            } label: {
+                Label(chapter.communityDisplayTitle, systemImage: "list.bullet")
+                    .lineLimit(1)
+            }
+            .help("选择章节")
+            .frame(maxWidth: 320)
+            .layoutPriority(-1)
+
+            Spacer(minLength: 4)
+            Button("下一话", systemImage: "chevron.right") {
+                if let next { selectChapter(next) }
+            }
+            .disabled(next == nil)
+        }
+    }
+
+    private func adjacentChapter(newer: Bool) -> AidokuRunner.Chapter? {
+        guard let index = chapters.firstIndex(where: { $0.key == chapter.key }) else { return nil }
+        // Source order is newest first, and forward reading walks it in reverse.
+        if newer {
+            return chapters.prefix(index).reversed().first { !$0.locked }
+        }
+        return chapters.dropFirst(index + 1).first { !$0.locked }
+    }
+
+    private func selectChapter(_ item: AidokuRunner.Chapter) {
+        guard !item.locked, item.key != chapter.key else { return }
+        onSelectChapter(item)
     }
 
     private func usesDoublePages(in size: CGSize) -> Bool {
