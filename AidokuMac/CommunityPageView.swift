@@ -13,6 +13,12 @@ struct CommunityPageView: View {
     @State private var image: NSImage?
     @State private var status = "正在加载章节…"
 
+    private var progressKey: String {
+        let components = [loaded.source.key, manga.key, chapter.key]
+            .map { Data($0.utf8).base64EncodedString() }
+        return "reader.community.page." + components.joined(separator: ".")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -68,11 +74,13 @@ struct CommunityPageView: View {
             guard !Task.isCancelled else { return }
 
             pages = list
-            if list.isEmpty {
+            guard !list.isEmpty else {
                 status = "图源没有返回页面。"
-            } else {
-                pageIndex = 0
+                return
             }
+
+            let savedIndex = UserDefaults.standard.integer(forKey: progressKey)
+            pageIndex = min(max(savedIndex, 0), list.count - 1)
         } catch {
             guard !Task.isCancelled else { return }
             status = "加载章节失败：\(error.localizedDescription)"
@@ -90,7 +98,8 @@ struct CommunityPageView: View {
     }
 
     private func showPage(at index: Int) async {
-        guard pages.indices.contains(index), pageIndex == index else { return }
+        guard !Task.isCancelled,
+              pages.indices.contains(index), pageIndex == index else { return }
 
         image = nil
         status = "正在加载第 \(index + 1) 页…"
@@ -107,41 +116,13 @@ struct CommunityPageView: View {
                 status = text
             case .zipFile:
                 status = "这一版还不支持图源返回的压缩包页面。"
-            }
-        } catch {
-            guard !Task.isCancelled, pageIndex == index else { return }
-            status = "加载这一页失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func loadFirstPage() async {
-        guard !chapter.locked else {
-            status = "此章节已锁定。"
-            return
-        }
-
-        do {
-            let pages = try await loaded.source.getPageList(
-                manga: manga,
-                chapter: chapter
-            )
-            guard let page = pages.first else {
-                status = "图源没有返回页面。"
                 return
             }
 
-            switch page.content {
-            case .url(let url, let context):
-                image = try await downloadImage(url: url, context: context)
-            case .image(let pageImage):
-                image = pageImage.image
-            case .text(let text):
-                status = text
-            case .zipFile:
-                status = "这一版还不支持图源返回的压缩包页面。"
-            }
+            UserDefaults.standard.set(index, forKey: progressKey)
         } catch {
-            status = "加载第一页失败：\(error.localizedDescription)"
+            guard !Task.isCancelled, pageIndex == index else { return }
+            status = "加载这一页失败：\(error.localizedDescription)"
         }
     }
 
