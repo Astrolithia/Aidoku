@@ -20,6 +20,7 @@ struct CommunityChaptersView: View {
     @State private var status = "正在加载章节…"
     @State private var selectedChapter: AidokuRunner.Chapter?
     @State private var continuation: Continuation?
+    @State private var showsDownloadSelection = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,11 +46,23 @@ struct CommunityChaptersView: View {
     }
 
     private var chapterList: some View {
-        let isSaved = library.contains(libraryEntry.id)
+        let mangaID = libraryEntry.id
+        let isSaved = library.contains(mangaID)
+        let completed = Set(downloads.entries.lazy.filter { $0.manga.id == mangaID }.map { $0.chapter.key })
+        let scheduled = Set(downloads.scheduledIDs.lazy.filter { $0.manga == mangaID }.map(\.chapterKey))
+        let eligible = chapters.filter { !$0.locked && !completed.contains($0.key) && !scheduled.contains($0.key) }
+        let nextUnread = nextUnreadDownloads(eligible)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button(backTitle, action: onBack)
                 Spacer()
+                Menu("下载", systemImage: "arrow.down.circle") {
+                    Button("选择章节…") { showsDownloadSelection = true }
+                        .disabled(eligible.isEmpty)
+                    Button("下载接下来 5 话未读") { enqueue(nextUnread) }
+                        .disabled(nextUnread.isEmpty)
+                }
+                .disabled(eligible.isEmpty || downloads.storageError != nil)
                 Button(isSaved ? "移出书库" : "加入书库") {
                     toggleFavorite()
                 }
@@ -71,28 +84,50 @@ struct CommunityChaptersView: View {
                         Text(status).foregroundStyle(.secondary)
                     }
                     ForEach(chapters) { chapter in
-                        chapterRow(chapter)
+                        chapterRow(
+                            chapter,
+                            isDownloaded: completed.contains(chapter.key),
+                            isScheduled: scheduled.contains(chapter.key)
+                        )
                     }
                 }
             }
             .listStyle(.inset)
         }
+        .sheet(isPresented: $showsDownloadSelection) {
+            CommunityDownloadSelectionView(chapters: eligible, onDownload: enqueue)
+        }
     }
 
-    private func chapterRow(_ chapter: AidokuRunner.Chapter) -> some View {
+    private func nextUnreadDownloads(_ eligible: [AidokuRunner.Chapter]) -> [AidokuRunner.Chapter] {
+        let ordered = Array(chapters.reversed())
+        let start = ordered.firstIndex { $0.key == continuation?.chapter.key } ?? 0
+        let eligibleKeys = Set(eligible.map(\.key))
+        return Array(ordered.dropFirst(start).lazy.filter { chapter in
+            eligibleKeys.contains(chapter.key) && !progress(for: chapter).isCompleted
+        }.prefix(5))
+    }
+
+    private func enqueue(_ chapters: [AidokuRunner.Chapter]) {
+        downloads.enqueue(from: loaded.source, manga: manga, chapters: chapters)
+    }
+
+    private func chapterRow(
+        _ chapter: AidokuRunner.Chapter,
+        isDownloaded: Bool,
+        isScheduled: Bool
+    ) -> some View {
         let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
-        let isDownloaded = downloads.entries.contains { $0.id == id }
         return CommunityChapterRow(
             title: chapter.communityDisplayTitle,
             isLocked: chapter.locked,
             isDownloaded: isDownloaded,
-            isDownloading: downloads.active?.id == id,
-            canDownload: downloads.active == nil && downloads.storageError == nil,
+            isDownloading: downloads.active?.item.id == id,
+            isScheduled: isScheduled,
+            canDownload: downloads.storageError == nil,
             progress: progress(for: chapter),
             onProgressChange: refreshContinuation,
-            onDownload: {
-                Task { await downloads.download(from: loaded.source, manga: manga, chapter: chapter) }
-            }
+            onDownload: { enqueue([chapter]) }
         ) {
             selectedChapter = chapter
         }
@@ -225,6 +260,7 @@ private struct CommunityChapterRow: View {
     let isLocked: Bool
     let isDownloaded: Bool
     let isDownloading: Bool
+    let isScheduled: Bool
     let canDownload: Bool
     let progress: CommunityChapterProgress
     let onProgressChange: () -> Void
@@ -239,6 +275,7 @@ private struct CommunityChapterRow: View {
         isLocked: Bool,
         isDownloaded: Bool,
         isDownloading: Bool,
+        isScheduled: Bool,
         canDownload: Bool,
         progress: CommunityChapterProgress,
         onProgressChange: @escaping () -> Void,
@@ -249,6 +286,7 @@ private struct CommunityChapterRow: View {
         self.isLocked = isLocked
         self.isDownloaded = isDownloaded
         self.isDownloading = isDownloading
+        self.isScheduled = isScheduled
         self.canDownload = canDownload
         self.progress = progress
         self.onProgressChange = onProgressChange
@@ -277,11 +315,16 @@ private struct CommunityChapterRow: View {
                 ProgressView()
                     .controlSize(.small)
                     .help("正在下载")
+            } else if isScheduled {
+                Image(systemName: "clock")
+                    .foregroundStyle(.secondary)
+                    .help("等待下载")
+                    .accessibilityLabel("等待下载")
             }
         }
         .contentShape(Rectangle())
         .contextMenu {
-            if !isLocked && !isDownloaded {
+            if !isLocked && !isDownloaded && !isScheduled {
                 Button("下载本话", systemImage: "arrow.down.circle", action: onDownload)
                     .disabled(!canDownload)
                 Divider()

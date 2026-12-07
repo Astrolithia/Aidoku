@@ -36,18 +36,46 @@ struct CommunityChapterDownload: Codable, Identifiable {
 
 @MainActor
 final class CommunityDownloads: ObservableObject {
-    struct ActiveDownload {
+    struct QueueItem: Identifiable {
         let id: CommunityHistoryEntry.ID
         let mangaTitle: String
         let chapterTitle: String
+    }
+
+    struct ActiveDownload {
+        let item: QueueItem
         var savedPages = 0
         var totalPages: Int?
     }
 
+    struct FailedDownload: Identifiable {
+        let item: QueueItem
+        let reason: String
+
+        var id: CommunityHistoryEntry.ID { item.id }
+    }
+
+    private struct Job {
+        let source: AidokuRunner.Source
+        let manga: AidokuRunner.Manga
+        let chapter: AidokuRunner.Chapter
+        let entry: CommunityLibraryEntry
+        let item: QueueItem
+    }
+
     @Published private(set) var entries: [CommunityChapterDownload] = []
     @Published private(set) var active: ActiveDownload?
-    @Published private(set) var errorMessage: String?
+    @Published private var jobs: [Job] = []
+    @Published private(set) var failures: [FailedDownload] = []
     @Published private(set) var storageError: String?
+    private var worker: Task<Void, Never>?
+
+    var pending: [QueueItem] { jobs.map(\.item) }
+    var scheduledIDs: Set<CommunityHistoryEntry.ID> {
+        var ids = Set(jobs.map { $0.item.id })
+        if let active { ids.insert(active.item.id) }
+        return ids
+    }
 
     init() {
         do {
@@ -57,59 +85,82 @@ final class CommunityDownloads: ObservableObject {
         }
     }
 
-    func download(
+    func enqueue(
         from source: AidokuRunner.Source,
         manga: AidokuRunner.Manga,
-        chapter: AidokuRunner.Chapter
-    ) async {
-        guard active == nil, !chapter.locked, storageError == nil else { return }
+        chapters: [AidokuRunner.Chapter]
+    ) {
+        guard storageError == nil else { return }
         let entry = CommunityLibraryEntry(source: source, manga: manga)
-        let id = CommunityHistoryEntry.ID(manga: entry.id, chapterKey: chapter.key)
-        guard !entries.contains(where: { $0.id == id }) else { return }
-
-        errorMessage = nil
-        active = ActiveDownload(id: id, mangaTitle: manga.title, chapterTitle: chapter.communityDisplayTitle)
-        defer { active = nil }
-
-        do {
-            let pages = try await source.getPageList(manga: manga, chapter: chapter)
-            try Task.checkCancellation()
-            guard !pages.isEmpty else { throw DownloadError.noPages }
-            active?.totalPages = pages.count
-
-            let folderID = UUID()
-            let folder = try Self.folder(for: folderID)
-            let staging = folder.deletingLastPathComponent()
-                .appendingPathComponent(".partial-\(folderID.uuidString)", isDirectory: true)
-            let manager = FileManager.default
-            try manager.createDirectory(at: staging, withIntermediateDirectories: true)
-            defer { try? manager.removeItem(at: staging) }
-
-            var kinds: [CommunityChapterDownload.PageKind] = []
-            for (index, page) in pages.enumerated() {
-                try Task.checkCancellation()
-                let content = try await CommunityPageLoader.load(page, source: source)
-                try Task.checkCancellation()
-                kinds.append(try Self.write(content, to: staging, at: index))
-                active?.savedPages = kinds.count
-            }
-
-            let completed = CommunityChapterDownload(
-                folderID: folderID,
-                manga: entry,
-                chapter: chapter,
-                pageKinds: kinds,
-                downloadedAt: Date()
-            )
-            let manifest = staging.appendingPathComponent("chapter.json")
-            try JSONEncoder().encode(completed).write(to: manifest, options: .atomic)
-            try manager.moveItem(at: staging, to: folder)
-            entries.insert(completed, at: 0)
-        } catch is CancellationError {
-            return
-        } catch {
-            errorMessage = "下载「\(manga.title) · \(chapter.communityDisplayTitle)」失败：\(error.localizedDescription)"
+        var known = scheduledIDs
+        known.formUnion(entries.map(\.id))
+        let added = chapters.compactMap { chapter -> Job? in
+            let id = CommunityHistoryEntry.ID(manga: entry.id, chapterKey: chapter.key)
+            guard !chapter.locked, known.insert(id).inserted else { return nil }
+            let item = QueueItem(id: id, mangaTitle: manga.title, chapterTitle: chapter.communityDisplayTitle)
+            return Job(source: source, manga: manga, chapter: chapter, entry: entry, item: item)
         }
+        guard !added.isEmpty else { return }
+        let addedIDs = Set(added.map { $0.item.id })
+        failures.removeAll { addedIDs.contains($0.id) }
+        jobs.append(contentsOf: added)
+
+        if worker == nil {
+            worker = Task { [weak self] in await self?.runQueue() }
+        }
+    }
+
+    private func runQueue() async {
+        defer {
+            active = nil
+            worker = nil
+        }
+        while !jobs.isEmpty, !Task.isCancelled {
+            let job = jobs.removeFirst()
+            active = ActiveDownload(item: job.item)
+            do {
+                try await download(job)
+            } catch {
+                if Task.isCancelled { break }
+                failures.append(FailedDownload(item: job.item, reason: error.localizedDescription))
+            }
+        }
+    }
+
+    private func download(_ job: Job) async throws {
+        let pages = try await job.source.getPageList(manga: job.manga, chapter: job.chapter)
+        try Task.checkCancellation()
+        guard !pages.isEmpty else { throw DownloadError.noPages }
+        active?.totalPages = pages.count
+
+        let folderID = UUID()
+        let folder = try Self.folder(for: folderID)
+        let staging = folder.deletingLastPathComponent()
+            .appendingPathComponent(".partial-\(folderID.uuidString)", isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: staging) }
+
+        var kinds: [CommunityChapterDownload.PageKind] = []
+        for (index, page) in pages.enumerated() {
+            try Task.checkCancellation()
+            let content = try await CommunityPageLoader.load(page, source: job.source)
+            try Task.checkCancellation()
+            kinds.append(try Self.write(content, to: staging, at: index))
+            active?.savedPages = kinds.count
+        }
+
+        let completed = CommunityChapterDownload(
+            folderID: folderID,
+            manga: job.entry,
+            chapter: job.chapter,
+            pageKinds: kinds,
+            downloadedAt: Date()
+        )
+        let manifest = staging.appendingPathComponent("chapter.json")
+        try JSONEncoder().encode(completed).write(to: manifest, options: .atomic)
+        try manager.moveItem(at: staging, to: folder)
+        entries.insert(completed, at: 0)
     }
 
     private enum DownloadError: LocalizedError {

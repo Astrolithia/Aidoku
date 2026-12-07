@@ -28,11 +28,12 @@ struct CommunityDownloadsView: View {
 
     private var downloadsList: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let error = downloads.storageError ?? downloads.errorMessage {
+            if let error = downloads.storageError {
                 Text(error).foregroundStyle(.red)
             }
 
-            if downloads.active == nil && downloads.entries.isEmpty {
+            if downloads.active == nil && downloads.pending.isEmpty
+                && downloads.failures.isEmpty && downloads.entries.isEmpty {
                 ContentUnavailableView(
                     "还没有下载",
                     systemImage: "arrow.down.circle",
@@ -43,7 +44,7 @@ struct CommunityDownloadsView: View {
                     if let active = downloads.active {
                         Section("正在下载") {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("\(active.mangaTitle) · \(active.chapterTitle)")
+                                Text("\(active.item.mangaTitle) · \(active.item.chapterTitle)")
                                 if let total = active.totalPages {
                                     ProgressView(value: Double(active.savedPages), total: Double(total)) {
                                         Text("\(active.savedPages) / \(total) 页")
@@ -51,6 +52,25 @@ struct CommunityDownloadsView: View {
                                 } else {
                                     ProgressView("正在获取章节…")
                                         .controlSize(.small)
+                                }
+                            }
+                        }
+                    }
+                    if !downloads.pending.isEmpty {
+                        Section("等待下载") {
+                            ForEach(downloads.pending) { item in
+                                Text("\(item.mangaTitle) · \(item.chapterTitle)")
+                            }
+                        }
+                    }
+                    if !downloads.failures.isEmpty {
+                        Section("下载失败") {
+                            ForEach(downloads.failures) { failure in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(failure.item.mangaTitle) · \(failure.item.chapterTitle)")
+                                    Text(failure.reason)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                         }
