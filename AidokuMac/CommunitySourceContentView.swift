@@ -2,6 +2,11 @@ import AidokuRunner
 import SwiftUI
 
 struct CommunitySourceContentView: View {
+    private enum ResultLayout: String {
+        case coverCards
+        case compactList
+    }
+
     private enum Tab: Hashable {
         case search
         case listing(AidokuRunner.Listing)
@@ -20,6 +25,7 @@ struct CommunitySourceContentView: View {
 
     let loaded: LoadedCommunitySource
 
+    @AppStorage("browse.community.resultLayout") private var resultLayout = ResultLayout.coverCards
     @State private var tab: Tab = .search
     @State private var listings: [AidokuRunner.Listing] = []
     @State private var query = ""
@@ -32,6 +38,10 @@ struct CommunitySourceContentView: View {
     @State private var listingError: String?
     @State private var resultError: String?
     @State private var selectedManga: AidokuRunner.Manga?
+
+    private let coverColumns = [
+        GridItem(.adaptive(minimum: 120, maximum: 184), spacing: 10, alignment: .top)
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,6 +78,21 @@ struct CommunitySourceContentView: View {
         }
         .searchable(text: $query, placement: .toolbar, prompt: "搜索漫画标题")
         .onSubmit(of: .search, submitSearch)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Picker("漫画布局", selection: $resultLayout) {
+                    Label("封面卡片", systemImage: "square.grid.2x2")
+                        .labelStyle(.iconOnly)
+                        .tag(ResultLayout.coverCards)
+                    Label("紧凑列表", systemImage: "list.bullet")
+                        .labelStyle(.iconOnly)
+                        .tag(ResultLayout.compactList)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("在封面卡片和紧凑列表之间切换")
+            }
+        }
     }
 
     private var listingPicker: some View {
@@ -82,13 +107,10 @@ struct CommunitySourceContentView: View {
     @ViewBuilder
     private var resultsContent: some View {
         if !results.isEmpty || nextPage != nil {
-            List {
-                ForEach(results, id: \.key) { manga in
-                    resultRow(manga)
-                }
-                paginationFooter
+            switch resultLayout {
+            case .coverCards: resultGrid
+            case .compactList: resultList
             }
-            .listStyle(.inset)
         } else if isLoadingResults {
             ProgressView(tab == .search ? "正在搜索…" : "正在加载榜单…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -109,6 +131,30 @@ struct CommunitySourceContentView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var resultGrid: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 12) {
+                    ForEach(results, id: \.key) { manga in
+                        resultCard(manga)
+                    }
+                }
+                paginationFooter
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var resultList: some View {
+        List {
+            ForEach(results, id: \.key) { manga in
+                resultRow(manga)
+            }
+            paginationFooter
+        }
+        .listStyle(.inset)
     }
 
     @ViewBuilder
@@ -140,6 +186,43 @@ struct CommunitySourceContentView: View {
                 .buttonStyle(.bordered)
         }
         .multilineTextAlignment(.center)
+    }
+
+    private func resultCard(_ manga: AidokuRunner.Manga) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Button {
+            selectedManga = manga
+        } label: {
+            CommunityMangaCover(cover: manga.cover)
+                .accessibilityHidden(true)
+                .overlay(alignment: .bottomLeading) {
+                    Text(manga.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 18)
+                        .padding(.bottom, 8)
+                        .background {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .black.opacity(0.82), location: 0.38),
+                                    .init(color: .black.opacity(0.96), location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                }
+                .clipShape(shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(manga.title)
+        .help(manga.title)
     }
 
     private func resultRow(_ manga: AidokuRunner.Manga) -> some View {
