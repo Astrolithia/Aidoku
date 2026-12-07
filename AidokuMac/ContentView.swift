@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var pageIndex = 0
     @State private var image: NSImage?
     @State private var errorMessage: String?
+    @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
 
     private let cbzType = UTType(filenameExtension: "cbz") ?? .zip
 
@@ -22,6 +23,11 @@ struct ContentView: View {
         VStack(spacing: 12) {
             HStack {
                 Button("打开漫画…") { isPickingFile = true }
+                if !lastComicBookmark.isEmpty {
+                    Button("继续上次阅读") {
+                        reopenLastComic()
+                    }
+                }
                 Spacer()
 
                 Button("上一页") { showPage(at: pageIndex - 1) }
@@ -100,6 +106,14 @@ struct ContentView: View {
                 let savedIndex = UserDefaults.standard.integer(forKey: progressKey(for: url))
                 let resumeIndex = min(max(savedIndex, 0), pages.count - 1)
                 showPage(at: resumeIndex)
+                if image != nil,
+                   let bookmark = try? url.bookmarkData(
+                       options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                       includingResourceValuesForKeys: nil,
+                       relativeTo: nil
+                   ) {
+                    lastComicBookmark = bookmark
+                }
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -150,5 +164,20 @@ struct ContentView: View {
     
     private func progressKey(for url: URL) -> String {
         "reader.page.\(url.standardizedFileURL.path)"
+    }
+    
+    private func reopenLastComic() {
+        do {
+            var isStale = false
+            let url = try URL(
+                resolvingBookmarkData: lastComicBookmark,
+                options: [.withSecurityScope, .withoutUI],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            openComic(.success(url))
+        } catch {
+            errorMessage = "打不开上次的漫画，请用「打开漫画…」重新选择。"
+        }
     }
 }
