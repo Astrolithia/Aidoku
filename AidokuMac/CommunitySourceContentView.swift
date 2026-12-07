@@ -30,6 +30,7 @@ struct CommunitySourceContentView: View {
     @State private var listings: [AidokuRunner.Listing] = []
     @State private var query = ""
     @State private var isSearchPresented = false
+    @State private var showsSettings = false
     @State private var lastSearch: String?
     @State private var request: Request?
     @State private var results: [AidokuRunner.Manga] = []
@@ -102,7 +103,24 @@ struct CommunitySourceContentView: View {
                 .labelsHidden()
                 .help("在封面卡片和紧凑列表之间切换")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showsSettings = true
+                } label: {
+                    Label("图源配置", systemImage: "gearshape").labelStyle(.iconOnly)
+                }
+                .help("图源配置")
+            }
         }
+        .sheet(isPresented: $showsSettings) {
+            CommunitySourceSettingsView(source: loaded.source, onSignIn: retryAfterSignIn, session: loaded.session)
+        }
+    }
+
+    private func retryAfterSignIn() {
+        // Keep the current tab and already loaded pages. If it failed, try that
+        // same request once more with the newly authenticated session.
+        if resultError != nil { retryResults() }
     }
 
     private var listingPicker: some View {

@@ -5,6 +5,7 @@ import ZIPFoundation
 
 struct LoadedCommunitySource {
     let source: AidokuRunner.Source
+    let session: CommunitySourceSession
 }
 
 struct InstalledCommunitySource: Identifiable {
@@ -85,15 +86,18 @@ enum CommunitySourceLoader {
 
     static func openInstalled(_ sourceID: String) async throws -> LoadedCommunitySource {
         let folder = try installedFolder(for: sourceID)
-        let source = try await AidokuRunner.Source(url: folder)
-        return LoadedCommunitySource(source: source)
+        let session = CommunitySourceSession.forSource(sourceID)
+        let source = try await AidokuRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
+        return LoadedCommunitySource(source: source, session: session)
     }
 
     static func uninstall(_ sourceID: String) throws {
         let folder = try installedFolder(for: sourceID)
         let manager = FileManager.default
-        guard manager.fileExists(atPath: folder.path) else { return }
-        try manager.removeItem(at: folder)
+        if manager.fileExists(atPath: folder.path) {
+            try manager.removeItem(at: folder)
+        }
+        CommunitySourceSession.discard(sourceID)
     }
 
     static func load(
