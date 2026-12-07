@@ -27,7 +27,7 @@ struct CommunityWebtoonView: View {
     let loadPage: (Int) async throws -> CommunityReaderPage
     let onDisplay: (Int, Bool) -> Void
 
-    @FocusState private var readerFocused: Bool
+    @State private var focusRequest = 0
     @State private var position: ScrollPosition
     // Geometry changes while scrolling, but these measurements only drive keyboard actions.
     @State private var viewport = ViewportCache()
@@ -72,20 +72,19 @@ struct CommunityWebtoonView: View {
                 viewport.value = measurement
             }
             .contentShape(Rectangle())
-            .focusable()
-            .focused($readerFocused)
-            .focusEffectDisabled()
-            .onAppear { readerFocused = true }
-            .simultaneousGesture(TapGesture().onEnded { readerFocused = true })
-            .onKeyPress(keys: CommunityReaderKeyboard.scrollKeys, phases: [.down, .repeat], action: scrollByKey)
+            .background(alignment: .topLeading) {
+                CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: scrollByKey)
+                    .frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
+            .simultaneousGesture(TapGesture().onEnded { focusRequest &+= 1 })
         }
-        .defaultFocus($readerFocused, true)
     }
 
-    private func scrollByKey(_ press: KeyPress) -> KeyPress.Result {
-        guard readerFocused, let motion = CommunityReaderKeyboard.motion(for: press) else { return .ignored }
+    private func scrollByKey(_ event: NSEvent) -> Bool {
+        guard let motion = CommunityReaderKeyboard.motion(for: event) else { return false }
         let measurement = viewport.value
-        guard restoredPosition, measurement.height > 0 else { return .handled }
+        guard restoredPosition, measurement.height > 0 else { return true }
 
         let line: CGFloat = 48
         let screen = max(line, measurement.height - line)
@@ -94,15 +93,15 @@ struct CommunityWebtoonView: View {
         case .up: delta = -line
         case .down: delta = line
         case .screenUp, .screenDown:
-            if press.phase == .repeat { return .handled }
+            if event.isARepeat { return true }
             delta = motion == .screenUp ? -screen : screen
-        case .left, .right: return .ignored
+        case .left, .right: return false
         }
 
         let current = position.isPositionedByUser ? measurement.offset : (position.y ?? measurement.offset)
         let next = min(max(current + delta, 0), measurement.maximumOffset)
         if next != current { position.scrollTo(y: next) }
-        return .handled
+        return true
     }
 
     private func pageStack(width: CGFloat) -> some View {
