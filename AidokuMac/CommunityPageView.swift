@@ -6,8 +6,10 @@ struct CommunityPageView: View {
     let loaded: LoadedCommunitySource
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
+    var backTitle = "返回章节"
     let onBack: () -> Void
 
+    @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pages: [AidokuRunner.Page] = []
     @State private var pageIndex: Int?
     @State private var image: NSImage?
@@ -24,7 +26,7 @@ struct CommunityPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button("返回章节", action: onBack)
+                Button(backTitle, action: onBack)
                 Spacer()
 
                 if let pageIndex {
@@ -122,6 +124,7 @@ struct CommunityPageView: View {
             }
 
             progress.recordDisplayedPage(index, pageCount: pages.count)
+            history.record(source: loaded.source, manga: manga, chapter: chapter)
         } catch {
             guard !Task.isCancelled, pageIndex == index else { return }
             status = "加载这一页失败：\(error.localizedDescription)"

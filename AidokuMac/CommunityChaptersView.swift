@@ -60,7 +60,7 @@ struct CommunityChaptersView: View {
 
             List(chapters) { chapter in
                 CommunityChapterRow(
-                    title: chapterLabel(chapter),
+                    title: chapter.communityDisplayTitle,
                     isLocked: chapter.locked,
                     progress: progress(for: chapter),
                     onProgressChange: refreshContinuation
@@ -82,7 +82,7 @@ struct CommunityChaptersView: View {
                     selectedChapter = continuation.chapter
                 }
                 .buttonStyle(.borderedProminent)
-                Text(chapterLabel(continuation.chapter))
+                Text(continuation.chapter.communityDisplayTitle)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -165,14 +165,16 @@ struct CommunityChaptersView: View {
             status = "加载章节失败：\(error.localizedDescription)"
         }
     }
+}
 
-    private func chapterLabel(_ chapter: AidokuRunner.Chapter) -> String {
-        let title = chapter.title ?? ""
-        if let number = chapter.chapterNumber {
-            let prefix = "第 \(number.formatted()) 话"
-            return title.isEmpty ? prefix : "\(prefix) · \(title)"
+extension AidokuRunner.Chapter {
+    var communityDisplayTitle: String {
+        let name = title ?? ""
+        if let chapterNumber {
+            let prefix = "第 \(chapterNumber.formatted()) 话"
+            return name.isEmpty ? prefix : "\(prefix) · \(name)"
         }
-        return title.isEmpty ? "未命名章节" : title
+        return name.isEmpty ? "未命名章节" : name
     }
 }
 

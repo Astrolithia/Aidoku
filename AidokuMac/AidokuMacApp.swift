@@ -10,11 +10,13 @@ import SwiftUI
 @main
 struct AidokuMacApp: App {
     @StateObject private var library = CommunityLibrary()
+    @StateObject private var history = CommunityReadingHistory()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(library)
+                .environmentObject(history)
         }
     }
 }

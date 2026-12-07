@@ -4,6 +4,7 @@ struct ContentView: View {
     private enum Destination: String, CaseIterable, Identifiable {
         case library
         case browse
+        case history
         case localReader
 
         var id: Self { self }
@@ -12,6 +13,7 @@ struct ContentView: View {
             switch self {
             case .library: "书库"
             case .browse: "浏览"
+            case .history: "历史"
             case .localReader: "本地阅读"
             }
         }
@@ -20,6 +22,7 @@ struct ContentView: View {
             switch self {
             case .library: "books.vertical"
             case .browse: "globe"
+            case .history: "clock"
             case .localReader: "folder"
             }
         }
@@ -43,6 +46,8 @@ struct ContentView: View {
                 CommunityLibraryView()
             case .browse:
                 CommunitySourcesView()
+            case .history:
+                CommunityHistoryView()
             case .localReader:
                 LocalReaderView(session: $localSession)
             }
