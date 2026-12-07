@@ -4,8 +4,11 @@ import AidokuRunner
 struct CommunityChaptersView: View {
     let loaded: LoadedCommunitySource
     let manga: AidokuRunner.Manga
+    var backTitle = "返回搜索结果"
     let onBack: () -> Void
 
+    @EnvironmentObject private var library: CommunityLibrary
+    @State private var libraryError: String?
     @State private var chapters: [AidokuRunner.Chapter] = []
     @State private var status = "正在加载章节…"
     @State private var selectedChapter: AidokuRunner.Chapter?
@@ -26,8 +29,19 @@ struct CommunityChaptersView: View {
 
     private var chapterList: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button("返回搜索结果", action: onBack)
+            HStack {
+                Button(backTitle, action: onBack)
+                Spacer()
+                let isSaved = library.contains(libraryEntry.id)
+                Button(isSaved ? "移出书库" : "加入书库") {
+                    toggleFavorite()
+                }
+            }
             Text(manga.title).font(.headline)
+
+            if let libraryError {
+                Text(libraryError).foregroundStyle(.red)
+            }
 
             if !status.isEmpty {
                 Text(status).foregroundStyle(.secondary)
@@ -49,6 +63,24 @@ struct CommunityChaptersView: View {
         }
         .task(id: manga.key) {
             await loadChapters()
+        }
+    }
+
+    private var libraryEntry: CommunityLibraryEntry {
+        CommunityLibraryEntry(source: loaded.source, manga: manga)
+    }
+
+    private func toggleFavorite() {
+        let entry = libraryEntry
+        libraryError = nil
+        do {
+            if library.contains(entry.id) {
+                try library.remove(entry.id)
+            } else {
+                try library.add(entry)
+            }
+        } catch {
+            libraryError = "更新书库失败：\(error.localizedDescription)"
         }
     }
 

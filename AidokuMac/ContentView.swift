@@ -10,13 +10,20 @@ struct ContentView: View {
         case archiveEntry(String)
     }
 
+    private enum Panel: String, Identifiable {
+        case library
+        case communitySources
+
+        var id: Self { self }
+    }
+
     @State private var isPickingFile = false
     @State private var sourceURL: URL?
     @State private var pages: [Page] = []
     @State private var pageIndex = 0
     @State private var image: NSImage?
     @State private var errorMessage: String?
-    @State private var showsSources = false
+    @State private var panel: Panel?
     @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
 
     private let cbzType = UTType(filenameExtension: "cbz") ?? .zip
@@ -30,9 +37,8 @@ struct ContentView: View {
                         reopenLastComic()
                     }
                 }
-                Button("社区图源") {
-                    showsSources = true
-                }
+                Button("书库") { panel = .library }
+                Button("社区图源") { panel = .communitySources }
                 Spacer()
 
                 Button("上一页") { showPage(at: pageIndex - 1) }
@@ -66,8 +72,13 @@ struct ContentView: View {
             allowedContentTypes: [.folder, .zip, cbzType],
             onCompletion: openComic
         )
-        .sheet(isPresented: $showsSources) {
-            CommunitySourcesView()
+        .sheet(item: $panel) { panel in
+            switch panel {
+            case .library:
+                CommunityLibraryView()
+            case .communitySources:
+                CommunitySourcesView()
+            }
         }
     }
 

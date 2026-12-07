@@ -9,9 +9,12 @@ import SwiftUI
 
 @main
 struct AidokuMacApp: App {
+    @StateObject private var library = CommunityLibrary()
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environmentObject(library)
         }
     }
 }
