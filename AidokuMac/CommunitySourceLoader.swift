@@ -11,6 +11,8 @@ struct InstalledCommunitySource: Identifiable {
     let id: String
     let name: String
     let version: Int
+    let languages: [String]
+    let iconURL: URL
 }
 
 enum CommunitySourceLoader {
@@ -73,7 +75,9 @@ enum CommunitySourceLoader {
             return InstalledCommunitySource(
                 id: source.info.id,
                 name: source.info.name,
-                version: source.info.version
+                version: source.info.version,
+                languages: source.info.languages,
+                iconURL: folder.appendingPathComponent("icon.png")
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
