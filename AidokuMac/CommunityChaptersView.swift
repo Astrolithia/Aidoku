@@ -48,23 +48,16 @@ struct CommunityChaptersView: View {
             }
 
             List(chapters) { chapter in
-                HStack {
-                    Button(chapterLabel(chapter)) {
-                        selectedChapter = chapter
-                    }
-                    .disabled(chapter.locked)
-                    Spacer()
-                    if chapter.locked {
-                        Label("锁定", systemImage: "lock")
-                            .foregroundStyle(.secondary)
-                    }
-                    ChapterReadingStatus(
-                        progress: CommunityChapterProgress(
-                            sourceID: loaded.source.key,
-                            mangaKey: manga.key,
-                            chapterKey: chapter.key
-                        )
+                CommunityChapterRow(
+                    title: chapterLabel(chapter),
+                    isLocked: chapter.locked,
+                    progress: CommunityChapterProgress(
+                        sourceID: loaded.source.key,
+                        mangaKey: manga.key,
+                        chapterKey: chapter.key
                     )
+                ) {
+                    selectedChapter = chapter
                 }
             }
         }
@@ -115,16 +108,55 @@ struct CommunityChaptersView: View {
     }
 }
 
-private struct ChapterReadingStatus: View {
+private struct CommunityChapterRow: View {
+    let title: String
+    let isLocked: Bool
+    let progress: CommunityChapterProgress
+    let onOpen: () -> Void
+
     @AppStorage private var savedPageIndex: Int?
     @AppStorage private var isCompleted: Bool
 
-    init(progress: CommunityChapterProgress) {
+    init(
+        title: String,
+        isLocked: Bool,
+        progress: CommunityChapterProgress,
+        onOpen: @escaping () -> Void
+    ) {
+        self.title = title
+        self.isLocked = isLocked
+        self.progress = progress
+        self.onOpen = onOpen
         _savedPageIndex = AppStorage(progress.pageKey)
         _isCompleted = AppStorage(wrappedValue: false, progress.completedKey)
     }
 
     var body: some View {
+        HStack {
+            Button(title, action: onOpen)
+                .disabled(isLocked)
+            Spacer()
+            if isLocked {
+                Label("锁定", systemImage: "lock")
+                    .foregroundStyle(.secondary)
+            }
+            readingStatus
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("标为已读", systemImage: "checkmark.circle") {
+                progress.markRead()
+            }
+            .disabled(isLocked || isCompleted)
+
+            Button("标为未读（清除续读页码）", systemImage: "circle") {
+                progress.markUnread()
+            }
+            .disabled(!isCompleted && savedPageIndex == nil)
+        }
+    }
+
+    private var readingStatus: some View {
         Group {
             if isCompleted {
                 Label("已读", systemImage: "checkmark.circle.fill")

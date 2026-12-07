@@ -19,10 +19,19 @@ struct CommunityChapterProgress {
     func recordDisplayedPage(_ index: Int, pageCount: Int) {
         guard index >= 0, index < pageCount else { return }
 
-        let defaults = UserDefaults.standard
-        defaults.set(index, forKey: pageKey)
+        UserDefaults.standard.set(index, forKey: pageKey)
         if index == pageCount - 1 {
-            defaults.set(true, forKey: completedKey)
+            markRead()
         }
+    }
+
+    func markRead() {
+        UserDefaults.standard.set(true, forKey: completedKey)
+    }
+
+    func markUnread() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: pageKey)
+        defaults.removeObject(forKey: completedKey)
     }
 }
