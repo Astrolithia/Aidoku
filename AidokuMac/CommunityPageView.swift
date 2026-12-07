@@ -9,6 +9,22 @@ struct CommunityPageView: View {
         case webtoon
     }
 
+    private enum PagedLayout: String {
+        case single
+        case double
+        case automatic
+    }
+
+    private struct SpreadRequest: Equatable {
+        let pages: ClosedRange<Int>
+        let retry: Int
+    }
+
+    private struct DisplayedSpread {
+        let indices: ClosedRange<Int>
+        let content: [Int: Result<CommunityReaderPage, Error>]
+    }
+
     private enum PageLoadError: LocalizedError {
         case unsupportedArchive
 
@@ -24,9 +40,12 @@ struct CommunityPageView: View {
     @EnvironmentObject private var history: CommunityReadingHistory
     // Keep prior left-to-right and right-to-left choices when adding the scroll mode.
     @AppStorage("reader.community.direction") private var readingMode = ReadingMode.leftToRight
+    @AppStorage("reader.community.pagedLayout") private var pagedLayout = PagedLayout.single
+    @AppStorage("reader.community.firstPageAlone") private var firstPageAlone = false
     @State private var pages: [AidokuRunner.Page] = []
     @State private var pageIndex: Int?
-    @State private var image: NSImage?
+    @State private var displayedSpread: DisplayedSpread?
+    @State private var spreadRetry = 0
     @State private var status = "正在加载章节…"
 
     private var leadingPageOffset: Int {
@@ -42,32 +61,38 @@ struct CommunityPageView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button(backTitle, action: onBack)
-                Spacer()
+        GeometryReader { geometry in
+            let pairPages = usesDoublePages(in: geometry.size)
+            let visibleSpread = pageIndex.map { spread(containing: $0, pairPages: pairPages) }
 
-                if let pageIndex {
-                    if readingMode != .webtoon {
-                        pageButton(from: pageIndex, by: leadingPageOffset, shortcut: .leftArrow)
-                    }
-                    Text("\(pageIndex + 1) / \(pages.count)")
-                        .monospacedDigit()
-                    if readingMode != .webtoon {
-                        pageButton(from: pageIndex, by: -leadingPageOffset, shortcut: .rightArrow)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button(backTitle, action: onBack)
+                    Spacer()
+
+                    if readingMode == .webtoon, let pageIndex {
+                        Text("\(pageIndex + 1) / \(pages.count)").monospacedDigit()
+                    } else if let visibleSpread {
+                        pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset, shortcut: .leftArrow)
+                        Text(pageLabel(for: visibleSpread)).monospacedDigit()
+                        pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset, shortcut: .rightArrow)
                     }
                 }
-            }
 
-            if readingMode == .webtoon, let pageIndex {
-                CommunityWebtoonView(
-                    pageCount: pages.count,
-                    startingPage: pageIndex,
-                    loadPage: loadPage(at:),
-                    onDisplay: recordWebtoonPage
-                )
-            } else {
-                pagedContent
+                if readingMode == .webtoon, let pageIndex {
+                    CommunityWebtoonView(
+                        pageCount: pages.count,
+                        startingPage: pageIndex,
+                        loadPage: loadPage(at:),
+                        onDisplay: recordWebtoonPage
+                    )
+                } else if let visibleSpread {
+                    pagedContent(visibleSpread)
+                } else {
+                    Text(status)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .toolbar {
@@ -78,40 +103,113 @@ struct CommunityPageView: View {
                         Text("分页 · 从右到左").tag(ReadingMode.rightToLeft)
                         Text("Webtoon · 纵向滚动").tag(ReadingMode.webtoon)
                     }
+
+                    if readingMode != .webtoon {
+                        Divider()
+                        Picker("分页布局", selection: $pagedLayout) {
+                            Text("单页").tag(PagedLayout.single)
+                            Text("双页").tag(PagedLayout.double)
+                            Text("自动").tag(PagedLayout.automatic)
+                        }
+                        Toggle("首页单独展示", isOn: $firstPageAlone)
+                    }
                 } label: {
                     Label("阅读方式", systemImage: "book")
                 }
-                .help("切换分页或 Webtoon 纵向滚动")
+                .help("切换阅读方式或分页布局")
             }
         }
         .task(id: chapter.key) {
             await loadPages()
         }
         .onChange(of: readingMode) { _, mode in
-            if mode == .webtoon { image = nil }
+            if mode == .webtoon { displayedSpread = nil }
         }
     }
 
-    private var pagedContent: some View {
+    private func usesDoublePages(in size: CGSize) -> Bool {
+        switch pagedLayout {
+        case .single: false
+        case .double: true
+        case .automatic: size.width >= 600 && size.width > size.height
+        }
+    }
+
+    private func spread(containing index: Int, pairPages: Bool) -> ClosedRange<Int> {
+        guard pairPages, !firstPageAlone || index != 0 else { return index...index }
+        let firstPaired = firstPageAlone ? 1 : 0
+        let start = index - (index - firstPaired) % 2
+        return start...min(start + 1, pages.count - 1)
+    }
+
+    private func pageLabel(for spread: ClosedRange<Int>) -> String {
+        let first = spread.lowerBound + 1
+        let last = spread.upperBound + 1
+        return first == last ? "\(first) / \(pages.count)" : "\(first)–\(last) / \(pages.count)"
+    }
+
+    private func pageButton(
+        for visibleSpread: ClosedRange<Int>,
+        pairPages: Bool,
+        by offset: Int,
+        shortcut: KeyEquivalent
+    ) -> some View {
+        let destination = offset > 0 ? visibleSpread.upperBound + 1 : visibleSpread.lowerBound - 1
+        return Button(offset > 0 ? "下一页" : "上一页") {
+            guard pages.indices.contains(destination) else { return }
+            pageIndex = spread(containing: destination, pairPages: pairPages).lowerBound
+        }
+        .keyboardShortcut(shortcut, modifiers: [])
+        .disabled(!pages.indices.contains(destination))
+    }
+
+    private func pagedContent(_ indices: ClosedRange<Int>) -> some View {
         Group {
-            if let image {
-                Image(nsImage: image).resizable().scaledToFit()
+            if let displayedSpread, displayedSpread.indices == indices {
+                spreadPages(displayedSpread)
             } else {
-                Text(status).foregroundStyle(.secondary)
+                ProgressView("正在加载 \(pageLabel(for: indices))…")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: pageIndex) {
-            if readingMode != .webtoon, let pageIndex {
-                await showPage(at: pageIndex)
+        .task(id: SpreadRequest(pages: indices, retry: spreadRetry)) {
+            await showSpread(indices)
+        }
+    }
+
+    private func spreadPages(_ displayed: DisplayedSpread) -> some View {
+        let indices = readingMode == .rightToLeft ? Array(displayed.indices.reversed()) : Array(displayed.indices)
+        let gap: CGFloat = indices.count == 1 ? 0 : 1
+        return GeometryReader { geometry in
+            let width = max(1, (geometry.size.width - gap) / CGFloat(indices.count))
+            HStack(spacing: gap) {
+                ForEach(indices, id: \.self) { index in
+                    let side: Alignment = indices.count == 1 ? .center : (index == indices.first ? .trailing : .leading)
+                    spreadPage(displayed.content[index])
+                        .frame(width: width, height: geometry.size.height, alignment: side)
+                }
             }
         }
     }
 
-    private func pageButton(from index: Int, by offset: Int, shortcut: KeyEquivalent) -> some View {
-        Button(offset > 0 ? "下一页" : "上一页") { turnPage(by: offset) }
-            .keyboardShortcut(shortcut, modifiers: [])
-            .disabled(!pages.indices.contains(index + offset))
+    @ViewBuilder
+    private func spreadPage(_ page: Result<CommunityReaderPage, Error>?) -> some View {
+        switch page {
+        case .success(.image(let image)):
+            Image(nsImage: image).resizable().scaledToFit()
+        case .success(.text(let text)):
+            Text(text).foregroundStyle(.secondary)
+        case .failure(let error):
+            VStack(spacing: 8) {
+                Text(error.localizedDescription).foregroundStyle(.secondary)
+                Button("重试") { spreadRetry += 1 }
+            }
+            .multilineTextAlignment(.center)
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case nil:
+            ProgressView()
+        }
     }
 
     private func loadPages() async {
@@ -127,6 +225,7 @@ struct CommunityPageView: View {
             )
             guard !Task.isCancelled else { return }
 
+            displayedSpread = nil
             pages = list
             guard !list.isEmpty else {
                 status = "图源没有返回页面。"
@@ -141,35 +240,38 @@ struct CommunityPageView: View {
         }
     }
 
-    private func turnPage(by offset: Int) {
-        guard let pageIndex else { return }
-        let nextIndex = pageIndex + offset
-        guard pages.indices.contains(nextIndex) else { return }
+    private func showSpread(_ indices: ClosedRange<Int>) async {
+        guard !Task.isCancelled, readingMode != .webtoon else { return }
+        let previous = displayedSpread?.content ?? [:]
+        var content: [Int: Result<CommunityReaderPage, Error>] = [:]
+        var succeeded: [Int] = []
 
-        image = nil
-        status = "正在加载第 \(nextIndex + 1) 页…"
-        self.pageIndex = nextIndex
-    }
-
-    private func showPage(at index: Int) async {
-        guard !Task.isCancelled,
-              pages.indices.contains(index), pageIndex == index else { return }
-
-        image = nil
-        status = "正在加载第 \(index + 1) 页…"
-
-        do {
-            let page = try await loadPage(at: index)
-            guard !Task.isCancelled, pageIndex == index, readingMode != .webtoon else { return }
-            switch page {
-            case .image(let pageImage): image = pageImage
-            case .text(let text): status = text
+        for index in indices {
+            guard !Task.isCancelled else { return }
+            if case .success(let page)? = previous[index] {
+                content[index] = .success(page)
+                succeeded.append(index)
+                continue
             }
-            recordPage(index)
-        } catch {
-            guard !Task.isCancelled, pageIndex == index, readingMode != .webtoon else { return }
-            status = "加载这一页失败：\(error.localizedDescription)"
+
+            do {
+                let page = try await loadPage(at: index)
+                content[index] = .success(page)
+                succeeded.append(index)
+            } catch {
+                guard !Task.isCancelled else { return }
+                content[index] = .failure(error)
+            }
         }
+
+        guard !Task.isCancelled, readingMode != .webtoon,
+              let pageIndex, indices.contains(pageIndex) else { return }
+        displayedSpread = DisplayedSpread(indices: indices, content: content)
+        guard let firstSucceeded = succeeded.first else { return }
+
+        let reachedEnd = succeeded.count == indices.count && indices.upperBound == pages.count - 1
+        let savedIndex = reachedEnd ? indices.upperBound : (succeeded.contains(pageIndex) ? pageIndex : firstSucceeded)
+        recordPage(savedIndex, marksCompletion: reachedEnd)
     }
 
     private func loadPage(at index: Int) async throws -> CommunityReaderPage {
