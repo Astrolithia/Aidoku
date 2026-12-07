@@ -19,6 +19,7 @@ struct CommunitySourcesView: View {
     @State private var sourceError: String?
     @State private var loadingID: String?
     @State private var loadedSource: LoadedCommunitySource?
+    @State private var uninstallCandidate: InstalledCommunitySource?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -36,6 +37,19 @@ struct CommunitySourcesView: View {
         }
         .padding()
         .navigationTitle(loadedSource?.source.name ?? "浏览")
+        .alert(
+            "卸载图源？",
+            isPresented: Binding(
+                get: { uninstallCandidate != nil },
+                set: { if !$0 { uninstallCandidate = nil } }
+            ),
+            presenting: uninstallCandidate
+        ) { source in
+            Button("卸载", role: .destructive) { uninstall(source) }
+            Button("取消", role: .cancel) { }
+        } message: { source in
+            Text("将移除「\(source.name)」的插件。收藏、阅读历史和进度会保留。")
+        }
         .task {
             refreshInstalled()
             await loadCatalog()
@@ -52,6 +66,15 @@ struct CommunitySourcesView: View {
                 }
                 ForEach(installedSources) { source in
                     sourceRow(id: source.id, name: source.name)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                uninstallCandidate = source
+                            } label: {
+                                Label("卸载图源…", systemImage: "trash")
+                            }
+                            .disabled(loadingID != nil)
+                        }
                 }
             }
 
@@ -109,6 +132,17 @@ struct CommunitySourcesView: View {
             }
         } catch {
             sourceError = "加载失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func uninstall(_ source: InstalledCommunitySource) {
+        guard loadingID == nil else { return }
+        sourceError = nil
+        do {
+            try CommunitySourceLoader.uninstall(source.id)
+            refreshInstalled()
+        } catch {
+            sourceError = "卸载图源失败：\(error.localizedDescription)"
         }
     }
 

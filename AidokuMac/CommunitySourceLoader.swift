@@ -60,6 +60,13 @@ enum CommunitySourceLoader {
         return LoadedCommunitySource(source: source)
     }
 
+    static func uninstall(_ sourceID: String) throws {
+        let folder = try installedFolder(for: sourceID)
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: folder.path) else { return }
+        try manager.removeItem(at: folder)
+    }
+
     static func load(
         downloadPath: String,
         sourceID: String
