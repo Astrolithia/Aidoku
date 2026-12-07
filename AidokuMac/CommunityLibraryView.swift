@@ -6,7 +6,6 @@ struct CommunityLibraryView: View {
         let loaded: LoadedCommunitySource
     }
 
-    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: CommunityLibrary
     @State private var selection: Selection?
     @State private var openingID: CommunityLibraryEntry.ID?
@@ -14,12 +13,6 @@ struct CommunityLibraryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("书库").font(.headline)
-                Spacer()
-                Button("关闭") { dismiss() }
-            }
-
             if let selection {
                 CommunityChaptersView(
                     loaded: selection.loaded,
@@ -33,7 +26,7 @@ struct CommunityLibraryView: View {
             }
         }
         .padding()
-        .frame(minWidth: 440, minHeight: 380)
+        .navigationTitle(selection?.entry.title ?? "书库")
     }
 
     private var libraryList: some View {
@@ -46,9 +39,11 @@ struct CommunityLibraryView: View {
                 Text("读取书库失败：\(loadError.localizedDescription)")
                     .foregroundStyle(.red)
             } else if library.entries.isEmpty {
-                Text("书库还是空的。在图源中打开一本漫画，点「加入书库」。")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    "书库还是空的",
+                    systemImage: "books.vertical",
+                    description: Text("在「浏览」中打开一本漫画，再点「加入书库」。")
+                )
             } else {
                 List(library.entries) { entry in
                     HStack {
@@ -75,6 +70,7 @@ struct CommunityLibraryView: View {
                             .disabled(openingID != nil)
                     }
                 }
+                .listStyle(.inset)
             }
         }
     }

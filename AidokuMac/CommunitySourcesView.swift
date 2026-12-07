@@ -13,7 +13,6 @@ private struct CommunityCatalog: Decodable {
 }
 
 struct CommunitySourcesView: View {
-    @Environment(\.dismiss) private var dismiss
     @State private var catalog: CommunityCatalog?
     @State private var installedSources: [InstalledCommunitySource] = []
     @State private var catalogError: String?
@@ -23,15 +22,10 @@ struct CommunitySourcesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(catalog?.name ?? "社区图源")
-                    .font(.headline)
-                Spacer()
-                Button("关闭") { dismiss() }
-            }
-
             if let loadedSource {
-                Button("返回图源列表") { self.loadedSource = nil }
+                Button("返回图源列表", systemImage: "chevron.left") {
+                    self.loadedSource = nil
+                }
                 CommunitySearchView(loaded: loadedSource)
             } else {
                 if let sourceError {
@@ -41,7 +35,7 @@ struct CommunitySourcesView: View {
             }
         }
         .padding()
-        .frame(minWidth: 440, minHeight: 380)
+        .navigationTitle(loadedSource?.source.name ?? "浏览")
         .task {
             refreshInstalled()
             await loadCatalog()
@@ -61,7 +55,7 @@ struct CommunitySourcesView: View {
                 }
             }
 
-            Section("可安装") {
+            Section(catalog?.name ?? "社区图源") {
                 if let catalog {
                     let available = catalog.sources.filter { !installedIDs.contains($0.id) }
                     ForEach(available) { source in
@@ -78,6 +72,7 @@ struct CommunitySourcesView: View {
                 }
             }
         }
+        .listStyle(.inset)
     }
 
     private func sourceRow(
@@ -165,16 +160,6 @@ private struct CommunitySearchView: View {
 
     private var searchResults: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(loaded.source.name).font(.headline)
-
-            HStack {
-                TextField("漫画标题", text: $query)
-                Button("搜索") {
-                    Task { await search() }
-                }
-                .disabled(isSearching || query.isEmpty)
-            }
-
             if !status.isEmpty {
                 Text(status).foregroundStyle(.secondary)
             }
@@ -184,6 +169,10 @@ private struct CommunitySearchView: View {
                     selectedManga = manga
                 }
             }
+        }
+        .searchable(text: $query, placement: .toolbar, prompt: "搜索漫画标题")
+        .onSubmit(of: .search) {
+            Task { await search() }
         }
     }
 
