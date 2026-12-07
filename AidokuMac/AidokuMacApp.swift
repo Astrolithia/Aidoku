@@ -12,6 +12,7 @@ struct AidokuMacApp: App {
     @StateObject private var library = CommunityLibrary()
     @StateObject private var history = CommunityReadingHistory()
     @StateObject private var libraryUpdates = CommunityLibraryUpdates()
+    @StateObject private var downloads = CommunityDownloads()
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +20,7 @@ struct AidokuMacApp: App {
                 .environmentObject(library)
                 .environmentObject(history)
                 .environmentObject(libraryUpdates)
+                .environmentObject(downloads)
         }
     }
 }

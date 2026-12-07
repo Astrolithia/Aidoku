@@ -1,0 +1,95 @@
+import AidokuRunner
+import AppKit
+import Foundation
+
+enum CommunityReaderPage {
+    case image(NSImage)
+    case text(String)
+}
+
+enum CommunityPageLoader {
+    private enum PageLoadError: LocalizedError {
+        case unsupportedArchive
+
+        var errorDescription: String? { "这一版还不支持图源返回的压缩包页面。" }
+    }
+
+    static func load(_ page: AidokuRunner.Page, source: AidokuRunner.Source) async throws -> CommunityReaderPage {
+        switch page.content {
+        case .url(let url, let context):
+            return .image(try await downloadImage(source: source, url: url, context: context))
+        case .image(let pageImage):
+            return .image(pageImage.image)
+        case .text(let text):
+            return .text(text)
+        case .zipFile:
+            throw PageLoadError.unsupportedArchive
+        }
+    }
+
+    private static func downloadImage(
+        source: AidokuRunner.Source,
+        url: URL,
+        context: PageContext?
+    ) async throws -> NSImage {
+        let request: URLRequest
+        if source.features.providesImageRequests {
+            request = try await source.getImageRequest(
+                url: url.absoluteString,
+                context: context
+            )
+        } else {
+            request = URLRequest(url: url)
+        }
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+
+        let original = AidokuRunner.PlatformImage(data: data)
+        if source.features.processesPages {
+            let ref: Int32
+            if let original {
+                ref = try await source.store(value: original)
+            } else {
+                ref = try await source.store(value: data)
+            }
+
+            var headers: [String: String] = [:]
+            for (key, value) in http.allHeaderFields {
+                if let key = key as? String, let value = value as? String {
+                    headers[key] = value
+                }
+            }
+
+            let imageResponse = AidokuRunner.Response(
+                code: http.statusCode,
+                headers: headers,
+                request: .init(
+                    url: request.url,
+                    headers: request.allHTTPHeaderFields ?? [:]
+                ),
+                image: ref
+            )
+
+            do {
+                let processed = try await source.processPageImage(
+                    response: imageResponse,
+                    context: context
+                )
+                try? await source.remove(value: ref)
+                if let processed { return processed.image }
+            } catch {
+                try? await source.remove(value: ref)
+                throw error
+            }
+        }
+
+        guard let original else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return original.image
+    }
+}

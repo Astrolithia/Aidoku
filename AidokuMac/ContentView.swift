@@ -5,6 +5,7 @@ struct ContentView: View {
         case library
         case browse
         case history
+        case downloads
         case localReader
 
         var id: Self { self }
@@ -14,6 +15,7 @@ struct ContentView: View {
             case .library: "书库"
             case .browse: "浏览"
             case .history: "历史"
+            case .downloads: "下载"
             case .localReader: "本地阅读"
             }
         }
@@ -23,6 +25,7 @@ struct ContentView: View {
             case .library: "books.vertical"
             case .browse: "globe"
             case .history: "clock"
+            case .downloads: "arrow.down.circle"
             case .localReader: "folder"
             }
         }
@@ -48,6 +51,8 @@ struct ContentView: View {
                 CommunitySourcesView()
             case .history:
                 CommunityHistoryView()
+            case .downloads:
+                CommunityDownloadsView()
             case .localReader:
                 LocalReaderView(session: $localSession)
             }

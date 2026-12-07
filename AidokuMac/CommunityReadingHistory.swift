@@ -37,12 +37,11 @@ final class CommunityReadingHistory: ObservableObject {
     }
 
     func record(
-        source: AidokuRunner.Source,
-        manga: AidokuRunner.Manga,
+        manga: CommunityLibraryEntry,
         chapter: AidokuRunner.Chapter
     ) {
         let entry = CommunityHistoryEntry(
-            manga: CommunityLibraryEntry(source: source, manga: manga),
+            manga: manga,
             chapterKey: chapter.key,
             chapterTitle: chapter.communityDisplayTitle,
             lastReadAt: Date()

@@ -3,13 +3,14 @@ import SwiftUI
 
 struct CommunityHistoryView: View {
     private struct Selection {
-        let loaded: LoadedCommunitySource
+        let origin: CommunityPageView.Origin
         let manga: AidokuRunner.Manga
         let chapters: [AidokuRunner.Chapter]
         var chapter: AidokuRunner.Chapter
     }
 
     @EnvironmentObject private var history: CommunityReadingHistory
+    @EnvironmentObject private var downloads: CommunityDownloads
     @State private var selection: Selection?
     @State private var openingID: CommunityHistoryEntry.ID?
     @State private var openError: String?
@@ -18,7 +19,7 @@ struct CommunityHistoryView: View {
         Group {
             if let selection {
                 CommunityPageView(
-                    loaded: selection.loaded,
+                    origin: selection.origin,
                     manga: selection.manga,
                     chapter: selection.chapter,
                     chapters: selection.chapters,
@@ -99,6 +100,15 @@ struct CommunityHistoryView: View {
     private func open(_ entry: CommunityHistoryEntry) async {
         guard openingID == nil else { return }
         openError = nil
+        if let download = downloads.entries.first(where: { $0.id == entry.id }) {
+            selection = Selection(
+                origin: .downloaded(download),
+                manga: entry.manga.manga,
+                chapters: [download.chapter],
+                chapter: download.chapter
+            )
+            return
+        }
         openingID = entry.id
         defer { openingID = nil }
 
@@ -126,7 +136,7 @@ struct CommunityHistoryView: View {
                 return
             }
 
-            selection = Selection(loaded: loaded, manga: manga, chapters: chapters, chapter: chapter)
+            selection = Selection(origin: .online(loaded), manga: manga, chapters: chapters, chapter: chapter)
         } catch {
             openError = "打开历史章节失败：\(error.localizedDescription)"
         }

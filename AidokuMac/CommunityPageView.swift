@@ -25,13 +25,17 @@ struct CommunityPageView: View {
         let content: [Int: Result<CommunityReaderPage, Error>]
     }
 
-    private enum PageLoadError: LocalizedError {
-        case unsupportedArchive
-
-        var errorDescription: String? { "这一版还不支持图源返回的压缩包页面。" }
+    enum Origin {
+        case online(LoadedCommunitySource)
+        case downloaded(CommunityChapterDownload)
     }
 
-    let loaded: LoadedCommunitySource
+    private enum PageLocation {
+        case online(AidokuRunner.Page, AidokuRunner.Source)
+        case downloaded(URL, CommunityChapterDownload.PageKind)
+    }
+
+    let origin: Origin
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
     let chapters: [AidokuRunner.Chapter]
@@ -45,7 +49,7 @@ struct CommunityPageView: View {
     @AppStorage("reader.community.direction") private var readingMode = ReadingMode.leftToRight
     @AppStorage("reader.community.pagedLayout") private var pagedLayout = PagedLayout.single
     @AppStorage("reader.community.firstPageAlone") private var firstPageAlone = false
-    @State private var pages: [AidokuRunner.Page] = []
+    @State private var pages: [PageLocation] = []
     @State private var pageIndex: Int?
     @State private var singlePageOverrides: Set<Int> = []
     @State private var displayedSpread: DisplayedSpread?
@@ -56,9 +60,16 @@ struct CommunityPageView: View {
         readingMode == .rightToLeft ? 1 : -1
     }
 
+    private var mangaEntry: CommunityLibraryEntry {
+        switch origin {
+        case .online(let loaded): CommunityLibraryEntry(source: loaded.source, manga: manga)
+        case .downloaded(let download): download.manga
+        }
+    }
+
     private var progress: CommunityChapterProgress {
         CommunityChapterProgress(
-            sourceID: loaded.source.key,
+            sourceID: mangaEntry.sourceID,
             mangaKey: manga.key,
             chapterKey: chapter.key
         )
@@ -355,16 +366,22 @@ struct CommunityPageView: View {
     }
 
     private func loadPages() async {
-        guard !chapter.locked else {
-            status = "此章节已锁定。"
-            return
-        }
-
         do {
-            let list = try await loaded.source.getPageList(
-                manga: manga,
-                chapter: chapter
-            )
+            let list: [PageLocation]
+            switch origin {
+            case .online(let loaded):
+                guard !chapter.locked else {
+                    status = "此章节已锁定。"
+                    return
+                }
+                let online = try await loaded.source.getPageList(manga: manga, chapter: chapter)
+                list = online.map { .online($0, loaded.source) }
+            case .downloaded(let download):
+                let folder = try CommunityDownloads.folder(for: download.folderID)
+                list = download.pageKinds.enumerated().map { index, kind in
+                    .downloaded(kind.file(in: folder, at: index), kind)
+                }
+            }
             guard !Task.isCancelled else { return }
 
             displayedSpread = nil
@@ -419,15 +436,11 @@ struct CommunityPageView: View {
 
     private func loadPage(at index: Int) async throws -> CommunityReaderPage {
         guard pages.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
-        switch pages[index].content {
-        case .url(let url, let context):
-            return .image(try await downloadImage(url: url, context: context))
-        case .image(let pageImage):
-            return .image(pageImage.image)
-        case .text(let text):
-            return .text(text)
-        case .zipFile:
-            throw PageLoadError.unsupportedArchive
+        switch pages[index] {
+        case .online(let page, let source):
+            return try await CommunityPageLoader.load(page, source: source)
+        case .downloaded(let file, let kind):
+            return try kind.read(from: file)
         }
     }
 
@@ -439,72 +452,6 @@ struct CommunityPageView: View {
 
     private func recordPage(_ index: Int, marksCompletion: Bool = true) {
         progress.recordDisplayedPage(index, pageCount: pages.count, marksCompletion: marksCompletion)
-        history.record(source: loaded.source, manga: manga, chapter: chapter)
-    }
-
-    private func downloadImage(
-        url: URL,
-        context: PageContext?
-    ) async throws -> NSImage {
-        let source = loaded.source
-        let request: URLRequest
-        if source.features.providesImageRequests {
-            request = try await source.getImageRequest(
-                url: url.absoluteString,
-                context: context
-            )
-        } else {
-            request = URLRequest(url: url)
-        }
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-
-        let original = AidokuRunner.PlatformImage(data: data)
-        if source.features.processesPages {
-            let ref: Int32
-            if let original {
-                ref = try await source.store(value: original)
-            } else {
-                ref = try await source.store(value: data)
-            }
-
-            var headers: [String: String] = [:]
-            for (key, value) in http.allHeaderFields {
-                if let key = key as? String, let value = value as? String {
-                    headers[key] = value
-                }
-            }
-
-            let imageResponse = AidokuRunner.Response(
-                code: http.statusCode,
-                headers: headers,
-                request: .init(
-                    url: request.url,
-                    headers: request.allHTTPHeaderFields ?? [:]
-                ),
-                image: ref
-            )
-
-            do {
-                let processed = try await source.processPageImage(
-                    response: imageResponse,
-                    context: context
-                )
-                try? await source.remove(value: ref)
-                if let processed { return processed.image }
-            } catch {
-                try? await source.remove(value: ref)
-                throw error
-            }
-        }
-
-        guard let original else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return original.image
+        history.record(manga: mangaEntry, chapter: chapter)
     }
 }

@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-enum CommunityReaderPage {
-    case image(NSImage)
-    case text(String)
-}
-
 struct CommunityWebtoonView: View {
     private struct DisplayedPage: Equatable {
         let index: Int

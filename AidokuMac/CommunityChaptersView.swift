@@ -13,6 +13,7 @@ struct CommunityChaptersView: View {
     }
 
     @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var downloads: CommunityDownloads
     @State private var libraryError: String?
     @State private var details: AidokuRunner.Manga?
     @State private var chapters: [AidokuRunner.Chapter] = []
@@ -24,7 +25,7 @@ struct CommunityChaptersView: View {
         VStack(spacing: 0) {
             if let selectedChapter {
                 CommunityPageView(
-                    loaded: loaded,
+                    origin: .online(loaded),
                     manga: manga,
                     chapter: selectedChapter,
                     chapters: chapters,
@@ -70,18 +71,30 @@ struct CommunityChaptersView: View {
                         Text(status).foregroundStyle(.secondary)
                     }
                     ForEach(chapters) { chapter in
-                        CommunityChapterRow(
-                            title: chapter.communityDisplayTitle,
-                            isLocked: chapter.locked,
-                            progress: progress(for: chapter),
-                            onProgressChange: refreshContinuation
-                        ) {
-                            selectedChapter = chapter
-                        }
+                        chapterRow(chapter)
                     }
                 }
             }
             .listStyle(.inset)
+        }
+    }
+
+    private func chapterRow(_ chapter: AidokuRunner.Chapter) -> some View {
+        let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
+        let isDownloaded = downloads.entries.contains { $0.id == id }
+        return CommunityChapterRow(
+            title: chapter.communityDisplayTitle,
+            isLocked: chapter.locked,
+            isDownloaded: isDownloaded,
+            isDownloading: downloads.active?.id == id,
+            canDownload: downloads.active == nil && downloads.storageError == nil,
+            progress: progress(for: chapter),
+            onProgressChange: refreshContinuation,
+            onDownload: {
+                Task { await downloads.download(from: loaded.source, manga: manga, chapter: chapter) }
+            }
+        ) {
+            selectedChapter = chapter
         }
     }
 
@@ -210,8 +223,12 @@ extension AidokuRunner.Chapter {
 private struct CommunityChapterRow: View {
     let title: String
     let isLocked: Bool
+    let isDownloaded: Bool
+    let isDownloading: Bool
+    let canDownload: Bool
     let progress: CommunityChapterProgress
     let onProgressChange: () -> Void
+    let onDownload: () -> Void
     let onOpen: () -> Void
 
     @AppStorage private var savedPageIndex: Int?
@@ -220,14 +237,22 @@ private struct CommunityChapterRow: View {
     init(
         title: String,
         isLocked: Bool,
+        isDownloaded: Bool,
+        isDownloading: Bool,
+        canDownload: Bool,
         progress: CommunityChapterProgress,
         onProgressChange: @escaping () -> Void,
+        onDownload: @escaping () -> Void,
         onOpen: @escaping () -> Void
     ) {
         self.title = title
         self.isLocked = isLocked
+        self.isDownloaded = isDownloaded
+        self.isDownloading = isDownloading
+        self.canDownload = canDownload
         self.progress = progress
         self.onProgressChange = onProgressChange
+        self.onDownload = onDownload
         self.onOpen = onOpen
         _savedPageIndex = AppStorage(progress.pageKey)
         _isCompleted = AppStorage(wrappedValue: false, progress.completedKey)
@@ -243,9 +268,24 @@ private struct CommunityChapterRow: View {
                     .foregroundStyle(.secondary)
             }
             readingStatus
+            if isDownloaded {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+                    .help("已下载")
+                    .accessibilityLabel("已下载")
+            } else if isDownloading {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("正在下载")
+            }
         }
         .contentShape(Rectangle())
         .contextMenu {
+            if !isLocked && !isDownloaded {
+                Button("下载本话", systemImage: "arrow.down.circle", action: onDownload)
+                    .disabled(!canDownload)
+                Divider()
+            }
             Button("标为已读", systemImage: "checkmark.circle") {
                 progress.markRead()
                 onProgressChange()
