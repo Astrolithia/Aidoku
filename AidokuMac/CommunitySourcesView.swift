@@ -33,19 +33,26 @@ struct CommunitySourcesView: View {
                 Button("返回图源列表") { self.loadedSource = nil }
                 CommunitySearchView(loaded: loadedSource)
             } else if let catalog {
-
+                if let probeMessage {
+                    Text(probeMessage).foregroundStyle(.red)
+                }
                 List(catalog.sources) { source in
+                    let installed = CommunitySourceLoader.isInstalled(source.id)
+                    let title = loadingID == source.id
+                        ? "加载中…"
+                        : (installed ? "打开" : "安装")
                     HStack {
                         Text(source.name)
                         Spacer()
-                        Button(loadingID == source.id ? "加载中…" : "试加载") {
+                        Button(title) {
                             loadingID = source.id
                             probeMessage = nil
                             Task {
                                 defer { loadingID = nil }
                                 do {
                                     loadedSource = try await CommunitySourceLoader.load(
-                                        downloadPath: source.downloadURL
+                                        downloadPath: source.downloadURL,
+                                        sourceID: source.id
                                     )
                                 } catch {
                                     probeMessage = "加载失败：\(error.localizedDescription)"

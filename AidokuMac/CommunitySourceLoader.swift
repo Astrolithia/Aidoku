@@ -2,18 +2,8 @@ import Foundation
 import AidokuRunner
 import ZIPFoundation
 
-final class LoadedCommunitySource {
+struct LoadedCommunitySource {
     let source: AidokuRunner.Source
-    private let folder: URL
-
-    init(source: AidokuRunner.Source, folder: URL) {
-        self.source = source
-        self.folder = folder
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: folder)
-    }
 }
 
 enum CommunitySourceLoader {
@@ -21,7 +11,26 @@ enum CommunitySourceLoader {
         .appendingPathComponent("sources")
         .appendingPathComponent("index.min.json")
 
-    static func load(downloadPath: String) async throws -> LoadedCommunitySource {
+    static func isInstalled(_ sourceID: String) -> Bool {
+        guard let folder = try? installedFolder(for: sourceID) else {
+            return false
+        }
+        return FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("main.wasm").path
+        )
+    }
+
+    static func load(
+        downloadPath: String,
+        sourceID: String
+    ) async throws -> LoadedCommunitySource {
+        let destination = try installedFolder(for: sourceID)
+
+        if isInstalled(sourceID) {
+            let source = try await AidokuRunner.Source(url: destination)
+            return LoadedCommunitySource(source: source)
+        }
+
         guard let url = URL(
             string: downloadPath,
             relativeTo: catalogURL
@@ -41,20 +50,22 @@ enum CommunitySourceLoader {
         }
 
         let archive = try Archive(data: data, accessMode: .read)
-        let files = ["source.json", "main.wasm",
-                     "icon.png", "filters.json", "settings.json"]
-
         let manager = FileManager.default
-        let folder = manager.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        var keepFolder = false
-        defer {
-            if !keepFolder {
-                try? manager.removeItem(at: folder)
-            }
-        }
+        let parent = destination.deletingLastPathComponent()
+        let staging = parent.appendingPathComponent(
+            ".\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try manager.createDirectory(
+            at: staging,
+            withIntermediateDirectories: true
+        )
+        defer { try? manager.removeItem(at: staging) }
 
+        let files = [
+            "source.json", "main.wasm", "icon.png",
+            "filters.json", "settings.json"
+        ]
         for name in files {
             guard let entry = archive["Payload/\(name)"] else { continue }
             guard entry.type == .file,
@@ -62,12 +73,49 @@ enum CommunitySourceLoader {
                 throw CocoaError(.fileReadCorruptFile)
             }
 
-            let destination = folder.appendingPathComponent(name)
-            _ = try archive.extract(entry, to: destination)
+            let file = staging.appendingPathComponent(name)
+            _ = try archive.extract(entry, to: file)
         }
 
-        let source = try await AidokuRunner.Source(url: folder)
-        keepFolder = true
-        return LoadedCommunitySource(source: source, folder: folder)
+        let manifest = staging.appendingPathComponent("source.json")
+        let info = try JSONDecoder().decode(
+            AidokuRunner.SourceInfo.self,
+            from: Data(contentsOf: manifest)
+        )
+        guard info.info.id == sourceID else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        try manager.moveItem(at: staging, to: destination)
+        do {
+            let source = try await AidokuRunner.Source(url: destination)
+            return LoadedCommunitySource(source: source)
+        } catch {
+            try? manager.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private static func installedFolder(for sourceID: String) throws -> URL {
+        let allowed = CharacterSet(
+            charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-"
+        )
+        guard !sourceID.isEmpty,
+              sourceID != ".", sourceID != "..",
+              sourceID.utf8.count <= 128,
+              sourceID.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            throw URLError(.badURL)
+        }
+
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        return support
+            .appendingPathComponent("AidokuMac", isDirectory: true)
+            .appendingPathComponent("CommunitySources", isDirectory: true)
+            .appendingPathComponent(sourceID, isDirectory: true)
     }
 }
