@@ -165,10 +165,29 @@ private struct CommunitySearchView: View {
             }
 
             List(results, id: \.key) { manga in
-                Button(manga.title) {
+                Button {
                     selectedManga = manga
+                } label: {
+                    HStack(spacing: 12) {
+                        CommunityMangaCover(cover: manga.cover)
+                            .frame(width: 48, height: 72)
+                            .accessibilityHidden(true)
+
+                        Text(manga.title)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                    .padding(.vertical, 3)
                 }
+                .buttonStyle(.plain)
             }
+            .listStyle(.inset)
         }
         .searchable(text: $query, placement: .toolbar, prompt: "搜索漫画标题")
         .onSubmit(of: .search) {
