@@ -3,9 +3,16 @@ import SwiftUI
 import AidokuRunner
 
 struct CommunityPageView: View {
-    private enum ReadingDirection: String {
+    private enum ReadingMode: String {
         case leftToRight
         case rightToLeft
+        case webtoon
+    }
+
+    private enum PageLoadError: LocalizedError {
+        case unsupportedArchive
+
+        var errorDescription: String? { "这一版还不支持图源返回的压缩包页面。" }
     }
 
     let loaded: LoadedCommunitySource
@@ -15,14 +22,15 @@ struct CommunityPageView: View {
     let onBack: () -> Void
 
     @EnvironmentObject private var history: CommunityReadingHistory
-    @AppStorage("reader.community.direction") private var readingDirection = ReadingDirection.leftToRight
+    // Keep prior left-to-right and right-to-left choices when adding the scroll mode.
+    @AppStorage("reader.community.direction") private var readingMode = ReadingMode.leftToRight
     @State private var pages: [AidokuRunner.Page] = []
     @State private var pageIndex: Int?
     @State private var image: NSImage?
     @State private var status = "正在加载章节…"
 
     private var leadingPageOffset: Int {
-        readingDirection == .rightToLeft ? 1 : -1
+        readingMode == .rightToLeft ? 1 : -1
     }
 
     private var progress: CommunityChapterProgress {
@@ -40,44 +48,61 @@ struct CommunityPageView: View {
                 Spacer()
 
                 if let pageIndex {
-                    pageButton(from: pageIndex, by: leadingPageOffset, shortcut: .leftArrow)
-
+                    if readingMode != .webtoon {
+                        pageButton(from: pageIndex, by: leadingPageOffset, shortcut: .leftArrow)
+                    }
                     Text("\(pageIndex + 1) / \(pages.count)")
                         .monospacedDigit()
-
-                    pageButton(from: pageIndex, by: -leadingPageOffset, shortcut: .rightArrow)
+                    if readingMode != .webtoon {
+                        pageButton(from: pageIndex, by: -leadingPageOffset, shortcut: .rightArrow)
+                    }
                 }
             }
 
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if readingMode == .webtoon, let pageIndex {
+                CommunityWebtoonView(
+                    pageCount: pages.count,
+                    startingPage: pageIndex,
+                    loadPage: loadPage(at:),
+                    onDisplay: recordWebtoonPage
+                )
             } else {
-                Text(status)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                pagedContent
             }
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("阅读方向", selection: $readingDirection) {
-                        Text("从左到右").tag(ReadingDirection.leftToRight)
-                        Text("从右到左").tag(ReadingDirection.rightToLeft)
+                    Picker("阅读方式", selection: $readingMode) {
+                        Text("分页 · 从左到右").tag(ReadingMode.leftToRight)
+                        Text("分页 · 从右到左").tag(ReadingMode.rightToLeft)
+                        Text("Webtoon · 纵向滚动").tag(ReadingMode.webtoon)
                     }
                 } label: {
-                    Label("阅读方向", systemImage: "arrow.left.and.right")
+                    Label("阅读方式", systemImage: "book")
                 }
-                .help("切换在线阅读的翻页方向")
+                .help("切换分页或 Webtoon 纵向滚动")
             }
         }
         .task(id: chapter.key) {
             await loadPages()
         }
+        .onChange(of: readingMode) { _, mode in
+            if mode == .webtoon { image = nil }
+        }
+    }
+
+    private var pagedContent: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Text(status).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: pageIndex) {
-            if let pageIndex {
+            if readingMode != .webtoon, let pageIndex {
                 await showPage(at: pageIndex)
             }
         }
@@ -134,26 +159,42 @@ struct CommunityPageView: View {
         status = "正在加载第 \(index + 1) 页…"
 
         do {
-            switch pages[index].content {
-            case .url(let url, let context):
-                let downloaded = try await downloadImage(url: url, context: context)
-                guard !Task.isCancelled, pageIndex == index else { return }
-                image = downloaded
-            case .image(let pageImage):
-                image = pageImage.image
-            case .text(let text):
-                status = text
-            case .zipFile:
-                status = "这一版还不支持图源返回的压缩包页面。"
-                return
+            let page = try await loadPage(at: index)
+            guard !Task.isCancelled, pageIndex == index, readingMode != .webtoon else { return }
+            switch page {
+            case .image(let pageImage): image = pageImage
+            case .text(let text): status = text
             }
-
-            progress.recordDisplayedPage(index, pageCount: pages.count)
-            history.record(source: loaded.source, manga: manga, chapter: chapter)
+            recordPage(index)
         } catch {
-            guard !Task.isCancelled, pageIndex == index else { return }
+            guard !Task.isCancelled, pageIndex == index, readingMode != .webtoon else { return }
             status = "加载这一页失败：\(error.localizedDescription)"
         }
+    }
+
+    private func loadPage(at index: Int) async throws -> CommunityReaderPage {
+        guard pages.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
+        switch pages[index].content {
+        case .url(let url, let context):
+            return .image(try await downloadImage(url: url, context: context))
+        case .image(let pageImage):
+            return .image(pageImage.image)
+        case .text(let text):
+            return .text(text)
+        case .zipFile:
+            throw PageLoadError.unsupportedArchive
+        }
+    }
+
+    private func recordWebtoonPage(_ index: Int, _ reachedEnd: Bool) {
+        guard readingMode == .webtoon, pages.indices.contains(index) else { return }
+        pageIndex = index
+        recordPage(index, marksCompletion: reachedEnd)
+    }
+
+    private func recordPage(_ index: Int, marksCompletion: Bool = true) {
+        progress.recordDisplayedPage(index, pageCount: pages.count, marksCompletion: marksCompletion)
+        history.record(source: loaded.source, manga: manga, chapter: chapter)
     }
 
     private func downloadImage(

@@ -1,0 +1,220 @@
+import AppKit
+import SwiftUI
+
+enum CommunityReaderPage {
+    case image(NSImage)
+    case text(String)
+}
+
+struct CommunityWebtoonView: View {
+    private struct DisplayedPage: Equatable {
+        let index: Int
+        let reachedEnd: Bool
+    }
+
+    let pageCount: Int
+    let startingPage: Int
+    let loadPage: (Int) async throws -> CommunityReaderPage
+    let onDisplay: (Int, Bool) -> Void
+
+    @State private var position: ScrollPosition
+    @State private var visiblePages: [Int] = []
+    @State private var loadedPages: Set<Int> = []
+    @State private var restoredPosition = false
+    @State private var atBottom = false
+    @State private var lastDisplayed: DisplayedPage?
+
+    init(
+        pageCount: Int,
+        startingPage: Int,
+        loadPage: @escaping (Int) async throws -> CommunityReaderPage,
+        onDisplay: @escaping (Int, Bool) -> Void
+    ) {
+        self.pageCount = pageCount
+        self.startingPage = startingPage
+        self.loadPage = loadPage
+        self.onDisplay = onDisplay
+        _position = State(initialValue: ScrollPosition(id: startingPage, anchor: .top))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(1, min(geometry.size.width - 16, 760))
+            ScrollView(.vertical) {
+                pageStack(width: width)
+            }
+            .scrollPosition($position, anchor: .top)
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01, updateVisiblePages)
+        }
+    }
+
+    private func pageStack(width: CGFloat) -> some View {
+        let stack = LazyVStack(spacing: 0) {
+            ForEach(0..<pageCount, id: \.self) { index in
+                pageRow(at: index, width: width).id(index)
+            }
+        }
+        return stack.scrollTargetLayout().frame(maxWidth: .infinity)
+    }
+
+    private func pageRow(at index: Int, width: CGFloat) -> CommunityWebtoonPageView {
+        CommunityWebtoonPageView(
+            index: index,
+            width: width,
+            shouldLoad: shouldLoad(index),
+            isLastPage: index == pageCount - 1,
+            load: { try await loadPage(index) },
+            onLoaded: { isLoaded in setLoaded(isLoaded, at: index) },
+            onBottomVisibility: { isVisible in setBottomVisible(isVisible) }
+        )
+    }
+
+    private func updateVisiblePages(_ ids: [Int]) {
+        visiblePages = ids.sorted()
+        if ids.contains(startingPage) || position.isPositionedByUser {
+            restoredPosition = true
+        }
+        reportVisiblePage()
+    }
+
+    private func shouldLoad(_ index: Int) -> Bool {
+        guard restoredPosition, let first = visiblePages.first, let last = visiblePages.last else {
+            return index == startingPage
+        }
+        return (first - 1...last + 1).contains(index)
+    }
+
+    private func setLoaded(_ isLoaded: Bool, at index: Int) {
+        if isLoaded {
+            loadedPages.insert(index)
+            reportVisiblePage()
+        } else {
+            loadedPages.remove(index)
+            if index == pageCount - 1 { atBottom = false }
+        }
+    }
+
+    private func setBottomVisible(_ isVisible: Bool) {
+        atBottom = isVisible
+        if isVisible { reportVisiblePage() }
+    }
+
+    private func reportVisiblePage() {
+        guard restoredPosition else { return }
+
+        let last = pageCount - 1
+        let displayed: DisplayedPage
+        if atBottom, visiblePages.contains(last), loadedPages.contains(last) {
+            displayed = DisplayedPage(index: last, reachedEnd: true)
+        } else if lastDisplayed == nil, visiblePages.contains(startingPage) {
+            // Do not overwrite the resume position while the initial page is loading.
+            guard loadedPages.contains(startingPage) else { return }
+            displayed = DisplayedPage(index: startingPage, reachedEnd: false)
+        } else if let first = visiblePages.first(where: { loadedPages.contains($0) }) {
+            displayed = DisplayedPage(index: first, reachedEnd: false)
+        } else {
+            return
+        }
+
+        guard displayed != lastDisplayed else { return }
+        lastDisplayed = displayed
+        onDisplay(displayed.index, displayed.reachedEnd)
+    }
+}
+
+private struct CommunityWebtoonPageView: View {
+    let index: Int
+    let width: CGFloat
+    let shouldLoad: Bool
+    let isLastPage: Bool
+    let load: () async throws -> CommunityReaderPage
+    let onLoaded: (Bool) -> Void
+    let onBottomVisibility: (Bool) -> Void
+
+    @State private var content: CommunityReaderPage?
+    @State private var heightRatio: CGFloat = 1.4
+    @State private var loadError: String?
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
+            switch content {
+            case .image(let image):
+                Image(nsImage: image)
+                    .resizable()
+                    .frame(width: width, height: placeholderHeight)
+            case .text(let text):
+                Text(text)
+                    .frame(width: width, alignment: .leading)
+                    .padding(.vertical, 16)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        heightRatio = height / width
+                    }
+            case nil:
+                Rectangle()
+                    .fill(.quaternary)
+                    .frame(width: width, height: placeholderHeight)
+                    .overlay {
+                        if let loadError {
+                            VStack(spacing: 8) {
+                                Text("第 \(index + 1) 页无法加载")
+                                Text(loadError).font(.caption)
+                                Button("重试") { retry += 1 }
+                            }
+                            .multilineTextAlignment(.center)
+                            .padding()
+                        } else if shouldLoad {
+                            ProgressView("正在加载第 \(index + 1) 页…")
+                                .controlSize(.small)
+                        }
+                    }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // Only the loaded last page has an end marker, so a placeholder
+            // resizing when the image arrives cannot mark the chapter read.
+            if isLastPage, content != nil {
+                Color.clear
+                    .frame(height: 2)
+                    .accessibilityHidden(true)
+                    .onScrollVisibilityChange(threshold: 0.5) { isVisible in
+                        onBottomVisibility(isVisible)
+                    }
+            }
+        }
+        .task(id: shouldLoad ? Optional(retry) : nil) {
+            await refresh()
+        }
+        .onDisappear(perform: releaseContent)
+    }
+
+    private var placeholderHeight: CGFloat { max(32, width * heightRatio) }
+
+    private func releaseContent() {
+        guard content != nil else { return }
+        content = nil
+        onLoaded(false)
+    }
+
+    private func refresh() async {
+        guard shouldLoad else {
+            releaseContent()
+            return
+        }
+        guard content == nil else { return }
+        loadError = nil
+
+        do {
+            let page = try await load()
+            guard !Task.isCancelled else { return }
+            if case .image(let image) = page, image.size.width > 0, image.size.height > 0 {
+                heightRatio = image.size.height / image.size.width
+            }
+            content = page
+            onLoaded(true)
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadError = error.localizedDescription
+        }
+    }
+}

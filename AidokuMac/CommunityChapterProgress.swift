@@ -26,13 +26,13 @@ struct CommunityChapterProgress {
         pageKey = "reader.community.page." + components.joined(separator: ".")
     }
 
-    func recordDisplayedPage(_ index: Int, pageCount: Int) {
+    func recordDisplayedPage(_ index: Int, pageCount: Int, marksCompletion: Bool = true) {
         guard index >= 0, index < pageCount else { return }
 
         let defaults = UserDefaults.standard
         defaults.set(index, forKey: pageKey)
         defaults.set(Date(), forKey: lastReadKey)
-        if index == pageCount - 1 {
+        if marksCompletion && index == pageCount - 1 {
             markRead()
         }
     }
