@@ -11,6 +11,10 @@ struct CommunityLibraryView: View {
     @State private var openingID: CommunityLibraryEntry.ID?
     @State private var errorMessage: String?
 
+    private let coverColumns = [
+        GridItem(.adaptive(minimum: 128, maximum: 184), spacing: 20, alignment: .top)
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let selection {
@@ -45,33 +49,51 @@ struct CommunityLibraryView: View {
                     description: Text("在「浏览」中打开一本漫画，再点「加入书库」。")
                 )
             } else {
-                List(library.entries) { entry in
-                    HStack {
-                        Button {
-                            Task { await open(entry) }
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(entry.title)
-                                Text(entry.sourceName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                ScrollView {
+                    LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
+                        ForEach(library.entries) { entry in
+                            coverTile(entry)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(openingID != nil)
-
-                        if openingID == entry.id {
-                            ProgressView().controlSize(.small)
-                        }
-
-                        Button("移出") { remove(entry) }
-                            .disabled(openingID != nil)
                     }
+                    .padding(.vertical, 6)
                 }
-                .listStyle(.inset)
             }
+        }
+    }
+
+    private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
+        Button {
+            Task { await open(entry) }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                CommunityLibraryCover(
+                    cover: entry.cover,
+                    isOpening: openingID == entry.id
+                )
+                .accessibilityHidden(true)
+
+                Text(entry.title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2, reservesSpace: true)
+                Text(entry.sourceName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(openingID != nil)
+        .help(entry.title)
+        .contextMenu {
+            Button(role: .destructive) {
+                remove(entry)
+            } label: {
+                Label("移出书库", systemImage: "bookmark.slash")
+            }
+            .disabled(openingID != nil)
         }
     }
 
@@ -101,5 +123,61 @@ struct CommunityLibraryView: View {
         } catch {
             errorMessage = "移出书库失败：\(error.localizedDescription)"
         }
+    }
+}
+
+private struct CommunityLibraryCover: View {
+    let cover: String?
+    let isOpening: Bool
+
+    private let shape = RoundedRectangle(cornerRadius: 8)
+
+    var body: some View {
+        shape
+            .fill(.quaternary)
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay {
+                if let coverURL {
+                    AsyncImage(url: coverURL) { phase in
+                        switch phase {
+                        case .empty:
+                            ProgressView().controlSize(.small)
+                        case .success(let image):
+                            GeometryReader { proxy in
+                                image.resizable().scaledToFill()
+                                    .frame(width: proxy.size.width, height: proxy.size.height)
+                            }
+                        case .failure:
+                            placeholder
+                        @unknown default:
+                            placeholder
+                        }
+                    }
+                } else {
+                    placeholder
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                if isOpening {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(10)
+                        .background(.regularMaterial, in: Circle())
+                }
+            }
+    }
+
+    private var coverURL: URL? {
+        guard let cover, let url = URL(string: cover),
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              url.host != nil else { return nil }
+        return url
+    }
+
+    private var placeholder: some View {
+        Image(systemName: "book.closed")
+            .font(.largeTitle)
+            .foregroundStyle(.secondary)
     }
 }
