@@ -14,23 +14,29 @@ struct CommunityChaptersView: View {
 
     @EnvironmentObject private var library: CommunityLibrary
     @State private var libraryError: String?
+    @State private var details: AidokuRunner.Manga?
     @State private var chapters: [AidokuRunner.Chapter] = []
     @State private var status = "正在加载章节…"
     @State private var selectedChapter: AidokuRunner.Chapter?
     @State private var continuation: Continuation?
 
     var body: some View {
-        if let selectedChapter {
-            CommunityPageView(
-                loaded: loaded,
-                manga: manga,
-                chapter: selectedChapter
-            ) {
-                self.selectedChapter = nil
-                refreshContinuation()
+        VStack(spacing: 0) {
+            if let selectedChapter {
+                CommunityPageView(
+                    loaded: loaded,
+                    manga: manga,
+                    chapter: selectedChapter
+                ) {
+                    self.selectedChapter = nil
+                    refreshContinuation()
+                }
+            } else {
+                chapterList
             }
-        } else {
-            chapterList
+        }
+        .task(id: manga.key) {
+            await loadMangaDetails()
         }
     }
 
@@ -44,33 +50,35 @@ struct CommunityChaptersView: View {
                     toggleFavorite()
                 }
             }
-            Text(manga.title).font(.headline)
-
-            if isSaved && !chapters.isEmpty {
-                continuationControl
-            }
-
             if let libraryError {
                 Text(libraryError).foregroundStyle(.red)
             }
 
-            if !status.isEmpty {
-                Text(status).foregroundStyle(.secondary)
-            }
+            List {
+                Section {
+                    CommunityMangaDetailsHeader(manga: details ?? manga, sourceName: loaded.source.name)
+                    if isSaved && !chapters.isEmpty {
+                        continuationControl
+                    }
+                }
 
-            List(chapters) { chapter in
-                CommunityChapterRow(
-                    title: chapter.communityDisplayTitle,
-                    isLocked: chapter.locked,
-                    progress: progress(for: chapter),
-                    onProgressChange: refreshContinuation
-                ) {
-                    selectedChapter = chapter
+                Section("章节") {
+                    if !status.isEmpty {
+                        Text(status).foregroundStyle(.secondary)
+                    }
+                    ForEach(chapters) { chapter in
+                        CommunityChapterRow(
+                            title: chapter.communityDisplayTitle,
+                            isLocked: chapter.locked,
+                            progress: progress(for: chapter),
+                            onProgressChange: refreshContinuation
+                        ) {
+                            selectedChapter = chapter
+                        }
+                    }
                 }
             }
-        }
-        .task(id: manga.key) {
-            await loadChapters()
+            .listStyle(.inset)
         }
     }
 
@@ -149,15 +157,33 @@ struct CommunityChaptersView: View {
         }
     }
 
-    private func loadChapters() async {
+    private func loadMangaDetails() async {
+        let updated = try? await loaded.source.getMangaUpdate(
+            manga: manga,
+            needsDetails: true,
+            needsChapters: true
+        )
+        guard !Task.isCancelled else { return }
+        if let updated {
+            details = manga.copy(from: updated)
+        }
+
         do {
-            let updated = try await loaded.source.getMangaUpdate(
-                manga: manga,
-                needsDetails: false,
-                needsChapters: true
-            )
+            let available: [AidokuRunner.Chapter]
+            if let returned = updated?.chapters {
+                available = returned
+            } else {
+                // A source without details can still support the existing chapter flow.
+                let chaptersOnly = try await loaded.source.getMangaUpdate(
+                    manga: manga,
+                    needsDetails: false,
+                    needsChapters: true
+                )
+                available = chaptersOnly.chapters ?? []
+            }
+
             guard !Task.isCancelled else { return }
-            chapters = updated.chapters ?? []
+            chapters = available
             refreshContinuation()
             status = chapters.isEmpty ? "图源没有返回可显示的章节。" : ""
         } catch {
