@@ -29,6 +29,7 @@ struct CommunitySourceContentView: View {
     @State private var tab: Tab = .search
     @State private var listings: [AidokuRunner.Listing] = []
     @State private var query = ""
+    @State private var isSearchPresented = false
     @State private var lastSearch: String?
     @State private var request: Request?
     @State private var results: [AidokuRunner.Manga] = []
@@ -80,7 +81,12 @@ struct CommunitySourceContentView: View {
 
             resultsContent
         }
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索漫画标题")
+        .searchable(
+            text: $query,
+            isPresented: $isSearchPresented,
+            placement: .toolbar,
+            prompt: "搜索标题"
+        )
         .onSubmit(of: .search, submitSearch)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -119,7 +125,7 @@ struct CommunitySourceContentView: View {
             ProgressView(tab == .search ? "正在搜索…" : "正在加载榜单…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let resultError {
-            retryMessage(resultError)
+            retryMessage(resultError, offersSearch: tab != .search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let message = if isLoadingListings {
@@ -182,13 +188,32 @@ struct CommunitySourceContentView: View {
         }
     }
 
-    private func retryMessage(_ error: String) -> some View {
+    private func retryMessage(_ error: String, offersSearch: Bool = false) -> some View {
         VStack(spacing: 8) {
             Text(error).foregroundStyle(.red)
-            Button("重试", action: retryResults)
-                .buttonStyle(.bordered)
+            HStack {
+                Button("重试", action: retryResults)
+                if offersSearch {
+                    Button("改用标题搜索") {
+                        select(.search)
+                        isSearchPresented = true
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
         }
         .multilineTextAlignment(.center)
+    }
+
+    private func sourceErrorDescription(_ error: Error) -> String {
+        switch error as? AidokuRunner.SourceError {
+        case .networkError:
+            return "无法连接到图源网站。网站可能暂时不可用、拒绝访问，或要求登录。"
+        case .message(let message):
+            return message
+        default:
+            return error.localizedDescription
+        }
     }
 
     private func resultCard(_ manga: AidokuRunner.Manga) -> some View {
@@ -328,7 +353,7 @@ struct CommunitySourceContentView: View {
             }
         } catch {
             guard !Task.isCancelled else { return }
-            listingError = "读取榜单失败，仍可搜索：\(error.localizedDescription)"
+            listingError = "读取榜单失败，仍可搜索：\(sourceErrorDescription(error))"
         }
     }
 
@@ -359,7 +384,7 @@ struct CommunitySourceContentView: View {
             } else {
                 tab == .search ? "搜索失败" : "加载榜单失败"
             }
-            resultError = "\(prefix)：\(error.localizedDescription)"
+            resultError = "\(prefix)：\(sourceErrorDescription(error))"
             isLoadingResults = false
         }
     }
