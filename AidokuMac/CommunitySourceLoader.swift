@@ -6,6 +6,11 @@ struct LoadedCommunitySource {
     let source: AidokuRunner.Source
 }
 
+struct InstalledCommunitySource: Identifiable {
+    let id: String
+    let name: String
+}
+
 enum CommunitySourceLoader {
     static let catalogURL = URL(string: "https://aidoku-community.github.io")!
         .appendingPathComponent("sources")
@@ -20,6 +25,41 @@ enum CommunitySourceLoader {
         )
     }
 
+    static func installedSources() throws -> [InstalledCommunitySource] {
+        let manager = FileManager.default
+        let root = try installedSourcesRoot()
+        guard manager.fileExists(atPath: root.path) else { return [] }
+
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        let folders = try manager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        )
+        let decoder = JSONDecoder()
+
+        return folders.compactMap { folder -> InstalledCommunitySource? in
+            guard let values = try? folder.resourceValues(forKeys: keys),
+                  values.isDirectory == true,
+                  values.isSymbolicLink != true,
+                  isInstalled(folder.lastPathComponent) else { return nil }
+
+            let manifest = folder.appendingPathComponent("source.json")
+            guard let data = try? Data(contentsOf: manifest),
+                  let source = try? decoder.decode(AidokuRunner.SourceInfo.self, from: data),
+                  source.info.id == folder.lastPathComponent else { return nil }
+
+            return InstalledCommunitySource(id: source.info.id, name: source.info.name)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    static func openInstalled(_ sourceID: String) async throws -> LoadedCommunitySource {
+        let folder = try installedFolder(for: sourceID)
+        let source = try await AidokuRunner.Source(url: folder)
+        return LoadedCommunitySource(source: source)
+    }
+
     static func load(
         downloadPath: String,
         sourceID: String
@@ -27,8 +67,7 @@ enum CommunitySourceLoader {
         let destination = try installedFolder(for: sourceID)
 
         if isInstalled(sourceID) {
-            let source = try await AidokuRunner.Source(url: destination)
-            return LoadedCommunitySource(source: source)
+            return try await openInstalled(sourceID)
         }
 
         guard let url = URL(
@@ -88,8 +127,7 @@ enum CommunitySourceLoader {
 
         try manager.moveItem(at: staging, to: destination)
         do {
-            let source = try await AidokuRunner.Source(url: destination)
-            return LoadedCommunitySource(source: source)
+            return try await openInstalled(sourceID)
         } catch {
             try? manager.removeItem(at: destination)
             throw error
@@ -107,6 +145,11 @@ enum CommunitySourceLoader {
             throw URLError(.badURL)
         }
 
+        return try installedSourcesRoot()
+            .appendingPathComponent(sourceID, isDirectory: true)
+    }
+
+    private static func installedSourcesRoot() throws -> URL {
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -116,6 +159,5 @@ enum CommunitySourceLoader {
         return support
             .appendingPathComponent("AidokuMac", isDirectory: true)
             .appendingPathComponent("CommunitySources", isDirectory: true)
-            .appendingPathComponent(sourceID, isDirectory: true)
     }
 }

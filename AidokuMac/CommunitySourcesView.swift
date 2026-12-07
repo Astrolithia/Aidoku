@@ -15,9 +15,10 @@ private struct CommunityCatalog: Decodable {
 struct CommunitySourcesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var catalog: CommunityCatalog?
-    @State private var errorMessage: String?
+    @State private var installedSources: [InstalledCommunitySource] = []
+    @State private var catalogError: String?
+    @State private var sourceError: String?
     @State private var loadingID: String?
-    @State private var probeMessage: String?
     @State private var loadedSource: LoadedCommunitySource?
 
     var body: some View {
@@ -32,53 +33,100 @@ struct CommunitySourcesView: View {
             if let loadedSource {
                 Button("返回图源列表") { self.loadedSource = nil }
                 CommunitySearchView(loaded: loadedSource)
-            } else if let catalog {
-                if let probeMessage {
-                    Text(probeMessage).foregroundStyle(.red)
-                }
-                List(catalog.sources) { source in
-                    let installed = CommunitySourceLoader.isInstalled(source.id)
-                    let title = loadingID == source.id
-                        ? "加载中…"
-                        : (installed ? "打开" : "安装")
-                    HStack {
-                        Text(source.name)
-                        Spacer()
-                        Button(title) {
-                            loadingID = source.id
-                            probeMessage = nil
-                            Task {
-                                defer { loadingID = nil }
-                                do {
-                                    loadedSource = try await CommunitySourceLoader.load(
-                                        downloadPath: source.downloadURL,
-                                        sourceID: source.id
-                                    )
-                                } catch {
-                                    probeMessage = "加载失败：\(error.localizedDescription)"
-                                }
-                            }
-                        }
-                        .disabled(loadingID != nil)
-                    }
-                }
-            } else if let errorMessage {
-                Text(errorMessage)
-                    .foregroundStyle(.red)
             } else {
-                ProgressView("正在加载图源列表…")
+                if let sourceError {
+                    Text(sourceError).foregroundStyle(.red)
+                }
+                sourcesList
             }
         }
         .padding()
         .frame(minWidth: 440, minHeight: 380)
-        .task { await loadCatalog() }
+        .task {
+            refreshInstalled()
+            await loadCatalog()
+        }
+    }
+
+    private var sourcesList: some View {
+        let installedIDs = Set(installedSources.map(\.id))
+
+        return List {
+            Section("已安装") {
+                if installedSources.isEmpty {
+                    Text("还没有安装图源。").foregroundStyle(.secondary)
+                }
+                ForEach(installedSources) { source in
+                    sourceRow(id: source.id, name: source.name)
+                }
+            }
+
+            Section("可安装") {
+                if let catalog {
+                    let available = catalog.sources.filter { !installedIDs.contains($0.id) }
+                    ForEach(available) { source in
+                        sourceRow(
+                            id: source.id,
+                            name: source.name,
+                            downloadPath: source.downloadURL
+                        )
+                    }
+                } else if let catalogError {
+                    Text(catalogError).foregroundStyle(.red)
+                } else {
+                    ProgressView("正在加载图源列表…")
+                }
+            }
+        }
+    }
+
+    private func sourceRow(
+        id: String,
+        name: String,
+        downloadPath: String? = nil
+    ) -> some View {
+        let title = loadingID == id ? "加载中…" : (downloadPath == nil ? "打开" : "安装")
+        return HStack {
+            Text(name)
+            Spacer()
+            Button(title) {
+                Task { await openSource(id: id, downloadPath: downloadPath) }
+            }
+            .disabled(loadingID != nil)
+        }
+    }
+
+    private func openSource(id: String, downloadPath: String?) async {
+        guard loadingID == nil else { return }
+        loadingID = id
+        sourceError = nil
+        defer { loadingID = nil }
+
+        do {
+            if let downloadPath {
+                loadedSource = try await CommunitySourceLoader.load(
+                    downloadPath: downloadPath,
+                    sourceID: id
+                )
+                refreshInstalled()
+            } else {
+                loadedSource = try await CommunitySourceLoader.openInstalled(id)
+            }
+        } catch {
+            sourceError = "加载失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func refreshInstalled() {
+        do {
+            installedSources = try CommunitySourceLoader.installedSources()
+        } catch {
+            sourceError = "读取已安装图源失败：\(error.localizedDescription)"
+        }
     }
 
     private func loadCatalog() async {
-        let address = "https://aidoku-community.github.io"
-            + "/sources/index.min.json"
-        guard let url = URL(string: address) else { return }
-
+        let url = CommunitySourceLoader.catalogURL
         do {
             let (data, response) = try await URLSession.shared.data(from: url)
             guard let http = response as? HTTPURLResponse,
@@ -91,7 +139,7 @@ struct CommunitySourcesView: View {
                 from: data
             )
         } catch {
-            errorMessage = "加载图源列表失败：\(error.localizedDescription)"
+            catalogError = "加载图源列表失败：\(error.localizedDescription)"
         }
     }
 }
