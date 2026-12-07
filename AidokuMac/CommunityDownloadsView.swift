@@ -3,6 +3,8 @@ import SwiftUI
 struct CommunityDownloadsView: View {
     @EnvironmentObject private var downloads: CommunityDownloads
     @State private var selection: CommunityChapterDownload?
+    @State private var deletionCandidate: CommunityChapterDownload?
+    @State private var deletionError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -24,11 +26,24 @@ struct CommunityDownloadsView: View {
         }
         .padding()
         .navigationTitle(selection?.manga.title ?? "下载")
+        .alert(
+            "删除下载？",
+            isPresented: Binding(
+                get: { deletionCandidate != nil },
+                set: { if !$0 { deletionCandidate = nil } }
+            ),
+            presenting: deletionCandidate
+        ) { entry in
+            Button("删除下载", role: .destructive) { delete(entry) }
+            Button("取消", role: .cancel) { }
+        } message: { entry in
+            Text("将删除「\(entry.manga.title) · \(entry.chapter.communityDisplayTitle)」的离线文件。收藏、历史和阅读进度会保留。")
+        }
     }
 
     private var downloadsList: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let error = downloads.storageError {
+            if let error = deletionError ?? downloads.storageError {
                 Text(error).foregroundStyle(.red)
             }
 
@@ -80,25 +95,45 @@ struct CommunityDownloadsView: View {
                     if !downloads.entries.isEmpty {
                         Section("已下载") {
                             ForEach(downloads.entries) { entry in
-                                Button {
-                                    selection = entry
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(entry.manga.title)
-                                        Text("\(entry.chapter.communityDisplayTitle) · \(entry.pageKinds.count) 页")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
+                                downloadedRow(entry)
                             }
                         }
                     }
                 }
                 .listStyle(.inset)
             }
+        }
+    }
+
+    private func downloadedRow(_ entry: CommunityChapterDownload) -> some View {
+        Button {
+            selection = entry
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.manga.title)
+                Text("\(entry.chapter.communityDisplayTitle) · \(entry.pageKinds.count) 页")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                deletionCandidate = entry
+            } label: {
+                Label("删除下载…", systemImage: "trash")
+            }
+        }
+    }
+
+    private func delete(_ entry: CommunityChapterDownload) {
+        deletionError = nil
+        do {
+            try downloads.deleteDownload(folderID: entry.folderID)
+        } catch {
+            deletionError = "删除下载失败：\(error.localizedDescription)"
         }
     }
 

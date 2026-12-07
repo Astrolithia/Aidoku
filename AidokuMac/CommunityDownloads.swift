@@ -122,6 +122,18 @@ final class CommunityDownloads: ObservableObject {
         appendJobs([failure.job])
     }
 
+    func deleteDownload(folderID: UUID) throws {
+        // Match the exact saved copy: an old confirmation must not delete a re-download.
+        guard entries.contains(where: { $0.folderID == folderID }) else { return }
+        let folder = try Self.folder(for: folderID)
+        do {
+            try FileManager.default.removeItem(at: folder)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // The files are already gone; discard the stale listing.
+        }
+        entries.removeAll { $0.folderID == folderID }
+    }
+
     private func appendJobs(_ added: [Job]) {
         guard !added.isEmpty else { return }
         let addedIDs = Set(added.map { $0.item.id })
