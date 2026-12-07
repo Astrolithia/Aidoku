@@ -33,7 +33,7 @@ struct CommunitySourcesView: View {
                 Button("返回图源列表", systemImage: "chevron.left") {
                     self.loadedSource = nil
                 }
-                CommunitySearchView(loaded: loadedSource)
+                CommunitySourceContentView(loaded: loadedSource)
             } else {
                 if let sourceError {
                     Text(sourceError).foregroundStyle(.red)
@@ -255,85 +255,6 @@ struct CommunitySourcesView: View {
         } catch {
             guard !Task.isCancelled else { return }
             catalogError = "加载图源列表失败：\(error.localizedDescription)"
-        }
-    }
-}
-
-private struct CommunitySearchView: View {
-    let loaded: LoadedCommunitySource
-
-    @State private var query = ""
-    @State private var results: [AidokuRunner.Manga] = []
-    @State private var status = "输入漫画标题开始搜索。"
-    @State private var isSearching = false
-    @State private var selectedManga: AidokuRunner.Manga?
-
-    var body: some View {
-        if let selectedManga {
-            CommunityChaptersView(loaded: loaded, manga: selectedManga) {
-                self.selectedManga = nil
-            }
-        } else {
-            searchResults
-        }
-    }
-
-    private var searchResults: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !status.isEmpty {
-                Text(status).foregroundStyle(.secondary)
-            }
-
-            List(results, id: \.key) { manga in
-                Button {
-                    selectedManga = manga
-                } label: {
-                    HStack(spacing: 12) {
-                        CommunityMangaCover(cover: manga.cover)
-                            .frame(width: 48, height: 72)
-                            .accessibilityHidden(true)
-
-                        Text(manga.title)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
-                    .padding(.vertical, 3)
-                }
-                .buttonStyle(.plain)
-            }
-            .listStyle(.inset)
-        }
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索漫画标题")
-        .onSubmit(of: .search) {
-            Task { await search() }
-        }
-    }
-
-    private func search() async {
-        let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !isSearching else { return }
-
-        isSearching = true
-        status = "正在搜索…"
-        results = []
-        defer { isSearching = false }
-
-        do {
-            let page = try await loaded.source.getSearchMangaList(
-                query: title,
-                page: 1,
-                filters: []
-            )
-            results = page.entries
-            status = results.isEmpty ? "没找到匹配的漫画。" : ""
-        } catch {
-            status = "搜索失败：\(error.localizedDescription)"
         }
     }
 }
