@@ -12,12 +12,25 @@ struct CommunityWebtoonView: View {
         let reachedEnd: Bool
     }
 
+    private struct Viewport: Equatable {
+        var offset: CGFloat = 0
+        var height: CGFloat = 0
+        var maximumOffset: CGFloat = 0
+    }
+
+    private final class ViewportCache {
+        var value = Viewport()
+    }
+
     let pageCount: Int
     let startingPage: Int
     let loadPage: (Int) async throws -> CommunityReaderPage
     let onDisplay: (Int, Bool) -> Void
 
+    @FocusState private var readerFocused: Bool
     @State private var position: ScrollPosition
+    // Geometry changes while scrolling, but these measurements only drive keyboard actions.
+    @State private var viewport = ViewportCache()
     @State private var visiblePages: [Int] = []
     @State private var loadedPages: Set<Int> = []
     @State private var restoredPosition = false
@@ -45,7 +58,51 @@ struct CommunityWebtoonView: View {
             }
             .scrollPosition($position, anchor: .top)
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01, updateVisiblePages)
+            .onScrollGeometryChange(for: Viewport.self) { geometry in
+                Viewport(
+                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    height: geometry.containerSize.height,
+                    maximumOffset: max(
+                        0,
+                        geometry.contentSize.height + geometry.contentInsets.top
+                            + geometry.contentInsets.bottom - geometry.containerSize.height
+                    )
+                )
+            } action: { _, measurement in
+                viewport.value = measurement
+            }
+            .contentShape(Rectangle())
+            .focusable()
+            .focused($readerFocused)
+            .focusEffectDisabled()
+            .onAppear { readerFocused = true }
+            .simultaneousGesture(TapGesture().onEnded { readerFocused = true })
+            .onKeyPress(keys: CommunityReaderKeyboard.scrollKeys, phases: [.down, .repeat], action: scrollByKey)
         }
+        .defaultFocus($readerFocused, true)
+    }
+
+    private func scrollByKey(_ press: KeyPress) -> KeyPress.Result {
+        guard readerFocused, let motion = CommunityReaderKeyboard.motion(for: press) else { return .ignored }
+        let measurement = viewport.value
+        guard restoredPosition, measurement.height > 0 else { return .handled }
+
+        let line: CGFloat = 48
+        let screen = max(line, measurement.height - line)
+        let delta: CGFloat
+        switch motion {
+        case .up: delta = -line
+        case .down: delta = line
+        case .screenUp, .screenDown:
+            if press.phase == .repeat { return .handled }
+            delta = motion == .screenUp ? -screen : screen
+        case .left, .right: return .ignored
+        }
+
+        let current = position.isPositionedByUser ? measurement.offset : (position.y ?? measurement.offset)
+        let next = min(max(current + delta, 0), measurement.maximumOffset)
+        if next != current { position.scrollTo(y: next) }
+        return .handled
     }
 
     private func pageStack(width: CGFloat) -> some View {

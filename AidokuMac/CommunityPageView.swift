@@ -38,6 +38,7 @@ struct CommunityPageView: View {
     let onBack: () -> Void
 
     @EnvironmentObject private var history: CommunityReadingHistory
+    @FocusState private var pagedReaderFocused: Bool
     // Keep prior left-to-right and right-to-left choices when adding the scroll mode.
     @AppStorage("reader.community.direction") private var readingMode = ReadingMode.leftToRight
     @AppStorage("reader.community.pagedLayout") private var pagedLayout = PagedLayout.single
@@ -74,9 +75,9 @@ struct CommunityPageView: View {
                     if readingMode == .webtoon, let pageIndex {
                         Text("\(pageIndex + 1) / \(pages.count)").monospacedDigit()
                     } else if let visibleSpread {
-                        pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset, shortcut: .leftArrow)
+                        pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset)
                         Text(pageLabel(for: visibleSpread)).monospacedDigit()
-                        pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset, shortcut: .rightArrow)
+                        pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset)
                     }
                 }
 
@@ -171,23 +172,26 @@ struct CommunityPageView: View {
         return first == last ? "\(first) / \(pages.count)" : "\(first)–\(last) / \(pages.count)"
     }
 
-    private func pageButton(
-        for visibleSpread: ClosedRange<Int>,
-        pairPages: Bool,
-        by offset: Int,
-        shortcut: KeyEquivalent
-    ) -> some View {
-        let destination = offset > 0 ? visibleSpread.upperBound + 1 : visibleSpread.lowerBound - 1
-        return Button(offset > 0 ? "下一页" : "上一页") {
-            guard pages.indices.contains(destination) else { return }
-            pageIndex = spread(containing: destination, pairPages: pairPages).lowerBound
+    private func destination(from visibleSpread: ClosedRange<Int>, by offset: Int) -> Int {
+        offset > 0 ? visibleSpread.upperBound + 1 : visibleSpread.lowerBound - 1
+    }
+
+    private func turnPage(from visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) {
+        let index = destination(from: visibleSpread, by: offset)
+        guard pages.indices.contains(index) else { return }
+        pageIndex = spread(containing: index, pairPages: pairPages).lowerBound
+    }
+
+    private func pageButton(for visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) -> some View {
+        Button(offset > 0 ? "下一页" : "上一页") {
+            turnPage(from: visibleSpread, pairPages: pairPages, by: offset)
+            pagedReaderFocused = true
         }
-        .keyboardShortcut(shortcut, modifiers: [])
-        .disabled(!pages.indices.contains(destination))
+        .disabled(!pages.indices.contains(destination(from: visibleSpread, by: offset)))
     }
 
     private func pagedContent(_ indices: ClosedRange<Int>, pairPages: Bool) -> some View {
-        Group {
+        ZStack {
             if let displayedSpread, displayedSpread.indices == indices {
                 spreadPages(displayedSpread, pairPages: pairPages)
             } else {
@@ -195,9 +199,40 @@ struct CommunityPageView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .focusable()
+        .focused($pagedReaderFocused)
+        .focusEffectDisabled()
+        .defaultFocus($pagedReaderFocused, true)
+        .onAppear { pagedReaderFocused = true }
+        .simultaneousGesture(TapGesture().onEnded { pagedReaderFocused = true })
+        .onKeyPress(keys: CommunityReaderKeyboard.pageKeys, phases: [.down, .repeat]) { press in
+            handlePagedKey(press, indices: indices, pairPages: pairPages)
+        }
         .task(id: SpreadRequest(pages: indices, retry: spreadRetry)) {
             await showSpread(indices)
         }
+    }
+
+    private func handlePagedKey(
+        _ press: KeyPress,
+        indices: ClosedRange<Int>,
+        pairPages: Bool
+    ) -> KeyPress.Result {
+        guard pagedReaderFocused, let motion = CommunityReaderKeyboard.motion(for: press) else {
+            return .ignored
+        }
+        // Holding a key must not start a stream of chapter-page requests.
+        if press.phase == .repeat { return .handled }
+
+        let offset = switch motion {
+        case .left: leadingPageOffset
+        case .right: -leadingPageOffset
+        case .up, .screenUp: -1
+        case .down, .screenDown: 1
+        }
+        turnPage(from: indices, pairPages: pairPages, by: offset)
+        return .handled
     }
 
     private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool) -> some View {
