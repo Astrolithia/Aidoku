@@ -33,11 +33,15 @@ struct CommunitySourceContentView: View {
     @State private var request: Request?
     @State private var results: [AidokuRunner.Manga] = []
     @State private var nextPage: Int?
+    @State private var consecutiveEmptyPages = 0
     @State private var isLoadingListings = false
     @State private var isLoadingResults = false
     @State private var listingError: String?
     @State private var resultError: String?
     @State private var selectedManga: AidokuRunner.Manga?
+
+    // Some sources advertise a next page even when they are repeating results.
+    private static let emptyPageLimit = 3
 
     private let coverColumns = [
         GridItem(.adaptive(minimum: 120, maximum: 184), spacing: 10, alignment: .top)
@@ -162,20 +166,19 @@ struct CommunitySourceContentView: View {
         if isLoadingResults {
             ProgressView("正在加载更多…")
                 .controlSize(.small)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 32)
         } else if let resultError {
             retryMessage(resultError)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-        } else if nextPage != nil {
-            HStack {
-                Spacer()
-                Button("加载更多", systemImage: "chevron.down", action: loadMore)
-                    .buttonStyle(.bordered)
-                Spacer()
-            }
-            .padding(.vertical, 6)
+        } else if let request, let nextPage {
+            Color.clear
+                .frame(height: 32)
+                .onScrollVisibilityChange(threshold: 0.25) { isVisible in
+                    if isVisible { loadMore(after: request, page: nextPage) }
+                }
+                .id(request.id)
+                .accessibilityHidden(true)
         }
     }
 
@@ -269,6 +272,7 @@ struct CommunitySourceContentView: View {
                 request = nil
                 results = []
                 nextPage = nil
+                consecutiveEmptyPages = 0
                 resultError = nil
                 isLoadingResults = false
             }
@@ -285,6 +289,7 @@ struct CommunitySourceContentView: View {
     private func start(_ kind: Request.Kind) {
         results = []
         nextPage = nil
+        consecutiveEmptyPages = 0
         enqueue(kind, page: 1)
     }
 
@@ -294,14 +299,16 @@ struct CommunitySourceContentView: View {
         request = Request(kind: kind, page: page)
     }
 
-    private func loadMore() {
-        guard !isLoadingResults, let request, let nextPage else { return }
-        enqueue(request.kind, page: nextPage)
+    private func loadMore(after completed: Request, page: Int) {
+        guard selectedManga == nil, !isLoadingResults, resultError == nil,
+              request == completed, nextPage == page else { return }
+        enqueue(completed.kind, page: page)
     }
 
     private func retryResults() {
         guard !isLoadingResults, let request else { return }
-        enqueue(request.kind, page: request.page)
+        consecutiveEmptyPages = 0
+        enqueue(request.kind, page: nextPage ?? request.page)
     }
 
     private func loadListings() async {
@@ -337,8 +344,13 @@ struct CommunitySourceContentView: View {
 
             guard !Task.isCancelled, request == active else { return }
             var keys = Set(results.map(\.key))
-            results.append(contentsOf: page.entries.filter { keys.insert($0.key).inserted })
+            let newEntries = page.entries.filter { keys.insert($0.key).inserted }
+            results.append(contentsOf: newEntries)
             nextPage = page.hasNextPage ? active.page + 1 : nil
+            consecutiveEmptyPages = newEntries.isEmpty ? consecutiveEmptyPages + 1 : 0
+            if nextPage != nil, consecutiveEmptyPages >= Self.emptyPageLimit {
+                resultError = "图源连续返回空白或重复结果，已暂停自动加载。"
+            }
             isLoadingResults = false
         } catch {
             guard !Task.isCancelled, request == active else { return }
