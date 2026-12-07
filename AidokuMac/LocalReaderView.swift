@@ -49,33 +49,41 @@ struct LocalReaderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("本地阅读")
         .toolbar {
-            ToolbarItemGroup(placement: .automatic) {
-                if !session.pages.isEmpty {
+            if !session.pages.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Text("\(session.pageIndex + 1) / \(session.pages.count)")
+                        .monospacedDigit()
+                        .accessibilityLabel("第 \(session.pageIndex + 1) 页，共 \(session.pages.count) 页")
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItemGroup(placement: .primaryAction) {
                     Button {
                         showPage(at: session.pageIndex - 1)
                     } label: {
-                        Label("上一页", systemImage: "chevron.left")
+                        Label("上一页", systemImage: "chevron.left").labelStyle(.iconOnly)
                     }
                     .keyboardShortcut(.leftArrow, modifiers: [])
                     .disabled(session.pageIndex == 0)
-
-                    Text("\(session.pageIndex + 1) / \(session.pages.count)")
-                        .monospacedDigit()
+                    .help("上一页")
 
                     Button {
                         showPage(at: session.pageIndex + 1)
                     } label: {
-                        Label("下一页", systemImage: "chevron.right")
+                        Label("下一页", systemImage: "chevron.right").labelStyle(.iconOnly)
                     }
                     .keyboardShortcut(.rightArrow, modifiers: [])
                     .disabled(session.pageIndex + 1 >= session.pages.count)
+                    .help("下一页")
                 }
+
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
                 if !lastComicBookmark.isEmpty {
                     Button(action: reopenLastComic) {
-                        Label("继续上次阅读", systemImage: "clock")
+                        Label("继续上次阅读", systemImage: "clock").labelStyle(.iconOnly)
                     }
                     .help("继续上次的本地阅读")
                 }
@@ -83,7 +91,7 @@ struct LocalReaderView: View {
                 Button {
                     isPickingFile = true
                 } label: {
-                    Label("打开漫画…", systemImage: "folder")
+                    Label("打开漫画…", systemImage: "folder").labelStyle(.iconOnly)
                 }
                 .keyboardShortcut("o", modifiers: .command)
                 .help("打开 CBZ 或图片文件夹")

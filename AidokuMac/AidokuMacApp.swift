@@ -22,5 +22,6 @@ struct AidokuMacApp: App {
                 .environmentObject(libraryUpdates)
                 .environmentObject(downloads)
         }
+        .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
     }
 }

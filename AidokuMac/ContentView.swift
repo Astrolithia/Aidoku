@@ -1,14 +1,12 @@
 import SwiftUI
 
 struct ContentView: View {
-    private enum Destination: String, CaseIterable, Identifiable {
+    private enum Destination: String {
         case library
         case browse
         case history
         case downloads
         case localReader
-
-        var id: Self { self }
 
         var title: String {
             switch self {
@@ -36,11 +34,19 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Destination.allCases, selection: $selection) { destination in
-                Label(destination.title, systemImage: destination.icon)
-                    .tag(destination)
+            List(selection: $selection) {
+                Section("资料库") {
+                    sidebarRow(.library)
+                    sidebarRow(.history)
+                    sidebarRow(.downloads)
+                }
+                Section("来源") {
+                    sidebarRow(.browse)
+                    sidebarRow(.localReader)
+                }
             }
             .listStyle(.sidebar)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .navigationTitle("Aidoku")
             .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 250)
         } detail: {
@@ -58,5 +64,10 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 660, minHeight: 440)
+    }
+
+    private func sidebarRow(_ destination: Destination) -> some View {
+        Label(destination.title, systemImage: destination.icon)
+            .tag(destination)
     }
 }
