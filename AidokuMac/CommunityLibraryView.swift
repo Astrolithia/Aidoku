@@ -7,6 +7,7 @@ struct CommunityLibraryView: View {
     }
 
     @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var updates: CommunityLibraryUpdates
     @State private var selection: Selection?
     @State private var openingID: CommunityLibraryEntry.ID?
     @State private var errorMessage: String?
@@ -31,6 +32,19 @@ struct CommunityLibraryView: View {
         }
         .padding()
         .navigationTitle(selection?.entry.title ?? "书库")
+        .toolbar {
+            if selection == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await updates.refresh(library.entries) }
+                    } label: {
+                        Label("检查新章", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(updates.isRefreshing || library.entries.isEmpty)
+                    .help("检查书库中的漫画有没有新章节")
+                }
+            }
+        }
     }
 
     private var libraryList: some View {
@@ -49,6 +63,8 @@ struct CommunityLibraryView: View {
                     description: Text("在「浏览」中打开一本漫画，再点「加入书库」。")
                 )
             } else {
+                updateStatus
+
                 ScrollView {
                     LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
                         ForEach(library.entries) { entry in
@@ -61,8 +77,38 @@ struct CommunityLibraryView: View {
         }
     }
 
+    @ViewBuilder
+    private var updateStatus: some View {
+        if updates.isRefreshing {
+            ProgressView("正在检查新章…").controlSize(.small)
+        } else {
+            if let summary = updates.summary {
+                Text(summary).foregroundStyle(.secondary)
+            }
+            if let error = updates.storageError {
+                Text(error).foregroundStyle(.red)
+            }
+            if !updates.failures.isEmpty {
+                DisclosureGroup("\(updates.failures.count) 本漫画检查失败") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(updates.failures.indices, id: \.self) { index in
+                                Text(updates.failures[index])
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 100)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
-        Button {
+        let newCount = updates.newChapterCount(for: entry.id)
+        return Button {
             Task { await open(entry) }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
@@ -76,6 +122,16 @@ struct CommunityLibraryView: View {
                         }
                     }
                     .accessibilityHidden(true)
+                    .overlay(alignment: .topTrailing) {
+                        if newCount > 0 {
+                            Text("\(newCount) 话新章")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(5)
+                        }
+                    }
 
                 Text(entry.title)
                     .font(.callout.weight(.medium))
@@ -93,6 +149,11 @@ struct CommunityLibraryView: View {
         .disabled(openingID != nil)
         .help(entry.title)
         .contextMenu {
+            if newCount > 0 {
+                Button("清除新章提示", systemImage: "checkmark.circle") {
+                    updates.clearBadge(for: entry.id)
+                }
+            }
             Button(role: .destructive) {
                 remove(entry)
             } label: {

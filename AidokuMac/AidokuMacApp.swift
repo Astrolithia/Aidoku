@@ -11,12 +11,14 @@ import SwiftUI
 struct AidokuMacApp: App {
     @StateObject private var library = CommunityLibrary()
     @StateObject private var history = CommunityReadingHistory()
+    @StateObject private var libraryUpdates = CommunityLibraryUpdates()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(library)
                 .environmentObject(history)
+                .environmentObject(libraryUpdates)
         }
     }
 }
