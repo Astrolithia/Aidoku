@@ -13,10 +13,12 @@ struct CommunityPageView: View {
     @State private var image: NSImage?
     @State private var status = "正在加载章节…"
 
-    private var progressKey: String {
-        let components = [loaded.source.key, manga.key, chapter.key]
-            .map { Data($0.utf8).base64EncodedString() }
-        return "reader.community.page." + components.joined(separator: ".")
+    private var progress: CommunityChapterProgress {
+        CommunityChapterProgress(
+            sourceID: loaded.source.key,
+            mangaKey: manga.key,
+            chapterKey: chapter.key
+        )
     }
 
     var body: some View {
@@ -79,7 +81,7 @@ struct CommunityPageView: View {
                 return
             }
 
-            let savedIndex = UserDefaults.standard.integer(forKey: progressKey)
+            let savedIndex = progress.savedPageIndex
             pageIndex = min(max(savedIndex, 0), list.count - 1)
         } catch {
             guard !Task.isCancelled else { return }
@@ -119,7 +121,7 @@ struct CommunityPageView: View {
                 return
             }
 
-            UserDefaults.standard.set(index, forKey: progressKey)
+            progress.recordDisplayedPage(index, pageCount: pages.count)
         } catch {
             guard !Task.isCancelled, pageIndex == index else { return }
             status = "加载这一页失败：\(error.localizedDescription)"

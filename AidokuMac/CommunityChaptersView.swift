@@ -58,6 +58,13 @@ struct CommunityChaptersView: View {
                         Label("锁定", systemImage: "lock")
                             .foregroundStyle(.secondary)
                     }
+                    ChapterReadingStatus(
+                        progress: CommunityChapterProgress(
+                            sourceID: loaded.source.key,
+                            mangaKey: manga.key,
+                            chapterKey: chapter.key
+                        )
+                    )
                 }
             }
         }
@@ -105,5 +112,29 @@ struct CommunityChaptersView: View {
             return title.isEmpty ? prefix : "\(prefix) · \(title)"
         }
         return title.isEmpty ? "未命名章节" : title
+    }
+}
+
+private struct ChapterReadingStatus: View {
+    @AppStorage private var savedPageIndex: Int?
+    @AppStorage private var isCompleted: Bool
+
+    init(progress: CommunityChapterProgress) {
+        _savedPageIndex = AppStorage(progress.pageKey)
+        _isCompleted = AppStorage(wrappedValue: false, progress.completedKey)
+    }
+
+    var body: some View {
+        Group {
+            if isCompleted {
+                Label("已读", systemImage: "checkmark.circle.fill")
+            } else if savedPageIndex != nil {
+                Label("阅读中", systemImage: "book")
+            } else {
+                Label("未读", systemImage: "circle")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 }
