@@ -5,6 +5,20 @@ struct CommunityChapterProgress {
 
     var completedKey: String { pageKey + ".completed" }
     private var lastReadKey: String { pageKey + ".lastRead" }
+    private var singlePagesKey: String { pageKey + ".singlePages" }
+
+    var singlePageOverrides: Set<Int> {
+        Set(UserDefaults.standard.array(forKey: singlePagesKey) as? [Int] ?? [])
+    }
+
+    func saveSinglePageOverrides(_ indices: Set<Int>) {
+        let defaults = UserDefaults.standard
+        if indices.isEmpty {
+            defaults.removeObject(forKey: singlePagesKey)
+        } else {
+            defaults.set(indices.sorted(), forKey: singlePagesKey)
+        }
+    }
 
     var isCompleted: Bool { UserDefaults.standard.bool(forKey: completedKey) }
 

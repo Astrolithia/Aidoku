@@ -44,6 +44,7 @@ struct CommunityPageView: View {
     @AppStorage("reader.community.firstPageAlone") private var firstPageAlone = false
     @State private var pages: [AidokuRunner.Page] = []
     @State private var pageIndex: Int?
+    @State private var singlePageOverrides: Set<Int> = []
     @State private var displayedSpread: DisplayedSpread?
     @State private var spreadRetry = 0
     @State private var status = "正在加载章节…"
@@ -87,7 +88,7 @@ struct CommunityPageView: View {
                         onDisplay: recordWebtoonPage
                     )
                 } else if let visibleSpread {
-                    pagedContent(visibleSpread)
+                    pagedContent(visibleSpread, pairPages: pairPages)
                 } else {
                     Text(status)
                         .foregroundStyle(.secondary)
@@ -135,11 +136,33 @@ struct CommunityPageView: View {
         }
     }
 
+    private func isSinglePage(_ index: Int) -> Bool {
+        singlePageOverrides.contains(index) || (firstPageAlone && index == 0)
+    }
+
     private func spread(containing index: Int, pairPages: Bool) -> ClosedRange<Int> {
-        guard pairPages, !firstPageAlone || index != 0 else { return index...index }
-        let firstPaired = firstPageAlone ? 1 : 0
+        guard pairPages, !isSinglePage(index) else { return index...index }
+
+        // Each isolated page ends one run of pages that can be paired.
+        let previousOverride = singlePageOverrides.lazy.filter { $0 < index }.max() ?? -1
+        let previousSingle = max(previousOverride, firstPageAlone ? 0 : -1)
+        let firstPaired = previousSingle + 1
         let start = index - (index - firstPaired) % 2
-        return start...min(start + 1, pages.count - 1)
+        let partner = start + 1
+        let end = pages.indices.contains(partner) && !isSinglePage(partner) ? partner : start
+        return start...end
+    }
+
+    private func setSinglePage(_ index: Int, enabled: Bool) {
+        guard pages.indices.contains(index) else { return }
+        if enabled {
+            singlePageOverrides.insert(index)
+        } else {
+            singlePageOverrides.remove(index)
+        }
+        progress.saveSinglePageOverrides(singlePageOverrides)
+        // Keep the clicked page visible, including when it was the second page of a spread.
+        pageIndex = index
     }
 
     private func pageLabel(for spread: ClosedRange<Int>) -> String {
@@ -163,10 +186,10 @@ struct CommunityPageView: View {
         .disabled(!pages.indices.contains(destination))
     }
 
-    private func pagedContent(_ indices: ClosedRange<Int>) -> some View {
+    private func pagedContent(_ indices: ClosedRange<Int>, pairPages: Bool) -> some View {
         Group {
             if let displayedSpread, displayedSpread.indices == indices {
-                spreadPages(displayedSpread)
+                spreadPages(displayedSpread, pairPages: pairPages)
             } else {
                 ProgressView("正在加载 \(pageLabel(for: indices))…")
             }
@@ -177,7 +200,7 @@ struct CommunityPageView: View {
         }
     }
 
-    private func spreadPages(_ displayed: DisplayedSpread) -> some View {
+    private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool) -> some View {
         let indices = readingMode == .rightToLeft ? Array(displayed.indices.reversed()) : Array(displayed.indices)
         let gap: CGFloat = indices.count == 1 ? 0 : 1
         return GeometryReader { geometry in
@@ -187,7 +210,29 @@ struct CommunityPageView: View {
                     let side: Alignment = indices.count == 1 ? .center : (index == indices.first ? .trailing : .leading)
                     spreadPage(displayed.content[index])
                         .frame(width: width, height: geometry.size.height, alignment: side)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            if pairPages {
+                                singlePageMenu(for: index)
+                            }
+                        }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func singlePageMenu(for index: Int) -> some View {
+        if singlePageOverrides.contains(index) {
+            Button("取消单页展示", systemImage: "rectangle.portrait.slash") {
+                setSinglePage(index, enabled: false)
+            }
+        } else if firstPageAlone && index == 0 {
+            Button("首页单独展示已开启") { }
+                .disabled(true)
+        } else {
+            Button("设为单页", systemImage: "rectangle.portrait") {
+                setSinglePage(index, enabled: true)
             }
         }
     }
@@ -232,6 +277,7 @@ struct CommunityPageView: View {
                 return
             }
 
+            singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
             let savedIndex = progress.savedPageIndex
             pageIndex = min(max(savedIndex, 0), list.count - 1)
         } catch {
