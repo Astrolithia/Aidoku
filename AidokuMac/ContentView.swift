@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import ZIPFoundation
+import AidokuRunner
 
 struct ContentView: View {
     private enum Page {
@@ -15,6 +16,7 @@ struct ContentView: View {
     @State private var pageIndex = 0
     @State private var image: NSImage?
     @State private var errorMessage: String?
+    @State private var showsSources = false
     @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
 
     private let cbzType = UTType(filenameExtension: "cbz") ?? .zip
@@ -27,6 +29,9 @@ struct ContentView: View {
                     Button("继续上次阅读") {
                         reopenLastComic()
                     }
+                }
+                Button("社区图源") {
+                    showsSources = true
                 }
                 Spacer()
 
@@ -61,6 +66,9 @@ struct ContentView: View {
             allowedContentTypes: [.folder, .zip, cbzType],
             onCompletion: openComic
         )
+        .sheet(isPresented: $showsSources) {
+            CommunitySourcesView()
+        }
     }
 
     private func openComic(_ result: Result<URL, Error>) {
