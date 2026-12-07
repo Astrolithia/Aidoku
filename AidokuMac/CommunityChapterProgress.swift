@@ -6,6 +6,14 @@ struct CommunityChapterProgress {
     var completedKey: String { pageKey + ".completed" }
     private var lastReadKey: String { pageKey + ".lastRead" }
     private var singlePagesKey: String { pageKey + ".singlePages" }
+    private var textOffsetKey: String { pageKey + ".textOffset" }
+
+    var savedTextOffset: Int { UserDefaults.standard.integer(forKey: textOffsetKey) }
+
+    func recordTextPosition(_ offset: Int, reachedEnd: Bool) {
+        UserDefaults.standard.set(offset, forKey: textOffsetKey)
+        recordDisplayedPage(0, pageCount: 1, marksCompletion: reachedEnd)
+    }
 
     var singlePageOverrides: Set<Int> {
         Set(UserDefaults.standard.array(forKey: singlePagesKey) as? [Int] ?? [])
@@ -60,5 +68,6 @@ struct CommunityChapterProgress {
         defaults.removeObject(forKey: pageKey)
         defaults.removeObject(forKey: completedKey)
         defaults.removeObject(forKey: lastReadKey)
+        defaults.removeObject(forKey: textOffsetKey)
     }
 }

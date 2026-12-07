@@ -33,6 +33,16 @@ struct CommunityPageView: View {
     private enum PageLocation {
         case online(AidokuRunner.Page, AidokuRunner.Source)
         case downloaded(URL, CommunityChapterDownload.PageKind)
+
+        var isText: Bool {
+            switch self {
+            case .online(let page, _):
+                if case .text = page.content { return true }
+                return false
+            case .downloaded(_, let kind):
+                return kind == .txt
+            }
+        }
     }
 
     let origin: Origin
@@ -51,6 +61,8 @@ struct CommunityPageView: View {
     @AppStorage("reader.community.firstPageAlone") private var firstPageAlone = false
     @State private var pages: [PageLocation] = []
     @State private var pageIndex: Int?
+    @State private var novel: NSAttributedString?
+    @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
     @State private var displayedSpread: DisplayedSpread?
     @State private var spreadRetry = 0
@@ -96,7 +108,13 @@ struct CommunityPageView: View {
 
                 chapterNavigation
 
-                if readingMode == .webtoon, let pageIndex {
+                if let novel {
+                    CommunityNovelReaderView(
+                        text: novel,
+                        startingOffset: progress.savedTextOffset,
+                        onRead: recordNovelPosition
+                    )
+                } else if readingMode == .webtoon, let pageIndex {
                     CommunityWebtoonView(
                         pageCount: pages.count,
                         startingPage: pageIndex,
@@ -113,27 +131,8 @@ struct CommunityPageView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("阅读方式", selection: $readingMode) {
-                        Text("分页 · 从左到右").tag(ReadingMode.leftToRight)
-                        Text("分页 · 从右到左").tag(ReadingMode.rightToLeft)
-                        Text("Webtoon · 纵向滚动").tag(ReadingMode.webtoon)
-                    }
-
-                    if readingMode != .webtoon {
-                        Divider()
-                        Picker("分页布局", selection: $pagedLayout) {
-                            Text("单页").tag(PagedLayout.single)
-                            Text("双页").tag(PagedLayout.double)
-                            Text("自动").tag(PagedLayout.automatic)
-                        }
-                        Toggle("首页单独展示", isOn: $firstPageAlone)
-                    }
-                } label: {
-                    Label("阅读方式", systemImage: "book")
-                }
-                .help("切换阅读方式或分页布局")
+            if novel == nil {
+                imageReaderToolbar
             }
         }
         .task(id: chapter.key) {
@@ -145,6 +144,31 @@ struct CommunityPageView: View {
             } else {
                 pagedFocusRequest &+= 1
             }
+        }
+    }
+
+    private var imageReaderToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Picker("阅读方式", selection: $readingMode) {
+                    Text("分页 · 从左到右").tag(ReadingMode.leftToRight)
+                    Text("分页 · 从右到左").tag(ReadingMode.rightToLeft)
+                    Text("Webtoon · 纵向滚动").tag(ReadingMode.webtoon)
+                }
+
+                if readingMode != .webtoon {
+                    Divider()
+                    Picker("分页布局", selection: $pagedLayout) {
+                        Text("单页").tag(PagedLayout.single)
+                        Text("双页").tag(PagedLayout.double)
+                        Text("自动").tag(PagedLayout.automatic)
+                    }
+                    Toggle("首页单独展示", isOn: $firstPageAlone)
+                }
+            } label: {
+                Label("阅读方式", systemImage: "book")
+            }
+            .help("切换阅读方式或分页布局")
         }
     }
 
@@ -391,12 +415,43 @@ struct CommunityPageView: View {
                 return
             }
 
+            if list.allSatisfy(\.isText) {
+                try loadNovel(list)
+                return
+            }
+
             singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
             let savedIndex = progress.savedPageIndex
             pageIndex = min(max(savedIndex, 0), list.count - 1)
         } catch {
             guard !Task.isCancelled else { return }
             status = "加载章节失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func loadNovel(_ locations: [PageLocation]) throws {
+        let parts = try locations.map { location -> String in
+            switch location {
+            case .online(let page, _):
+                if case .text(let text) = page.content { return text }
+                throw CocoaError(.fileReadCorruptFile)
+            case .downloaded(let file, _):
+                return try String(contentsOf: file, encoding: .utf8)
+            }
+        }
+        let string = parts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !string.isEmpty else {
+            status = "图源没有返回小说正文。"
+            return
+        }
+        novel = CommunityNovelTextLayout.styledText(string)
+    }
+
+    private func recordNovelPosition(_ offset: Int, _ reachedEnd: Bool) {
+        progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+        if !didRecordNovelHistory {
+            didRecordNovelHistory = true
+            history.record(manga: mangaEntry, chapter: chapter)
         }
     }
 
