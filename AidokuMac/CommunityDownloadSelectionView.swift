@@ -9,9 +9,18 @@ struct CommunityDownloadSelectionView: View {
     @State private var selectedKeys: Set<String> = []
 
     var body: some View {
+        let eligibleKeys = Set(chapters.map(\.key))
         let selected = chapters.filter { selectedKeys.contains($0.key) }
         VStack(alignment: .leading, spacing: 12) {
-            Text("选择要下载的章节").font(.headline)
+            HStack {
+                Text("选择要下载的章节").font(.headline)
+                Spacer()
+                Button("全选") { selectedKeys = eligibleKeys }
+                    .keyboardShortcut("a", modifiers: .command)
+                    .disabled(eligibleKeys.isSubset(of: selectedKeys))
+                Button("取消全选") { selectedKeys.removeAll() }
+                    .disabled(selected.isEmpty)
+            }
             if chapters.isEmpty {
                 ContentUnavailableView("没有可下载的章节", systemImage: "arrow.down.circle")
             } else {
@@ -36,6 +45,9 @@ struct CommunityDownloadSelectionView: View {
         }
         .padding()
         .frame(minWidth: 380, minHeight: 350)
+        .onChange(of: eligibleKeys) { _, keys in
+            selectedKeys.formIntersection(keys)
+        }
     }
 
     private func selection(for key: String) -> Binding<Bool> {
