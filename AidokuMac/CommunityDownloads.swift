@@ -46,16 +46,18 @@ final class CommunityDownloads: ObservableObject {
         let item: QueueItem
         var savedPages = 0
         var totalPages: Int?
+        var isCancelling = false
     }
 
     struct FailedDownload: Identifiable {
-        let item: QueueItem
+        fileprivate let job: Job
         let reason: String
 
+        var item: QueueItem { job.item }
         var id: CommunityHistoryEntry.ID { item.id }
     }
 
-    private struct Job {
+    fileprivate struct Job {
         let source: AidokuRunner.Source
         let manga: AidokuRunner.Manga
         let chapter: AidokuRunner.Chapter
@@ -68,7 +70,7 @@ final class CommunityDownloads: ObservableObject {
     @Published private var jobs: [Job] = []
     @Published private(set) var failures: [FailedDownload] = []
     @Published private(set) var storageError: String?
-    private var worker: Task<Void, Never>?
+    private var activeTask: Task<Void, Never>?
 
     var pending: [QueueItem] { jobs.map(\.item) }
     var scheduledIDs: Set<CommunityHistoryEntry.ID> {
@@ -100,29 +102,53 @@ final class CommunityDownloads: ObservableObject {
             let item = QueueItem(id: id, mangaTitle: manga.title, chapterTitle: chapter.communityDisplayTitle)
             return Job(source: source, manga: manga, chapter: chapter, entry: entry, item: item)
         }
+        appendJobs(added)
+    }
+
+    func cancel(_ id: CommunityHistoryEntry.ID) {
+        if active?.item.id == id {
+            guard let activeTask, active?.isCancelling == false else { return }
+            active?.isCancelling = true
+            activeTask.cancel()
+        } else {
+            jobs.removeAll { $0.item.id == id }
+        }
+    }
+
+    func retry(_ id: CommunityHistoryEntry.ID) {
+        guard storageError == nil, !scheduledIDs.contains(id),
+              !entries.contains(where: { $0.id == id }),
+              let failure = failures.first(where: { $0.id == id }) else { return }
+        appendJobs([failure.job])
+    }
+
+    private func appendJobs(_ added: [Job]) {
         guard !added.isEmpty else { return }
         let addedIDs = Set(added.map { $0.item.id })
         failures.removeAll { addedIDs.contains($0.id) }
         jobs.append(contentsOf: added)
-
-        if worker == nil {
-            worker = Task { [weak self] in await self?.runQueue() }
-        }
+        startNextIfIdle()
     }
 
-    private func runQueue() async {
+    private func startNextIfIdle() {
+        guard activeTask == nil, !jobs.isEmpty else { return }
+        let job = jobs.removeFirst()
+        active = ActiveDownload(item: job.item)
+        activeTask = Task { [weak self] in await self?.run(job) }
+    }
+
+    private func run(_ job: Job) async {
         defer {
             active = nil
-            worker = nil
+            activeTask = nil
+            startNextIfIdle()
         }
-        while !jobs.isEmpty, !Task.isCancelled {
-            let job = jobs.removeFirst()
-            active = ActiveDownload(item: job.item)
-            do {
-                try await download(job)
-            } catch {
-                if Task.isCancelled { break }
-                failures.append(FailedDownload(item: job.item, reason: error.localizedDescription))
+        do {
+            try Task.checkCancellation()
+            try await download(job)
+        } catch {
+            if !Task.isCancelled {
+                failures.append(FailedDownload(job: job, reason: error.localizedDescription))
             }
         }
     }
@@ -159,6 +185,7 @@ final class CommunityDownloads: ObservableObject {
         )
         let manifest = staging.appendingPathComponent("chapter.json")
         try JSONEncoder().encode(completed).write(to: manifest, options: .atomic)
+        try Task.checkCancellation()
         try manager.moveItem(at: staging, to: folder)
         entries.insert(completed, at: 0)
     }

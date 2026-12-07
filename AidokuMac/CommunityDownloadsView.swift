@@ -43,34 +43,36 @@ struct CommunityDownloadsView: View {
                 List {
                     if let active = downloads.active {
                         Section("正在下载") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("\(active.item.mangaTitle) · \(active.item.chapterTitle)")
-                                if let total = active.totalPages {
-                                    ProgressView(value: Double(active.savedPages), total: Double(total)) {
-                                        Text("\(active.savedPages) / \(total) 页")
-                                    }
-                                } else {
-                                    ProgressView("正在获取章节…")
-                                        .controlSize(.small)
-                                }
-                            }
+                            activeRow(active)
                         }
                     }
                     if !downloads.pending.isEmpty {
                         Section("等待下载") {
                             ForEach(downloads.pending) { item in
-                                Text("\(item.mangaTitle) · \(item.chapterTitle)")
+                                HStack {
+                                    Text(itemTitle(item))
+                                    Spacer()
+                                    Button("移出队列") { downloads.cancel(item.id) }
+                                        .buttonStyle(.bordered)
+                                }
                             }
                         }
                     }
                     if !downloads.failures.isEmpty {
                         Section("下载失败") {
                             ForEach(downloads.failures) { failure in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(failure.item.mangaTitle) · \(failure.item.chapterTitle)")
-                                    Text(failure.reason)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(itemTitle(failure.item))
+                                        Text(failure.reason)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button("重试", systemImage: "arrow.clockwise") {
+                                        downloads.retry(failure.id)
+                                    }
+                                    .buttonStyle(.bordered)
                                 }
                             }
                         }
@@ -98,5 +100,31 @@ struct CommunityDownloadsView: View {
                 .listStyle(.inset)
             }
         }
+    }
+
+    private func activeRow(_ active: CommunityDownloads.ActiveDownload) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(itemTitle(active.item))
+                if active.isCancelling {
+                    ProgressView("正在取消…").controlSize(.small)
+                } else if let total = active.totalPages {
+                    ProgressView(value: Double(active.savedPages), total: Double(total)) {
+                        Text("\(active.savedPages) / \(total) 页")
+                    }
+                } else {
+                    ProgressView("正在获取章节…").controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button("取消下载") { downloads.cancel(active.item.id) }
+                .buttonStyle(.bordered)
+                .disabled(active.isCancelling)
+        }
+    }
+
+    private func itemTitle(_ item: CommunityDownloads.QueueItem) -> String {
+        "\(item.mangaTitle) · \(item.chapterTitle)"
     }
 }
