@@ -14,6 +14,7 @@ struct CommunitySourceContentView: View {
         }
 
         let kind: Kind
+        let page: Int
         let id = UUID()
     }
 
@@ -25,6 +26,7 @@ struct CommunitySourceContentView: View {
     @State private var lastSearch: String?
     @State private var request: Request?
     @State private var results: [AidokuRunner.Manga] = []
+    @State private var nextPage: Int?
     @State private var isLoadingListings = false
     @State private var isLoadingResults = false
     @State private var listingError: String?
@@ -79,18 +81,21 @@ struct CommunitySourceContentView: View {
 
     @ViewBuilder
     private var resultsContent: some View {
-        if isLoadingResults {
+        if !results.isEmpty || nextPage != nil {
+            List {
+                ForEach(results, id: \.key) { manga in
+                    resultRow(manga)
+                }
+                paginationFooter
+            }
+            .listStyle(.inset)
+        } else if isLoadingResults {
             ProgressView(tab == .search ? "正在搜索…" : "正在加载榜单…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let resultError {
-            VStack(spacing: 8) {
-                Text(resultError).foregroundStyle(.red)
-                if let request {
-                    Button("重试") { start(request.kind) }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if results.isEmpty {
+            retryMessage(resultError)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
             let message = if isLoadingListings {
                 "正在读取图源榜单…"
             } else if request == nil {
@@ -103,12 +108,38 @@ struct CommunitySourceContentView: View {
             Text(message)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            List(results, id: \.key) { manga in
-                resultRow(manga)
-            }
-            .listStyle(.inset)
         }
+    }
+
+    @ViewBuilder
+    private var paginationFooter: some View {
+        if isLoadingResults {
+            ProgressView("正在加载更多…")
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+        } else if let resultError {
+            retryMessage(resultError)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+        } else if nextPage != nil {
+            HStack {
+                Spacer()
+                Button("加载更多", systemImage: "chevron.down", action: loadMore)
+                    .buttonStyle(.bordered)
+                Spacer()
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func retryMessage(_ error: String) -> some View {
+        VStack(spacing: 8) {
+            Text(error).foregroundStyle(.red)
+            Button("重试", action: retryResults)
+                .buttonStyle(.bordered)
+        }
+        .multilineTextAlignment(.center)
     }
 
     private func resultRow(_ manga: AidokuRunner.Manga) -> some View {
@@ -154,6 +185,7 @@ struct CommunitySourceContentView: View {
             } else {
                 request = nil
                 results = []
+                nextPage = nil
                 resultError = nil
                 isLoadingResults = false
             }
@@ -169,9 +201,24 @@ struct CommunitySourceContentView: View {
 
     private func start(_ kind: Request.Kind) {
         results = []
+        nextPage = nil
+        enqueue(kind, page: 1)
+    }
+
+    private func enqueue(_ kind: Request.Kind, page: Int) {
         resultError = nil
         isLoadingResults = true
-        request = Request(kind: kind)
+        request = Request(kind: kind, page: page)
+    }
+
+    private func loadMore() {
+        guard !isLoadingResults, let request, let nextPage else { return }
+        enqueue(request.kind, page: nextPage)
+    }
+
+    private func retryResults() {
+        guard !isLoadingResults, let request else { return }
+        enqueue(request.kind, page: request.page)
     }
 
     private func loadListings() async {
@@ -200,18 +247,23 @@ struct CommunitySourceContentView: View {
             let page: AidokuRunner.MangaPageResult
             switch active.kind {
             case .search(let title):
-                page = try await loaded.source.getSearchMangaList(query: title, page: 1, filters: [])
+                page = try await loaded.source.getSearchMangaList(query: title, page: active.page, filters: [])
             case .listing(let listing):
-                page = try await loaded.source.getMangaList(listing: listing, page: 1)
+                page = try await loaded.source.getMangaList(listing: listing, page: active.page)
             }
 
             guard !Task.isCancelled, request == active else { return }
-            var keys: Set<String> = []
-            results = page.entries.filter { keys.insert($0.key).inserted }
+            var keys = Set(results.map(\.key))
+            results.append(contentsOf: page.entries.filter { keys.insert($0.key).inserted })
+            nextPage = page.hasNextPage ? active.page + 1 : nil
             isLoadingResults = false
         } catch {
             guard !Task.isCancelled, request == active else { return }
-            let prefix = tab == .search ? "搜索失败" : "加载榜单失败"
+            let prefix = if active.page > 1 {
+                "加载下一页失败"
+            } else {
+                tab == .search ? "搜索失败" : "加载榜单失败"
+            }
             resultError = "\(prefix)：\(error.localizedDescription)"
             isLoadingResults = false
         }
