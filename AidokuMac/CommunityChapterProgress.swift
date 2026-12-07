@@ -4,6 +4,16 @@ struct CommunityChapterProgress {
     let pageKey: String
 
     var completedKey: String { pageKey + ".completed" }
+    private var lastReadKey: String { pageKey + ".lastRead" }
+
+    var isCompleted: Bool { UserDefaults.standard.bool(forKey: completedKey) }
+
+    var lastReadAt: Date? {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: pageKey) != nil else { return nil }
+        // Older app versions saved the page but not when it was read.
+        return (defaults.object(forKey: lastReadKey) as? Date) ?? .distantPast
+    }
 
     var savedPageIndex: Int {
         UserDefaults.standard.integer(forKey: pageKey)
@@ -19,7 +29,9 @@ struct CommunityChapterProgress {
     func recordDisplayedPage(_ index: Int, pageCount: Int) {
         guard index >= 0, index < pageCount else { return }
 
-        UserDefaults.standard.set(index, forKey: pageKey)
+        let defaults = UserDefaults.standard
+        defaults.set(index, forKey: pageKey)
+        defaults.set(Date(), forKey: lastReadKey)
         if index == pageCount - 1 {
             markRead()
         }
@@ -33,5 +45,6 @@ struct CommunityChapterProgress {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: pageKey)
         defaults.removeObject(forKey: completedKey)
+        defaults.removeObject(forKey: lastReadKey)
     }
 }
