@@ -49,7 +49,7 @@ final class CommunityDownloads: ObservableObject {
         var isCancelling = false
     }
 
-    struct FailedDownload: Identifiable {
+    struct FailedDownload: Codable, Identifiable {
         fileprivate let job: Job
         let reason: String
 
@@ -57,24 +57,40 @@ final class CommunityDownloads: ObservableObject {
         var id: CommunityHistoryEntry.ID { item.id }
     }
 
-    fileprivate struct Job {
-        let source: AidokuRunner.Source
-        let manga: AidokuRunner.Manga
-        let chapter: AidokuRunner.Chapter
+    fileprivate struct Job: Codable {
+        let folderID: UUID
         let entry: CommunityLibraryEntry
-        let item: QueueItem
+        let chapter: AidokuRunner.Chapter
+
+        var id: CommunityHistoryEntry.ID { .init(manga: entry.id, chapterKey: chapter.key) }
+        var item: QueueItem {
+            QueueItem(id: id, mangaTitle: entry.title, chapterTitle: chapter.communityDisplayTitle)
+        }
+    }
+
+    private struct QueueState: Codable {
+        var jobs: [Job] = []
+        var failures: [FailedDownload] = []
     }
 
     @Published private(set) var entries: [CommunityChapterDownload] = []
     @Published private(set) var active: ActiveDownload?
-    @Published private var jobs: [Job] = []
-    @Published private(set) var failures: [FailedDownload] = []
     @Published private(set) var storageError: String?
+    @Published private(set) var queueError: String?
+    @Published private(set) var isPaused = false
+    @Published private var queue = QueueState()
     private var activeTask: Task<Void, Never>?
+    private var queueLoadFailed = false
+    private var hasUnsavedQueue = false
 
-    var pending: [QueueItem] { jobs.map(\.item) }
+    var canSchedule: Bool { storageError == nil && !queueLoadFailed }
+    var showsResume: Bool { isPaused && (!queue.jobs.isEmpty || hasUnsavedQueue) }
+    var pending: [QueueItem] {
+        queue.jobs.filter { $0.id != active?.item.id }.map(\.item)
+    }
+    var failures: [FailedDownload] { queue.failures }
     var scheduledIDs: Set<CommunityHistoryEntry.ID> {
-        var ids = Set(jobs.map { $0.item.id })
+        var ids = Set(queue.jobs.map(\.id))
         if let active { ids.insert(active.item.id) }
         return ids
     }
@@ -85,6 +101,7 @@ final class CommunityDownloads: ObservableObject {
         } catch {
             storageError = "读取下载列表失败：\(error.localizedDescription)"
         }
+        restoreQueue()
     }
 
     func enqueue(
@@ -92,34 +109,48 @@ final class CommunityDownloads: ObservableObject {
         manga: AidokuRunner.Manga,
         chapters: [AidokuRunner.Chapter]
     ) {
-        guard storageError == nil else { return }
+        guard canSchedule else { return }
         let entry = CommunityLibraryEntry(source: source, manga: manga)
         var known = scheduledIDs
         known.formUnion(entries.map(\.id))
         let added = chapters.compactMap { chapter -> Job? in
             let id = CommunityHistoryEntry.ID(manga: entry.id, chapterKey: chapter.key)
             guard !chapter.locked, known.insert(id).inserted else { return nil }
-            let item = QueueItem(id: id, mangaTitle: manga.title, chapterTitle: chapter.communityDisplayTitle)
-            return Job(source: source, manga: manga, chapter: chapter, entry: entry, item: item)
+            return Job(folderID: UUID(), entry: entry, chapter: chapter)
         }
         appendJobs(added)
     }
 
     func cancel(_ id: CommunityHistoryEntry.ID) {
+        guard canSchedule, let job = queue.jobs.first(where: { $0.id == id }) else { return }
+        var updated = queue
+        updated.jobs.removeAll { $0.id == id }
+        guard saveQueue(updated) else { return }
+        if updated.jobs.isEmpty { isPaused = false }
+
         if active?.item.id == id {
-            guard let activeTask, active?.isCancelling == false else { return }
             active?.isCancelling = true
-            activeTask.cancel()
+            activeTask?.cancel()
         } else {
-            jobs.removeAll { $0.item.id == id }
+            // A restored waiting item may have partial files from its prior run.
+            if let partial = try? Self.stagingFolder(for: job.folderID) {
+                try? FileManager.default.removeItem(at: partial)
+            }
         }
     }
 
     func retry(_ id: CommunityHistoryEntry.ID) {
-        guard storageError == nil, !scheduledIDs.contains(id),
+        guard canSchedule, !scheduledIDs.contains(id),
               !entries.contains(where: { $0.id == id }),
               let failure = failures.first(where: { $0.id == id }) else { return }
         appendJobs([failure.job])
+    }
+
+    func resume() {
+        guard canSchedule, isPaused else { return }
+        if hasUnsavedQueue, !saveQueue(queue) { return }
+        isPaused = false
+        startNextIfIdle()
     }
 
     func deleteDownload(folderID: UUID) throws {
@@ -134,17 +165,66 @@ final class CommunityDownloads: ObservableObject {
         entries.removeAll { $0.folderID == folderID }
     }
 
+    private func restoreQueue() {
+        do {
+            let location = try Self.queueFile()
+            let data: Data
+            do {
+                data = try Data(contentsOf: location)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return
+            }
+            var restored = try JSONDecoder().decode(QueueState.self, from: data)
+
+            // If the app quit just after the completed folder was published, the
+            // chapter may still be in the queue file. Never download it again.
+            var known = Set(entries.map(\.id))
+            let jobCount = restored.jobs.count
+            let failureCount = restored.failures.count
+            restored.jobs = restored.jobs.filter { known.insert($0.id).inserted }
+            restored.failures = restored.failures.filter { known.insert($0.id).inserted }
+            queue = restored
+            isPaused = !restored.jobs.isEmpty
+            if restored.jobs.count != jobCount || restored.failures.count != failureCount {
+                if !saveQueue(restored) {
+                    hasUnsavedQueue = true
+                    isPaused = true
+                }
+            }
+        } catch {
+            queueLoadFailed = true
+            queueError = "读取下载队列失败：\(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    private func saveQueue(_ updated: QueueState) -> Bool {
+        do {
+            let file = try Self.queueFile()
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(updated).write(to: file, options: .atomic)
+            queue = updated
+            hasUnsavedQueue = false
+            queueError = nil
+            return true
+        } catch {
+            queueError = "保存下载队列失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
     private func appendJobs(_ added: [Job]) {
         guard !added.isEmpty else { return }
-        let addedIDs = Set(added.map { $0.item.id })
-        failures.removeAll { addedIDs.contains($0.id) }
-        jobs.append(contentsOf: added)
-        startNextIfIdle()
+        let addedIDs = Set(added.map(\.id))
+        var updated = queue
+        updated.failures.removeAll { addedIDs.contains($0.id) }
+        updated.jobs.append(contentsOf: added)
+        if saveQueue(updated) { startNextIfIdle() }
     }
 
     private func startNextIfIdle() {
-        guard activeTask == nil, !jobs.isEmpty else { return }
-        let job = jobs.removeFirst()
+        guard activeTask == nil, !isPaused, canSchedule, let job = queue.jobs.first else { return }
+        // Keep the active job at the head of the on-disk queue until it finishes.
         active = ActiveDownload(item: job.item)
         activeTask = Task { [weak self] in await self?.run(job) }
     }
@@ -155,41 +235,55 @@ final class CommunityDownloads: ObservableObject {
             activeTask = nil
             startNextIfIdle()
         }
+        var failure: FailedDownload?
         do {
             try Task.checkCancellation()
             try await download(job)
         } catch {
             if !Task.isCancelled {
-                failures.append(FailedDownload(job: job, reason: error.localizedDescription))
+                failure = FailedDownload(job: job, reason: error.localizedDescription)
             }
+        }
+        // A cancelled job has already been removed and saved by cancel(_:).
+        guard queue.jobs.contains(where: { $0.folderID == job.folderID }) else { return }
+        var updated = queue
+        updated.jobs.removeAll { $0.folderID == job.folderID }
+        if let failure { updated.failures.append(failure) }
+        if !saveQueue(updated) {
+            queue = updated
+            hasUnsavedQueue = true
+            isPaused = true
         }
     }
 
     private func download(_ job: Job) async throws {
-        let pages = try await job.source.getPageList(manga: job.manga, chapter: job.chapter)
+        let folder = try Self.folder(for: job.folderID)
+        let staging = try Self.stagingFolder(for: job.folderID)
+        let manager = FileManager.default
+        // This first version restores the job, not the partially downloaded pages.
+        if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: staging) }
+
+        guard CommunitySourceLoader.isInstalled(job.entry.sourceID) else { throw DownloadError.missingSource }
+        let source = try await CommunitySourceLoader.openInstalled(job.entry.sourceID).source
+        try Task.checkCancellation()
+        let pages = try await source.getPageList(manga: job.entry.manga, chapter: job.chapter)
         try Task.checkCancellation()
         guard !pages.isEmpty else { throw DownloadError.noPages }
         active?.totalPages = pages.count
 
-        let folderID = UUID()
-        let folder = try Self.folder(for: folderID)
-        let staging = folder.deletingLastPathComponent()
-            .appendingPathComponent(".partial-\(folderID.uuidString)", isDirectory: true)
-        let manager = FileManager.default
-        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: staging) }
-
         var kinds: [CommunityChapterDownload.PageKind] = []
         for (index, page) in pages.enumerated() {
             try Task.checkCancellation()
-            let content = try await CommunityPageLoader.load(page, source: job.source)
+            let content = try await CommunityPageLoader.load(page, source: source)
             try Task.checkCancellation()
             kinds.append(try Self.write(content, to: staging, at: index))
             active?.savedPages = kinds.count
         }
 
         let completed = CommunityChapterDownload(
-            folderID: folderID,
+            folderID: job.folderID,
             manga: job.entry,
             chapter: job.chapter,
             pageKinds: kinds,
@@ -205,11 +299,13 @@ final class CommunityDownloads: ObservableObject {
     private enum DownloadError: LocalizedError {
         case noPages
         case invalidImage
+        case missingSource
 
         var errorDescription: String? {
             switch self {
             case .noPages: "图源没有返回页面。"
             case .invalidImage: "无法将页面保存为图片。"
+            case .missingSource: "图源未安装，请安装后重试。"
             }
         }
     }
@@ -239,6 +335,14 @@ final class CommunityDownloads: ObservableObject {
 
     static func folder(for id: UUID) throws -> URL {
         try root().appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private static func queueFile() throws -> URL {
+        try root().appendingPathComponent("queue-v1.json")
+    }
+
+    private static func stagingFolder(for id: UUID) throws -> URL {
+        try root().appendingPathComponent(".partial-\(id.uuidString)", isDirectory: true)
     }
 
     private static func root() throws -> URL {

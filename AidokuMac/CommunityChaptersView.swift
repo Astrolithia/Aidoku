@@ -62,7 +62,7 @@ struct CommunityChaptersView: View {
                     Button("下载接下来 5 话未读") { enqueue(nextUnread) }
                         .disabled(nextUnread.isEmpty)
                 }
-                .disabled(eligible.isEmpty || downloads.storageError != nil)
+                .disabled(eligible.isEmpty || !downloads.canSchedule)
                 Button(isSaved ? "移出书库" : "加入书库") {
                     toggleFavorite()
                 }
@@ -124,7 +124,7 @@ struct CommunityChaptersView: View {
             isDownloaded: isDownloaded,
             isDownloading: downloads.active?.item.id == id,
             isScheduled: isScheduled,
-            canDownload: downloads.storageError == nil,
+            canDownload: downloads.canSchedule,
             progress: progress(for: chapter),
             onProgressChange: refreshContinuation,
             onDownload: { enqueue([chapter]) }

@@ -46,6 +46,20 @@ struct CommunityDownloadsView: View {
             if let error = deletionError ?? downloads.storageError {
                 Text(error).foregroundStyle(.red)
             }
+            if let error = downloads.queueError {
+                Text(error).foregroundStyle(.red)
+            }
+            if downloads.showsResume {
+                HStack {
+                    if !downloads.pending.isEmpty {
+                        Text("下载队列已暂停。").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(downloads.pending.isEmpty ? "重试保存队列" : "继续下载", action: downloads.resume)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!downloads.canSchedule)
+                }
+            }
 
             if downloads.active == nil && downloads.pending.isEmpty
                 && downloads.failures.isEmpty && downloads.entries.isEmpty {
@@ -69,6 +83,7 @@ struct CommunityDownloadsView: View {
                                     Spacer()
                                     Button("移出队列") { downloads.cancel(item.id) }
                                         .buttonStyle(.bordered)
+                                        .disabled(!downloads.canSchedule)
                                 }
                             }
                         }
@@ -88,6 +103,7 @@ struct CommunityDownloadsView: View {
                                         downloads.retry(failure.id)
                                     }
                                     .buttonStyle(.bordered)
+                                    .disabled(!downloads.canSchedule)
                                 }
                             }
                         }
