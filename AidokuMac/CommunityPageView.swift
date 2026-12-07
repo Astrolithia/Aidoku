@@ -3,6 +3,11 @@ import SwiftUI
 import AidokuRunner
 
 struct CommunityPageView: View {
+    private enum ReadingDirection: String {
+        case leftToRight
+        case rightToLeft
+    }
+
     let loaded: LoadedCommunitySource
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
@@ -10,10 +15,15 @@ struct CommunityPageView: View {
     let onBack: () -> Void
 
     @EnvironmentObject private var history: CommunityReadingHistory
+    @AppStorage("reader.community.direction") private var readingDirection = ReadingDirection.leftToRight
     @State private var pages: [AidokuRunner.Page] = []
     @State private var pageIndex: Int?
     @State private var image: NSImage?
     @State private var status = "正在加载章节…"
+
+    private var leadingPageOffset: Int {
+        readingDirection == .rightToLeft ? 1 : -1
+    }
 
     private var progress: CommunityChapterProgress {
         CommunityChapterProgress(
@@ -30,16 +40,12 @@ struct CommunityPageView: View {
                 Spacer()
 
                 if let pageIndex {
-                    Button("上一页") { turnPage(by: -1) }
-                        .keyboardShortcut(.leftArrow, modifiers: [])
-                        .disabled(pageIndex == 0)
+                    pageButton(from: pageIndex, by: leadingPageOffset, shortcut: .leftArrow)
 
                     Text("\(pageIndex + 1) / \(pages.count)")
                         .monospacedDigit()
 
-                    Button("下一页") { turnPage(by: 1) }
-                        .keyboardShortcut(.rightArrow, modifiers: [])
-                        .disabled(pageIndex == pages.count - 1)
+                    pageButton(from: pageIndex, by: -leadingPageOffset, shortcut: .rightArrow)
                 }
             }
 
@@ -54,6 +60,19 @@ struct CommunityPageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("阅读方向", selection: $readingDirection) {
+                        Text("从左到右").tag(ReadingDirection.leftToRight)
+                        Text("从右到左").tag(ReadingDirection.rightToLeft)
+                    }
+                } label: {
+                    Label("阅读方向", systemImage: "arrow.left.and.right")
+                }
+                .help("切换在线阅读的翻页方向")
+            }
+        }
         .task(id: chapter.key) {
             await loadPages()
         }
@@ -62,6 +81,12 @@ struct CommunityPageView: View {
                 await showPage(at: pageIndex)
             }
         }
+    }
+
+    private func pageButton(from index: Int, by offset: Int, shortcut: KeyEquivalent) -> some View {
+        Button(offset > 0 ? "下一页" : "上一页") { turnPage(by: offset) }
+            .keyboardShortcut(shortcut, modifiers: [])
+            .disabled(!pages.indices.contains(index + offset))
     }
 
     private func loadPages() async {
