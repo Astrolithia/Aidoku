@@ -179,6 +179,7 @@ struct CommunitySourceContentView: View {
             Label("返回扩展列表", systemImage: "chevron.left")
                 .labelStyle(.iconOnly)
         }
+        .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .help("返回扩展列表")
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -227,13 +228,13 @@ struct CommunitySourceContentView: View {
         }
         if tab == destination {
             Button(title) { }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
                 .accessibilityAddTraits(.isSelected)
         } else {
             Button(title) { select(destination) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
         }
@@ -254,9 +255,10 @@ struct CommunitySourceContentView: View {
                 Text(homeError).foregroundStyle(.red)
                 HStack {
                     Button("重试", action: retryHome)
+                        .buttonStyle(.glass)
                     Button("改用标题搜索", action: focusSearch)
+                        .buttonStyle(.glass)
                 }
-                .buttonStyle(.bordered)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
