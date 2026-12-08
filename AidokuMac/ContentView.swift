@@ -7,6 +7,7 @@ struct ContentView: View {
         case history
         case downloads
         case localReader
+        case settings
 
         var title: String {
             switch self {
@@ -15,6 +16,7 @@ struct ContentView: View {
             case .history: "历史"
             case .downloads: "下载"
             case .localReader: "本地阅读"
+            case .settings: "设置"
             }
         }
 
@@ -25,6 +27,7 @@ struct ContentView: View {
             case .history: "clock"
             case .downloads: "arrow.down.circle"
             case .localReader: "folder"
+            case .settings: "gearshape"
             }
         }
     }
@@ -44,6 +47,9 @@ struct ContentView: View {
                     sidebarRow(.browse)
                     sidebarRow(.localReader)
                 }
+                Section("应用") {
+                    sidebarRow(.settings)
+                }
             }
             .listStyle(.sidebar)
             .scrollEdgeEffectStyle(.soft, for: .top)
@@ -61,6 +67,8 @@ struct ContentView: View {
                 CommunityDownloadsView()
             case .localReader:
                 LocalReaderView(session: $localSession)
+            case .settings:
+                CommunityReadingSettingsView()
             }
         }
         .frame(minWidth: 660, minHeight: 440)

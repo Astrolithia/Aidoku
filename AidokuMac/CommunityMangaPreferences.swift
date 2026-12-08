@@ -1,0 +1,61 @@
+import Foundation
+import SwiftUI
+
+struct CommunityMangaPreferences: DynamicProperty {
+    enum ReadingMode: String, CaseIterable {
+        case leftToRight
+        case rightToLeft
+        case webtoon
+
+        var title: String {
+            switch self {
+            case .leftToRight: "分页 · 从左到右"
+            case .rightToLeft: "分页 · 从右到左"
+            case .webtoon: "Webtoon · 纵向滚动"
+            }
+        }
+    }
+
+    enum PagedLayout: String, CaseIterable {
+        case single
+        case double
+        case automatic
+
+        var title: String {
+            switch self {
+            case .single: "单页"
+            case .double: "双页"
+            case .automatic: "自动"
+            }
+        }
+    }
+
+    // Existing preferences are the global defaults; no migration is needed.
+    @AppStorage("reader.community.direction") var mode = ReadingMode.leftToRight
+    @AppStorage("reader.community.pagedLayout") var layout = PagedLayout.single
+    @AppStorage("reader.community.firstPageAlone") var firstPageAlone = false
+}
+
+struct CommunityMangaOverrides: DynamicProperty {
+    @AppStorage var mode: CommunityMangaPreferences.ReadingMode?
+    @AppStorage var layout: CommunityMangaPreferences.PagedLayout?
+    @AppStorage var firstPageAlone: Bool?
+
+    init(sourceID: String, mangaKey: String) {
+        // Applied to this title across chapters and across online/offline entry points.
+        let identity = [sourceID, mangaKey].map { Data($0.utf8).base64EncodedString() }
+            .joined(separator: ".")
+        let prefix = "reader.community.manga.\(identity)"
+        _mode = AppStorage("\(prefix).mode")
+        _layout = AppStorage("\(prefix).layout")
+        _firstPageAlone = AppStorage("\(prefix).firstPageAlone")
+    }
+
+    var isEmpty: Bool { mode == nil && layout == nil && firstPageAlone == nil }
+
+    func reset() {
+        mode = nil
+        layout = nil
+        firstPageAlone = nil
+    }
+}

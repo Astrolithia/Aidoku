@@ -3,18 +3,6 @@ import SwiftUI
 import AidokuRunner
 
 struct CommunityPageView: View {
-    private enum ReadingMode: String {
-        case leftToRight
-        case rightToLeft
-        case webtoon
-    }
-
-    private enum PagedLayout: String {
-        case single
-        case double
-        case automatic
-    }
-
     private struct SpreadRequest: Equatable {
         let pages: ClosedRange<Int>
         let retry: Int
@@ -28,6 +16,13 @@ struct CommunityPageView: View {
     enum Origin {
         case online(LoadedCommunitySource)
         case downloaded(CommunityChapterDownload)
+
+        var sourceID: String {
+            switch self {
+            case .online(let loaded): loaded.source.key
+            case .downloaded(let download): download.manga.sourceID
+            }
+        }
     }
 
     private enum PageLocation {
@@ -49,16 +44,14 @@ struct CommunityPageView: View {
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
     let chapters: [AidokuRunner.Chapter]
-    var backTitle = "返回章节"
+    let backTitle: String
     let onSelectChapter: (AidokuRunner.Chapter) -> Void
     let onBack: () -> Void
 
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pagedFocusRequest = 0
-    // Keep prior left-to-right and right-to-left choices when adding the scroll mode.
-    @AppStorage("reader.community.direction") private var readingMode = ReadingMode.leftToRight
-    @AppStorage("reader.community.pagedLayout") private var pagedLayout = PagedLayout.single
-    @AppStorage("reader.community.firstPageAlone") private var firstPageAlone = false
+    private var defaults = CommunityMangaPreferences()
+    private var overrides: CommunityMangaOverrides
     @State private var pages: [PageLocation] = []
     @State private var pageIndex: Int?
     @State private var novel: String?
@@ -67,6 +60,29 @@ struct CommunityPageView: View {
     @State private var displayedSpread: DisplayedSpread?
     @State private var spreadRetry = 0
     @State private var status = "正在加载章节…"
+
+    init(
+        origin: Origin,
+        manga: AidokuRunner.Manga,
+        chapter: AidokuRunner.Chapter,
+        chapters: [AidokuRunner.Chapter],
+        backTitle: String = "返回章节",
+        onSelectChapter: @escaping (AidokuRunner.Chapter) -> Void,
+        onBack: @escaping () -> Void
+    ) {
+        self.origin = origin
+        self.manga = manga
+        self.chapter = chapter
+        self.chapters = chapters
+        self.backTitle = backTitle
+        self.onSelectChapter = onSelectChapter
+        self.onBack = onBack
+        overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
+    }
+
+    private var readingMode: CommunityMangaPreferences.ReadingMode { overrides.mode ?? defaults.mode }
+    private var pagedLayout: CommunityMangaPreferences.PagedLayout { overrides.layout ?? defaults.layout }
+    private var firstPageAlone: Bool { overrides.firstPageAlone ?? defaults.firstPageAlone }
 
     private var leadingPageOffset: Int {
         readingMode == .rightToLeft ? 1 : -1
@@ -150,25 +166,36 @@ struct CommunityPageView: View {
     private var imageReaderToolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Picker("阅读方式", selection: $readingMode) {
-                    Text("分页 · 从左到右").tag(ReadingMode.leftToRight)
-                    Text("分页 · 从右到左").tag(ReadingMode.rightToLeft)
-                    Text("Webtoon · 纵向滚动").tag(ReadingMode.webtoon)
+                Picker("阅读方式", selection: overrides.$mode) {
+                    Text("跟随全局（\(defaults.mode.title)）").tag(nil as CommunityMangaPreferences.ReadingMode?)
+                    ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(Optional(mode))
+                    }
                 }
 
                 if readingMode != .webtoon {
                     Divider()
-                    Picker("分页布局", selection: $pagedLayout) {
-                        Text("单页").tag(PagedLayout.single)
-                        Text("双页").tag(PagedLayout.double)
-                        Text("自动").tag(PagedLayout.automatic)
+                    Picker("分页布局", selection: overrides.$layout) {
+                        Text("跟随全局（\(defaults.layout.title)）").tag(nil as CommunityMangaPreferences.PagedLayout?)
+                        ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
+                            Text(layout.title).tag(Optional(layout))
+                        }
                     }
-                    Toggle("首页单独展示", isOn: $firstPageAlone)
+                    Picker("首页单独展示", selection: overrides.$firstPageAlone) {
+                        let global = defaults.firstPageAlone ? "开" : "关"
+                        Text("跟随全局（\(global)）").tag(nil as Bool?)
+                        Text("开").tag(Optional(true))
+                        Text("关").tag(Optional(false))
+                    }
+                }
+                if !overrides.isEmpty {
+                    Divider()
+                    Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
                 }
             } label: {
-                Label("阅读方式", systemImage: "book")
+                Label("本漫画阅读设置", systemImage: "book")
             }
-            .help("切换阅读方式或分页布局")
+            .help("只修改本漫画，其他作品仍使用各自的设置")
         }
     }
 

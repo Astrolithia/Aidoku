@@ -6,7 +6,7 @@ import SwiftUI
 struct CommunityNovelPageTurn {
     let from: NSRange
     let to: NSRange
-    let forward: Bool
+    let curlsFromRight: Bool
 }
 
 struct CommunityNovelPageSurface: NSViewRepresentable {
@@ -82,7 +82,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
             self.typography = typography
             reader.textStorage?.setAttributedString(text.attributedSubstring(from: range))
             if let outgoing, let incoming = snapshot(), let turn {
-                animate(from: outgoing, to: incoming, forward: turn.forward)
+                animate(from: outgoing, to: incoming, curlsFromRight: turn.curlsFromRight)
             }
         }
 
@@ -97,7 +97,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
             return bitmap.cgImage
         }
 
-        private func animate(from outgoing: CGImage, to incoming: CGImage, forward: Bool) {
+        private func animate(from outgoing: CGImage, to incoming: CGImage, curlsFromRight: Bool) {
             let oldPage = CIImage(cgImage: outgoing)
             let newPage = CIImage(cgImage: incoming)
             let extent = oldPage.extent
@@ -105,8 +105,8 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
 
             let flip = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: extent.width, ty: 0)
             let filter = CIFilter.pageCurlWithShadowTransition()
-            filter.inputImage = forward ? oldPage : oldPage.transformed(by: flip)
-            filter.targetImage = forward ? newPage : newPage.transformed(by: flip)
+            filter.inputImage = curlsFromRight ? oldPage : oldPage.transformed(by: flip)
+            filter.targetImage = curlsFromRight ? newPage : newPage.transformed(by: flip)
             filter.backsideImage = CIImage(color: CIColor(cgColor: reader.backgroundColor.cgColor)).cropped(to: extent)
             filter.extent = extent
             filter.shadowExtent = extent
@@ -126,7 +126,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
                     if elapsed >= 1 { break }
                     filter.time = Float(elapsed * elapsed * (3 - 2 * elapsed))
                     guard let output = filter.outputImage else { break }
-                    let oriented = forward ? output : output.transformed(by: flip)
+                    let oriented = curlsFromRight ? output : output.transformed(by: flip)
                     guard let frame = Self.renderer.createCGImage(oriented, from: extent) else { break }
                     self?.overlay.image = NSImage(cgImage: frame, size: self?.bounds.size ?? extent.size)
                     try? await Task.sleep(for: .milliseconds(32))

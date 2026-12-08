@@ -23,8 +23,5 @@ struct AidokuMacApp: App {
                 .environmentObject(downloads)
         }
         .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
-        Settings {
-            CommunityNovelSettingsView()
-        }
     }
 }

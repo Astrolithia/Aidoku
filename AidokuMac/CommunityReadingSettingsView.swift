@@ -9,6 +9,14 @@ struct CommunityNovelPreferences: DynamicProperty {
         var title: String { self == .scroll ? "滚动" : "分页" }
     }
 
+    enum Direction: String, CaseIterable {
+        case leftToRight
+        case rightToLeft
+
+        var title: String { self == .leftToRight ? "从左到右" : "从右到左" }
+        var leftOffset: Int { self == .leftToRight ? -1 : 1 }
+    }
+
     enum Animation: String, CaseIterable {
         case pageCurl
         case none
@@ -28,6 +36,7 @@ struct CommunityNovelPreferences: DynamicProperty {
     }
 
     @AppStorage("reader.community.novelLayout") var layout = Layout.scroll
+    @AppStorage("reader.community.novelDirection") var direction = Direction.leftToRight
     @AppStorage("reader.community.novelAnimation") var animation = Animation.pageCurl
     @AppStorage("reader.community.novelFontName") var fontName = ""
     @AppStorage("reader.community.novelFontSize") var fontSize = 17
@@ -44,18 +53,43 @@ struct CommunityNovelPreferences: DynamicProperty {
     }
 }
 
-struct CommunityNovelSettingsView: View {
+struct CommunityReadingSettingsView: View {
     @State private var showsFonts = false
     private var preferences = CommunityNovelPreferences()
+    private var manga = CommunityMangaPreferences()
 
     var body: some View {
         Form {
+            Section {
+                Picker("阅读方式", selection: manga.$mode) {
+                    ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Picker("分页布局", selection: manga.$layout) {
+                    ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
+                        Text(layout.title).tag(layout)
+                    }
+                }
+                Toggle("首页单独展示", isOn: manga.$firstPageAlone)
+                } header: {
+                Text("漫画阅读")
+            } footer: {
+                Text("这些是全局默认值。阅读器里单独设过的作品会保留自己的设置。")
+            }
+
             Section("小说阅读") {
                 Picker("阅读方式", selection: preferences.$layout) {
                     ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
                         Text(layout.title).tag(layout)
                     }
                 }
+                Picker("翻页方向", selection: preferences.$direction) {
+                    ForEach(CommunityNovelPreferences.Direction.allCases, id: \.self) { direction in
+                        Text(direction.title).tag(direction)
+                    }
+                }
+                .disabled(preferences.layout != .paged)
                 Picker("翻页动画", selection: preferences.$animation) {
                     ForEach(CommunityNovelPreferences.Animation.allCases, id: \.self) { animation in
                         Text(animation.title).tag(animation)
@@ -79,7 +113,9 @@ struct CommunityNovelSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle("设置")
         .sheet(isPresented: $showsFonts) {
             NovelFontPicker(selection: preferences.$fontName)
         }

@@ -23,20 +23,12 @@ struct CommunityNovelReaderView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Picker("小说阅读方式", selection: preferences.$layout) {
-                ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
-                    Text(layout.title).tag(layout)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 180)
-
             if let prepared {
                 if preferences.layout == .paged {
                     CommunityNovelPagedView(
                         text: prepared.text,
                         typography: prepared.typography,
+                        direction: preferences.direction,
                         animates: preferences.animation == .pageCurl && !reduceMotion,
                         offset: $offset,
                         onRead: onRead
@@ -82,6 +74,7 @@ private struct CommunityNovelPagedView: View {
 
     let text: NSAttributedString
     let typography: CommunityNovelPreferences.Typography
+    let direction: CommunityNovelPreferences.Direction
     let animates: Bool
     @Binding var offset: Int
     let onRead: (Int, Bool) -> Void
@@ -140,23 +133,28 @@ private struct CommunityNovelPagedView: View {
 
     private func pageControls(_ index: Int) -> some View {
         HStack(spacing: 12) {
-            Button("上一页", systemImage: "chevron.left") { turn(by: -1) }
-                .disabled(index == 0)
+            pageButton(index: index, by: direction.leftOffset, symbol: "chevron.left")
             Text("\(index + 1) / \(ranges.count)")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-            Button("下一页", systemImage: "chevron.right") { turn(by: 1) }
-                .disabled(index == ranges.count - 1)
+            pageButton(index: index, by: -direction.leftOffset, symbol: "chevron.right")
         }
         .buttonStyle(.bordered)
+    }
+
+    private func pageButton(index: Int, by offset: Int, symbol: String) -> some View {
+        Button(offset > 0 ? "下一页" : "上一页", systemImage: symbol) { turn(by: offset) }
+            .disabled(!ranges.indices.contains(index + offset))
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         guard let motion = CommunityReaderKeyboard.motion(for: event) else { return false }
         if event.isARepeat { return true }
         switch motion {
-        case .left, .up, .screenUp: turn(by: -1)
-        case .right, .down, .screenDown: turn(by: 1)
+        case .left: turn(by: direction.leftOffset)
+        case .right: turn(by: -direction.leftOffset)
+        case .up, .screenUp: turn(by: -1)
+        case .down, .screenDown: turn(by: 1)
         }
         return true
     }
@@ -164,7 +162,11 @@ private struct CommunityNovelPagedView: View {
     private func turn(by delta: Int) {
         guard let pageIndex, ranges.indices.contains(pageIndex + delta) else { return }
         let destination = ranges[pageIndex + delta]
-        pageTurn = CommunityNovelPageTurn(from: ranges[pageIndex], to: destination, forward: delta > 0)
+        pageTurn = CommunityNovelPageTurn(
+            from: ranges[pageIndex],
+            to: destination,
+            curlsFromRight: delta == -direction.leftOffset
+        )
         offset = destination.location
         focusRequest &+= 1
         reportPage()
