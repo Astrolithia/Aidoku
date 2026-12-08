@@ -94,7 +94,7 @@ struct CommunityChaptersView: View {
                     }
                 }
 
-                Section("章节") {
+                Section {
                     if !status.isEmpty {
                         Text(status).foregroundStyle(.secondary)
                     }
@@ -104,7 +104,13 @@ struct CommunityChaptersView: View {
                             isDownloaded: completed.contains(chapter.key),
                             isScheduled: scheduled.contains(chapter.key)
                         )
+                        .listRowSeparator(.visible, edges: .bottom)
                     }
+                } header: {
+                    Text(chapters.isEmpty ? "章节" : "\(chapters.count.formatted()) 话")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
             .listStyle(.inset)
@@ -134,8 +140,7 @@ struct CommunityChaptersView: View {
     ) -> some View {
         let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
         return CommunityChapterRow(
-            title: chapter.communityDisplayTitle,
-            isLocked: chapter.locked,
+            chapter: chapter,
             isDownloaded: isDownloaded,
             isDownloading: downloads.active?.item.id == id,
             isScheduled: isScheduled,
@@ -271,8 +276,7 @@ extension AidokuRunner.Chapter {
 }
 
 private struct CommunityChapterRow: View {
-    let title: String
-    let isLocked: Bool
+    let chapter: AidokuRunner.Chapter
     let isDownloaded: Bool
     let isDownloading: Bool
     let isScheduled: Bool
@@ -286,8 +290,7 @@ private struct CommunityChapterRow: View {
     @AppStorage private var isCompleted: Bool
 
     init(
-        title: String,
-        isLocked: Bool,
+        chapter: AidokuRunner.Chapter,
         isDownloaded: Bool,
         isDownloading: Bool,
         isScheduled: Bool,
@@ -297,8 +300,7 @@ private struct CommunityChapterRow: View {
         onDownload: @escaping () -> Void,
         onOpen: @escaping () -> Void
     ) {
-        self.title = title
-        self.isLocked = isLocked
+        self.chapter = chapter
         self.isDownloaded = isDownloaded
         self.isDownloading = isDownloading
         self.isScheduled = isScheduled
@@ -312,34 +314,29 @@ private struct CommunityChapterRow: View {
     }
 
     var body: some View {
-        HStack {
-            Button(title, action: onOpen)
-                .disabled(isLocked)
-            Spacer()
-            if isLocked {
-                Label("锁定", systemImage: "lock")
-                    .foregroundStyle(.secondary)
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chapter.communityDisplayTitle)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                chapterStatus
             }
-            readingStatus
-            if isDownloaded {
-                Image(systemName: "checkmark.circle")
-                    .foregroundStyle(.secondary)
-                    .help("已下载")
-                    .accessibilityLabel("已下载")
-            } else if isDownloading {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("正在下载")
-            } else if isScheduled {
-                Image(systemName: "clock")
-                    .foregroundStyle(.secondary)
-                    .help("等待下载")
-                    .accessibilityLabel("等待下载")
-            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(chapter.locked)
         .contentShape(Rectangle())
         .contextMenu {
-            if !isLocked && !isDownloaded && !isScheduled {
+            if !chapter.locked && !isDownloaded && !isScheduled {
                 Button("下载本话", systemImage: "arrow.down.circle", action: onDownload)
                     .disabled(!canDownload)
                 Divider()
@@ -348,7 +345,7 @@ private struct CommunityChapterRow: View {
                 progress.markRead()
                 onProgressChange()
             }
-            .disabled(isLocked || isCompleted)
+            .disabled(chapter.locked || isCompleted)
 
             Button("标为未读（清除续读页码）", systemImage: "circle") {
                 progress.markUnread()
@@ -356,6 +353,49 @@ private struct CommunityChapterRow: View {
             }
             .disabled(!isCompleted && savedPageIndex == nil)
         }
+    }
+
+    private var subtitle: String? {
+        var parts: [String] = []
+        if let date = chapter.dateUploaded {
+            if Calendar.current.isDateInToday(date) {
+                parts.append("今天")
+            } else if Calendar.current.isDateInYesterday(date) {
+                parts.append("昨天")
+            } else {
+                parts.append(date.formatted(.dateTime.year().month().day()))
+            }
+        }
+        let groups = (chapter.scanlators ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !groups.isEmpty { parts.append(groups.joined(separator: "、")) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var chapterStatus: some View {
+        HStack(spacing: 8) {
+            if chapter.locked {
+                Label("锁定", systemImage: "lock")
+            }
+            readingStatus
+            if isDownloaded {
+                Image(systemName: "checkmark.circle")
+                    .help("已下载")
+                    .accessibilityLabel("已下载")
+            } else if isDownloading {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("正在下载")
+            } else if isScheduled {
+                Image(systemName: "clock")
+                    .help("等待下载")
+                    .accessibilityLabel("等待下载")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var readingStatus: some View {
@@ -368,7 +408,5 @@ private struct CommunityChapterRow: View {
                 Label("未读", systemImage: "circle")
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 }
