@@ -1,0 +1,161 @@
+import AppKit
+import SwiftUI
+
+struct CommunityNovelPreferences: DynamicProperty {
+    enum Layout: String, CaseIterable {
+        case scroll
+        case paged
+
+        var title: String { self == .scroll ? "滚动" : "分页" }
+    }
+
+    enum Animation: String, CaseIterable {
+        case pageCurl
+        case none
+
+        var title: String { self == .pageCurl ? "仿真翻页" : "无动画" }
+    }
+
+    struct Typography: Hashable {
+        let fontName: String
+        let fontSize: CGFloat
+        let lineHeight: CGFloat
+        let horizontalPadding: CGFloat
+
+        var font: NSFont {
+            NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
+        }
+    }
+
+    @AppStorage("reader.community.novelLayout") var layout = Layout.scroll
+    @AppStorage("reader.community.novelAnimation") var animation = Animation.pageCurl
+    @AppStorage("reader.community.novelFontName") var fontName = ""
+    @AppStorage("reader.community.novelFontSize") var fontSize = 17
+    @AppStorage("reader.community.novelLineHeight") var lineHeight = 1.3
+    @AppStorage("reader.community.novelHorizontalPadding") var horizontalPadding = 24
+
+    var typography: Typography {
+        Typography(
+            fontName: fontName,
+            fontSize: CGFloat(min(max(fontSize, 10), 44)),
+            lineHeight: CGFloat(min(max(lineHeight, 1), 2.5)),
+            horizontalPadding: CGFloat(min(max(horizontalPadding, 0), 88))
+        )
+    }
+}
+
+struct CommunityNovelSettingsView: View {
+    @State private var showsFonts = false
+    private var preferences = CommunityNovelPreferences()
+
+    var body: some View {
+        Form {
+            Section("小说阅读") {
+                Picker("阅读方式", selection: preferences.$layout) {
+                    ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
+                        Text(layout.title).tag(layout)
+                    }
+                }
+                Picker("翻页动画", selection: preferences.$animation) {
+                    ForEach(CommunityNovelPreferences.Animation.allCases, id: \.self) { animation in
+                        Text(animation.title).tag(animation)
+                    }
+                }
+                .disabled(preferences.layout != .paged)
+                .help("只在分页模式下使用；系统启用「减少动态效果」时不播放。")
+
+                LabeledContent("字体") {
+                    Button(displayFont) { showsFonts = true }
+                }
+                Stepper(value: preferences.$fontSize, in: 10...44) {
+                    LabeledContent("字号", value: "\(preferences.fontSize) pt")
+                }
+                Stepper(value: preferences.$lineHeight, in: 1...2.5, step: 0.1) {
+                    LabeledContent("行高", value: "\(preferences.lineHeight.formatted(.number.precision(.fractionLength(1)))) 倍")
+                }
+                Stepper(value: preferences.$horizontalPadding, in: 0...88, step: 4) {
+                    LabeledContent("左右留白", value: "\(preferences.horizontalPadding) pt")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 500)
+        .sheet(isPresented: $showsFonts) {
+            NovelFontPicker(selection: preferences.$fontName)
+        }
+    }
+
+    private var displayFont: String {
+        NSFont(name: preferences.fontName, size: 13)?.displayName ?? "系统字体"
+    }
+}
+
+private struct NovelFontPicker: View {
+    private struct FontChoice: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var fonts: [FontChoice] = []
+
+    var body: some View {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let available = search.isEmpty ? fonts : fonts.filter {
+            $0.name.localizedStandardContains(search) || $0.id.localizedStandardContains(search)
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("选择小说字体").font(.headline)
+                Spacer()
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            TextField("搜索 Mac 字体", text: $query)
+                .textFieldStyle(.roundedBorder)
+            List {
+                if search.isEmpty {
+                    fontRow("系统字体", id: "")
+                }
+                ForEach(available) { font in
+                    fontRow(font.name, id: font.id)
+                }
+            }
+            .listStyle(.inset)
+            .overlay {
+                if !search.isEmpty && available.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+        }
+        .padding()
+        .frame(width: 440, height: 460)
+        .task {
+            let names = NSFontManager.shared.availableFonts
+            fonts = Set(names).map { name in
+                FontChoice(id: name, name: NSFont(name: name, size: 13)?.displayName ?? name)
+            }.sorted { a, b in
+                let order = a.name.localizedStandardCompare(b.name)
+                return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+            }
+        }
+    }
+
+    private func fontRow(_ name: String, id: String) -> some View {
+        Button {
+            selection = id
+            dismiss()
+        } label: {
+            HStack {
+                Text(name)
+                Spacer()
+                if selection == id {
+                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

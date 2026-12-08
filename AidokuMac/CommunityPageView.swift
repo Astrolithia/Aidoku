@@ -61,7 +61,7 @@ struct CommunityPageView: View {
     @AppStorage("reader.community.firstPageAlone") private var firstPageAlone = false
     @State private var pages: [PageLocation] = []
     @State private var pageIndex: Int?
-    @State private var novel: NSAttributedString?
+    @State private var novel: String?
     @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
     @State private var displayedSpread: DisplayedSpread?
@@ -444,7 +444,7 @@ struct CommunityPageView: View {
             status = "图源没有返回小说正文。"
             return
         }
-        novel = CommunityNovelTextLayout.styledText(string)
+        novel = string
     }
 
     private func recordNovelPosition(_ offset: Int, _ reachedEnd: Bool) {

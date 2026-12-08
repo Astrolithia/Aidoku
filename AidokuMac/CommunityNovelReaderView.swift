@@ -2,70 +2,105 @@ import AppKit
 import SwiftUI
 
 struct CommunityNovelReaderView: View {
-    private enum Mode: String {
-        case paged
-        case scroll
+    private struct PreparedNovel {
+        let text: NSAttributedString
+        let typography: CommunityNovelPreferences.Typography
     }
 
-    let text: NSAttributedString
+    let text: String
     let onRead: (Int, Bool) -> Void
 
-    @AppStorage("reader.community.novelLayout") private var mode = Mode.scroll
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: Int
+    @State private var prepared: PreparedNovel?
+    private var preferences = CommunityNovelPreferences()
 
-    init(text: NSAttributedString, startingOffset: Int, onRead: @escaping (Int, Bool) -> Void) {
+    init(text: String, startingOffset: Int, onRead: @escaping (Int, Bool) -> Void) {
         self.text = text
         self.onRead = onRead
-        _offset = State(initialValue: min(max(0, startingOffset), max(0, text.length - 1)))
+        _offset = State(initialValue: min(max(0, startingOffset), max(0, text.utf16.count - 1)))
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            Picker("小说阅读方式", selection: $mode) {
-                Text("分页").tag(Mode.paged)
-                Text("滚动").tag(Mode.scroll)
+            Picker("小说阅读方式", selection: preferences.$layout) {
+                ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
+                    Text(layout.title).tag(layout)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 180)
 
-            if mode == .paged {
-                CommunityNovelPagedView(text: text, offset: $offset, onRead: onRead)
-            } else {
-                GeometryReader { geometry in
-                    CommunityNovelScrollView(text: text, startingOffset: offset, onRead: reportScroll)
+            if let prepared {
+                if preferences.layout == .paged {
+                    CommunityNovelPagedView(
+                        text: prepared.text,
+                        typography: prepared.typography,
+                        animates: preferences.animation == .pageCurl && !reduceMotion,
+                        offset: $offset,
+                        onRead: onRead
+                    )
+                } else {
+                    GeometryReader { geometry in
+                        CommunityNovelScrollView(
+                            text: prepared.text,
+                            horizontalPadding: prepared.typography.horizontalPadding,
+                            startingOffset: offset,
+                            onRead: reportScroll
+                        )
+                        .id(prepared.typography)
                         .frame(width: min(geometry.size.width, 752))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: preferences.typography, initial: true) { _, typography in
+            prepared = PreparedNovel(
+                text: CommunityNovelTextLayout.styledText(text, typography: typography),
+                typography: typography
+            )
+        }
     }
 
     private func reportScroll(_ location: Int, _ reachedEnd: Bool) {
-        guard mode == .scroll else { return }
+        guard preferences.layout == .scroll else { return }
         offset = location
         onRead(location, reachedEnd)
     }
 }
 
 private struct CommunityNovelPagedView: View {
+    private struct Layout: Equatable {
+        let size: CGSize
+        let typography: CommunityNovelPreferences.Typography
+    }
+
     let text: NSAttributedString
+    let typography: CommunityNovelPreferences.Typography
+    let animates: Bool
     @Binding var offset: Int
     let onRead: (Int, Bool) -> Void
 
     @State private var ranges: [NSRange] = []
+    @State private var pageTurn: CommunityNovelPageTurn?
     @State private var focusRequest = 0
 
     var body: some View {
         GeometryReader { geometry in
             let size = CGSize(
-                width: max(1, min(720, floor(geometry.size.width - 32))),
+                width: max(1, floor(min(752, geometry.size.width) - typography.horizontalPadding * 2)),
                 height: max(1, floor(geometry.size.height - 48))
             )
             paginatedBody(size: size)
-                .onChange(of: size, initial: true) { _, newSize in
-                    ranges = CommunityNovelTextLayout.pageRanges(in: text, size: newSize)
+                .onChange(of: Layout(size: size, typography: typography), initial: true) { _, layout in
+                    pageTurn = nil
+                    ranges = CommunityNovelTextLayout.pageRanges(in: text, size: layout.size)
+                    // Preserve the actual character offset across repagination.
                     reportPage()
                 }
         }
@@ -81,7 +116,13 @@ private struct CommunityNovelPagedView: View {
             VStack(spacing: 8) {
                 pageControls(index)
                     .frame(height: 28)
-                CommunityNovelPageSurface(text: text, range: ranges[index])
+                CommunityNovelPageSurface(
+                    text: text,
+                    range: ranges[index],
+                    typography: typography,
+                    animates: animates,
+                    turn: pageTurn
+                )
                     .frame(width: size.width, height: size.height)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -122,7 +163,9 @@ private struct CommunityNovelPagedView: View {
 
     private func turn(by delta: Int) {
         guard let pageIndex, ranges.indices.contains(pageIndex + delta) else { return }
-        offset = ranges[pageIndex + delta].location
+        let destination = ranges[pageIndex + delta]
+        pageTurn = CommunityNovelPageTurn(from: ranges[pageIndex], to: destination, forward: delta > 0)
+        offset = destination.location
         focusRequest &+= 1
         reportPage()
     }
@@ -135,12 +178,15 @@ private struct CommunityNovelPagedView: View {
 
 @MainActor
 enum CommunityNovelTextLayout {
-    static func styledText(_ string: String) -> NSAttributedString {
+    static func styledText(
+        _ string: String,
+        typography: CommunityNovelPreferences.Typography
+    ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
-        paragraph.lineSpacing = 5
+        paragraph.lineHeightMultiple = typography.lineHeight
         return NSAttributedString(string: string, attributes: [
-            .font: NSFont.systemFont(ofSize: 17),
+            .font: typography.font,
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: paragraph
         ])
@@ -189,34 +235,14 @@ enum CommunityNovelTextLayout {
     }
 }
 
-private struct CommunityNovelPageSurface: NSViewRepresentable {
-    let text: NSAttributedString
-    let range: NSRange
-
-    final class Coordinator {
-        var displayedRange: NSRange?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSTextView {
-        CommunityNovelTextLayout.makeTextView(inset: .zero)
-    }
-
-    func updateNSView(_ view: NSTextView, context: Context) {
-        guard context.coordinator.displayedRange != range else { return }
-        context.coordinator.displayedRange = range
-        view.textStorage?.setAttributedString(text.attributedSubstring(from: range))
-    }
-}
-
 private struct CommunityNovelScrollView: NSViewRepresentable {
     let text: NSAttributedString
+    let horizontalPadding: CGFloat
     let startingOffset: Int
     let onRead: (Int, Bool) -> Void
 
     func makeNSView(context: Context) -> ScrollSurface {
-        let view = ScrollSurface(frame: .zero)
+        let view = ScrollSurface(horizontalPadding: horizontalPadding)
         view.initialOffset = startingOffset
         view.reader.textStorage?.setAttributedString(text)
         view.onRead = onRead
@@ -228,7 +254,7 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
     }
 
     final class ScrollSurface: NSScrollView {
-        let reader = CommunityNovelTextLayout.makeTextView(inset: NSSize(width: 16, height: 12))
+        let reader: NSTextView
         var initialOffset: Int?
         var onRead: ((Int, Bool) -> Void)?
         private var laidOutSize = CGSize.zero
@@ -236,8 +262,9 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
         private var reportedEnd = false
         private var reportPending = false
 
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
+        init(horizontalPadding: CGFloat) {
+            reader = CommunityNovelTextLayout.makeTextView(inset: NSSize(width: horizontalPadding, height: 12))
+            super.init(frame: .zero)
             drawsBackground = false
             hasVerticalScroller = true
             documentView = reader
@@ -255,7 +282,8 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
         override func layout() {
             super.layout()
             let size = contentView.bounds.size
-            guard size.width > 32, size.height > 0, size != laidOutSize || initialOffset != nil,
+            guard size.width > reader.textContainerInset.width * 2, size.height > 0,
+                  size != laidOutSize || initialOffset != nil,
                   let manager = reader.layoutManager, let container = reader.textContainer else { return }
 
             let restoreOffset = initialOffset ?? (laidOutSize.width == size.width ? nil : reportedOffset)
