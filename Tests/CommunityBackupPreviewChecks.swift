@@ -77,7 +77,8 @@ struct CommunityBackupPreviewChecks {
         try verifyReadMarkImport(date: date)
         try verifyResumeImport(date: date)
         try verifyProgressExport(date: date)
-        print("Community backup preview, library merge, and progress import/export checks passed")
+        try verifyHistoryMerge(date: date)
+        print("Community backup preview, library merge, progress import/export, and history checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -504,6 +505,89 @@ struct CommunityBackupPreviewChecks {
                    "round-trip resumes at the same physical page")
         try expect(storage("middle").resumePageIndex(pageCount: 13, allowsImportedResume: true, in: restored) == 0,
                    "a round-tripped position still requires the same actual page count")
+    }
+
+    private static func verifyHistoryMerge(date: Date) throws {
+        typealias Plan = CommunityBackupReconciliation
+        struct LocalEntry: Equatable {
+            let id: Plan.ChapterID
+            let title: String
+            let date: Date
+        }
+        func chapter(_ key: String, source: String = "zh.ready", work: String = "work") -> Plan.ChapterID {
+            .init(work: .init(sourceID: source, mangaKey: work), chapterKey: key)!
+        }
+        func row(_ id: Plan.ChapterID, _ readAt: Date?) -> [String: Any] {
+            var result: [String: Any] = ["sourceId": id.work.sourceID, "mangaId": id.work.mangaKey, "chapterId": id.chapterKey]
+            if let readAt { result["dateRead"] = readAt }
+            return result
+        }
+        let local = chapter("local"), newest = chapter("newest"), second = chapter("second", work: "local-metadata")
+        let overflow = chapter("overflow")
+        let installed: Set = ["zh.ready"]
+        let localBook = CommunityBackupLibraryMerge.Book(id: second.work, title: "Local title", url: nil, cover: nil, viewer: nil)
+        let fixture: [String: Any] = [
+            "date": date,
+            "manga": [
+                ["sourceId": newest.work.sourceID, "id": newest.work.mangaKey, "title": "Backup title"],
+                ["sourceId": second.work.sourceID, "id": second.work.mangaKey, "title": "Outdated title"]
+            ],
+            "chapters": [
+                ["sourceId": newest.work.sourceID, "mangaId": newest.work.mangaKey, "id": newest.chapterKey, "title": "From backup"],
+                ["sourceId": second.work.sourceID, "mangaId": second.work.mangaKey, "id": second.chapterKey, "chapter": 7]
+            ] as [[String: Any]],
+            "history": [
+                row(local, date.addingTimeInterval(100)), row(newest, date), row(overflow, date.addingTimeInterval(1)),
+                row(chapter("no-date"), nil), row(chapter("no-real-date"), .distantPast),
+                row(chapter("missing", source: "zh.missing"), date.addingTimeInterval(40)),
+                row(chapter("built-in", source: "komga.server"), date.addingTimeInterval(50)),
+                row(chapter("no-metadata", work: "unknown"), date.addingTimeInterval(60)),
+                row(second, date.addingTimeInterval(8)), row(newest, date.addingTimeInterval(9)),
+                ["sourceId": "zh.ready", "mangaId": "work", "dateRead": date]
+            ]
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: fixture, format: .binary, options: 0)
+        let capacity = CommunityBackupHistoryMerge.capacity
+        let snapshot = Plan.LocalSnapshot(
+            library: [second.work], history: [local], historyCount: capacity - 2, libraryMetadata: [second.work: localBook]
+        )
+        let preview = try CommunityBackupPreview.decode(data, installedSourceIDs: installed, local: snapshot)
+        guard let plan = preview.reconciliation else { throw Failure(reason: "missing history preview") }
+        let additions = plan.historyMerge.additions
+        try expect(additions.map(\.id) == [newest, second], "latest valid history fills only the two actual remaining slots")
+        try expect(additions[0].dateRead == date.addingTimeInterval(9) && additions[0].chapterTitle == "From backup",
+                   "choose the latest duplicate and preserve the original title and read date")
+        try expect(additions[1].book.title == "Local title" && additions[1].chapterTitle == "第 7 话", "use local work metadata and fallback chapter number")
+        let summary = plan.historySummary
+        try expect(summary[.keepLocal] == 1 && summary[.add] == 2 && summary.skipped == 8, "account for every backup history row")
+        try expect(summary[.historyCapacity] == 1 && summary[.invalidHistoryDate] == 2 && summary[.duplicate] == 1,
+                   "count full history, missing date and duplicate separately")
+        try expect(summary[.missingSource] == 1 && summary[.unsupportedSource] == 1 && summary[.missingMetadata] == 1
+                   && summary[.invalidIdentity] == 1, "skip inaccessible sources and incomplete records")
+
+        func makeEntry(_ candidate: CommunityBackupHistoryMerge.Entry) -> LocalEntry {
+            .init(id: candidate.id, title: candidate.chapterTitle, date: candidate.dateRead)
+        }
+        let original = [LocalEntry(id: local, title: "Original", date: date.addingTimeInterval(10))]
+            + (1..<(capacity - 2)).map { LocalEntry(id: chapter("existing-\($0)"), title: "Existing", date: date.addingTimeInterval(-Double($0))) }
+        let originalIDs = Set(original.map(\.id))
+        let merged = plan.historyMerge.merge(into: original, installedSources: installed, identity: \.id, dateRead: \.date, makeEntry: makeEntry)
+        try expect(merged?.added == 2 && merged?.entries.count == capacity, "merge respects the hard cap")
+        try expect(merged?.entries.filter { originalIDs.contains($0.id) } == original, "never replace, evict or reorder local history")
+        try expect(merged?.entries.prefix(3).map(\.id) == [local, newest, second], "insert the additions in date order")
+        let changed = original + [makeEntry(additions[0])]
+        let updated = plan.historyMerge.merge(into: changed, installedSources: installed, identity: \.id, dateRead: \.date, makeEntry: makeEntry)
+        try expect(updated?.added == 1 && updated?.entries.count == capacity, "recheck local chapter identity and live capacity")
+        let full = changed + [LocalEntry(id: chapter("late-local"), title: "Late local", date: date)]
+        let keptFull = plan.historyMerge.merge(into: full, installedSources: installed, identity: \.id, dateRead: \.date, makeEntry: makeEntry)
+        try expect(keptFull?.entries == full && keptFull?.added == 0, "full local history remains untouched")
+        let removedSource = plan.historyMerge.merge(into: original, installedSources: [], identity: \.id, dateRead: \.date, makeEntry: makeEntry)
+        try expect(removedSource?.entries == original && removedSource?.added == 0, "a source removed after preview is skipped")
+        try expect(plan.historyMerge.merge(into: nil, installedSources: installed, identity: \.id, dateRead: \.date, makeEntry: makeEntry) == nil,
+                   "unreadable local history is not replaced")
+        let unknown = try CommunityBackupPreview.decode(data, installedSourceIDs: installed, local: .init(library: [], history: nil))
+        try expect(unknown.reconciliation?.historyMerge.additions.isEmpty == true && unknown.reconciliation?.historySummary[.unknownLocalStatus] == 7,
+                   "unreadable history cannot produce additions")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

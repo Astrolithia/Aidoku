@@ -31,12 +31,24 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
         /// Nil indicates unreadable storage, not an empty collection.
         let library: Set<WorkID>?
         let history: Set<ChapterID>?
+        let historyCount: Int?
+        let libraryMetadata: [WorkID: CommunityBackupLibraryMerge.Book]
+
+        init(
+            library: Set<WorkID>?, history: Set<ChapterID>?, historyCount: Int? = nil,
+            libraryMetadata: [WorkID: CommunityBackupLibraryMerge.Book] = [:]
+        ) {
+            self.library = library
+            self.history = history
+            self.historyCount = historyCount
+            self.libraryMetadata = libraryMetadata
+        }
     }
 
     enum Outcome: String, CaseIterable, Sendable {
         case add, keepLocal
         case duplicate, invalidIdentity, invalidPageRange, missingSource, unsupportedSource, missingMetadata
-        case unknownSourceStatus, unknownLocalStatus
+        case unknownSourceStatus, unknownLocalStatus, invalidHistoryDate, historyCapacity
 
         var isSkipped: Bool { self != .add && self != .keepLocal }
     }
@@ -47,20 +59,23 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
         subscript(_ outcome: Outcome) -> Int { counts[outcome, default: 0] }
         var skipped: Int { counts.reduce(0) { $0 + ($1.key.isSkipped ? $1.value : 0) } }
 
-        fileprivate mutating func record(_ outcome: Outcome) { counts[outcome, default: 0] += 1 }
+        mutating func record(_ outcome: Outcome) { counts[outcome, default: 0] += 1 }
     }
 
     let library: Summary
     let progress: Summary
     let readMarksSummary: Summary
     let resumeSummary: Summary
+    let historySummary: Summary
     let libraryMerge: CommunityBackupLibraryMerge
     let readMarks: CommunityBackupReadMarks
     let resumePages: CommunityBackupResumePages
+    let historyMerge: CommunityBackupHistoryMerge
 
     static func make(
         library: [WorkID?], metadata: [WorkID: CommunityBackupLibraryMerge.Book], progress: [ChapterID?],
         completedChapters: [ChapterID?], resumeCandidates: [CommunityBackupResumePages.Candidate],
+        historyCandidates: [CommunityBackupHistoryMerge.Candidate], chapterTitles: [ChapterID: String],
         installedSources: Set<String>?, unsupportedSources: Set<String>, local: LocalSnapshot,
         hasSavedProgress: (ChapterID) -> Bool
     ) throws -> Self {
@@ -121,9 +136,14 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
             if outcome == .add { resumes.append(.init(chapter: chapter, position: position)) }
             resumeSummary.record(outcome)
         }
+        let (historySummary, historyMerge) = try CommunityBackupHistoryMerge.prepare(
+            candidates: historyCandidates, chapterTitles: chapterTitles, metadata: metadata,
+            local: local, sourceBlocker: sourceBlocker
+        )
         return Self(
             library: librarySummary, progress: progressSummary, readMarksSummary: readMarksSummary, resumeSummary: resumeSummary,
-            libraryMerge: .init(additions: additions), readMarks: .init(chapters: readMarks), resumePages: .init(entries: resumes)
+            historySummary: historySummary, libraryMerge: .init(additions: additions), readMarks: .init(chapters: readMarks),
+            resumePages: .init(entries: resumes), historyMerge: historyMerge
         )
     }
 

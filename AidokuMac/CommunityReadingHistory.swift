@@ -22,7 +22,7 @@ final class CommunityReadingHistory: ObservableObject {
     @Published private(set) var storageError: String?
 
     private static let storageKey = "reader.community.history.v1"
-    private static let maximumEntries = 100
+    private static let maximumEntries = CommunityBackupHistoryMerge.capacity
     private let defaults = UserDefaults.standard
     private var canSaveHistory = true
 

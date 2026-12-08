@@ -163,11 +163,14 @@ struct CommunityBackupPreviewView: View {
 
     private func inspect(_ url: URL) async {
         let installed = (try? CommunitySourceLoader.installedSources()).map { Set($0.map(\.id)) }
+        let localBooks = (try? library.backupBooks()) ?? []
         let local = CommunityBackupReconciliation.LocalSnapshot(
             library: library.loadError == nil ? Set(library.entries.compactMap { entry in
                 CommunityBackupReconciliation.WorkID(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
             }) : nil,
-            history: history.backupChapterIDs
+            history: history.backupChapterIDs,
+            historyCount: history.entries.count,
+            libraryMetadata: Dictionary(localBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         )
         do {
             let preview = try await CommunityBackupPreview.read(from: url, installedSourceIDs: installed, local: local)
@@ -243,7 +246,17 @@ struct CommunityBackupPreviewView: View {
                 } header: {
                     Text(finishedImports.isEmpty ? "导入对账（仅预览）" : "导入前对账")
                 } footer: {
-                    Text("保留本机已有记录。打开漫画后才核对总页数；小说文字位置、历史和分类不导入。")
+                    Text("保留本机已有记录。打开漫画后才核对总页数；小说文字位置和分类暂不导入。")
+                }
+                Section {
+                    reconciliationSummary("阅读历史", reconciliation.historySummary)
+                    if !reconciliation.historyMerge.additions.isEmpty {
+                        plannedHistoryAdditions(reconciliation.historyMerge.additions)
+                    }
+                } header: {
+                    Text("历史迁移（仅预览）")
+                } footer: {
+                    Text("历史上限 \(CommunityBackupHistoryMerge.capacity) 条。只用备份里较新的记录填补空位，不会删除本机历史，也不写入续读进度。")
                 }
             }
 
@@ -294,6 +307,23 @@ struct CommunityBackupPreviewView: View {
         }
     }
 
+    private func plannedHistoryAdditions(_ entries: [CommunityBackupHistoryMerge.Entry]) -> some View {
+        DisclosureGroup("预计补入的历史") {
+            ForEach(entries.prefix(5), id: \.id) { entry in
+                LabeledContent(
+                    "\(entry.book.title) · \(entry.chapterTitle)",
+                    value: entry.dateRead.formatted(date: .abbreviated, time: .shortened)
+                )
+                .lineLimit(1)
+            }
+            if entries.count > 5 {
+                Text("此处仅显示预计补入的前 5 条记录。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @ViewBuilder
     private func reconciliationSummary(_ title: String, _ summary: CommunityBackupReconciliation.Summary) -> some View {
         let totals = "新增 \(summary[.add].formatted()) · 保留 \(summary[.keepLocal].formatted()) · 跳过 \(summary.skipped.formatted())"
@@ -323,6 +353,8 @@ struct CommunityBackupPreviewView: View {
         case .missingMetadata: "备份中缺少作品资料"
         case .unknownSourceStatus: "暂无法确认图源安装状态"
         case .unknownLocalStatus: "无法读取本机对应记录"
+        case .invalidHistoryDate: "缺少有效的阅读日期"
+        case .historyCapacity: "本机历史没有空位"
         }
     }
 

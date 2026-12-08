@@ -88,6 +88,7 @@ nonisolated struct CommunityBackupPreview: Sendable {
             try CommunityBackupReconciliation.make(
                 library: document.libraryCandidates, metadata: document.workMetadata, progress: document.progressCandidates,
                 completedChapters: document.completedChapters, resumeCandidates: document.resumeCandidates,
+                historyCandidates: document.historyCandidates, chapterTitles: document.chapterTitles,
                 installedSources: installedSourceIDs,
                 unsupportedSources: builtIn, local: $0,
                 hasSavedProgress: hasSavedProgress
@@ -121,13 +122,42 @@ nonisolated private extension CommunityBackupPreview {
         let progressCandidates: [CommunityBackupReconciliation.ChapterID?]
         let completedChapters: [CommunityBackupReconciliation.ChapterID?]
         let resumeCandidates: [CommunityBackupResumePages.Candidate]
+        let historyCandidates: [CommunityBackupHistoryMerge.Candidate]
+        let chapterTitles: [CommunityBackupReconciliation.ChapterID: String]
 
         private enum Key: String, CodingKey {
             case date, name, version, automatic, library, categories, history, chapters, manga, sources
             case settings, trackItems, readingSessions, vocabulary, updates, sourceLists
         }
 
-        private struct SourceReference: Decodable { let sourceId: String? }
+        private struct ChapterDetails: Decodable {
+            let sourceId: String?
+            let mangaId: String?
+            let id: String?
+            let title: String?
+            let number: Double?
+
+            private enum Key: String, CodingKey { case sourceId, mangaId, id, title, chapter }
+
+            init(from decoder: any Decoder) throws {
+                let row = try decoder.container(keyedBy: Key.self)
+                sourceId = try row.decodeIfPresent(String.self, forKey: .sourceId)
+                mangaId = try? row.decodeIfPresent(String.self, forKey: .mangaId)
+                id = try? row.decodeIfPresent(String.self, forKey: .id)
+                title = try? row.decodeIfPresent(String.self, forKey: .title)
+                number = try? row.decodeIfPresent(Double.self, forKey: .chapter)
+            }
+
+            var namedChapter: (CommunityBackupReconciliation.ChapterID, String)? {
+                guard let chapterID = CommunityBackupReconciliation.ChapterID(
+                    work: .init(sourceID: sourceId, mangaKey: mangaId), chapterKey: id
+                ) else { return nil }
+                if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return (chapterID, title) }
+                if let number, number.isFinite { return (chapterID, "第 \(number.formatted()) 话") }
+                return nil
+            }
+        }
+
         private struct Library: Decodable {
             let sourceId: String?
             let mangaId: String?
@@ -191,6 +221,7 @@ nonisolated private extension CommunityBackupPreview {
             var resumeCandidate: CommunityBackupResumePages.Candidate {
                 .init(chapter: chapterID, position: .init(pageNumber: progress, totalPages: total, dateRead: dateRead))
             }
+            var historyCandidate: CommunityBackupHistoryMerge.Candidate { .init(chapter: chapterID, dateRead: dateRead) }
         }
 
         private struct Source: Decodable {
@@ -237,7 +268,7 @@ nonisolated private extension CommunityBackupPreview {
 
             let library = try root.decodeIfPresent([Library].self, forKey: .library) ?? []
             let manga = try root.decodeIfPresent([Manga].self, forKey: .manga) ?? []
-            let chapters = try root.decodeIfPresent([SourceReference].self, forKey: .chapters) ?? []
+            let chapters = try root.decodeIfPresent([ChapterDetails].self, forKey: .chapters) ?? []
             let categories = try root.decodeIfPresent([Category].self, forKey: .categories) ?? []
             let history = try root.decodeIfPresent([History].self, forKey: .history) ?? []
             let sources = try root.decodeIfPresent([Source].self, forKey: .sources) ?? []
@@ -249,6 +280,8 @@ nonisolated private extension CommunityBackupPreview {
             progressCandidates = history.lazy.filter(\.hasProgress).map(\.chapterID)
             completedChapters = history.lazy.filter { $0.completed == true }.map(\.chapterID)
             resumeCandidates = history.lazy.filter { $0.completed != true && $0.hasProgress }.map(\.resumeCandidate)
+            historyCandidates = history.map(\.historyCandidate)
+            chapterTitles = Dictionary(chapters.compactMap(\.namedChapter), uniquingKeysWith: { first, _ in first })
             counts = Counts(
                 library: library.count,
                 categories: categories.count,
