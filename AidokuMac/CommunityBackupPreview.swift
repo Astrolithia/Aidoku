@@ -87,7 +87,8 @@ nonisolated struct CommunityBackupPreview: Sendable {
         let reconciliation = try local.map {
             try CommunityBackupReconciliation.make(
                 library: document.libraryCandidates, metadata: document.workMetadata, progress: document.progressCandidates,
-                installedSources: installedSourceIDs, unsupportedSources: builtIn, local: $0,
+                completedChapters: document.completedChapters, installedSources: installedSourceIDs,
+                unsupportedSources: builtIn, local: $0,
                 hasSavedProgress: hasSavedProgress
             )
         }
@@ -117,6 +118,7 @@ nonisolated private extension CommunityBackupPreview {
         let libraryCandidates: [CommunityBackupReconciliation.WorkID?]
         let workMetadata: [CommunityBackupReconciliation.WorkID: CommunityBackupLibraryMerge.Book]
         let progressCandidates: [CommunityBackupReconciliation.ChapterID?]
+        let completedChapters: [CommunityBackupReconciliation.ChapterID?]
 
         private enum Key: String, CodingKey {
             case date, name, version, automatic, library, categories, history, chapters, manga, sources
@@ -224,12 +226,13 @@ nonisolated private extension CommunityBackupPreview {
                 manga.lazy.compactMap(\.book).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
             )
             progressCandidates = history.lazy.filter(\.hasProgress).map(\.chapterID)
+            completedChapters = history.lazy.filter { $0.completed == true }.map(\.chapterID)
             counts = Counts(
                 library: library.count,
                 categories: categories.count,
                 history: history.count,
                 readingProgress: progressCandidates.count,
-                completed: history.count { $0.completed == true },
+                completed: completedChapters.count,
                 chapterMetadata: chapters.count
             )
 

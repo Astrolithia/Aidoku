@@ -52,11 +52,13 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
 
     let library: Summary
     let progress: Summary
+    let readMarksSummary: Summary
     let libraryMerge: CommunityBackupLibraryMerge
+    let readMarks: CommunityBackupReadMarks
 
     static func make(
         library: [WorkID?], metadata: [WorkID: CommunityBackupLibraryMerge.Book], progress: [ChapterID?],
-        installedSources: Set<String>?, unsupportedSources: Set<String>, local: LocalSnapshot,
+        completedChapters: [ChapterID?], installedSources: Set<String>?, unsupportedSources: Set<String>, local: LocalSnapshot,
         hasSavedProgress: (ChapterID) -> Bool
     ) throws -> Self {
         func sourceBlocker(_ source: String) -> Outcome? {
@@ -74,7 +76,7 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
             additions.append(book)
             return .add
         }
-        let progressSummary = try summarize(progress) { chapter in
+        func progressOutcome(_ chapter: ChapterID) -> Outcome {
             // A local page (including page zero), read flag, or text position always wins.
             if hasSavedProgress(chapter) { return .keepLocal }
             guard let history = local.history else { return .unknownLocalStatus }
@@ -82,7 +84,17 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
             if history.contains(chapter) { return .keepLocal }
             return sourceBlocker(chapter.work.sourceID) ?? .add
         }
-        return Self(library: librarySummary, progress: progressSummary, libraryMerge: .init(additions: additions))
+        let progressSummary = try summarize(progress, classify: progressOutcome)
+        var readMarks: [ChapterID] = []
+        let readMarksSummary = try summarize(completedChapters) { chapter in
+            let outcome = progressOutcome(chapter)
+            if outcome == .add { readMarks.append(chapter) }
+            return outcome
+        }
+        return Self(
+            library: librarySummary, progress: progressSummary, readMarksSummary: readMarksSummary,
+            libraryMerge: .init(additions: additions), readMarks: .init(chapters: readMarks)
+        )
     }
 
     private static func summarize<ID: Hashable>(

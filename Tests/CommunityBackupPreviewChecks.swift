@@ -74,7 +74,8 @@ struct CommunityBackupPreviewChecks {
         try verifyReconciliation(date: date)
         try verifyLibraryMerge(date: date)
         try verifyLibraryExport(date: date)
-        print("Community backup preview, library merge, and export checks passed")
+        try verifyReadMarkImport(date: date)
+        print("Community backup preview, library merge, export, and read mark checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -284,6 +285,74 @@ struct CommunityBackupPreviewChecks {
             _ = try CommunityBackupExport.encode(books: [invalid], date: date, version: nil)
             throw Failure(reason: "incomplete library was exported")
         } catch CommunityBackupExport.ExportError.invalidWork { }
+    }
+
+    private static func verifyReadMarkImport(date: Date) throws {
+        typealias Plan = CommunityBackupReconciliation
+        func chapter(_ key: String, source: String = "zh.ready") -> Plan.ChapterID {
+            .init(work: .init(sourceID: source, mangaKey: "work"), chapterKey: key)!
+        }
+        func storage(_ id: Plan.ChapterID) -> CommunityChapterProgress {
+            .init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
+        }
+        func row(_ id: Plan.ChapterID, page: Int? = nil, completed: Bool = true) -> [String: Any] {
+            var result: [String: Any] = [
+                "sourceId": id.work.sourceID, "mangaId": id.work.mangaKey, "chapterId": id.chapterKey,
+                "completed": completed, "dateRead": date
+            ]
+            if let page { result["progress"] = page }
+            return result
+        }
+        let fresh = chapter("fresh"), ongoing = chapter("ongoing"), duplicate = chapter("duplicate")
+        let localPage = chapter("local-page"), localText = chapter("local-text"), localRead = chapter("local-read")
+        let oldHistory = chapter("old-history"), newHistory = chapter("new-history"), newProgress = chapter("new-progress")
+        let removedSource = chapter("fresh", source: "zh.removed-after-preview")
+        let installed: Set = ["zh.ready", removedSource.work.sourceID]
+        let suite = "aib-read-mark-checks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(0, forKey: storage(localPage).pageKey)
+        defaults.set(0, forKey: storage(localText).pageKey + ".textOffset")
+        defaults.set(true, forKey: storage(localRead).completedKey)
+
+        let fixture: [String: Any] = ["date": date, "history": [
+            row(fresh), row(ongoing, page: 7, completed: false),
+            row(duplicate, page: 3, completed: false), row(duplicate), row(duplicate),
+            row(localPage), row(localText), row(localRead), row(oldHistory), row(newHistory), row(newProgress),
+            row(chapter("missing", source: "zh.missing")), row(chapter("server", source: "komga.server")), row(removedSource),
+            ["sourceId": "zh.ready", "mangaId": "work", "completed": true]
+        ]]
+        let data = try PropertyListSerialization.data(fromPropertyList: fixture, format: .binary, options: 0)
+        let preview = try CommunityBackupPreview.decode(data, installedSourceIDs: installed, local: .init(library: [], history: [oldHistory])) {
+            storage($0).hasSavedProgress(in: defaults)
+        }
+        guard let plan = preview.reconciliation else { throw Failure(reason: "missing read mark plan") }
+        try expect(plan.readMarks.chapters == [fresh, duplicate, newHistory, newProgress, removedSource],
+                   "only explicit completion flags, including one after a duplicate unfinished record")
+        let summary = plan.readMarksSummary
+        try expect(summary[.add] == 5 && summary[.keepLocal] == 4 && summary.skipped == 4,
+                   "match estimated marks to actual candidates and local records")
+        try expect(summary[.missingSource] == 1 && summary[.unsupportedSource] == 1 && summary[.invalidIdentity] == 1 && summary[.duplicate] == 1,
+                   "report precisely why completed rows were skipped")
+
+        // Simulate a reader writing progress and a source being removed after the preview.
+        defaults.set(3, forKey: storage(newProgress).pageKey)
+        let before = defaults.persistentDomain(forName: suite) ?? [:]
+        do {
+            _ = try plan.readMarks.apply(installedSources: installed, localHistory: nil, in: defaults)
+            throw Failure(reason: "unreadable current history was treated as empty")
+        } catch CommunityBackupReadMarks.ImportError.localHistoryUnavailable { }
+        try expect(defaults.persistentDomain(forName: suite) as NSDictionary? == before as NSDictionary, "blocked import is read-only")
+
+        let added = try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], in: defaults)
+        try expect(added == 2, "recheck late local progress, late history and removed sources")
+        var expected = before
+        expected[storage(fresh).completedKey] = true
+        expected[storage(duplicate).completedKey] = true
+        try expect(defaults.persistentDomain(forName: suite) as NSDictionary? == expected as NSDictionary,
+                   "write only the two completion flags; don't write resume pages, offsets, or history")
+        try expect(try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], in: defaults) == 0,
+                   "reapplying read marks is idempotent")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

@@ -36,6 +36,15 @@ final class CommunityReadingHistory: ObservableObject {
         }
     }
 
+    var backupChapterIDs: Set<CommunityBackupReconciliation.ChapterID>? {
+        guard storageError == nil else { return nil }
+        return Set(entries.compactMap { entry in
+            CommunityBackupReconciliation.ChapterID(
+                work: .init(sourceID: entry.manga.sourceID, mangaKey: entry.manga.mangaKey), chapterKey: entry.chapterKey
+            )
+        })
+    }
+
     func record(
         manga: CommunityLibraryEntry,
         chapter: AidokuRunner.Chapter

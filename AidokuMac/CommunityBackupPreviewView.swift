@@ -14,8 +14,41 @@ struct CommunityBackupPreviewView: View {
         case failed(String)
     }
 
+    private enum ImportAction {
+        enum Kind: Hashable {
+            case library, readMarks
+            var name: String { self == .library ? "作品" : "已读标记" }
+            var unit: String { (self == .library ? "部" : "条") + name }
+        }
+
+        case library(CommunityBackupLibraryMerge)
+        case readMarks(CommunityBackupReadMarks)
+
+        var kind: Kind {
+            switch self {
+            case .library: .library
+            case .readMarks: .readMarks
+            }
+        }
+
+        var count: Int {
+            switch self {
+            case .library(let plan): plan.additions.count
+            case .readMarks(let plan): plan.chapters.count
+            }
+        }
+
+        var confirmation: String {
+            let estimate = "预计最多新增 \(count.formatted()) \(kind.unit)。"
+            switch self {
+            case .library: return estimate + "不会覆盖本机作品，也不会写入章节进度、历史、分类或设置。"
+            case .readMarks: return estimate + "只补充已读标记，保留本机已有进度和历史，不导入续读页码。"
+            }
+        }
+    }
+
     private enum ImportFeedback {
-        case completed(added: Int, remaining: Int)
+        case completed(ImportAction.Kind, added: Int, remaining: Int)
         case failed(String)
     }
 
@@ -26,19 +59,17 @@ struct CommunityBackupPreviewView: View {
     @State private var request: Request?
     @State private var phase: Phase = .chooseFile
     @State private var showsImportConfirmation = false
+    @State private var pendingImport: ImportAction?
+    @State private var finishedImports: Set<ImportAction.Kind> = []
     @State private var importFeedback: ImportFeedback?
 
     private let backupType = UTType.aidokuBackup
 
-    private var importFinished: Bool {
-        if case .completed? = importFeedback { return true }
-        return false
-    }
-
-    private var importPlan: CommunityBackupLibraryMerge? {
-        guard !importFinished, case .preview(let preview) = phase,
-              let plan = preview.reconciliation?.libraryMerge, !plan.additions.isEmpty else { return nil }
-        return plan
+    private var availableImports: [ImportAction] {
+        guard case .preview(let preview) = phase, let reconciliation = preview.reconciliation else { return [] }
+        return [.library(reconciliation.libraryMerge), .readMarks(reconciliation.readMarks)].filter {
+            $0.count > 0 && !finishedImports.contains($0.kind)
+        }
     }
 
     var body: some View {
@@ -49,7 +80,7 @@ struct CommunityBackupPreviewView: View {
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
-            Text("选择文件只会预览；确认后才会向本机书库新增作品。")
+            Text("选择文件只会预览；确认后才会新增书库作品或章节已读标记。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -69,19 +100,25 @@ struct CommunityBackupPreviewView: View {
             HStack {
                 Button("选择备份…", systemImage: "folder") { showsPicker = true }
                 Spacer()
-                if importPlan != nil {
-                    Button("导入书库…", systemImage: "books.vertical") { showsImportConfirmation = true }
+                ForEach(availableImports, id: \.kind) { action in
+                    Button(
+                        action.kind == .library ? "导入书库…" : "导入已读标记…",
+                        systemImage: action.kind == .library ? "books.vertical" : "checkmark.circle"
+                    ) {
+                        pendingImport = action
+                        showsImportConfirmation = true
+                    }
                 }
             }
         }
         .padding(16)
         .frame(width: 520, height: 550)
         .fileImporter(isPresented: $showsPicker, allowedContentTypes: [backupType], onCompletion: selectFile)
-        .alert("只新增书库作品？", isPresented: $showsImportConfirmation, presenting: importPlan) { plan in
-            Button("取消", role: .cancel) { }
-            Button("确认导入") { importLibrary(plan) }
-        } message: { plan in
-            Text("预计最多新增 \(plan.additions.count.formatted()) 部作品。不会覆盖本机作品，也不会导入阅读进度、历史、分类或设置。")
+        .alert("确认导入？", isPresented: $showsImportConfirmation, presenting: pendingImport) { action in
+            Button("取消", role: .cancel) { pendingImport = nil }
+            Button("确认导入") { applyImport(action) }
+        } message: { action in
+            Text(action.confirmation)
         }
         .task(id: request?.id) {
             if let request { await inspect(request.url) }
@@ -90,6 +127,8 @@ struct CommunityBackupPreviewView: View {
 
     private func selectFile(_ result: Result<URL, Error>) {
         importFeedback = nil
+        pendingImport = nil
+        finishedImports.removeAll()
         switch result {
         case .success(let url):
             phase = .loading
@@ -106,11 +145,7 @@ struct CommunityBackupPreviewView: View {
             library: library.loadError == nil ? Set(library.entries.compactMap { entry in
                 CommunityBackupReconciliation.WorkID(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
             }) : nil,
-            history: history.storageError == nil ? Set(history.entries.compactMap { entry in
-                CommunityBackupReconciliation.ChapterID(
-                    work: .init(sourceID: entry.manga.sourceID, mangaKey: entry.manga.mangaKey), chapterKey: entry.chapterKey
-                )
-            }) : nil
+            history: history.backupChapterIDs
         )
         do {
             let preview = try await CommunityBackupPreview.read(from: url, installedSourceIDs: installed, local: local)
@@ -122,11 +157,20 @@ struct CommunityBackupPreviewView: View {
         }
     }
 
-    private func importLibrary(_ plan: CommunityBackupLibraryMerge) {
-        guard !importFinished else { return }
+    private func applyImport(_ action: ImportAction) {
+        defer { pendingImport = nil }
+        guard !finishedImports.contains(action.kind) else { return }
         do {
-            let added = try library.importBackup(plan)
-            importFeedback = .completed(added: added, remaining: plan.additions.count - added)
+            let added: Int
+            switch action {
+            case .library(let plan):
+                added = try library.importBackup(plan)
+            case .readMarks(let plan):
+                let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
+                added = try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
+            }
+            finishedImports.insert(action.kind)
+            importFeedback = .completed(action.kind, added: added, remaining: action.count - added)
         } catch {
             importFeedback = .failed(error.localizedDescription)
         }
@@ -135,15 +179,15 @@ struct CommunityBackupPreviewView: View {
     @ViewBuilder
     private func importStatus(_ feedback: ImportFeedback) -> some View {
         switch feedback {
-        case .completed(let added, let remaining):
+        case .completed(let kind, let added, let remaining):
             if added == 0 {
-                Text("没有新增作品：候选作品已在本机书库，或对应图源已不可用。")
+                Text("未新增\(kind.name)：本机已有相关记录，或对应图源已不可用。")
                     .font(.callout)
             } else if remaining > 0 {
-                Text("已新增 \(added.formatted()) 部作品；另有 \(remaining.formatted()) 部在复核时跳过。")
+                Text("已新增 \(added.formatted()) \(kind.unit)；另有 \(remaining.formatted()) \(kind.unit)在复核时跳过。")
                     .font(.callout)
             } else {
-                Text("已新增 \(added.formatted()) 部作品。")
+                Text("已新增 \(added.formatted()) \(kind.unit)。")
                     .font(.callout)
             }
         case .failed(let message):
@@ -168,11 +212,12 @@ struct CommunityBackupPreviewView: View {
                     if !reconciliation.libraryMerge.additions.isEmpty {
                         plannedLibraryAdditions(reconciliation.libraryMerge.additions)
                     }
-                    reconciliationSummary("章节进度", reconciliation.progress)
+                    reconciliationSummary("章节进度（仅对账）", reconciliation.progress)
+                    reconciliationSummary("已读标记（可导入）", reconciliation.readMarksSummary)
                 } header: {
-                    Text(importFinished ? "导入前对账" : "导入对账（仅预览）")
+                    Text(finishedImports.isEmpty ? "导入对账（仅预览）" : "导入前对账")
                 } footer: {
-                    Text("保留本机已有记录。只按本机数据估算，不会确认图源上的作品或章节是否仍可用。分类与历史不在本次对账范围内。")
+                    Text("只按本机数据估算，保留已有记录；不会确认图源上的作品或章节是否仍可用。续读页码、历史和分类尚不支持导入。")
                 }
             }
 
