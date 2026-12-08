@@ -103,10 +103,16 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
             let extent = oldPage.extent
             guard extent == newPage.extent else { return }
 
-            let flip = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: extent.width, ty: 0)
+            // With this angle the untransformed curl starts at the upper left.
+            // Flip vertically for the lower left; also flip horizontally for the lower right.
+            let orientation = CGAffineTransform(
+                a: curlsFromRight ? -1 : 1, b: 0, c: 0, d: -1,
+                tx: curlsFromRight ? extent.minX + extent.maxX : 0,
+                ty: extent.minY + extent.maxY
+            )
             let filter = CIFilter.pageCurlWithShadowTransition()
-            filter.inputImage = curlsFromRight ? oldPage : oldPage.transformed(by: flip)
-            filter.targetImage = curlsFromRight ? newPage : newPage.transformed(by: flip)
+            filter.inputImage = oldPage.transformed(by: orientation)
+            filter.targetImage = newPage.transformed(by: orientation)
             filter.backsideImage = CIImage(color: CIColor(cgColor: reader.backgroundColor.cgColor)).cropped(to: extent)
             filter.extent = extent
             filter.shadowExtent = extent
@@ -126,7 +132,8 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
                     if elapsed >= 1 { break }
                     filter.time = Float(elapsed * elapsed * (3 - 2 * elapsed))
                     guard let output = filter.outputImage else { break }
-                    let oriented = curlsFromRight ? output : output.transformed(by: flip)
+                    // The same transform restores the page text without undoing the corner change.
+                    let oriented = output.transformed(by: orientation)
                     guard let frame = Self.renderer.createCGImage(oriented, from: extent) else { break }
                     self?.overlay.image = NSImage(cgImage: frame, size: self?.bounds.size ?? extent.size)
                     try? await Task.sleep(for: .milliseconds(32))
