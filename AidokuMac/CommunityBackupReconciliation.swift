@@ -52,9 +52,10 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
 
     let library: Summary
     let progress: Summary
+    let libraryMerge: CommunityBackupLibraryMerge
 
     static func make(
-        library: [WorkID?], metadata: Set<WorkID>, progress: [ChapterID?],
+        library: [WorkID?], metadata: [WorkID: CommunityBackupLibraryMerge.Book], progress: [ChapterID?],
         installedSources: Set<String>?, unsupportedSources: Set<String>, local: LocalSnapshot,
         hasSavedProgress: (ChapterID) -> Bool
     ) throws -> Self {
@@ -64,11 +65,14 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
             return installedSources.contains(source) ? nil : .missingSource
         }
 
+        var additions: [CommunityBackupLibraryMerge.Book] = []
         let librarySummary = try summarize(library) { work in
             guard let existing = local.library else { return .unknownLocalStatus }
             if existing.contains(work) { return .keepLocal }
             if let blocker = sourceBlocker(work.sourceID) { return blocker }
-            return metadata.contains(work) ? .add : .missingMetadata
+            guard let book = metadata[work] else { return .missingMetadata }
+            additions.append(book)
+            return .add
         }
         let progressSummary = try summarize(progress) { chapter in
             // A local page (including page zero), read flag, or text position always wins.
@@ -78,7 +82,7 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
             if history.contains(chapter) { return .keepLocal }
             return sourceBlocker(chapter.work.sourceID) ?? .add
         }
-        return Self(library: librarySummary, progress: progressSummary)
+        return Self(library: librarySummary, progress: progressSummary, libraryMerge: .init(additions: additions))
     }
 
     private static func summarize<ID: Hashable>(

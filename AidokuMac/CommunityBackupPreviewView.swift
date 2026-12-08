@@ -105,6 +105,9 @@ struct CommunityBackupPreviewView: View {
             if let reconciliation = preview.reconciliation {
                 Section {
                     reconciliationSummary("书库作品", reconciliation.library)
+                    if !reconciliation.libraryMerge.additions.isEmpty {
+                        plannedLibraryAdditions(reconciliation.libraryMerge.additions)
+                    }
                     reconciliationSummary("章节进度", reconciliation.progress)
                 } header: {
                     Text("导入对账（仅预览）")
@@ -145,6 +148,19 @@ struct CommunityBackupPreviewView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func plannedLibraryAdditions(_ books: [CommunityBackupLibraryMerge.Book]) -> some View {
+        DisclosureGroup("预计新增作品") {
+            ForEach(books.prefix(10), id: \.id) { book in
+                LabeledContent(book.title, value: book.id.sourceID)
+            }
+            if books.count > 10 {
+                Text("此处仅显示预计新增的前 10 部作品。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ViewBuilder

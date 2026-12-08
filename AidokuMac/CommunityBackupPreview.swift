@@ -115,7 +115,7 @@ nonisolated private extension CommunityBackupPreview {
         let configuredSourceIDs: Set<String>
         let unsupportedSections: [String]
         let libraryCandidates: [CommunityBackupReconciliation.WorkID?]
-        let workMetadata: Set<CommunityBackupReconciliation.WorkID>
+        let workMetadata: [CommunityBackupReconciliation.WorkID: CommunityBackupLibraryMerge.Book]
         let progressCandidates: [CommunityBackupReconciliation.ChapterID?]
 
         private enum Key: String, CodingKey {
@@ -134,10 +134,27 @@ nonisolated private extension CommunityBackupPreview {
             let sourceId: String?
             let id: String?
             let title: String?
+            let url: String?
+            let cover: String?
+            let viewer: Int?
 
-            var usableWorkID: CommunityBackupReconciliation.WorkID? {
-                guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-                return .init(sourceID: sourceId, mangaKey: id)
+            private enum Key: String, CodingKey { case sourceId, id, title, url, cover, viewer }
+
+            init(from decoder: any Decoder) throws {
+                let row = try decoder.container(keyedBy: Key.self)
+                sourceId = try row.decodeIfPresent(String.self, forKey: .sourceId)
+                id = try row.decodeIfPresent(String.self, forKey: .id)
+                title = try row.decodeIfPresent(String.self, forKey: .title)
+                // Bad optional metadata should not discard a usable work or the backup preview.
+                url = try? row.decodeIfPresent(String.self, forKey: .url)
+                cover = try? row.decodeIfPresent(String.self, forKey: .cover)
+                viewer = try? row.decodeIfPresent(Int.self, forKey: .viewer)
+            }
+
+            var book: CommunityBackupLibraryMerge.Book? {
+                guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let work = CommunityBackupReconciliation.WorkID(sourceID: sourceId, mangaKey: id) else { return nil }
+                return .init(id: work, title: title, url: url, cover: cover, viewer: viewer)
             }
         }
         private struct History: Decodable {
@@ -202,7 +219,10 @@ nonisolated private extension CommunityBackupPreview {
             let history = try root.decodeIfPresent([History].self, forKey: .history) ?? []
             let sources = try root.decodeIfPresent([Source].self, forKey: .sources) ?? []
             libraryCandidates = library.map(\.workID)
-            workMetadata = Set(manga.compactMap(\.usableWorkID))
+            // Preserve the first usable metadata record when the backup repeats a work.
+            workMetadata = Dictionary(
+                manga.lazy.compactMap(\.book).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            )
             progressCandidates = history.lazy.filter(\.hasProgress).map(\.chapterID)
             counts = Counts(
                 library: library.count,

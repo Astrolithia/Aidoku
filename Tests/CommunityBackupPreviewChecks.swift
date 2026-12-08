@@ -72,7 +72,8 @@ struct CommunityBackupPreviewChecks {
             throw Failure(reason: "oversized backup was accepted")
         } catch CommunityBackupPreview.ReadError.tooLarge { }
         try verifyReconciliation(date: date)
-        print("Community backup preview and reconciliation checks passed")
+        try verifyLibraryMerge(date: date)
+        print("Community backup preview, reconciliation, and library merge checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -149,6 +150,77 @@ struct CommunityBackupPreviewChecks {
                    "unreadable library is not an empty library")
         try expect(blocked.reconciliation?.progress[.keepLocal] == 3 && blocked.reconciliation?.progress[.add] == 0,
                    "known progress is protected even when local history is unreadable")
+    }
+
+    private static func verifyLibraryMerge(date: Date) throws {
+        typealias WorkID = CommunityBackupReconciliation.WorkID
+        struct Entry: Equatable {
+            let id: WorkID
+            let title: String
+            let localNote: String?
+        }
+        func id(_ source: String, _ key: String) -> WorkID { .init(sourceID: source, mangaKey: key)! }
+        func book(_ source: String, _ key: String) -> [String: String] { ["sourceId": source, "mangaId": key] }
+        let kept = Entry(id: id("zh.library", "kept"), title: "Local title", localNote: "Keep local-only metadata")
+        let installed: Set = ["zh.library", "zh.library-alt"]
+        let fixture: [String: Any] = [
+            "date": date,
+            "library": [
+                book("zh.library", "kept"), book("zh.library", "fresh"), book("zh.library", "fresh"),
+                book("zh.library-alt", "fresh"), book("zh.missing", "fresh"), book("komga.server", "fresh"),
+                book("zh.library", "blank")
+            ],
+            "manga": [
+                ["sourceId": "zh.library", "id": "kept", "title": "Backup title"],
+                ["sourceId": "zh.library", "id": "fresh", "title": "First usable title", "viewer": 4,
+                 "url": "https://example.invalid/work", "cover": "http://example.invalid/cover.png"],
+                ["sourceId": "zh.library", "id": "fresh", "title": "Later duplicate"],
+                ["sourceId": "zh.library-alt", "id": "fresh", "title": "Other source", "viewer": "unknown legacy value",
+                 "url": "https://example:example@example.invalid/work", "cover": "file:///tmp/cover.png"],
+                ["sourceId": "zh.missing", "id": "fresh", "title": "Missing source"],
+                ["sourceId": "komga.server", "id": "fresh", "title": "Unsupported source"],
+                ["sourceId": "zh.library", "id": "blank", "title": "  "]
+            ] as [[String: Any]],
+            "history": [["sourceId": "zh.library", "mangaId": "progress-only", "chapterId": "1", "progress": 9]]
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: fixture, format: .binary, options: 0)
+        let preview = try CommunityBackupPreview.decode(
+            data, installedSourceIDs: installed, local: .init(library: [kept.id], history: [])
+        )
+        guard let reconciliation = preview.reconciliation else { throw Failure(reason: "missing library merge plan") }
+        let plan = reconciliation.libraryMerge
+        try expect(plan.additions.map(\.id) == [id("zh.library", "fresh"), id("zh.library-alt", "fresh")],
+                   "only planned library additions, in backup order and without duplicates or progress-only entries")
+        try expect(reconciliation.library[.add] == plan.additions.count, "summary equals the concrete additions")
+        let first = plan.additions[0], other = plan.additions[1]
+        try expect(first.title == "First usable title" && first.viewer == .webtoon, "first metadata and original viewer mapping")
+        try expect(first.url?.absoluteString == "https://example.invalid/work"
+                   && first.cover?.absoluteString == "http://example.invalid/cover.png", "web metadata round-trips")
+        try expect(other.url == nil && other.cover == nil && other.viewer == .unknown, "unsafe links and invalid viewer are omitted")
+
+        func makeEntry(_ book: CommunityBackupLibraryMerge.Book) -> Entry {
+            Entry(id: book.id, title: book.title, localNote: nil)
+        }
+        let expandedSources = installed.union(["zh.missing", "komga.server"])
+        guard let merged = plan.merge(into: [kept], installedSources: expandedSources, identity: \.id, makeEntry: makeEntry)
+        else { throw Failure(reason: "merge did not produce an in-memory result") }
+        try expect(merged.entries == [kept, makeEntry(first), makeEntry(other)] && merged.added == 2,
+                   "append only, keep local values and reject works not in the preview even if newly installed")
+        let again = plan.merge(into: merged.entries, installedSources: installed, identity: \.id, makeEntry: makeEntry)
+        try expect(again?.entries == merged.entries && again?.added == 0, "reapplying one plan is idempotent")
+        let freshPreview = try CommunityBackupPreview.decode(
+            data, installedSourceIDs: installed, local: .init(library: Set(merged.entries.map(\.id)), history: [])
+        )
+        try expect(freshPreview.reconciliation?.libraryMerge.additions.isEmpty == true, "reopening the same backup proposes no duplicates")
+
+        let intervening = Entry(id: first.id, title: "Added locally after preview", localNote: "Keep")
+        let changed = plan.merge(into: [kept, intervening], installedSources: ["zh.library"], identity: \.id, makeEntry: makeEntry)
+        try expect(changed?.entries == [kept, intervening] && changed?.added == 0,
+                   "recheck local identity and installed sources at merge time")
+        try expect(plan.merge(into: nil, installedSources: installed, identity: \.id, makeEntry: makeEntry) == nil,
+                   "refuse to merge when the current library cannot be read")
+        try expect(plan.merge(into: [kept], installedSources: nil, identity: \.id, makeEntry: makeEntry) == nil,
+                   "refuse to merge when current sources cannot be confirmed")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {
