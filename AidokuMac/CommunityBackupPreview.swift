@@ -87,7 +87,8 @@ nonisolated struct CommunityBackupPreview: Sendable {
         let reconciliation = try local.map {
             try CommunityBackupReconciliation.make(
                 library: document.libraryCandidates, metadata: document.workMetadata, progress: document.progressCandidates,
-                completedChapters: document.completedChapters, installedSources: installedSourceIDs,
+                completedChapters: document.completedChapters, resumeCandidates: document.resumeCandidates,
+                installedSources: installedSourceIDs,
                 unsupportedSources: builtIn, local: $0,
                 hasSavedProgress: hasSavedProgress
             )
@@ -119,6 +120,7 @@ nonisolated private extension CommunityBackupPreview {
         let workMetadata: [CommunityBackupReconciliation.WorkID: CommunityBackupLibraryMerge.Book]
         let progressCandidates: [CommunityBackupReconciliation.ChapterID?]
         let completedChapters: [CommunityBackupReconciliation.ChapterID?]
+        let resumeCandidates: [CommunityBackupResumePages.Candidate]
 
         private enum Key: String, CodingKey {
             case date, name, version, automatic, library, categories, history, chapters, manga, sources
@@ -165,10 +167,29 @@ nonisolated private extension CommunityBackupPreview {
             let chapterId: String?
             let progress: Int?
             let completed: Bool?
+            let total: Int?
+            let dateRead: Date?
+
+            private enum Key: String, CodingKey { case sourceId, mangaId, chapterId, progress, completed, total, dateRead }
+
+            init(from decoder: any Decoder) throws {
+                let row = try decoder.container(keyedBy: Key.self)
+                sourceId = try row.decodeIfPresent(String.self, forKey: .sourceId)
+                mangaId = try row.decodeIfPresent(String.self, forKey: .mangaId)
+                chapterId = try row.decodeIfPresent(String.self, forKey: .chapterId)
+                progress = try row.decodeIfPresent(Int.self, forKey: .progress)
+                completed = try row.decodeIfPresent(Bool.self, forKey: .completed)
+                // Legacy backups may omit totals or dates; don't use or fail the preview for these positions.
+                total = try? row.decodeIfPresent(Int.self, forKey: .total)
+                dateRead = try? row.decodeIfPresent(Date.self, forKey: .dateRead)
+            }
 
             var hasProgress: Bool { (progress ?? -1) >= 0 || completed == true }
             var chapterID: CommunityBackupReconciliation.ChapterID? {
                 .init(work: .init(sourceID: sourceId, mangaKey: mangaId), chapterKey: chapterId)
+            }
+            var resumeCandidate: CommunityBackupResumePages.Candidate {
+                .init(chapter: chapterID, position: .init(pageNumber: progress, totalPages: total, dateRead: dateRead))
             }
         }
 
@@ -227,6 +248,7 @@ nonisolated private extension CommunityBackupPreview {
             )
             progressCandidates = history.lazy.filter(\.hasProgress).map(\.chapterID)
             completedChapters = history.lazy.filter { $0.completed == true }.map(\.chapterID)
+            resumeCandidates = history.lazy.filter { $0.completed != true && $0.hasProgress }.map(\.resumeCandidate)
             counts = Counts(
                 library: library.count,
                 categories: categories.count,

@@ -38,6 +38,18 @@ struct CommunityPageView: View {
                 return kind == .txt
             }
         }
+
+        var isImagePage: Bool {
+            switch self {
+            case .online(let page, _):
+                switch page.content {
+                case .url, .image: true
+                default: false
+                }
+            case .downloaded(_, let kind):
+                kind == .png
+            }
+        }
     }
 
     let origin: Origin
@@ -554,8 +566,9 @@ struct CommunityPageView: View {
             }
 
             singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
-            let savedIndex = progress.savedPageIndex
-            pageIndex = min(max(savedIndex, 0), list.count - 1)
+            pageIndex = progress.resumePageIndex(
+                pageCount: list.count, allowsImportedResume: list.allSatisfy(\.isImagePage)
+            )
         } catch {
             guard !Task.isCancelled else { return }
             status = "加载章节失败：\(error.localizedDescription)"

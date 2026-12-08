@@ -4,6 +4,7 @@ nonisolated struct CommunityChapterProgress {
     let pageKey: String
 
     var completedKey: String { pageKey + ".completed" }
+    var importedResumeKey: String { pageKey + ".importedResume" }
     private var lastReadKey: String { pageKey + ".lastRead" }
     private var singlePagesKey: String { pageKey + ".singlePages" }
     private var textOffsetKey: String { pageKey + ".textOffset" }
@@ -36,17 +37,35 @@ nonisolated struct CommunityChapterProgress {
         defaults.object(forKey: pageKey) != nil
             || defaults.bool(forKey: completedKey)
             || defaults.object(forKey: textOffsetKey) != nil
+            || importedResume(in: defaults) != nil
     }
 
     var lastReadAt: Date? {
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: pageKey) != nil else { return nil }
-        // Older app versions saved the page but not when it was read.
-        return (defaults.object(forKey: lastReadKey) as? Date) ?? .distantPast
+        if defaults.object(forKey: pageKey) != nil {
+            // Older app versions saved the page but not when it was read.
+            return (defaults.object(forKey: lastReadKey) as? Date) ?? .distantPast
+        }
+        guard !defaults.bool(forKey: completedKey), defaults.object(forKey: textOffsetKey) == nil,
+              let position = importedResume(in: defaults) else { return nil }
+        return position.dateRead ?? .distantPast
     }
 
-    var savedPageIndex: Int {
-        UserDefaults.standard.integer(forKey: pageKey)
+    func resumePageIndex(pageCount: Int, allowsImportedResume: Bool, in defaults: UserDefaults = .standard) -> Int {
+        guard pageCount > 0 else { return 0 }
+        if defaults.object(forKey: pageKey) != nil {
+            return min(max(defaults.integer(forKey: pageKey), 0), pageCount - 1)
+        }
+        guard allowsImportedResume, !defaults.bool(forKey: completedKey),
+              defaults.object(forKey: textOffsetKey) == nil else { return 0 }
+        return importedResume(in: defaults)?.pageIndex(matching: pageCount) ?? 0
+    }
+
+    private func importedResume(in defaults: UserDefaults) -> CommunityBackupResumePages.Position? {
+        guard let data = defaults.data(forKey: importedResumeKey), !data.isEmpty,
+              let position = try? PropertyListDecoder().decode(CommunityBackupResumePages.Position.self, from: data),
+              position.pageIndex(matching: position.pageCount) != nil else { return nil }
+        return position
     }
 
     init(sourceID: String, mangaKey: String, chapterKey: String) {
@@ -57,28 +76,34 @@ nonisolated struct CommunityChapterProgress {
     }
 
     @MainActor
-    func recordDisplayedPage(_ index: Int, pageCount: Int, marksCompletion: Bool = true) {
+    func recordDisplayedPage(
+        _ index: Int, pageCount: Int, marksCompletion: Bool = true, in defaults: UserDefaults = .standard
+    ) {
         guard index >= 0, index < pageCount else { return }
 
-        let defaults = UserDefaults.standard
         defaults.set(index, forKey: pageKey)
         defaults.set(Date(), forKey: lastReadKey)
         if marksCompletion && index == pageCount - 1 {
-            markRead()
+            markRead(in: defaults)
+        } else if defaults.data(forKey: importedResumeKey)?.isEmpty == false {
+            defaults.removeObject(forKey: importedResumeKey)
         }
     }
 
     @MainActor
-    func markRead() {
-        UserDefaults.standard.set(true, forKey: completedKey)
+    func markRead(in defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: completedKey)
+        if defaults.data(forKey: importedResumeKey)?.isEmpty == false {
+            defaults.removeObject(forKey: importedResumeKey)
+        }
     }
 
     @MainActor
-    func markUnread() {
-        let defaults = UserDefaults.standard
+    func markUnread(in defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: pageKey)
         defaults.removeObject(forKey: completedKey)
         defaults.removeObject(forKey: lastReadKey)
         defaults.removeObject(forKey: textOffsetKey)
+        defaults.removeObject(forKey: importedResumeKey)
     }
 }

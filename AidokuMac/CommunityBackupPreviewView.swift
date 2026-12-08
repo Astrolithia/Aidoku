@@ -16,18 +16,28 @@ struct CommunityBackupPreviewView: View {
 
     private enum ImportAction {
         enum Kind: Hashable {
-            case library, readMarks
-            var name: String { self == .library ? "作品" : "已读标记" }
+            case library, readMarks, resumePages
+
+            var name: String {
+                switch self {
+                case .library: "作品"
+                case .readMarks: "已读标记"
+                case .resumePages: "续读页码"
+                }
+            }
+
             var unit: String { (self == .library ? "部" : "条") + name }
         }
 
         case library(CommunityBackupLibraryMerge)
         case readMarks(CommunityBackupReadMarks)
+        case resumePages(CommunityBackupResumePages)
 
         var kind: Kind {
             switch self {
             case .library: .library
             case .readMarks: .readMarks
+            case .resumePages: .resumePages
             }
         }
 
@@ -35,6 +45,15 @@ struct CommunityBackupPreviewView: View {
             switch self {
             case .library(let plan): plan.additions.count
             case .readMarks(let plan): plan.chapters.count
+            case .resumePages(let plan): plan.entries.count
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .library: "导入书库…"
+            case .readMarks: "导入已读标记…"
+            case .resumePages: "导入续读页码…"
             }
         }
 
@@ -43,6 +62,7 @@ struct CommunityBackupPreviewView: View {
             switch self {
             case .library: return estimate + "不会覆盖本机作品，也不会写入章节进度、历史、分类或设置。"
             case .readMarks: return estimate + "只补充已读标记，保留本机已有进度和历史，不导入续读页码。"
+            case .resumePages: return estimate + "只补充本机缺失的续读记录，实际打开时只有漫画总页数一致才会跳页。不会迁移小说文字位置。"
             }
         }
     }
@@ -67,9 +87,10 @@ struct CommunityBackupPreviewView: View {
 
     private var availableImports: [ImportAction] {
         guard case .preview(let preview) = phase, let reconciliation = preview.reconciliation else { return [] }
-        return [.library(reconciliation.libraryMerge), .readMarks(reconciliation.readMarks)].filter {
-            $0.count > 0 && !finishedImports.contains($0.kind)
-        }
+        let actions: [ImportAction] = [
+            .library(reconciliation.libraryMerge), .readMarks(reconciliation.readMarks), .resumePages(reconciliation.resumePages)
+        ]
+        return actions.filter { $0.count > 0 && !finishedImports.contains($0.kind) }
     }
 
     var body: some View {
@@ -80,7 +101,7 @@ struct CommunityBackupPreviewView: View {
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
-            Text("选择文件只会预览；确认后才会新增书库作品或章节已读标记。")
+            Text("选择文件只会预览；确认后才会新增所选数据，不覆盖本机记录。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -100,13 +121,14 @@ struct CommunityBackupPreviewView: View {
             HStack {
                 Button("选择备份…", systemImage: "folder") { showsPicker = true }
                 Spacer()
-                ForEach(availableImports, id: \.kind) { action in
-                    Button(
-                        action.kind == .library ? "导入书库…" : "导入已读标记…",
-                        systemImage: action.kind == .library ? "books.vertical" : "checkmark.circle"
-                    ) {
-                        pendingImport = action
-                        showsImportConfirmation = true
+                if !availableImports.isEmpty {
+                    Menu("导入…", systemImage: "square.and.arrow.down") {
+                        ForEach(availableImports, id: \.kind) { action in
+                            Button(action.title) {
+                                pendingImport = action
+                                showsImportConfirmation = true
+                            }
+                        }
                     }
                 }
             }
@@ -168,6 +190,9 @@ struct CommunityBackupPreviewView: View {
             case .readMarks(let plan):
                 let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
                 added = try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
+            case .resumePages(let plan):
+                let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
+                added = try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
             }
             finishedImports.insert(action.kind)
             importFeedback = .completed(action.kind, added: added, remaining: action.count - added)
@@ -214,10 +239,11 @@ struct CommunityBackupPreviewView: View {
                     }
                     reconciliationSummary("章节进度（仅对账）", reconciliation.progress)
                     reconciliationSummary("已读标记（可导入）", reconciliation.readMarksSummary)
+                    reconciliationSummary("续读页码（待核对）", reconciliation.resumeSummary)
                 } header: {
                     Text(finishedImports.isEmpty ? "导入对账（仅预览）" : "导入前对账")
                 } footer: {
-                    Text("只按本机数据估算，保留已有记录；不会确认图源上的作品或章节是否仍可用。续读页码、历史和分类尚不支持导入。")
+                    Text("保留本机已有记录。打开漫画后才核对总页数；小说文字位置、历史和分类不导入。")
                 }
             }
 
@@ -291,6 +317,7 @@ struct CommunityBackupPreviewView: View {
         case .keepLocal: "保留本机记录"
         case .duplicate: "备份中重复"
         case .invalidIdentity: "作品或章节标识缺失"
+        case .invalidPageRange: "缺少总页数或页码不合法"
         case .missingSource: "本机缺少对应图源"
         case .unsupportedSource: "暂不支持的图源"
         case .missingMetadata: "备份中缺少作品资料"

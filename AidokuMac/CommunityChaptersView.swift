@@ -275,6 +275,7 @@ private struct CommunityChapterRow: View {
     let onOpen: () -> Void
 
     @AppStorage private var savedPageIndex: Int?
+    @AppStorage private var importedResume: Data
     @AppStorage private var isCompleted: Bool
 
     init(
@@ -298,6 +299,7 @@ private struct CommunityChapterRow: View {
         self.onDownload = onDownload
         self.onOpen = onOpen
         _savedPageIndex = AppStorage(progress.pageKey)
+        _importedResume = AppStorage(wrappedValue: Data(), progress.importedResumeKey)
         _isCompleted = AppStorage(wrappedValue: false, progress.completedKey)
     }
 
@@ -339,7 +341,7 @@ private struct CommunityChapterRow: View {
                 progress.markUnread()
                 onProgressChange()
             }
-            .disabled(!isCompleted && savedPageIndex == nil)
+            .disabled(!isCompleted && savedPageIndex == nil && importedResume.isEmpty)
         }
     }
 
@@ -392,6 +394,8 @@ private struct CommunityChapterRow: View {
                 Label("已读", systemImage: "checkmark.circle.fill")
             } else if savedPageIndex != nil {
                 Label("阅读中", systemImage: "book")
+            } else if !importedResume.isEmpty {
+                Label("续读待核对", systemImage: "bookmark")
             } else {
                 Label("未读", systemImage: "circle")
             }

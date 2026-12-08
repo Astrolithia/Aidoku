@@ -35,7 +35,7 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
 
     enum Outcome: String, CaseIterable, Sendable {
         case add, keepLocal
-        case duplicate, invalidIdentity, missingSource, unsupportedSource, missingMetadata
+        case duplicate, invalidIdentity, invalidPageRange, missingSource, unsupportedSource, missingMetadata
         case unknownSourceStatus, unknownLocalStatus
 
         var isSkipped: Bool { self != .add && self != .keepLocal }
@@ -53,12 +53,15 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
     let library: Summary
     let progress: Summary
     let readMarksSummary: Summary
+    let resumeSummary: Summary
     let libraryMerge: CommunityBackupLibraryMerge
     let readMarks: CommunityBackupReadMarks
+    let resumePages: CommunityBackupResumePages
 
     static func make(
         library: [WorkID?], metadata: [WorkID: CommunityBackupLibraryMerge.Book], progress: [ChapterID?],
-        completedChapters: [ChapterID?], installedSources: Set<String>?, unsupportedSources: Set<String>, local: LocalSnapshot,
+        completedChapters: [ChapterID?], resumeCandidates: [CommunityBackupResumePages.Candidate],
+        installedSources: Set<String>?, unsupportedSources: Set<String>, local: LocalSnapshot,
         hasSavedProgress: (ChapterID) -> Bool
     ) throws -> Self {
         func sourceBlocker(_ source: String) -> Outcome? {
@@ -91,9 +94,36 @@ nonisolated struct CommunityBackupReconciliation: Sendable {
             if outcome == .add { readMarks.append(chapter) }
             return outcome
         }
+        let completed = Set(completedChapters.compactMap { $0 })
+        var seenResumes = Set<ChapterID>()
+        var resumeSummary = Summary()
+        var resumes: [CommunityBackupResumePages.Entry] = []
+        for candidate in resumeCandidates {
+            try Task.checkCancellation()
+            guard let chapter = candidate.chapter else {
+                resumeSummary.record(.invalidIdentity)
+                continue
+            }
+            // A duplicate unfinished record must not block the confirmed read mark for the same chapter.
+            guard !completed.contains(chapter) else {
+                resumeSummary.record(.duplicate)
+                continue
+            }
+            guard let position = candidate.position else {
+                resumeSummary.record(.invalidPageRange)
+                continue
+            }
+            guard seenResumes.insert(chapter).inserted else {
+                resumeSummary.record(.duplicate)
+                continue
+            }
+            let outcome = progressOutcome(chapter)
+            if outcome == .add { resumes.append(.init(chapter: chapter, position: position)) }
+            resumeSummary.record(outcome)
+        }
         return Self(
-            library: librarySummary, progress: progressSummary, readMarksSummary: readMarksSummary,
-            libraryMerge: .init(additions: additions), readMarks: .init(chapters: readMarks)
+            library: librarySummary, progress: progressSummary, readMarksSummary: readMarksSummary, resumeSummary: resumeSummary,
+            libraryMerge: .init(additions: additions), readMarks: .init(chapters: readMarks), resumePages: .init(entries: resumes)
         )
     }
 

@@ -75,7 +75,8 @@ struct CommunityBackupPreviewChecks {
         try verifyLibraryMerge(date: date)
         try verifyLibraryExport(date: date)
         try verifyReadMarkImport(date: date)
-        print("Community backup preview, library merge, export, and read mark checks passed")
+        try verifyResumeImport(date: date)
+        print("Community backup preview, library merge, export, read mark, and resume checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -353,6 +354,80 @@ struct CommunityBackupPreviewChecks {
                    "write only the two completion flags; don't write resume pages, offsets, or history")
         try expect(try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], in: defaults) == 0,
                    "reapplying read marks is idempotent")
+    }
+
+    private static func verifyResumeImport(date: Date) throws {
+        typealias Plan = CommunityBackupReconciliation
+        func chapter(_ key: String, source: String = "zh.ready") -> Plan.ChapterID {
+            .init(work: .init(sourceID: source, mangaKey: "work"), chapterKey: key)!
+        }
+        func storage(_ id: Plan.ChapterID) -> CommunityChapterProgress {
+            .init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
+        }
+        func row(_ id: Plan.ChapterID, page: Int, total: Int? = 12, completed: Bool = false) -> [String: Any] {
+            var result: [String: Any] = [
+                "sourceId": id.work.sourceID, "mangaId": id.work.mangaKey, "chapterId": id.chapterKey,
+                "progress": page, "completed": completed, "dateRead": date
+            ]
+            if let total { result["total"] = total }
+            return result
+        }
+        let first = chapter("first"), middle = chapter("middle"), completed = chapter("completed")
+        let localPage = chapter("local-page"), localHistory = chapter("local-history"), newProgress = chapter("new-progress")
+        let removedSource = chapter("removed-source", source: "zh.removed")
+        let suite = "aib-resume-checks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(0, forKey: storage(localPage).pageKey)
+
+        let fixture: [String: Any] = ["date": date, "history": [
+            row(first, page: 1), row(middle, page: 8, total: nil), row(middle, page: 8), row(middle, page: 9),
+            row(chapter("zero"), page: 0), row(chapter("out-of-range"), page: 13), row(chapter("overflow"), page: Int.max, total: Int.max),
+            row(completed, page: 5), row(completed, page: 12, completed: true),
+            row(localPage, page: 5), row(localHistory, page: 4), row(newProgress, page: 7), row(removedSource, page: 4),
+            row(chapter("missing", source: "zh.missing"), page: 2)
+        ]]
+        let data = try PropertyListSerialization.data(fromPropertyList: fixture, format: .binary, options: 0)
+        let installed: Set = ["zh.ready", "zh.removed"]
+        let preview = try CommunityBackupPreview.decode(data, installedSourceIDs: installed, local: .init(library: [], history: [localHistory])) {
+            storage($0).hasSavedProgress(in: defaults)
+        }
+        guard let reconciliation = preview.reconciliation else { throw Failure(reason: "missing resume plan") }
+        let plan = reconciliation.resumePages
+        try expect(plan.entries.map(\.chapter) == [first, middle, newProgress, removedSource],
+                   "resume list excludes completed and unavailable chapters and keeps the first usable record")
+        try expect(plan.entries.map(\.position.pageIndex) == [0, 7, 6, 3], "one-based pages convert exactly once")
+        try expect(reconciliation.readMarks.chapters == [completed], "unfinished duplicates cannot block the read-mark plan")
+        try expect(reconciliation.resumeSummary[.add] == 4 && reconciliation.resumeSummary[.keepLocal] == 2
+                   && reconciliation.resumeSummary[.invalidPageRange] == 4 && reconciliation.resumeSummary[.duplicate] == 2
+                   && reconciliation.resumeSummary[.missingSource] == 1, "explain invalid, repeated, protected and unavailable positions")
+
+        defaults.set(2, forKey: storage(newProgress).pageKey)
+        let before = defaults.persistentDomain(forName: suite) ?? [:]
+        do {
+            _ = try plan.apply(installedSources: installed, localHistory: nil, in: defaults)
+            throw Failure(reason: "unknown history was treated as empty")
+        } catch CommunityBackupResumePages.ImportError.localHistoryUnavailable { }
+        try expect(defaults.persistentDomain(forName: suite) as NSDictionary? == before as NSDictionary, "blocked resume import writes nothing")
+        let added = try plan.apply(installedSources: ["zh.ready"], localHistory: [localHistory], in: defaults)
+        let after = defaults.persistentDomain(forName: suite) ?? [:]
+        try expect(added == 2 && Set(after.keys).subtracting(before.keys) == [storage(first).importedResumeKey, storage(middle).importedResumeKey],
+                   "recheck late progress and source removal, then write only pending hints")
+        let pending = storage(middle)
+        guard let stored = defaults.data(forKey: pending.importedResumeKey) else { throw Failure(reason: "no pending resume data") }
+        let position = try PropertyListDecoder().decode(CommunityBackupResumePages.Position.self, from: stored)
+        try expect(position.dateRead == date, "preserve backup read date for the unfinished chapter")
+        try expect(pending.resumePageIndex(pageCount: 12, allowsImportedResume: true, in: defaults) == 7, "match actual image count")
+        try expect(pending.resumePageIndex(pageCount: 13, allowsImportedResume: true, in: defaults) == 0, "changed count must not clamp to a different page")
+        try expect(pending.resumePageIndex(pageCount: 12, allowsImportedResume: false, in: defaults) == 0, "ignore hints for non-image chapters")
+        try expect(try plan.apply(installedSources: ["zh.ready"], localHistory: [localHistory], in: defaults) == 0,
+                   "repeat import preserves existing pending and local progress")
+
+        pending.recordDisplayedPage(8, pageCount: 12, in: defaults)
+        try expect(defaults.data(forKey: pending.importedResumeKey) == nil && defaults.integer(forKey: pending.pageKey) == 8,
+                   "first actual page display supersedes the imported hint")
+        storage(first).markUnread(in: defaults)
+        try expect(!storage(first).hasSavedProgress(in: defaults), "mark unread clears a pending imported hint")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {
