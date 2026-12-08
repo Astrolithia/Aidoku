@@ -9,15 +9,22 @@ struct CommunityNovelReaderView: View {
 
     let text: String
     let onRead: (Int, Bool) -> Void
+    let onAdvanceChapter: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: Int
     @State private var prepared: PreparedNovel?
     private var preferences = CommunityNovelPreferences()
 
-    init(text: String, startingOffset: Int, onRead: @escaping (Int, Bool) -> Void) {
+    init(
+        text: String,
+        startingOffset: Int,
+        onRead: @escaping (Int, Bool) -> Void,
+        onAdvanceChapter: @escaping () -> Void
+    ) {
         self.text = text
         self.onRead = onRead
+        self.onAdvanceChapter = onAdvanceChapter
         _offset = State(initialValue: min(max(0, startingOffset), max(0, text.utf16.count - 1)))
     }
 
@@ -31,7 +38,8 @@ struct CommunityNovelReaderView: View {
                         direction: preferences.direction,
                         animates: preferences.animation == .pageCurl && !reduceMotion,
                         offset: $offset,
-                        onRead: onRead
+                        onRead: onRead,
+                        onAdvanceChapter: onAdvanceChapter
                     )
                 } else {
                     GeometryReader { geometry in
@@ -39,7 +47,8 @@ struct CommunityNovelReaderView: View {
                             text: prepared.text,
                             horizontalPadding: prepared.typography.horizontalPadding,
                             startingOffset: offset,
-                            onRead: reportScroll
+                            onRead: reportScroll,
+                            onAdvanceChapter: onAdvanceChapter
                         )
                         .id(prepared.typography)
                         .frame(width: min(geometry.size.width, 752))
@@ -78,6 +87,7 @@ private struct CommunityNovelPagedView: View {
     let animates: Bool
     @Binding var offset: Int
     let onRead: (Int, Bool) -> Void
+    let onAdvanceChapter: () -> Void
 
     @State private var ranges: [NSRange] = []
     @State private var pageTurn: CommunityNovelPageTurn?
@@ -154,7 +164,13 @@ private struct CommunityNovelPagedView: View {
         case .left: turn(by: direction.leftOffset)
         case .right: turn(by: -direction.leftOffset)
         case .up, .screenUp: turn(by: -1)
-        case .down, .screenDown: turn(by: 1)
+        case .down: turn(by: 1)
+        case .screenDown:
+            if let pageIndex, pageIndex == ranges.count - 1 {
+                onAdvanceChapter()
+            } else {
+                turn(by: 1)
+            }
         }
         return true
     }
@@ -223,6 +239,11 @@ enum CommunityNovelTextLayout {
     static func makeTextView(inset: NSSize) -> NSTextView {
         // TextKit 1 also calculates the page ranges, so wrapping matches the renderer.
         let view = NSTextView(usingTextLayoutManager: false)
+        configure(view, inset: inset)
+        return view
+    }
+
+    static func configure(_ view: NSTextView, inset: NSSize) {
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
@@ -233,7 +254,6 @@ enum CommunityNovelTextLayout {
         view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         view.isHorizontallyResizable = false
         view.isVerticallyResizable = false
-        return view
     }
 }
 
@@ -242,31 +262,45 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
     let horizontalPadding: CGFloat
     let startingOffset: Int
     let onRead: (Int, Bool) -> Void
+    let onAdvanceChapter: () -> Void
 
     func makeNSView(context: Context) -> ScrollSurface {
         let view = ScrollSurface(horizontalPadding: horizontalPadding)
         view.initialOffset = startingOffset
         view.reader.textStorage?.setAttributedString(text)
-        view.onRead = onRead
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: ScrollSurface, context: Context) {
         view.onRead = onRead
+        view.onAdvanceChapter = onAdvanceChapter
+    }
+
+    final class ScrollTextView: NSTextView {
+        var handleSpace: ((NSEvent) -> Bool)?
+
+        override func keyDown(with event: NSEvent) {
+            if let window, window.isKeyWindow, window.attachedSheet == nil,
+               handleSpace?(event) == true { return }
+            super.keyDown(with: event)
+        }
     }
 
     final class ScrollSurface: NSScrollView {
-        let reader: NSTextView
+        let reader = ScrollTextView(usingTextLayoutManager: false)
         var initialOffset: Int?
         var onRead: ((Int, Bool) -> Void)?
+        var onAdvanceChapter: (() -> Void)?
         private var laidOutSize = CGSize.zero
         private var reportedOffset: Int?
         private var reportedEnd = false
         private var reportPending = false
 
         init(horizontalPadding: CGFloat) {
-            reader = CommunityNovelTextLayout.makeTextView(inset: NSSize(width: horizontalPadding, height: 12))
             super.init(frame: .zero)
+            CommunityNovelTextLayout.configure(reader, inset: NSSize(width: horizontalPadding, height: 12))
+            reader.handleSpace = { [weak self] event in self?.handleSpace(event) ?? false }
             drawsBackground = false
             hasVerticalScroller = true
             documentView = reader
@@ -280,6 +314,35 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
         }
 
         required init?(coder: NSCoder) { return nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window, window.isKeyWindow,
+                      window.attachedSheet == nil, !self.isHiddenOrHasHiddenAncestor else { return }
+                window.makeFirstResponder(self.reader)
+            }
+        }
+
+        private func handleSpace(_ event: NSEvent) -> Bool {
+            guard let motion = CommunityReaderKeyboard.motion(for: event),
+                  motion == .screenDown || motion == .screenUp else { return false }
+            let viewport = contentView.bounds
+            guard !event.isARepeat, initialOffset == nil, laidOutSize.height > 0 else { return true }
+
+            let maximumOffset = max(0, reader.frame.height - viewport.height)
+            if motion == .screenDown, viewport.minY >= maximumOffset - 2 {
+                reportPosition()
+                onAdvanceChapter?()
+                return true
+            }
+            let step = max(48, viewport.height - 48)
+            let delta = motion == .screenDown ? step : -step
+            contentView.scroll(to: NSPoint(x: 0, y: min(max(0, viewport.minY + delta), maximumOffset)))
+            reflectScrolledClipView(contentView)
+            return true
+        }
 
         override func layout() {
             super.layout()

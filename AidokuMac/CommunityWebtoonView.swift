@@ -21,6 +21,7 @@ struct CommunityWebtoonView: View {
     let startingPage: Int
     let loadPage: (Int) async throws -> CommunityReaderPage
     let onDisplay: (Int, Bool) -> Void
+    let onAdvanceChapter: () -> Void
 
     @State private var focusRequest = 0
     @State private var position: ScrollPosition
@@ -36,12 +37,14 @@ struct CommunityWebtoonView: View {
         pageCount: Int,
         startingPage: Int,
         loadPage: @escaping (Int) async throws -> CommunityReaderPage,
-        onDisplay: @escaping (Int, Bool) -> Void
+        onDisplay: @escaping (Int, Bool) -> Void,
+        onAdvanceChapter: @escaping () -> Void
     ) {
         self.pageCount = pageCount
         self.startingPage = startingPage
         self.loadPage = loadPage
         self.onDisplay = onDisplay
+        self.onAdvanceChapter = onAdvanceChapter
         _position = State(initialValue: ScrollPosition(id: startingPage, anchor: .top))
     }
 
@@ -83,17 +86,23 @@ struct CommunityWebtoonView: View {
 
         let line: CGFloat = 48
         let screen = max(line, measurement.height - line)
+        let current = position.isPositionedByUser ? measurement.offset : (position.y ?? measurement.offset)
         let delta: CGFloat
         switch motion {
         case .up: delta = -line
         case .down: delta = line
         case .screenUp, .screenDown:
             if event.isARepeat { return true }
+            if motion == .screenDown, atBottom, loadedPages.contains(pageCount - 1),
+               min(current, measurement.offset) >= measurement.maximumOffset - 2 {
+                reportVisiblePage()
+                onAdvanceChapter()
+                return true
+            }
             delta = motion == .screenUp ? -screen : screen
         case .left, .right: return false
         }
 
-        let current = position.isPositionedByUser ? measurement.offset : (position.y ?? measurement.offset)
         let next = min(max(current + delta, 0), measurement.maximumOffset)
         if next != current { position.scrollTo(y: next) }
         return true

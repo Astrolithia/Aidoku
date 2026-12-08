@@ -128,14 +128,16 @@ struct CommunityPageView: View {
                     CommunityNovelReaderView(
                         text: novel,
                         startingOffset: progress.savedTextOffset,
-                        onRead: recordNovelPosition
+                        onRead: recordNovelPosition,
+                        onAdvanceChapter: selectNextChapter
                     )
                 } else if readingMode == .webtoon, let pageIndex {
                     CommunityWebtoonView(
                         pageCount: pages.count,
                         startingPage: pageIndex,
                         loadPage: loadPage(at:),
-                        onDisplay: recordWebtoonPage
+                        onDisplay: recordWebtoonPage,
+                        onAdvanceChapter: selectNextChapter
                     )
                 } else if let visibleSpread {
                     pagedContent(visibleSpread, pairPages: pairPages)
@@ -234,9 +236,7 @@ struct CommunityPageView: View {
             .layoutPriority(-1)
 
             Spacer(minLength: 4)
-            Button("下一话", systemImage: "chevron.right") {
-                if let next { selectChapter(next) }
-            }
+            Button("下一话", systemImage: "chevron.right", action: selectNextChapter)
             .disabled(next == nil)
         }
     }
@@ -248,6 +248,10 @@ struct CommunityPageView: View {
             return chapters.prefix(index).reversed().first { !$0.locked }
         }
         return chapters.dropFirst(index + 1).first { !$0.locked }
+    }
+
+    private func selectNextChapter() {
+        if let next = adjacentChapter(newer: true) { selectChapter(next) }
     }
 
     private func selectChapter(_ item: AidokuRunner.Chapter) {
@@ -348,6 +352,14 @@ struct CommunityPageView: View {
         guard let motion = CommunityReaderKeyboard.motion(for: event) else { return false }
         // Holding a key must not start a stream of chapter-page requests.
         if event.isARepeat { return true }
+
+        if motion == .screenDown, indices.upperBound == pages.count - 1 {
+            if let displayedSpread, displayedSpread.indices == indices,
+               indices.allSatisfy({ if case .success? = displayedSpread.content[$0] { true } else { false } }) {
+                selectNextChapter()
+            }
+            return true
+        }
 
         let offset = switch motion {
         case .left: leadingPageOffset
