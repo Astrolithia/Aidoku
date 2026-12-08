@@ -2,43 +2,28 @@ import SwiftUI
 
 struct CommunityDownloadsView: View {
     @EnvironmentObject private var downloads: CommunityDownloads
-    @State private var selection: CommunityChapterDownload?
+    @Environment(CommunityReaderSessions.self) private var readerSessions
+    @Environment(\.openWindow) private var openWindow
     @State private var deletionCandidate: CommunityChapterDownload?
     @State private var deletionError: String?
 
     var body: some View {
-        CommunityReaderPresentation(isPresented: selection != nil) {
-            downloadsList
-        } reader: {
-            if let selection {
-                CommunityPageView(
-                    origin: .downloaded(selection),
-                    manga: selection.manga.manga,
-                    chapter: selection.chapter,
-                    chapters: [selection.chapter],
-                    backTitle: "返回下载",
-                    onSelectChapter: { _ in }
-                ) {
-                    self.selection = nil
-                }
-                .id(selection.folderID)
+        downloadsList
+            .padding()
+            .navigationTitle("下载")
+            .alert(
+                "删除下载？",
+                isPresented: Binding(
+                    get: { deletionCandidate != nil },
+                    set: { if !$0 { deletionCandidate = nil } }
+                ),
+                presenting: deletionCandidate
+            ) { entry in
+                Button("删除下载", role: .destructive) { delete(entry) }
+                Button("取消", role: .cancel) { }
+            } message: { entry in
+                Text("将删除「\(entry.manga.title) · \(entry.chapter.communityDisplayTitle)」的离线文件。收藏、历史和阅读进度会保留。")
             }
-        }
-        .padding()
-        .navigationTitle(selection?.manga.title ?? "下载")
-        .alert(
-            "删除下载？",
-            isPresented: Binding(
-                get: { deletionCandidate != nil },
-                set: { if !$0 { deletionCandidate = nil } }
-            ),
-            presenting: deletionCandidate
-        ) { entry in
-            Button("删除下载", role: .destructive) { delete(entry) }
-            Button("取消", role: .cancel) { }
-        } message: { entry in
-            Text("将删除「\(entry.manga.title) · \(entry.chapter.communityDisplayTitle)」的离线文件。收藏、历史和阅读进度会保留。")
-        }
     }
 
     private var downloadsList: some View {
@@ -123,7 +108,10 @@ struct CommunityDownloadsView: View {
 
     private func downloadedRow(_ entry: CommunityChapterDownload) -> some View {
         Button {
-            selection = entry
+            readerSessions.open(
+                .downloaded(entry), manga: entry.manga.manga, chapter: entry.chapter,
+                chapters: [entry.chapter], using: openWindow
+            )
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.manga.title)

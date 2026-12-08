@@ -30,6 +30,32 @@ enum CommunityReaderKeyboard {
     }
 }
 
+/// A new reading window may attach its content before becoming the key window.
+@MainActor
+final class CommunityReaderInitialFocus: NSObject {
+    private weak var target: NSView?
+
+    func install(on target: NSView?) {
+        NotificationCenter.default.removeObserver(self)
+        self.target = target
+        guard let window = target?.window else { return }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window
+        )
+        DispatchQueue.main.async { [weak self] in self?.focusIfPossible() }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) { focusIfPossible() }
+
+    private func focusIfPossible() {
+        guard let target, let window = target.window, window.isKeyWindow,
+              window.attachedSheet == nil, !target.isHiddenOrHasHiddenAncestor,
+              window.makeFirstResponder(target) else { return }
+        // Take focus only once per attachment; don't steal it from later tool interactions.
+        install(on: nil)
+    }
+}
+
 struct CommunityReaderKeyInput: NSViewRepresentable {
     let focusRequest: Int
     let onKeyDown: (NSEvent) -> Bool
@@ -52,6 +78,7 @@ struct CommunityReaderKeyInput: NSViewRepresentable {
     final class Receiver: NSView {
         var focusRequest = 0
         var handler: ((NSEvent) -> Bool)?
+        private let initialFocus = CommunityReaderInitialFocus()
 
         override var acceptsFirstResponder: Bool { true }
 
@@ -60,7 +87,7 @@ struct CommunityReaderKeyInput: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil { requestFocus() }
+            initialFocus.install(on: window == nil ? nil : self)
         }
 
         func requestFocus() {

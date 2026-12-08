@@ -34,16 +34,9 @@ struct ContentView: View {
 
     @State private var selection: Destination? = .library
     @State private var localSession = LocalReaderView.Session()
-    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
-    @State private var readerPresentation = CommunityReaderPresentationState()
-
-    private var visibleColumns: Binding<NavigationSplitViewVisibility> {
-        // Restore the previous, writable sidebar state when the reader closes.
-        readerPresentation.isReading ? .constant(.detailOnly) : $columnVisibility
-    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: visibleColumns) {
+        NavigationSplitView {
             List(selection: $selection) {
                 Section("资料库") {
                     sidebarRow(.library)
@@ -78,7 +71,6 @@ struct ContentView: View {
                 CommunityReadingSettingsView()
             }
         }
-        .environment(readerPresentation)
         .frame(minWidth: 660, minHeight: 440)
     }
 

@@ -15,16 +15,18 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
     let typography: CommunityNovelPreferences.Typography
     let animates: Bool
     let turn: CommunityNovelPageTurn?
+    let onContentClick: () -> Void
 
     func makeNSView(context: Context) -> Surface { Surface(frame: .zero) }
 
     func updateNSView(_ view: Surface, context: Context) {
+        view.reader.onContentClick = onContentClick
         view.present(text, range: range, typography: typography, turn: animates ? turn : nil)
     }
 
     final class Surface: NSView {
         private static let renderer = CIContext(options: [.cacheIntermediates: false])
-        private let reader = CommunityNovelTextLayout.makeTextView(inset: .zero)
+        let reader = CommunityNovelTextLayout.makeTextView(inset: .zero)
         private let overlay = NSImageView()
         private var displayedRange: NSRange?
         private var typography: CommunityNovelPreferences.Typography?

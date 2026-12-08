@@ -8,6 +8,8 @@ struct CommunityNovelReaderView: View {
     }
 
     let text: String
+    let showsTools: Bool
+    let onContentClick: () -> Void
     let onRead: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
 
@@ -19,10 +21,14 @@ struct CommunityNovelReaderView: View {
     init(
         text: String,
         startingOffset: Int,
+        showsTools: Bool,
+        onContentClick: @escaping () -> Void,
         onRead: @escaping (Int, Bool) -> Void,
         onAdvanceChapter: @escaping () -> Void
     ) {
         self.text = text
+        self.showsTools = showsTools
+        self.onContentClick = onContentClick
         self.onRead = onRead
         self.onAdvanceChapter = onAdvanceChapter
         _offset = State(initialValue: min(max(0, startingOffset), max(0, text.utf16.count - 1)))
@@ -38,6 +44,8 @@ struct CommunityNovelReaderView: View {
                         direction: preferences.direction,
                         animates: preferences.animation == .pageCurl && !reduceMotion,
                         offset: $offset,
+                        showsTools: showsTools,
+                        onContentClick: onContentClick,
                         onRead: onRead,
                         onAdvanceChapter: onAdvanceChapter
                     )
@@ -47,6 +55,7 @@ struct CommunityNovelReaderView: View {
                             text: prepared.text,
                             horizontalPadding: prepared.typography.horizontalPadding,
                             startingOffset: offset,
+                            onContentClick: onContentClick,
                             onRead: reportScroll,
                             onAdvanceChapter: onAdvanceChapter
                         )
@@ -60,6 +69,9 @@ struct CommunityNovelReaderView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onContentClick)
+        }
         .onChange(of: preferences.typography, initial: true) { _, typography in
             prepared = PreparedNovel(
                 text: CommunityNovelTextLayout.styledText(text, typography: typography),
@@ -86,6 +98,8 @@ private struct CommunityNovelPagedView: View {
     let direction: CommunityNovelPreferences.Direction
     let animates: Bool
     @Binding var offset: Int
+    let showsTools: Bool
+    let onContentClick: () -> Void
     let onRead: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
 
@@ -116,26 +130,34 @@ private struct CommunityNovelPagedView: View {
     @ViewBuilder
     private func paginatedBody(size: CGSize) -> some View {
         if let index = pageIndex {
-            VStack(spacing: 8) {
-                pageControls(index)
-                    .frame(height: 28)
-                CommunityNovelPageSurface(
-                    text: text,
-                    range: ranges[index],
-                    typography: typography,
-                    animates: animates,
-                    turn: pageTurn
-                )
-                    .frame(width: size.width, height: size.height)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-            .contentShape(Rectangle())
+            CommunityNovelPageSurface(
+                text: text,
+                range: ranges[index],
+                typography: typography,
+                animates: animates,
+                turn: pageTurn,
+                onContentClick: {
+                    focusRequest &+= 1
+                    onContentClick()
+                }
+            )
+            .frame(width: size.width, height: size.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(alignment: .topLeading) {
                 CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: handleKey)
                     .frame(width: 1, height: 1)
                     .accessibilityHidden(true)
             }
-            .simultaneousGesture(TapGesture().onEnded { focusRequest &+= 1 })
+            .overlay(alignment: .bottom) {
+                if showsTools {
+                    pageControls(index)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                        .contentShape(Capsule())
+                        .padding(.bottom, 8)
+                }
+            }
         } else {
             ProgressView("正在分页…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -236,14 +258,9 @@ enum CommunityNovelTextLayout {
         return ranges
     }
 
-    static func makeTextView(inset: NSSize) -> NSTextView {
+    static func makeTextView(inset: NSSize) -> CommunityNovelTextView {
         // TextKit 1 also calculates the page ranges, so wrapping matches the renderer.
-        let view = NSTextView(usingTextLayoutManager: false)
-        configure(view, inset: inset)
-        return view
-    }
-
-    static func configure(_ view: NSTextView, inset: NSSize) {
+        let view = CommunityNovelTextView(usingTextLayoutManager: false)
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
@@ -254,6 +271,44 @@ enum CommunityNovelTextLayout {
         view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         view.isHorizontallyResizable = false
         view.isVerticallyResizable = false
+        return view
+    }
+}
+
+/// Keep AppKit text interaction intact. Only a stationary single click with no selection toggles chrome.
+final class CommunityNovelTextView: NSTextView {
+    var onContentClick: (() -> Void)?
+    var handleReaderKey: ((NSEvent) -> Bool)?
+    private var pendingClick: Task<Void, Never>?
+
+    override func mouseDown(with event: NSEvent) {
+        pendingClick?.cancel()
+        super.mouseDown(with: event)
+
+        guard let window, event.clickCount == 1, selectedRange().length == 0,
+              event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty else { return }
+        let end = window.mouseLocationOutsideOfEventStream
+        let start = event.locationInWindow
+        guard hypot(end.x - start.x, end.y - start.y) <= 4 else { return }
+
+        // Wait for a possible second click so double-click word selection does not toggle tools.
+        pendingClick = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            guard !Task.isCancelled, let self, self.window?.isKeyWindow == true,
+                  self.selectedRange().length == 0 else { return }
+            self.onContentClick?()
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        pendingClick?.cancel()
+        super.rightMouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if let window, window.isKeyWindow, window.attachedSheet == nil,
+           handleReaderKey?(event) == true { return }
+        super.keyDown(with: event)
     }
 }
 
@@ -261,6 +316,7 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
     let text: NSAttributedString
     let horizontalPadding: CGFloat
     let startingOffset: Int
+    let onContentClick: () -> Void
     let onRead: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
 
@@ -275,20 +331,11 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
     func updateNSView(_ view: ScrollSurface, context: Context) {
         view.onRead = onRead
         view.onAdvanceChapter = onAdvanceChapter
-    }
-
-    final class ScrollTextView: NSTextView {
-        var handleSpace: ((NSEvent) -> Bool)?
-
-        override func keyDown(with event: NSEvent) {
-            if let window, window.isKeyWindow, window.attachedSheet == nil,
-               handleSpace?(event) == true { return }
-            super.keyDown(with: event)
-        }
+        view.reader.onContentClick = onContentClick
     }
 
     final class ScrollSurface: NSScrollView {
-        let reader = ScrollTextView(usingTextLayoutManager: false)
+        let reader: CommunityNovelTextView
         var initialOffset: Int?
         var onRead: ((Int, Bool) -> Void)?
         var onAdvanceChapter: (() -> Void)?
@@ -296,11 +343,12 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
         private var reportedOffset: Int?
         private var reportedEnd = false
         private var reportPending = false
+        private let initialFocus = CommunityReaderInitialFocus()
 
         init(horizontalPadding: CGFloat) {
+            reader = CommunityNovelTextLayout.makeTextView(inset: NSSize(width: horizontalPadding, height: 12))
             super.init(frame: .zero)
-            CommunityNovelTextLayout.configure(reader, inset: NSSize(width: horizontalPadding, height: 12))
-            reader.handleSpace = { [weak self] event in self?.handleSpace(event) ?? false }
+            reader.handleReaderKey = { [weak self] event in self?.handleSpace(event) ?? false }
             drawsBackground = false
             hasVerticalScroller = true
             documentView = reader
@@ -317,12 +365,7 @@ private struct CommunityNovelScrollView: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window, window.isKeyWindow,
-                      window.attachedSheet == nil, !self.isHiddenOrHasHiddenAncestor else { return }
-                window.makeFirstResponder(self.reader)
-            }
+            initialFocus.install(on: window == nil ? nil : reader)
         }
 
         private func handleSpace(_ event: NSEvent) -> Bool {

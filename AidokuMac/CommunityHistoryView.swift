@@ -2,39 +2,17 @@ import AidokuRunner
 import SwiftUI
 
 struct CommunityHistoryView: View {
-    private struct Selection {
-        let origin: CommunityPageView.Origin
-        let manga: AidokuRunner.Manga
-        let chapters: [AidokuRunner.Chapter]
-        var chapter: AidokuRunner.Chapter
-    }
-
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
-    @State private var selection: Selection?
+    @Environment(CommunityReaderSessions.self) private var readerSessions
+    @Environment(\.openWindow) private var openWindow
     @State private var openingID: CommunityHistoryEntry.ID?
     @State private var openError: String?
 
     var body: some View {
-        CommunityReaderPresentation(isPresented: selection != nil) {
-            historyList
-        } reader: {
-            if let selection {
-                CommunityPageView(
-                    origin: selection.origin,
-                    manga: selection.manga,
-                    chapter: selection.chapter,
-                    chapters: selection.chapters,
-                    backTitle: "返回历史",
-                    onSelectChapter: { self.selection?.chapter = $0 }
-                ) {
-                    self.selection = nil
-                }
-                .id(selection.chapter.key)
-            }
-        }
-        .padding()
-        .navigationTitle(selection?.manga.title ?? "历史")
+        historyList
+            .padding()
+            .navigationTitle("历史")
     }
 
     private var historyList: some View {
@@ -101,11 +79,9 @@ struct CommunityHistoryView: View {
         guard openingID == nil else { return }
         openError = nil
         if let download = downloads.entries.first(where: { $0.id == entry.id }) {
-            selection = Selection(
-                origin: .downloaded(download),
-                manga: entry.manga.manga,
-                chapters: [download.chapter],
-                chapter: download.chapter
+            readerSessions.open(
+                .downloaded(download), manga: entry.manga.manga, chapter: download.chapter,
+                chapters: [download.chapter], using: openWindow
             )
             return
         }
@@ -136,7 +112,7 @@ struct CommunityHistoryView: View {
                 return
             }
 
-            selection = Selection(origin: .online(loaded), manga: manga, chapters: chapters, chapter: chapter)
+            readerSessions.open(.online(loaded), manga: manga, chapter: chapter, chapters: chapters, using: openWindow)
         } catch {
             openError = "打开历史章节失败：\(error.localizedDescription)"
         }

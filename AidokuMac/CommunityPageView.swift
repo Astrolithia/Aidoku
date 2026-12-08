@@ -44,7 +44,8 @@ struct CommunityPageView: View {
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
     let chapters: [AidokuRunner.Chapter]
-    let backTitle: String
+    let showsTools: Bool
+    let onToggleTools: () -> Void
     let onSelectChapter: (AidokuRunner.Chapter) -> Void
     let onBack: () -> Void
 
@@ -66,7 +67,8 @@ struct CommunityPageView: View {
         manga: AidokuRunner.Manga,
         chapter: AidokuRunner.Chapter,
         chapters: [AidokuRunner.Chapter],
-        backTitle: String = "返回章节",
+        showsTools: Bool,
+        onToggleTools: @escaping () -> Void,
         onSelectChapter: @escaping (AidokuRunner.Chapter) -> Void,
         onBack: @escaping () -> Void
     ) {
@@ -74,7 +76,8 @@ struct CommunityPageView: View {
         self.manga = manga
         self.chapter = chapter
         self.chapters = chapters
-        self.backTitle = backTitle
+        self.showsTools = showsTools
+        self.onToggleTools = onToggleTools
         self.onSelectChapter = onSelectChapter
         self.onBack = onBack
         overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
@@ -108,56 +111,29 @@ struct CommunityPageView: View {
             let pairPages = usesDoublePages(in: geometry.size)
             let visibleSpread = pageIndex.map { spread(containing: $0, pairPages: pairPages) }
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Button(backTitle, action: onBack)
-                    Spacer()
-
-                    if readingMode == .webtoon, let pageIndex {
-                        Text("\(pageIndex + 1) / \(pages.count)").monospacedDigit()
-                    } else if let visibleSpread {
-                        pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset)
-                        pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset)
+            readingContent(visibleSpread, pairPages: pairPages)
+                // The overlays never change the viewport used to lay out the pages.
+                .overlay(alignment: .top) {
+                    if showsTools {
+                        readerControls(visibleSpread, pairPages: pairPages)
+                            .padding(8)
                     }
                 }
-
-                chapterNavigation
-
-                if let novel {
-                    CommunityNovelReaderView(
-                        text: novel,
-                        startingOffset: progress.savedTextOffset,
-                        onRead: recordNovelPosition,
-                        onAdvanceChapter: selectNextChapter
-                    )
-                } else if readingMode == .webtoon, let pageIndex {
-                    CommunityWebtoonView(
-                        pageCount: pages.count,
-                        startingPage: pageIndex,
-                        loadPage: loadPage(at:),
-                        onDisplay: recordWebtoonPage,
-                        onAdvanceChapter: selectNextChapter
-                    )
-                } else if let pageIndex, let visibleSpread {
-                    pagedContent(visibleSpread, pairPages: pairPages)
-                    CommunityPageScrubber(
-                        pageIndex: pageIndex,
-                        pageCount: pages.count,
-                        pageLabel: pageLabel(for: visibleSpread),
-                        isRightToLeft: readingMode == .rightToLeft
-                    ) { seekPage($0, pairPages: pairPages) }
-                } else {
-                    Text(status)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if showsTools, readingMode != .webtoon, novel == nil,
+                       let pageIndex, let visibleSpread {
+                        CommunityPageScrubber(
+                            pageIndex: pageIndex,
+                            pageCount: pages.count,
+                            pageLabel: pageLabel(for: visibleSpread),
+                            isRightToLeft: readingMode == .rightToLeft
+                        ) { seekPage($0, pairPages: pairPages) }
+                        .padding(.top, 6)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                        .padding(8)
+                    }
                 }
-            }
-        }
-        .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            if novel == nil {
-                imageReaderToolbar
-            }
         }
         .task(id: chapter.key) {
             await loadPages()
@@ -171,40 +147,92 @@ struct CommunityPageView: View {
         }
     }
 
-    private var imageReaderToolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Picker("阅读方式", selection: overrides.$mode) {
-                    Text("跟随全局（\(defaults.mode.title)）").tag(nil as CommunityMangaPreferences.ReadingMode?)
-                    ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(Optional(mode))
-                    }
-                }
-
-                if readingMode != .webtoon {
-                    Divider()
-                    Picker("分页布局", selection: overrides.$layout) {
-                        Text("跟随全局（\(defaults.layout.title)）").tag(nil as CommunityMangaPreferences.PagedLayout?)
-                        ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
-                            Text(layout.title).tag(Optional(layout))
-                        }
-                    }
-                    Picker("首页单独展示", selection: overrides.$firstPageAlone) {
-                        let global = defaults.firstPageAlone ? "开" : "关"
-                        Text("跟随全局（\(global)）").tag(nil as Bool?)
-                        Text("开").tag(Optional(true))
-                        Text("关").tag(Optional(false))
-                    }
-                }
-                if !overrides.isEmpty {
-                    Divider()
-                    Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
-                }
-            } label: {
-                Label("本漫画阅读设置", systemImage: "book")
-            }
-            .help("只修改本漫画，其他作品仍使用各自的设置")
+    @ViewBuilder
+    private func readingContent(_ visibleSpread: ClosedRange<Int>?, pairPages: Bool) -> some View {
+        if let novel {
+            CommunityNovelReaderView(
+                text: novel,
+                startingOffset: progress.savedTextOffset,
+                showsTools: showsTools,
+                onContentClick: onToggleTools,
+                onRead: recordNovelPosition,
+                onAdvanceChapter: selectNextChapter
+            )
+        } else if readingMode == .webtoon, let pageIndex {
+            CommunityWebtoonView(
+                pageCount: pages.count,
+                startingPage: pageIndex,
+                loadPage: loadPage(at:),
+                onDisplay: recordWebtoonPage,
+                onAdvanceChapter: selectNextChapter,
+                onContentClick: onToggleTools
+            )
+        } else if let visibleSpread {
+            pagedContent(visibleSpread, pairPages: pairPages)
+        } else {
+            Text(status)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onToggleTools)
         }
+    }
+
+    private func readerControls(_ visibleSpread: ClosedRange<Int>?, pairPages: Bool) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button("退出阅读", systemImage: "xmark", action: onBack)
+                    .labelStyle(.iconOnly)
+                    .help("退出阅读")
+                Spacer()
+
+                if readingMode == .webtoon, let pageIndex {
+                    Text("\(pageIndex + 1) / \(pages.count)").monospacedDigit()
+                } else if let visibleSpread {
+                    pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset)
+                    pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset)
+                }
+                if novel == nil { imageReaderSettings }
+            }
+            chapterNavigation
+        }
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+    }
+
+    private var imageReaderSettings: some View {
+        Menu {
+            Picker("阅读方式", selection: overrides.$mode) {
+                Text("跟随全局（\(defaults.mode.title)）").tag(nil as CommunityMangaPreferences.ReadingMode?)
+                ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(Optional(mode))
+                }
+            }
+
+            if readingMode != .webtoon {
+                Divider()
+                Picker("分页布局", selection: overrides.$layout) {
+                    Text("跟随全局（\(defaults.layout.title)）").tag(nil as CommunityMangaPreferences.PagedLayout?)
+                    ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
+                        Text(layout.title).tag(Optional(layout))
+                    }
+                }
+                Picker("首页单独展示", selection: overrides.$firstPageAlone) {
+                    let global = defaults.firstPageAlone ? "开" : "关"
+                    Text("跟随全局（\(global)）").tag(nil as Bool?)
+                    Text("开").tag(Optional(true))
+                    Text("关").tag(Optional(false))
+                }
+            }
+            if !overrides.isEmpty {
+                Divider()
+                Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
+            }
+        } label: {
+            Label("本漫画阅读设置", systemImage: "book")
+        }
+        .help("只修改本漫画，其他作品仍使用各自的设置")
     }
 
     private var chapterNavigation: some View {
@@ -345,6 +373,9 @@ struct CommunityPageView: View {
                 spreadPages(displayedSpread, pairPages: pairPages)
             } else {
                 ProgressView("正在加载 \(pageLabel(for: indices))…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: contentClicked)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -356,7 +387,6 @@ struct CommunityPageView: View {
             .frame(width: 1, height: 1)
             .accessibilityHidden(true)
         }
-        .simultaneousGesture(TapGesture().onEnded { pagedFocusRequest &+= 1 })
         .task(id: SpreadRequest(pages: indices, retry: spreadRetry)) {
             await showSpread(indices)
         }
@@ -397,9 +427,11 @@ struct CommunityPageView: View {
             HStack(spacing: gap) {
                 ForEach(indices, id: \.self) { index in
                     let side: Alignment = indices.count == 1 ? .center : (index == indices.first ? .trailing : .leading)
-                    spreadPage(displayed.content[index])
+                    let page = displayed.content[index]
+                    spreadPage(page)
                         .frame(width: width, height: geometry.size.height, alignment: side)
                         .contentShape(Rectangle())
+                        .gesture(TapGesture().onEnded { contentClicked() }, including: allowsContentClick(page) ? .all : .subviews)
                         .contextMenu {
                             if pairPages {
                                 singlePageMenu(for: index)
@@ -408,6 +440,16 @@ struct CommunityPageView: View {
                 }
             }
         }
+    }
+
+    private func contentClicked() {
+        pagedFocusRequest &+= 1
+        onToggleTools()
+    }
+
+    private func allowsContentClick(_ page: Result<CommunityReaderPage, Error>?) -> Bool {
+        if case .failure? = page { return false } // Keep the retry button independent of chrome.
+        return true
     }
 
     @ViewBuilder

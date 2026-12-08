@@ -22,6 +22,7 @@ struct CommunityWebtoonView: View {
     let loadPage: (Int) async throws -> CommunityReaderPage
     let onDisplay: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
+    let onContentClick: () -> Void
 
     @State private var focusRequest = 0
     @State private var position: ScrollPosition
@@ -38,13 +39,15 @@ struct CommunityWebtoonView: View {
         startingPage: Int,
         loadPage: @escaping (Int) async throws -> CommunityReaderPage,
         onDisplay: @escaping (Int, Bool) -> Void,
-        onAdvanceChapter: @escaping () -> Void
+        onAdvanceChapter: @escaping () -> Void,
+        onContentClick: @escaping () -> Void
     ) {
         self.pageCount = pageCount
         self.startingPage = startingPage
         self.loadPage = loadPage
         self.onDisplay = onDisplay
         self.onAdvanceChapter = onAdvanceChapter
+        self.onContentClick = onContentClick
         _position = State(initialValue: ScrollPosition(id: startingPage, anchor: .top))
     }
 
@@ -75,7 +78,6 @@ struct CommunityWebtoonView: View {
                     .frame(width: 1, height: 1)
                     .accessibilityHidden(true)
             }
-            .simultaneousGesture(TapGesture().onEnded { focusRequest &+= 1 })
         }
     }
 
@@ -125,7 +127,11 @@ struct CommunityWebtoonView: View {
             isLastPage: index == pageCount - 1,
             load: { try await loadPage(index) },
             onLoaded: { isLoaded in setLoaded(isLoaded, at: index) },
-            onBottomVisibility: { isVisible in setBottomVisible(isVisible) }
+            onBottomVisibility: { isVisible in setBottomVisible(isVisible) },
+            onContentClick: {
+                focusRequest &+= 1
+                onContentClick()
+            }
         )
     }
 
@@ -190,6 +196,7 @@ private struct CommunityWebtoonPageView: View {
     let load: () async throws -> CommunityReaderPage
     let onLoaded: (Bool) -> Void
     let onBottomVisibility: (Bool) -> Void
+    let onContentClick: () -> Void
 
     @State private var content: CommunityReaderPage?
     @State private var heightRatio: CGFloat = 1.4
@@ -230,12 +237,15 @@ private struct CommunityWebtoonPageView: View {
                     }
             }
         }
+        .contentShape(Rectangle())
+        .gesture(TapGesture().onEnded { onContentClick() }, including: loadError == nil ? .all : .subviews)
         .overlay(alignment: .bottom) {
             // Only the loaded last page has an end marker, so a placeholder
             // resizing when the image arrives cannot mark the chapter read.
             if isLastPage, content != nil {
                 Color.clear
                     .frame(height: 2)
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
                     .onScrollVisibilityChange(threshold: 0.5) { isVisible in
                         onBottomVisibility(isVisible)

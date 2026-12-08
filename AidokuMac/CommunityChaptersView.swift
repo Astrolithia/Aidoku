@@ -14,35 +14,17 @@ struct CommunityChaptersView: View {
 
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var downloads: CommunityDownloads
+    @Environment(CommunityReaderSessions.self) private var readerSessions
+    @Environment(\.openWindow) private var openWindow
     @State private var libraryError: String?
     @State private var details: AidokuRunner.Manga?
     @State private var chapters: [AidokuRunner.Chapter] = []
     @State private var status = "正在加载章节…"
-    @State private var selectedChapter: AidokuRunner.Chapter?
     @State private var continuation: Continuation?
     @State private var showsDownloadSelection = false
 
     var body: some View {
-        CommunityReaderPresentation(isPresented: selectedChapter != nil) {
-            chapterList
-        } reader: {
-            if let selectedChapter {
-                CommunityPageView(
-                    origin: .online(loaded),
-                    manga: manga,
-                    chapter: selectedChapter,
-                    chapters: chapters,
-                    onSelectChapter: { self.selectedChapter = $0 }
-                ) {
-                    self.selectedChapter = nil
-                    refreshContinuation()
-                }
-                .id(selectedChapter.key)
-            }
-        }
-        .task(id: manga.key) {
-            await loadMangaDetails()
-        }
+        chapterList.task(id: manga.key) { await loadMangaDetails() }
     }
 
     private var chapterList: some View {
@@ -149,7 +131,7 @@ struct CommunityChaptersView: View {
             onProgressChange: refreshContinuation,
             onDownload: { enqueue([chapter]) }
         ) {
-            selectedChapter = chapter
+            openChapter(chapter)
         }
     }
 
@@ -158,7 +140,7 @@ struct CommunityChaptersView: View {
         if let continuation {
             HStack {
                 Button(continuation.title, systemImage: "book") {
-                    selectedChapter = continuation.chapter
+                    openChapter(continuation.chapter)
                 }
                 .buttonStyle(.glassProminent)
                 Text(continuation.chapter.communityDisplayTitle)
@@ -170,6 +152,13 @@ struct CommunityChaptersView: View {
             Text(hasUnlocked ? "可阅读的章节都已读完。" : "没有可阅读的章节。")
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func openChapter(_ chapter: AidokuRunner.Chapter) {
+        readerSessions.open(
+            .online(loaded), manga: manga, chapter: chapter, chapters: chapters,
+            using: openWindow, onClose: refreshContinuation
+        )
     }
 
     private func progress(for chapter: AidokuRunner.Chapter) -> CommunityChapterProgress {
