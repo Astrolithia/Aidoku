@@ -23,7 +23,9 @@ struct CommunityChaptersView: View {
     @State private var showsDownloadSelection = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        CommunityReaderPresentation(isPresented: selectedChapter != nil) {
+            chapterList
+        } reader: {
             if let selectedChapter {
                 CommunityPageView(
                     origin: .online(loaded),
@@ -36,8 +38,6 @@ struct CommunityChaptersView: View {
                     refreshContinuation()
                 }
                 .id(selectedChapter.key)
-            } else {
-                chapterList
             }
         }
         .task(id: manga.key) {

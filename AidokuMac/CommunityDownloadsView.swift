@@ -7,7 +7,9 @@ struct CommunityDownloadsView: View {
     @State private var deletionError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        CommunityReaderPresentation(isPresented: selection != nil) {
+            downloadsList
+        } reader: {
             if let selection {
                 CommunityPageView(
                     origin: .downloaded(selection),
@@ -20,8 +22,6 @@ struct CommunityDownloadsView: View {
                     self.selection = nil
                 }
                 .id(selection.folderID)
-            } else {
-                downloadsList
             }
         }
         .padding()

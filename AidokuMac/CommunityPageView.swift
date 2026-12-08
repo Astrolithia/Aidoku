@@ -117,7 +117,6 @@ struct CommunityPageView: View {
                         Text("\(pageIndex + 1) / \(pages.count)").monospacedDigit()
                     } else if let visibleSpread {
                         pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset)
-                        Text(pageLabel(for: visibleSpread)).monospacedDigit()
                         pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset)
                     }
                 }
@@ -139,8 +138,14 @@ struct CommunityPageView: View {
                         onDisplay: recordWebtoonPage,
                         onAdvanceChapter: selectNextChapter
                     )
-                } else if let visibleSpread {
+                } else if let pageIndex, let visibleSpread {
                     pagedContent(visibleSpread, pairPages: pairPages)
+                    CommunityPageScrubber(
+                        pageIndex: pageIndex,
+                        pageCount: pages.count,
+                        pageLabel: pageLabel(for: visibleSpread),
+                        isRightToLeft: readingMode == .rightToLeft
+                    ) { seekPage($0, pairPages: pairPages) }
                 } else {
                     Text(status)
                         .foregroundStyle(.secondary)
@@ -148,6 +153,7 @@ struct CommunityPageView: View {
                 }
             }
         }
+        .toolbar(removing: .sidebarToggle)
         .toolbar {
             if novel == nil {
                 imageReaderToolbar
@@ -311,6 +317,18 @@ struct CommunityPageView: View {
         let index = destination(from: visibleSpread, by: offset)
         guard pages.indices.contains(index) else { return }
         pageIndex = spread(containing: index, pairPages: pairPages).lowerBound
+    }
+
+    private func seekPage(_ index: Int, pairPages: Bool) {
+        guard pages.indices.contains(index) else { return }
+        if pageIndex != index {
+            pageIndex = index
+            // Seeking within the displayed spread doesn't restart its load task.
+            if let displayedSpread, displayedSpread.indices == spread(containing: index, pairPages: pairPages) {
+                recordDisplayedSpread(displayedSpread, at: index)
+            }
+        }
+        pagedFocusRequest &+= 1
     }
 
     private func pageButton(for visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) -> some View {
@@ -498,20 +516,17 @@ struct CommunityPageView: View {
         guard !Task.isCancelled, readingMode != .webtoon else { return }
         let previous = displayedSpread?.content ?? [:]
         var content: [Int: Result<CommunityReaderPage, Error>] = [:]
-        var succeeded: [Int] = []
 
         for index in indices {
             guard !Task.isCancelled else { return }
             if case .success(let page)? = previous[index] {
                 content[index] = .success(page)
-                succeeded.append(index)
                 continue
             }
 
             do {
                 let page = try await loadPage(at: index)
                 content[index] = .success(page)
-                succeeded.append(index)
             } catch {
                 guard !Task.isCancelled else { return }
                 content[index] = .failure(error)
@@ -520,11 +535,17 @@ struct CommunityPageView: View {
 
         guard !Task.isCancelled, readingMode != .webtoon,
               let pageIndex, indices.contains(pageIndex) else { return }
-        displayedSpread = DisplayedSpread(indices: indices, content: content)
+        let displayed = DisplayedSpread(indices: indices, content: content)
+        displayedSpread = displayed
+        recordDisplayedSpread(displayed, at: pageIndex)
+    }
+
+    private func recordDisplayedSpread(_ displayed: DisplayedSpread, at index: Int) {
+        let succeeded = displayed.indices.filter { if case .success? = displayed.content[$0] { true } else { false } }
         guard let firstSucceeded = succeeded.first else { return }
 
-        let reachedEnd = succeeded.count == indices.count && indices.upperBound == pages.count - 1
-        let savedIndex = reachedEnd ? indices.upperBound : (succeeded.contains(pageIndex) ? pageIndex : firstSucceeded)
+        let reachedEnd = succeeded.count == displayed.indices.count && displayed.indices.upperBound == pages.count - 1
+        let savedIndex = reachedEnd ? displayed.indices.upperBound : (succeeded.contains(index) ? index : firstSucceeded)
         recordPage(savedIndex, marksCompletion: reachedEnd)
     }
 

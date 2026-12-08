@@ -16,7 +16,9 @@ struct CommunityHistoryView: View {
     @State private var openError: String?
 
     var body: some View {
-        Group {
+        CommunityReaderPresentation(isPresented: selection != nil) {
+            historyList
+        } reader: {
             if let selection {
                 CommunityPageView(
                     origin: selection.origin,
@@ -29,8 +31,6 @@ struct CommunityHistoryView: View {
                     self.selection = nil
                 }
                 .id(selection.chapter.key)
-            } else {
-                historyList
             }
         }
         .padding()
