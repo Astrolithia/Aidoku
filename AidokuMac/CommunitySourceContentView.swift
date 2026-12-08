@@ -9,13 +9,14 @@ struct CommunitySourceContentView: View {
 
     private enum Tab: Hashable {
         case home
+        case browse
         case search
         case listing(AidokuRunner.Listing)
     }
 
     private struct Request: Equatable {
         enum Kind: Equatable {
-            case search(String)
+            case search(query: String?, filters: [FilterValue])
             case listing(AidokuRunner.Listing)
         }
 
@@ -33,6 +34,10 @@ struct CommunitySourceContentView: View {
     @State private var homeError: String?
     @State private var homeRequest = UUID()
     @State private var listings: [AidokuRunner.Listing] = []
+    @State private var searchFilters: [CommunityBrowseFilter] = []
+    @State private var filterOverrides: [String: FilterValue] = [:]
+    @State private var isLoadingFilters = false
+    @State private var filterError: String?
     @State private var query = ""
     @State private var isSearchPresented = false
     @State private var showsSettings = false
@@ -49,6 +54,18 @@ struct CommunitySourceContentView: View {
 
     // Some sources advertise a next page even when they are repeating results.
     private static let emptyPageLimit = 3
+
+    private var canBrowseByFilter: Bool {
+        !searchFilters.isEmpty && listings.isEmpty && !loaded.source.features.providesHome
+    }
+
+    private var acceptsTitleFilters: Bool {
+        loaded.source.config?.hidesFiltersWhileSearching != true
+    }
+
+    private var activeFilters: [FilterValue] {
+        searchFilters.compactMap { filterOverrides[$0.id] }
+    }
 
     private let coverColumns = [
         GridItem(.adaptive(minimum: 120, maximum: 184), spacing: 10, alignment: .top)
@@ -72,12 +89,14 @@ struct CommunitySourceContentView: View {
         }
         .task(id: loaded.source.key) {
             await loadListings()
+            guard !Task.isCancelled else { return }
+            await loadSearchFilters()
         }
         .task(id: homeRequest) { [active = homeRequest] in
             await loadHome(active)
         }
-        .task(id: request) {
-            if let request { await loadResults(request) }
+        .task(id: request) { [active = request] in
+            if let active { await loadResults(active) }
         }
     }
 
@@ -89,6 +108,17 @@ struct CommunitySourceContentView: View {
             }
             if let listingError {
                 Text(listingError).foregroundStyle(.secondary)
+            }
+            if tab == .search, let filterError {
+                Text(filterError).foregroundStyle(.secondary)
+            }
+            if !searchFilters.isEmpty && (tab == .browse || (tab == .search && acceptsTitleFilters && lastSearch != nil)) {
+                CommunitySourceFilterBar(
+                    filters: searchFilters,
+                    overrides: filterOverrides,
+                    onChange: setFilter,
+                    onReset: resetFilters
+                )
             }
 
             if tab == .home {
@@ -164,6 +194,7 @@ struct CommunitySourceContentView: View {
 
     private var browseTabs: [Tab] {
         var tabs: [Tab] = loaded.source.features.providesHome ? [.home] : []
+        if canBrowseByFilter { tabs.append(.browse) }
         tabs += listings.map(Tab.listing)
         if case .listing(let active) = tab, !listings.contains(where: { $0.id == active.id }) {
             tabs.append(tab)
@@ -190,6 +221,7 @@ struct CommunitySourceContentView: View {
     private func categoryButton(_ destination: Tab) -> some View {
         let title = switch destination {
         case .home: "首页"
+        case .browse: "浏览"
         case .search: "搜索"
         case .listing(let listing): listingTitle(listing)
         }
@@ -264,7 +296,12 @@ struct CommunitySourceContentView: View {
             case .compactList: resultList
             }
         } else if isLoadingResults {
-            ProgressView(tab == .search ? "正在搜索…" : "正在加载榜单…")
+            let title = switch tab {
+            case .search: "正在搜索…"
+            case .browse: "正在加载漫画…"
+            case .listing, .home: "正在加载榜单…"
+            }
+            ProgressView(title)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let resultError {
             retryMessage(resultError, offersSearch: tab != .search)
@@ -272,9 +309,11 @@ struct CommunitySourceContentView: View {
         } else {
             let message = if isLoadingListings {
                 "正在读取图源榜单…"
+            } else if isLoadingFilters, request == nil {
+                "正在读取图源筛选…"
             } else if request == nil {
                 "输入漫画标题开始搜索。"
-            } else if tab == .search {
+            } else if tab == .search || tab == .browse {
                 "没找到匹配的漫画。"
             } else {
                 "这个榜单没有返回漫画。"
@@ -429,11 +468,13 @@ struct CommunitySourceContentView: View {
         switch newTab {
         case .home:
             resetResults()
+        case .browse:
+            start(.search(query: nil, filters: activeFilters))
         case .listing(let listing):
             start(.listing(listing))
         case .search:
             if let lastSearch {
-                start(.search(lastSearch))
+                start(.search(query: lastSearch, filters: acceptsTitleFilters ? activeFilters : []))
             } else {
                 resetResults()
             }
@@ -451,9 +492,32 @@ struct CommunitySourceContentView: View {
 
     private func submitSearch() {
         let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        if title.isEmpty {
+            guard canBrowseByFilter else { return }
+            lastSearch = nil
+            select(.browse)
+            return
+        }
         lastSearch = title
         select(.search)
+    }
+
+    private func setFilter(_ id: String, _ value: FilterValue?) {
+        guard filterOverrides[id] != value else { return }
+        filterOverrides[id] = value
+        reloadFilteredResults()
+    }
+
+    private func resetFilters() {
+        guard !filterOverrides.isEmpty else { return }
+        filterOverrides = [:]
+        reloadFilteredResults()
+    }
+
+    private func reloadFilteredResults() {
+        if tab == .browse || (tab == .search && acceptsTitleFilters && lastSearch != nil) {
+            select(tab)
+        }
     }
 
     private func start(_ kind: Request.Kind) {
@@ -503,12 +567,31 @@ struct CommunitySourceContentView: View {
         }
     }
 
+    private func loadSearchFilters() async {
+        isLoadingFilters = true
+        defer { isLoadingFilters = false }
+        do {
+            let declared = try await loaded.source.getSearchFilters()
+            guard !Task.isCancelled else { return }
+            var seen: Set<String> = []
+            searchFilters = declared.compactMap { CommunityBrowseFilter($0) }
+                .filter { seen.insert($0.id).inserted }
+            if canBrowseByFilter, tab == .search, request == nil, !isSearchPresented {
+                select(.browse)
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            filterError = "读取筛选失败，仍可搜索：\(sourceErrorDescription(error))"
+        }
+    }
+
     private func loadResults(_ active: Request) async {
+        guard !Task.isCancelled, request == active else { return }
         do {
             let page: AidokuRunner.MangaPageResult
             switch active.kind {
-            case .search(let title):
-                page = try await loaded.source.getSearchMangaList(query: title, page: active.page, filters: [])
+            case .search(let query, let filters):
+                page = try await loaded.source.getSearchMangaList(query: query, page: active.page, filters: filters)
             case .listing(let listing):
                 page = try await loaded.source.getMangaList(listing: listing, page: active.page)
             }
@@ -528,7 +611,11 @@ struct CommunitySourceContentView: View {
             let prefix = if active.page > 1 {
                 "加载下一页失败"
             } else {
-                tab == .search ? "搜索失败" : "加载榜单失败"
+                switch tab {
+                case .search: "搜索失败"
+                case .browse: "加载漫画失败"
+                case .listing, .home: "加载榜单失败"
+                }
             }
             resultError = "\(prefix)：\(sourceErrorDescription(error))"
             isLoadingResults = false
