@@ -34,8 +34,30 @@ struct ContentView: View {
 
     @State private var selection: Destination? = .library
     @State private var localSession = LocalReaderView.Session()
+    @State private var reader = CommunityReaderPresentation()
 
     var body: some View {
+        let isReading = reader.session != nil
+        ZStack {
+            // Keep the original route and list positions, but never put the reader inside the split view.
+            mainNavigation
+                .opacity(isReading ? 0 : 1)
+                .allowsHitTesting(!isReading)
+                .accessibilityHidden(isReading)
+                .disabled(isReading)
+
+            if let session = reader.session {
+                CommunityImmersiveReader(session: session, onClose: reader.close)
+                    .id(session.id)
+            }
+        }
+        .toolbarVisibility(isReading ? .hidden : .automatic, for: .windowToolbar)
+        .environment(reader)
+        .frame(minWidth: 660, minHeight: 440)
+        .onDisappear { reader.close() }
+    }
+
+    private var mainNavigation: some View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section("资料库") {
@@ -71,7 +93,6 @@ struct ContentView: View {
                 CommunityReadingSettingsView()
             }
         }
-        .frame(minWidth: 660, minHeight: 440)
     }
 
     private func sidebarRow(_ destination: Destination) -> some View {

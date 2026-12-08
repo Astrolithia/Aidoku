@@ -2,8 +2,7 @@ import SwiftUI
 
 struct CommunityDownloadsView: View {
     @EnvironmentObject private var downloads: CommunityDownloads
-    @Environment(CommunityReaderSessions.self) private var readerSessions
-    @Environment(\.openWindow) private var openWindow
+    @Environment(CommunityReaderPresentation.self) private var reader
     @State private var deletionCandidate: CommunityChapterDownload?
     @State private var deletionError: String?
 
@@ -108,9 +107,9 @@ struct CommunityDownloadsView: View {
 
     private func downloadedRow(_ entry: CommunityChapterDownload) -> some View {
         Button {
-            readerSessions.open(
+            reader.open(
                 .downloaded(entry), manga: entry.manga.manga, chapter: entry.chapter,
-                chapters: [entry.chapter], using: openWindow
+                chapters: [entry.chapter]
             )
         } label: {
             VStack(alignment: .leading, spacing: 4) {

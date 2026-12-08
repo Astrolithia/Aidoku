@@ -14,8 +14,7 @@ struct CommunityChaptersView: View {
 
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var downloads: CommunityDownloads
-    @Environment(CommunityReaderSessions.self) private var readerSessions
-    @Environment(\.openWindow) private var openWindow
+    @Environment(CommunityReaderPresentation.self) private var reader
     @State private var libraryError: String?
     @State private var details: AidokuRunner.Manga?
     @State private var chapters: [AidokuRunner.Chapter] = []
@@ -155,9 +154,9 @@ struct CommunityChaptersView: View {
     }
 
     private func openChapter(_ chapter: AidokuRunner.Chapter) {
-        readerSessions.open(
+        reader.open(
             .online(loaded), manga: manga, chapter: chapter, chapters: chapters,
-            using: openWindow, onClose: refreshContinuation
+            onClose: refreshContinuation
         )
     }
 

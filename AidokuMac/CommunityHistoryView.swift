@@ -4,8 +4,7 @@ import SwiftUI
 struct CommunityHistoryView: View {
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
-    @Environment(CommunityReaderSessions.self) private var readerSessions
-    @Environment(\.openWindow) private var openWindow
+    @Environment(CommunityReaderPresentation.self) private var reader
     @State private var openingID: CommunityHistoryEntry.ID?
     @State private var openError: String?
 
@@ -79,9 +78,9 @@ struct CommunityHistoryView: View {
         guard openingID == nil else { return }
         openError = nil
         if let download = downloads.entries.first(where: { $0.id == entry.id }) {
-            readerSessions.open(
+            reader.open(
                 .downloaded(download), manga: entry.manga.manga, chapter: download.chapter,
-                chapters: [download.chapter], using: openWindow
+                chapters: [download.chapter]
             )
             return
         }
@@ -112,7 +111,7 @@ struct CommunityHistoryView: View {
                 return
             }
 
-            readerSessions.open(.online(loaded), manga: manga, chapter: chapter, chapters: chapters, using: openWindow)
+            reader.open(.online(loaded), manga: manga, chapter: chapter, chapters: chapters)
         } catch {
             openError = "打开历史章节失败：\(error.localizedDescription)"
         }

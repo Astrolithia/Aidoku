@@ -1,0 +1,96 @@
+import AidokuRunner
+import SwiftUI
+
+@MainActor
+@Observable
+final class CommunityReaderPresentation {
+    struct Session: Identifiable {
+        let id = UUID()
+        let origin: CommunityPageView.Origin
+        let manga: AidokuRunner.Manga
+        let chapter: AidokuRunner.Chapter
+        let chapters: [AidokuRunner.Chapter]
+        let onClose: () -> Void
+    }
+
+    private(set) var session: Session?
+
+    func open(
+        _ origin: CommunityPageView.Origin,
+        manga: AidokuRunner.Manga,
+        chapter: AidokuRunner.Chapter,
+        chapters: [AidokuRunner.Chapter],
+        onClose: @escaping () -> Void = {}
+    ) {
+        guard session == nil else { return }
+        session = Session(origin: origin, manga: manga, chapter: chapter, chapters: chapters, onClose: onClose)
+    }
+
+    func close() {
+        let closing = session
+        session = nil
+        closing?.onClose()
+    }
+}
+
+struct CommunityImmersiveReader: View {
+    let session: CommunityReaderPresentation.Session
+    let onClose: () -> Void
+
+    @State private var chapter: AidokuRunner.Chapter
+    @State private var showsTools = false
+
+    init(session: CommunityReaderPresentation.Session, onClose: @escaping () -> Void) {
+        self.session = session
+        self.onClose = onClose
+        _chapter = State(initialValue: session.chapter)
+    }
+
+    var body: some View {
+        CommunityPageView(
+            origin: session.origin,
+            manga: session.manga,
+            chapter: chapter,
+            chapters: session.chapters,
+            showsTools: showsTools,
+            onToggleTools: toggleTools,
+            onSelectChapter: { chapter = $0 },
+            onBack: onClose
+        )
+        .id(chapter.key)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
+        .navigationTitle(session.manga.title)
+        .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
+        .onExitCommand(perform: onClose)
+    }
+
+    private func toggleTools() { showsTools.toggle() }
+}
+
+private struct CommunityReaderActions: FocusedValueKey {
+    typealias Value = Self
+    let toggleTools: () -> Void
+    let close: () -> Void
+}
+
+private extension FocusedValues {
+    var communityReaderActions: CommunityReaderActions? {
+        get { self[CommunityReaderActions.self] }
+        set { self[CommunityReaderActions.self] = newValue }
+    }
+}
+
+struct CommunityReaderCommands: Commands {
+    @FocusedValue(\.communityReaderActions) private var actions
+
+    var body: some Commands {
+        CommandMenu("阅读") {
+            Button("显示／隐藏阅读工具") { actions?.toggleTools() }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(actions == nil)
+            Button("退出阅读") { actions?.close() }
+                .disabled(actions == nil)
+        }
+    }
+}
