@@ -61,7 +61,7 @@ struct CommunitySourceFilterBar: View {
                 }
             }
             .controlSize(.small)
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
     }
@@ -76,7 +76,7 @@ struct CommunitySourceFilterBar: View {
                 defaultID
             }
             let display = options.first { $0.value == selected }?.title
-            Menu(display.map { "\(filter.title)：\($0)" } ?? filter.title) {
+            glassMenu(display.map { "\(filter.title)：\($0)" } ?? filter.title) {
                 ForEach(options.indices, id: \.self) { index in
                     let option = options[index]
                     choice(option.title, selected: option.value == selected) {
@@ -86,14 +86,12 @@ struct CommunitySourceFilterBar: View {
                     }
                 }
             }
-            .menuStyle(.button)
-            .buttonStyle(.glass)
         case .sort(let options, let canAscend, let defaultIndex, let defaultAscending):
             let selected: SortFilterValue? = if case .sort(let value)? = overrides[filter.id] { value } else { nil }
             let index = selected.map { Int($0.index) } ?? defaultIndex
             let ascending = selected?.ascending ?? defaultAscending
             let title = "\(filter.title)：\(options[index])" + (canAscend ? (ascending ? " ↑" : " ↓") : "")
-            Menu(title) {
+            glassMenu(title) {
                 ForEach(options.indices, id: \.self) { option in
                     choice(options[option], selected: option == index) {
                         if option != index {
@@ -114,9 +112,24 @@ struct CommunitySourceFilterBar: View {
                     }
                 }
             }
-            .menuStyle(.button)
-            .buttonStyle(.glass)
         }
+    }
+
+    private func glassMenu<Items: View>(_ title: String, @ViewBuilder items: () -> Items) -> some View {
+        // macOS renders a native Menu bezel instead of the glass button style.
+        Menu(content: items) {
+            HStack(spacing: 6) {
+                Text(title)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: Capsule())
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
