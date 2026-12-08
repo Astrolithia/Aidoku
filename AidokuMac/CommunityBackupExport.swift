@@ -1,6 +1,6 @@
 import Foundation
 
-/// Writes the library-only subset of the upstream Aidoku backup schema.
+/// Writes the library and supported chapter progress subset of the upstream Aidoku backup schema.
 nonisolated enum CommunityBackupExport {
     enum ExportError: LocalizedError {
         case emptyLibrary
@@ -16,7 +16,38 @@ nonisolated enum CommunityBackupExport {
         }
     }
 
-    static func encode(books: [CommunityBackupLibraryMerge.Book], date: Date, version: String?) throws -> Data {
+    struct ReadingProgress: Encodable, Sendable {
+        enum Kind: Sendable {
+            case completed
+            case resume(pageNumber: Int, totalPages: Int)
+        }
+
+        let chapter: CommunityBackupReconciliation.ChapterID
+        let dateRead: Date
+        let kind: Kind
+
+        private enum Key: String, CodingKey { case sourceId, mangaId, chapterId, dateRead, completed, progress, total }
+
+        func encode(to encoder: any Encoder) throws {
+            var row = encoder.container(keyedBy: Key.self)
+            try row.encode(chapter.work.sourceID, forKey: .sourceId)
+            try row.encode(chapter.work.mangaKey, forKey: .mangaId)
+            try row.encode(chapter.chapterKey, forKey: .chapterId)
+            try row.encode(dateRead, forKey: .dateRead)
+            switch kind {
+            case .completed:
+                try row.encode(true, forKey: .completed)
+            case .resume(let pageNumber, let totalPages):
+                try row.encode(false, forKey: .completed)
+                try row.encode(pageNumber, forKey: .progress)
+                try row.encode(totalPages, forKey: .total)
+            }
+        }
+    }
+
+    static func encode(
+        books: [CommunityBackupLibraryMerge.Book], date: Date, version: String?, progress: [ReadingProgress] = []
+    ) throws -> Data {
         guard !books.isEmpty else { throw ExportError.emptyLibrary }
         var seen = Set<CommunityBackupReconciliation.WorkID>()
         var library: [LibraryWork] = []
@@ -32,8 +63,12 @@ nonisolated enum CommunityBackupExport {
             ))
         }
 
+        var seenChapters = Set<CommunityBackupReconciliation.ChapterID>()
+        let history = progress.filter { seen.contains($0.chapter.work) && seenChapters.insert($0.chapter).inserted }
         let backup = Backup(
-            library: library, manga: manga, sources: Set(library.map(\.sourceId)).sorted(), date: date, version: version
+            library: library, manga: manga, history: history.isEmpty ? nil : history,
+            sources: Set(library.map(\.sourceId)).sorted(), date: date, version: version,
+            name: history.isEmpty ? "AidokuMac 书库" : "AidokuMac 书库与进度"
         )
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
@@ -45,10 +80,11 @@ nonisolated enum CommunityBackupExport {
     private struct Backup: Encodable {
         let library: [LibraryWork]
         let manga: [WorkDetails]
+        let history: [ReadingProgress]?
         let sources: [String]
         let date: Date
         let version: String?
-        let name = "AidokuMac 书库"
+        let name: String
         let automatic = false
     }
 

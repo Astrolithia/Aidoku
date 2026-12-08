@@ -76,7 +76,8 @@ struct CommunityBackupPreviewChecks {
         try verifyLibraryExport(date: date)
         try verifyReadMarkImport(date: date)
         try verifyResumeImport(date: date)
-        print("Community backup preview, library merge, export, read mark, and resume checks passed")
+        try verifyProgressExport(date: date)
+        print("Community backup preview, library merge, and progress import/export checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -428,6 +429,81 @@ struct CommunityBackupPreviewChecks {
                    "first actual page display supersedes the imported hint")
         storage(first).markUnread(in: defaults)
         try expect(!storage(first).hasSavedProgress(in: defaults), "mark unread clears a pending imported hint")
+    }
+
+    private static func verifyProgressExport(date: Date) throws {
+        struct OriginalHistory: Decodable {
+            struct Chapter: Decodable {
+                let sourceId: String
+                let mangaId: String
+                let chapterId: String
+                let dateRead: Date
+                let completed: Bool
+                let progress: Int?
+                let total: Int?
+            }
+            let history: [Chapter]
+        }
+
+        typealias Plan = CommunityBackupReconciliation
+        let work = Plan.WorkID(sourceID: "zh.example", mangaKey: "作品.1")!
+        let book = CommunityBackupLibraryMerge.Book(id: work, title: "Fixture", url: nil, cover: nil, viewer: nil)
+        func chapter(_ key: String) -> Plan.ChapterID { .init(work: work, chapterKey: key)! }
+        func storage(_ key: String, source: String = "zh.example") -> CommunityChapterProgress {
+            .init(sourceID: source, mangaKey: work.mangaKey, chapterKey: key)
+        }
+        let suite = "aib-progress-export.\(UUID().uuidString)"
+        let restoredSuite = "aib-progress-restored.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let restored = UserDefaults(suiteName: restoredSuite)!
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            restored.removePersistentDomain(forName: restoredSuite)
+        }
+
+        let first = storage("first.页")
+        first.recordDisplayedPage(0, pageCount: 12, isImageChapter: true, in: defaults)
+        defaults.set(date, forKey: first.pageKey + ".lastRead")
+        storage("middle").recordDisplayedPage(7, pageCount: 12, isImageChapter: true, in: defaults)
+        storage("last").recordDisplayedPage(11, pageCount: 12, isImageChapter: true, in: defaults)
+        storage("manual").markRead(in: defaults)
+        storage("old").recordDisplayedPage(5, pageCount: 12, in: defaults)
+        storage("novel").recordTextPosition(120, reachedEnd: false, in: defaults)
+        storage("novel-read").recordTextPosition(320, reachedEnd: true, in: defaults)
+        storage("type-changed").recordDisplayedPage(1, pageCount: 12, isImageChapter: true, in: defaults)
+        storage("type-changed").recordTextPosition(18, reachedEnd: false, in: defaults)
+        storage("stale").recordDisplayedPage(5, pageCount: 12, isImageChapter: true, in: defaults)
+        defaults.set(3, forKey: storage("stale").pageKey)
+        storage("cleared").recordDisplayedPage(4, pageCount: 12, isImageChapter: true, in: defaults)
+        storage("cleared").markUnread(in: defaults)
+        storage("outside", source: "zh.other").recordDisplayedPage(5, pageCount: 12, isImageChapter: true, in: defaults)
+        let hint = CommunityBackupResumePages.Position(pageNumber: 8, totalPages: 12, dateRead: date)!
+        let waiting = CommunityBackupResumePages(entries: [.init(chapter: chapter("pending"), position: hint)])
+        _ = try waiting.apply(installedSources: [work.sourceID], localHistory: [], in: defaults)
+
+        let before = defaults.persistentDomain(forName: suite) as NSDictionary?
+        let records = CommunityChapterProgress.backupProgress(for: [work], in: defaults)
+        let data = try CommunityBackupExport.encode(books: [book], date: date, version: "1.0", progress: records)
+        try expect(before == defaults.persistentDomain(forName: suite) as NSDictionary?, "export never updates local progress")
+        let upstream = try PropertyListDecoder().decode(OriginalHistory.self, from: data)
+        try expect(upstream.history.count == 5, "omit old, mixed or text positions, mismatched snapshots, and unverified hints")
+        let byChapter = Dictionary(uniqueKeysWithValues: upstream.history.map { ($0.chapterId, $0) })
+        try expect(byChapter["first.页"]?.progress == 1 && byChapter["first.页"]?.total == 12
+                   && byChapter["first.页"]?.dateRead == date && byChapter["middle"]?.progress == 8, "export one-based pages with real total and date")
+        try expect(["last", "manual", "novel-read"].allSatisfy {
+            byChapter[$0]?.completed == true && byChapter[$0]?.progress == nil && byChapter[$0]?.total == nil
+        }, "export only the read flag for completed works, never novel positions")
+        try expect(upstream.history.allSatisfy { $0.sourceId == work.sourceID && $0.mangaId == work.mangaKey }, "scope progress to library work IDs")
+
+        let preview = try CommunityBackupPreview.decode(data, installedSourceIDs: [work.sourceID], local: .init(library: [], history: []))
+        guard let plan = preview.reconciliation else { throw Failure(reason: "exported data did not produce an import plan") }
+        let marks = try plan.readMarks.apply(installedSources: [work.sourceID], localHistory: [], in: restored)
+        let positions = try plan.resumePages.apply(installedSources: [work.sourceID], localHistory: [], in: restored)
+        try expect(marks == 3 && positions == 2 && restored.bool(forKey: storage("manual").completedKey), "round-trip both supported progress types")
+        try expect(storage("middle").resumePageIndex(pageCount: 12, allowsImportedResume: true, in: restored) == 7,
+                   "round-trip resumes at the same physical page")
+        try expect(storage("middle").resumePageIndex(pageCount: 13, allowsImportedResume: true, in: restored) == 0,
+                   "a round-tripped position still requires the same actual page count")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

@@ -129,7 +129,7 @@ struct CommunityReadingSettingsView: View {
             } header: {
                 Text("备份与迁移")
             } footer: {
-                Text("Mac 导出只包含书库和作品资料。使用原版 Aidoku 恢复前，请先备份它原有的书库；原版恢复可能替换已有书库。")
+                Text("进度仅限书库作品：包含已读状态和有实际总页数的漫画续读。不导出小说文字位置或独立的浏览历史。原版恢复可能替换书库和阅读历史，请先备份原有数据。")
             }
         }
         .formStyle(.grouped)

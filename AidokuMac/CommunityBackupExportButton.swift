@@ -31,11 +31,13 @@ struct CommunityBackupExportButton: View {
     @State private var document: CommunityBackupDocument?
     @State private var suggestedName = "aidoku-mac-library"
     @State private var showsExporter = false
+    @State private var includesProgress = true
     @State private var message: String?
     @State private var exportFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
+            Toggle("包含已读标记和漫画续读", isOn: $includesProgress)
             Button("导出书库备份…", systemImage: "square.and.arrow.up") { prepare() }
             if let message {
                 Text(message)
@@ -66,7 +68,9 @@ struct CommunityBackupExportButton: View {
         do {
             let date = Date.now
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            let data = try CommunityBackupExport.encode(books: library.backupBooks(), date: date, version: version)
+            let books = try library.backupBooks()
+            let progress = includesProgress ? CommunityChapterProgress.backupProgress(for: Set(books.map(\.id))) : []
+            let data = try CommunityBackupExport.encode(books: books, date: date, version: version, progress: progress)
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"

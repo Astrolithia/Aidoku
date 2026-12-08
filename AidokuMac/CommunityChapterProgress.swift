@@ -1,6 +1,7 @@
 import Foundation
 
 nonisolated struct CommunityChapterProgress {
+    private static let storagePrefix = "reader.community.page."
     let pageKey: String
 
     var completedKey: String { pageKey + ".completed" }
@@ -8,13 +9,14 @@ nonisolated struct CommunityChapterProgress {
     private var lastReadKey: String { pageKey + ".lastRead" }
     private var singlePagesKey: String { pageKey + ".singlePages" }
     private var textOffsetKey: String { pageKey + ".textOffset" }
+    private var imagePositionKey: String { pageKey + ".imagePosition" }
 
     var savedTextOffset: Int { UserDefaults.standard.integer(forKey: textOffsetKey) }
 
     @MainActor
-    func recordTextPosition(_ offset: Int, reachedEnd: Bool) {
-        UserDefaults.standard.set(offset, forKey: textOffsetKey)
-        recordDisplayedPage(0, pageCount: 1, marksCompletion: reachedEnd)
+    func recordTextPosition(_ offset: Int, reachedEnd: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(offset, forKey: textOffsetKey)
+        recordDisplayedPage(0, pageCount: 1, marksCompletion: reachedEnd, in: defaults)
     }
 
     var singlePageOverrides: Set<Int> {
@@ -51,6 +53,39 @@ nonisolated struct CommunityChapterProgress {
         return position.dateRead ?? .distantPast
     }
 
+    static func backupProgress(
+        for works: Set<CommunityBackupReconciliation.WorkID>, in defaults: UserDefaults = .standard
+    ) -> [CommunityBackupExport.ReadingProgress] {
+        guard !works.isEmpty else { return [] }
+        let values = defaults.dictionaryRepresentation()
+        let chapters = Set(values.keys.lazy.compactMap(backupChapterID).filter { works.contains($0.work) })
+        return chapters.sorted { first, second in
+            (first.work.sourceID, first.work.mangaKey, first.chapterKey) < (second.work.sourceID, second.work.mangaKey, second.chapterKey)
+        }.compactMap { chapter in
+            let state = Self(sourceID: chapter.work.sourceID, mangaKey: chapter.work.mangaKey, chapterKey: chapter.chapterKey)
+            let dateRead = (values[state.lastReadKey] as? Date).flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? $0 : nil }
+            if values[state.completedKey] as? Bool == true {
+                return .init(chapter: chapter, dateRead: dateRead ?? .distantPast, kind: .completed)
+            }
+            guard values[state.textOffsetKey] == nil,
+                  let page = values[state.pageKey] as? Int, let position = values[state.imagePositionKey] as? [Int],
+                  position.count == 2, position[0] == page, page >= 0, page < position[1],
+                  position[1] <= Int(Int16.max) else { return nil }
+            return .init(chapter: chapter, dateRead: dateRead ?? .distantPast, kind: .resume(pageNumber: page + 1, totalPages: position[1]))
+        }
+    }
+
+    private static func backupChapterID(for key: String) -> CommunityBackupReconciliation.ChapterID? {
+        guard key.hasPrefix(storagePrefix) else { return nil }
+        let parts = key.dropFirst(storagePrefix.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 || (parts.count == 4 && parts[3] == "completed") else { return nil }
+        func decode(_ part: Substring) -> String? {
+            guard let data = Data(base64Encoded: String(part)), data.base64EncodedString() == part else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+        return .init(work: .init(sourceID: decode(parts[0]), mangaKey: decode(parts[1])), chapterKey: decode(parts[2]))
+    }
+
     func resumePageIndex(pageCount: Int, allowsImportedResume: Bool, in defaults: UserDefaults = .standard) -> Int {
         guard pageCount > 0 else { return 0 }
         if defaults.object(forKey: pageKey) != nil {
@@ -72,17 +107,24 @@ nonisolated struct CommunityChapterProgress {
         let components = [sourceID, mangaKey, chapterKey]
             .map { Data($0.utf8).base64EncodedString() }
         // Keep using the existing resume key so previously saved pages still work.
-        pageKey = "reader.community.page." + components.joined(separator: ".")
+        pageKey = Self.storagePrefix + components.joined(separator: ".")
     }
 
     @MainActor
     func recordDisplayedPage(
-        _ index: Int, pageCount: Int, marksCompletion: Bool = true, in defaults: UserDefaults = .standard
+        _ index: Int, pageCount: Int, marksCompletion: Bool = true, isImageChapter: Bool = false,
+        in defaults: UserDefaults = .standard
     ) {
         guard index >= 0, index < pageCount else { return }
 
         defaults.set(index, forKey: pageKey)
         defaults.set(Date(), forKey: lastReadKey)
+        if isImageChapter, pageCount <= Int(Int16.max) {
+            // Retain the displayed index with its total so mismatched snapshots aren't exported.
+            defaults.set([index, pageCount], forKey: imagePositionKey)
+        } else if defaults.object(forKey: imagePositionKey) != nil {
+            defaults.removeObject(forKey: imagePositionKey)
+        }
         if marksCompletion && index == pageCount - 1 {
             markRead(in: defaults)
         } else if defaults.data(forKey: importedResumeKey)?.isEmpty == false {
@@ -105,5 +147,6 @@ nonisolated struct CommunityChapterProgress {
         defaults.removeObject(forKey: lastReadKey)
         defaults.removeObject(forKey: textOffsetKey)
         defaults.removeObject(forKey: importedResumeKey)
+        defaults.removeObject(forKey: imagePositionKey)
     }
 }

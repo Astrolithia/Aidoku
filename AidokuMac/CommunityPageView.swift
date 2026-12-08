@@ -68,6 +68,7 @@ struct CommunityPageView: View {
     private var defaults = CommunityMangaPreferences()
     private var overrides: CommunityMangaOverrides
     @State private var pages: [PageLocation] = []
+    @State private var hasImagePageList = false
     @State private var pageIndex: Int?
     @State private var novel: String?
     @State private var didRecordNovelHistory = false
@@ -555,6 +556,7 @@ struct CommunityPageView: View {
 
             displayedSpread = nil
             pages = list
+            hasImagePageList = !list.isEmpty && list.allSatisfy(\.isImagePage)
             guard !list.isEmpty else {
                 status = "图源没有返回页面。"
                 return
@@ -567,7 +569,7 @@ struct CommunityPageView: View {
 
             singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
             pageIndex = progress.resumePageIndex(
-                pageCount: list.count, allowsImportedResume: list.allSatisfy(\.isImagePage)
+                pageCount: list.count, allowsImportedResume: hasImagePageList
             )
         } catch {
             guard !Task.isCancelled else { return }
@@ -655,7 +657,9 @@ struct CommunityPageView: View {
     }
 
     private func recordPage(_ index: Int, marksCompletion: Bool = true) {
-        progress.recordDisplayedPage(index, pageCount: pages.count, marksCompletion: marksCompletion)
+        progress.recordDisplayedPage(
+            index, pageCount: pages.count, marksCompletion: marksCompletion, isImageChapter: hasImagePageList
+        )
         history.record(manga: mangaEntry, chapter: chapter)
     }
 }
