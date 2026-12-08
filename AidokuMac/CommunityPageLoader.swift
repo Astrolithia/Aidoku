@@ -32,7 +32,7 @@ enum CommunityPageLoader {
         url: URL,
         context: PageContext?
     ) async throws -> NSImage {
-        let request: URLRequest
+        var request: URLRequest
         if source.features.providesImageRequests {
             request = try await source.getImageRequest(
                 url: url.absoluteString,
@@ -42,6 +42,9 @@ enum CommunityPageLoader {
             request = URLRequest(url: url)
         }
 
+        if let url = request.url {
+            request.url = CommunityImageURL.upgradeKnownHTTPHost(url)
+        }
         let session = CommunitySourceSession.forSource(source.key)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse,

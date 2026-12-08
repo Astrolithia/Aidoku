@@ -37,7 +37,7 @@ struct CommunityMangaCover: View {
         guard let cover, let url = URL(string: cover),
               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
               url.host != nil else { return nil }
-        return url
+        return CommunityImageURL.upgradeKnownHTTPHost(url)
     }
 
     private var placeholder: some View {
