@@ -195,6 +195,7 @@ struct CommunityPageView: View {
             } label: {
                 Label("本漫画阅读设置", systemImage: "book")
             }
+            .buttonStyle(.automatic)
             .help("只修改本漫画，其他作品仍使用各自的设置")
         }
     }
@@ -229,6 +230,7 @@ struct CommunityPageView: View {
                 Label(chapter.communityDisplayTitle, systemImage: "list.bullet")
                     .lineLimit(1)
             }
+            .menuStyle(.communityGlass)
             .help("选择章节")
             .frame(maxWidth: 320)
             .layoutPriority(-1)

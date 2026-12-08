@@ -51,17 +51,18 @@ struct CommunitySourceFilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(filters) { filter in
-                    filterMenu(filter)
-                }
-                if !overrides.isEmpty {
-                    Button("重置筛选", systemImage: "arrow.counterclockwise", action: onReset)
-                        .buttonStyle(.borderless)
+            GlassEffectContainer(spacing: 4) {
+                HStack(spacing: 6) {
+                    ForEach(filters) { filter in
+                        filterMenu(filter)
+                    }
+                    if !overrides.isEmpty {
+                        Button("重置筛选", systemImage: "arrow.counterclockwise", action: onReset)
+                    }
                 }
             }
             .controlSize(.small)
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
     }
@@ -86,6 +87,7 @@ struct CommunitySourceFilterBar: View {
                     }
                 }
             }
+            .menuStyle(.communityGlass)
         case .sort(let options, let canAscend, let defaultIndex, let defaultAscending):
             let selected: SortFilterValue? = if case .sort(let value)? = overrides[filter.id] { value } else { nil }
             let index = selected.map { Int($0.index) } ?? defaultIndex
@@ -112,6 +114,7 @@ struct CommunitySourceFilterBar: View {
                     }
                 }
             }
+            .menuStyle(.communityGlass)
         }
     }
 

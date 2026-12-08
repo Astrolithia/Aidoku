@@ -146,6 +146,7 @@ struct CommunitySourceContentView: View {
                             .tag(ResultLayout.compactList)
                     }
                     .pickerStyle(.segmented)
+                    .buttonStyle(.automatic)
                     .labelsHidden()
                     .help("在封面卡片和紧凑列表之间切换")
                 }
@@ -156,6 +157,7 @@ struct CommunitySourceContentView: View {
                 } label: {
                     Label("图源配置", systemImage: "gearshape").labelStyle(.iconOnly)
                 }
+                .buttonStyle(.automatic)
                 .help("图源配置")
             }
         }
@@ -227,13 +229,13 @@ struct CommunitySourceContentView: View {
         }
         if tab == destination {
             Button(title) { }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
                 .accessibilityAddTraits(.isSelected)
         } else {
             Button(title) { select(destination) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
         }
@@ -256,7 +258,7 @@ struct CommunitySourceContentView: View {
                     Button("重试", action: retryHome)
                     Button("改用标题搜索", action: focusSearch)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -378,7 +380,7 @@ struct CommunitySourceContentView: View {
                     Button("改用标题搜索", action: focusSearch)
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
         }
         .multilineTextAlignment(.center)
     }

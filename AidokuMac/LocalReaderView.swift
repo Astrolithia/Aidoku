@@ -63,6 +63,7 @@ struct LocalReaderView: View {
                     } label: {
                         Label("上一页", systemImage: "chevron.left").labelStyle(.iconOnly)
                     }
+                    .buttonStyle(.automatic)
                     .keyboardShortcut(.leftArrow, modifiers: [])
                     .disabled(session.pageIndex == 0)
                     .help("上一页")
@@ -72,6 +73,7 @@ struct LocalReaderView: View {
                     } label: {
                         Label("下一页", systemImage: "chevron.right").labelStyle(.iconOnly)
                     }
+                    .buttonStyle(.automatic)
                     .keyboardShortcut(.rightArrow, modifiers: [])
                     .disabled(session.pageIndex + 1 >= session.pages.count)
                     .help("下一页")
@@ -85,6 +87,7 @@ struct LocalReaderView: View {
                     Button(action: reopenLastComic) {
                         Label("继续上次阅读", systemImage: "clock").labelStyle(.iconOnly)
                     }
+                    .buttonStyle(.automatic)
                     .help("继续上次的本地阅读")
                 }
 
@@ -93,6 +96,7 @@ struct LocalReaderView: View {
                 } label: {
                     Label("打开漫画…", systemImage: "folder").labelStyle(.iconOnly)
                 }
+                .buttonStyle(.automatic)
                 .keyboardShortcut("o", modifiers: .command)
                 .help("打开 CBZ 或图片文件夹")
             }
