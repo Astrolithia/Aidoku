@@ -1,0 +1,52 @@
+import Foundation
+
+/// Portable checks for local library browsing without SwiftUI or network requests.
+@main
+struct CommunityLibraryQueryChecks {
+    static func main() throws {
+        typealias Query = CommunityLibraryQuery
+        let old = Date(timeIntervalSince1970: 100)
+        let recent = Date(timeIntervalSince1970: 200)
+        let locale = Locale(identifier: "en_US_POSIX")
+        let items: [Query.Item] = [
+            .init(title: "漫畫 10", sourceID: "zh.first", lastReadAt: nil),
+            .init(title: "漫畫 2", sourceID: "zh.first", lastReadAt: old),
+            .init(title: "漫畫 2", sourceID: "zh.second", lastReadAt: recent),
+            .init(title: "Ｃａｆé 第 ３ 话", sourceID: "zh.second", lastReadAt: recent),
+            .init(title: "Other", sourceID: "zh.other", lastReadAt: nil)
+        ]
+        func results(_ query: String = "", _ source: String? = nil, _ order: Query.Order = .libraryOrder) -> [Int] {
+            Query(text: query, sourceID: source, order: order).matchingIndices(in: items, locale: locale)
+        }
+
+        try expect(results(" \n ") == [0, 1, 2, 3, 4], "whitespace-only search keeps original order")
+        try expect(results("漫畫") == [0, 1, 2], "Chinese title substring search")
+        try expect(results("cafe 3", "zh.second") == [3], "width, diacritics, case, and multiple search terms")
+        try expect(results("Cafe", "zh.first").isEmpty, "title and source filters are combined")
+        try expect(results("漫畫", "zh.first", .title) == [1, 0], "title sorting is numeric rather than lexical")
+        try expect(results("漫畫", nil, .title) == [1, 2, 0], "identical titles keep both works and stable order")
+        try expect(results("", nil, .recentRead) == [2, 3, 1, 0, 4], "recent reads precede unknown dates with stable ties")
+        try expect(results("", "zh.uninstalled").isEmpty, "removed or unknown source has no matches")
+        let empty = Query(text: "", sourceID: nil, order: .title).matchingIndices(in: [])
+        try expect(empty.isEmpty, "empty library")
+
+        let sources = Query.sourceOptions(from: [
+            ("zh.first", " Shared "), ("zh.first", "Older display name"), ("zh.second", "Shared"), ("zh.other", " ")
+        ])
+        try expect(Set(sources.map(\.id)) == ["zh.first", "zh.second", "zh.other"], "one option per source identity")
+        let names = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.title) })
+        try expect(names["zh.first"] == "Shared（zh.first）" && names["zh.second"] == "Shared（zh.second）",
+                   "same-named sources remain distinguishable")
+        try expect(names["zh.other"] == "zh.other", "fallback when an old entry has no display name")
+        print("Community library query checks passed")
+    }
+
+    private static func expect(_ condition: Bool, _ reason: String) throws {
+        if !condition { throw Failure(reason: reason) }
+    }
+
+    private struct Failure: Error, CustomStringConvertible {
+        let reason: String
+        var description: String { reason }
+    }
+}

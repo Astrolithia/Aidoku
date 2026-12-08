@@ -8,6 +8,10 @@ struct CommunityLibraryView: View {
 
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
+    @EnvironmentObject private var history: CommunityReadingHistory
+    @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
+    @State private var searchText = ""
+    @State private var sourceFilter: String?
     @State private var selection: Selection?
     @State private var openingID: CommunityLibraryEntry.ID?
     @State private var errorMessage: String?
@@ -17,6 +21,7 @@ struct CommunityLibraryView: View {
     ]
 
     var body: some View {
+        let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
         VStack(alignment: .leading, spacing: 12) {
             if let selection {
                 CommunityChaptersView(
@@ -28,12 +33,16 @@ struct CommunityLibraryView: View {
                 }
             } else {
                 libraryList
+                    .searchable(text: $searchText, placement: .toolbar, prompt: "搜索书库标题")
             }
         }
         .padding()
         .navigationTitle(selection?.entry.title ?? "书库")
         .toolbar {
             if selection == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    libraryOptions(sources)
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task { await updates.refresh(library.entries) }
@@ -45,6 +54,39 @@ struct CommunityLibraryView: View {
                 }
             }
         }
+        .onChange(of: sources.map(\.id)) { _, sourceIDs in
+            if let sourceFilter, !sourceIDs.contains(sourceFilter) { self.sourceFilter = nil }
+        }
+    }
+
+    private func libraryOptions(_ sources: [CommunityLibraryQuery.SourceOption]) -> some View {
+        Menu {
+            Picker("排序", selection: $sortOrder) {
+                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+            Picker("图源", selection: $sourceFilter) {
+                Text("全部图源").tag(nil as String?)
+                ForEach(sources) { source in
+                    Text(source.title).tag(Optional(source.id))
+                }
+            }
+        } label: {
+            Label("书库排序与筛选", systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .disabled(sources.isEmpty || library.loadError != nil)
+        .help("排序与图源筛选")
+    }
+
+    private var visibleEntries: [CommunityLibraryEntry] {
+        let entries = library.entries
+        let lastRead = Dictionary(history.entries.map { ($0.manga.id, $0.lastReadAt) }, uniquingKeysWith: max)
+        let items = entries.map { entry in
+            CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id])
+        }
+        let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder)
+        return query.matchingIndices(in: items).map { entries[$0] }
     }
 
     private var libraryList: some View {
@@ -65,13 +107,27 @@ struct CommunityLibraryView: View {
             } else {
                 updateStatus
 
-                ScrollView {
-                    LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
-                        ForEach(library.entries) { entry in
-                            coverTile(entry)
+                let matches = visibleEntries
+                if matches.isEmpty {
+                    ContentUnavailableView {
+                        Label("没有符合条件的作品", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("试试其他标题，或清除图源筛选。")
+                    } actions: {
+                        Button("清除搜索与筛选") {
+                            searchText = ""
+                            sourceFilter = nil
                         }
                     }
-                    .padding(.vertical, 6)
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
+                            ForEach(matches) { entry in
+                                coverTile(entry)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
                 }
             }
         }
