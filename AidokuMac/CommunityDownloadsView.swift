@@ -56,7 +56,7 @@ struct CommunityDownloadsView: View {
                     }
                     Spacer()
                     Button(downloads.pending.isEmpty ? "重试保存队列" : "继续下载", action: downloads.resume)
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .disabled(!downloads.canSchedule)
                 }
             }
@@ -82,7 +82,7 @@ struct CommunityDownloadsView: View {
                                     Text(itemTitle(item))
                                     Spacer()
                                     Button("移出队列") { downloads.cancel(item.id) }
-                                        .buttonStyle(.glass)
+                                        .buttonStyle(.bordered)
                                         .disabled(!downloads.canSchedule)
                                 }
                             }
@@ -102,7 +102,7 @@ struct CommunityDownloadsView: View {
                                     Button("重试", systemImage: "arrow.clockwise") {
                                         downloads.retry(failure.id)
                                     }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(.bordered)
                                     .disabled(!downloads.canSchedule)
                                 }
                             }
@@ -170,7 +170,7 @@ struct CommunityDownloadsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button("取消下载") { downloads.cancel(active.item.id) }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .disabled(active.isCancelling)
         }
     }

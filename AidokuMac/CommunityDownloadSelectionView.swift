@@ -39,7 +39,6 @@ struct CommunityDownloadSelectionView: View {
                     onDownload(Array(selected.reversed()))
                     dismiss()
                 }
-                .buttonStyle(.glassProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(selected.isEmpty)
             }

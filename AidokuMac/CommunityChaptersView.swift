@@ -62,7 +62,6 @@ struct CommunityChaptersView: View {
                     Button("下载接下来 5 话未读") { enqueue(nextUnread) }
                         .disabled(nextUnread.isEmpty)
                 }
-                .menuStyle(.communityGlass)
                 .disabled(eligible.isEmpty || !downloads.canSchedule)
                 Button(isSaved ? "移出书库" : "加入书库") {
                     toggleFavorite()
@@ -141,7 +140,7 @@ struct CommunityChaptersView: View {
                 Button(continuation.title, systemImage: "book") {
                     selectedChapter = continuation.chapter
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 Text(continuation.chapter.communityDisplayTitle)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -300,7 +299,6 @@ private struct CommunityChapterRow: View {
     var body: some View {
         HStack {
             Button(title, action: onOpen)
-                .buttonStyle(.plain)
                 .disabled(isLocked)
             Spacer()
             if isLocked {

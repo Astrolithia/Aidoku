@@ -40,7 +40,6 @@ struct CommunityLibraryView: View {
                     } label: {
                         Label("检查新章", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.automatic)
                     .disabled(updates.isRefreshing || library.entries.isEmpty)
                     .help("检查书库中的漫画有没有新章节")
                 }

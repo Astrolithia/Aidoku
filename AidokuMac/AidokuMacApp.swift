@@ -17,8 +17,6 @@ struct AidokuMacApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                // Content rows opt out with .plain; native toolbars use their own backgrounds.
-                .buttonStyle(.glass)
                 .environmentObject(library)
                 .environmentObject(history)
                 .environmentObject(libraryUpdates)

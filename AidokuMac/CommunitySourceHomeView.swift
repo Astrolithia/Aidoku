@@ -85,8 +85,7 @@ struct CommunitySourceHomeView: View {
                     if let listing = shelf.listing {
                         Button("查看全部", systemImage: "chevron.right") { onListing(listing) }
                             .labelStyle(.iconOnly)
-                            .buttonBorderShape(.circle)
-                            .controlSize(.small)
+                            .buttonStyle(.plain)
                             .help("查看全部 · \(title)")
                     }
                 }

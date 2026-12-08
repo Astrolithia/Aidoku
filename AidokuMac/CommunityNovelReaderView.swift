@@ -139,7 +139,7 @@ private struct CommunityNovelPagedView: View {
                 .foregroundStyle(.secondary)
             pageButton(index: index, by: -direction.leftOffset, symbol: "chevron.right")
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.bordered)
     }
 
     private func pageButton(index: Int, by offset: Int, symbol: String) -> some View {

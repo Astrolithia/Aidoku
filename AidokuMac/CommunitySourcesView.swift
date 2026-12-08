@@ -55,7 +55,6 @@ struct CommunitySourcesView: View {
                     Button(action: showInstaller) {
                         Label("安装扩展", systemImage: "plus").labelStyle(.iconOnly)
                     }
-                    .buttonStyle(.automatic)
                     .disabled(isBusy)
                     .help("安装扩展")
                 }
@@ -233,7 +232,7 @@ struct CommunitySourcesView: View {
                                 Button(installingID == source.id ? "安装中…" : "安装") {
                                     Task { await install(source) }
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .disabled(isBusy)
                             }
                         }

@@ -73,7 +73,7 @@ struct CommunitySourceSettingsView: View {
                     ProgressView("正在登录…").controlSize(.small)
                 } else if !session.isSignedIn || showsForm {
                     Button("登录", action: submit)
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
                 } else {

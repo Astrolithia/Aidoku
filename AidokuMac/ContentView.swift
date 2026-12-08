@@ -52,7 +52,6 @@ struct ContentView: View {
                 }
             }
             .listStyle(.sidebar)
-            .buttonStyle(.automatic)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .navigationTitle("Aidoku")
             .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 250)
