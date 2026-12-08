@@ -14,14 +14,32 @@ struct CommunityBackupPreviewView: View {
         case failed(String)
     }
 
+    private enum ImportFeedback {
+        case completed(added: Int, remaining: Int)
+        case failed(String)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var showsPicker = false
     @State private var request: Request?
     @State private var phase: Phase = .chooseFile
+    @State private var showsImportConfirmation = false
+    @State private var importFeedback: ImportFeedback?
 
     private let backupType = UTType(filenameExtension: "aib", conformingTo: .data) ?? .data
+
+    private var importFinished: Bool {
+        if case .completed? = importFeedback { return true }
+        return false
+    }
+
+    private var importPlan: CommunityBackupLibraryMerge? {
+        guard !importFinished, case .preview(let preview) = phase,
+              let plan = preview.reconciliation?.libraryMerge, !plan.additions.isEmpty else { return nil }
+        return plan
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,7 +49,7 @@ struct CommunityBackupPreviewView: View {
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
-            Text("仅查看备份，不会导入或修改本机的数据。")
+            Text("选择文件只会预览；确认后才会向本机书库新增作品。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -47,20 +65,31 @@ struct CommunityBackupPreviewView: View {
                 ContentUnavailableView("无法预览备份", systemImage: "exclamationmark.triangle", description: Text(message))
             }
 
+            if let importFeedback { importStatus(importFeedback) }
             HStack {
                 Button("选择备份…", systemImage: "folder") { showsPicker = true }
                 Spacer()
+                if importPlan != nil {
+                    Button("导入书库…", systemImage: "books.vertical") { showsImportConfirmation = true }
+                }
             }
         }
         .padding(16)
         .frame(width: 520, height: 550)
         .fileImporter(isPresented: $showsPicker, allowedContentTypes: [backupType], onCompletion: selectFile)
+        .alert("只新增书库作品？", isPresented: $showsImportConfirmation, presenting: importPlan) { plan in
+            Button("取消", role: .cancel) { }
+            Button("确认导入") { importLibrary(plan) }
+        } message: { plan in
+            Text("预计最多新增 \(plan.additions.count.formatted()) 部作品。不会覆盖本机作品，也不会导入阅读进度、历史、分类或设置。")
+        }
         .task(id: request?.id) {
             if let request { await inspect(request.url) }
         }
     }
 
     private func selectFile(_ result: Result<URL, Error>) {
+        importFeedback = nil
         switch result {
         case .success(let url):
             phase = .loading
@@ -93,6 +122,37 @@ struct CommunityBackupPreviewView: View {
         }
     }
 
+    private func importLibrary(_ plan: CommunityBackupLibraryMerge) {
+        guard !importFinished else { return }
+        do {
+            let added = try library.importBackup(plan)
+            importFeedback = .completed(added: added, remaining: plan.additions.count - added)
+        } catch {
+            importFeedback = .failed(error.localizedDescription)
+        }
+    }
+
+    @ViewBuilder
+    private func importStatus(_ feedback: ImportFeedback) -> some View {
+        switch feedback {
+        case .completed(let added, let remaining):
+            if added == 0 {
+                Text("没有新增作品：候选作品已在本机书库，或对应图源已不可用。")
+                    .font(.callout)
+            } else if remaining > 0 {
+                Text("已新增 \(added.formatted()) 部作品；另有 \(remaining.formatted()) 部在复核时跳过。")
+                    .font(.callout)
+            } else {
+                Text("已新增 \(added.formatted()) 部作品。")
+                    .font(.callout)
+            }
+        case .failed(let message):
+            Text("导入失败：\(message)")
+                .font(.callout)
+                .foregroundStyle(.red)
+        }
+    }
+
     private func summary(_ preview: CommunityBackupPreview) -> some View {
         Form {
             Section("备份信息") {
@@ -110,7 +170,7 @@ struct CommunityBackupPreviewView: View {
                     }
                     reconciliationSummary("章节进度", reconciliation.progress)
                 } header: {
-                    Text("导入对账（仅预览）")
+                    Text(importFinished ? "导入前对账" : "导入对账（仅预览）")
                 } footer: {
                     Text("保留本机已有记录。只按本机数据估算，不会确认图源上的作品或章节是否仍可用。分类与历史不在本次对账范围内。")
                 }

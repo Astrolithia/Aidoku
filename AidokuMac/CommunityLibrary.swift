@@ -38,6 +38,22 @@ struct CommunityLibraryEntry: Codable, Identifiable {
         cover = manga.cover
         viewer = manga.viewer
     }
+
+    init(backupBook: CommunityBackupLibraryMerge.Book, sourceName: String) {
+        sourceID = backupBook.id.sourceID
+        self.sourceName = sourceName
+        mangaKey = backupBook.id.mangaKey
+        title = backupBook.title
+        url = backupBook.url
+        cover = backupBook.cover?.absoluteString
+        viewer = switch backupBook.viewer {
+        case .unknown: .unknown
+        case .rightToLeft: .rightToLeft
+        case .leftToRight: .leftToRight
+        case .vertical: .vertical
+        case .webtoon: .webtoon
+        }
+    }
 }
 
 @MainActor
@@ -47,9 +63,7 @@ final class CommunityLibrary: ObservableObject {
 
     init() {
         do {
-            let file = try Self.fileURL()
-            let data = try Data(contentsOf: file)
-            entries = try JSONDecoder().decode([CommunityLibraryEntry].self, from: data)
+            entries = try Self.readEntries(from: Self.fileURL())
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // The library does not exist until the first addition.
         } catch {
@@ -71,9 +85,42 @@ final class CommunityLibrary: ObservableObject {
         try save(entries.filter { $0.id != id })
     }
 
-    private func save(_ updated: [CommunityLibraryEntry]) throws {
+    /// Only apply the additions shown in the preview, against the latest readable library.
+    func importBackup(_ plan: CommunityBackupLibraryMerge) throws -> Int {
         if let loadError { throw loadError }
+        guard !plan.additions.isEmpty else { return 0 }
+
         let file = try Self.fileURL()
+        let current: [CommunityLibraryEntry]
+        do {
+            current = try Self.readEntries(from: file)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile && entries.isEmpty {
+            current = []
+        }
+
+        let sources = try CommunitySourceLoader.installedSources()
+        let names = Dictionary(sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let merged = plan.merge(into: current, installedSources: Set(names.keys)) { entry in
+            .init(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
+        } makeEntry: { book in
+            CommunityLibraryEntry(backupBook: book, sourceName: names[book.id.sourceID] ?? book.id.sourceID)
+        }
+        guard let merged else { throw CocoaError(.fileReadUnknown) }
+        if merged.added > 0 {
+            try save(merged.entries, to: file)
+        } else {
+            entries = current
+        }
+        return merged.added
+    }
+
+    private static func readEntries(from url: URL) throws -> [CommunityLibraryEntry] {
+        try JSONDecoder().decode([CommunityLibraryEntry].self, from: Data(contentsOf: url))
+    }
+
+    private func save(_ updated: [CommunityLibraryEntry], to destination: URL? = nil) throws {
+        if let loadError { throw loadError }
+        let file = try destination ?? Self.fileURL()
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true

@@ -122,7 +122,7 @@ struct CommunityReadingSettingsView: View {
             }
 
             Section("备份与迁移") {
-                Button("预览 Aidoku 备份…", systemImage: "doc.text.magnifyingglass") {
+                Button("导入 Aidoku 备份…", systemImage: "doc.text.magnifyingglass") {
                     activeSheet = .backupPreview
                 }
             }
