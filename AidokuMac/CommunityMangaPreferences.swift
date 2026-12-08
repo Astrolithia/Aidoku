@@ -34,6 +34,7 @@ struct CommunityMangaPreferences: DynamicProperty {
     @AppStorage("reader.community.direction") var mode = ReadingMode.leftToRight
     @AppStorage("reader.community.pagedLayout") var layout = PagedLayout.single
     @AppStorage("reader.community.firstPageAlone") var firstPageAlone = false
+    @AppStorage("reader.community.pagesToPreload") var pagesToPreload = 2
 }
 
 struct CommunityMangaOverrides: DynamicProperty {

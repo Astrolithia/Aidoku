@@ -45,8 +45,10 @@ enum CommunityPageLoader {
         if let url = request.url {
             request.url = CommunityImageURL.upgradeKnownHTTPHost(url)
         }
+        try Task.checkCancellation()
         let session = CommunitySourceSession.forSource(source.key)
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)

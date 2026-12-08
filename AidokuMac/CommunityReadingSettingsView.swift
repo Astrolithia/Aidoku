@@ -72,7 +72,11 @@ struct CommunityReadingSettingsView: View {
                     }
                 }
                 Toggle("首页单独展示", isOn: manga.$firstPageAlone)
-                } header: {
+                Stepper(value: manga.$pagesToPreload, in: 1...10) {
+                    LabeledContent("预加载页数", value: "\(manga.pagesToPreload) 页")
+                }
+                .help("在线阅读时预读附近页面，接近章末时预读下一话。")
+            } header: {
                 Text("漫画阅读")
             } footer: {
                 Text("这些是全局默认值。阅读器里单独设过的作品会保留自己的设置。")

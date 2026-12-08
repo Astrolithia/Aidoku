@@ -23,6 +23,8 @@ struct CommunityWebtoonView: View {
     let onDisplay: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
     let onContentClick: () -> Void
+    let preloadsOnline: Bool
+    let onPreloadRange: (ClosedRange<Int>?) -> Void
 
     @State private var focusRequest = 0
     @State private var position: ScrollPosition
@@ -40,7 +42,9 @@ struct CommunityWebtoonView: View {
         loadPage: @escaping (Int) async throws -> CommunityReaderPage,
         onDisplay: @escaping (Int, Bool) -> Void,
         onAdvanceChapter: @escaping () -> Void,
-        onContentClick: @escaping () -> Void
+        onContentClick: @escaping () -> Void,
+        preloadsOnline: Bool,
+        onPreloadRange: @escaping (ClosedRange<Int>?) -> Void
     ) {
         self.pageCount = pageCount
         self.startingPage = startingPage
@@ -48,6 +52,8 @@ struct CommunityWebtoonView: View {
         self.onDisplay = onDisplay
         self.onAdvanceChapter = onAdvanceChapter
         self.onContentClick = onContentClick
+        self.preloadsOnline = preloadsOnline
+        self.onPreloadRange = onPreloadRange
         _position = State(initialValue: ScrollPosition(id: startingPage, anchor: .top))
     }
 
@@ -59,6 +65,7 @@ struct CommunityWebtoonView: View {
             }
             .scrollPosition($position, anchor: .top)
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01, updateVisiblePages)
+            .onChange(of: preloadRange, initial: true) { _, range in onPreloadRange(range) }
             .onScrollGeometryChange(for: Viewport.self) { geometry in
                 Viewport(
                     offset: geometry.contentOffset.y + geometry.contentInsets.top,
@@ -143,10 +150,17 @@ struct CommunityWebtoonView: View {
         reportVisiblePage()
     }
 
+    private var preloadRange: ClosedRange<Int>? {
+        guard preloadsOnline, restoredPosition, let first = visiblePages.first, let last = visiblePages.last,
+              visiblePages.contains(where: loadedPages.contains) else { return nil }
+        return first...last
+    }
+
     private func shouldLoad(_ index: Int) -> Bool {
         guard restoredPosition, let first = visiblePages.first, let last = visiblePages.last else {
             return index == startingPage
         }
+        if preloadsOnline { return visiblePages.contains(index) }
         return (first - 1...last + 1).contains(index)
     }
 

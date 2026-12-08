@@ -44,6 +44,7 @@ struct CommunityPageView: View {
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
     let chapters: [AidokuRunner.Chapter]
+    let preloader: CommunityReaderPreloader
     let showsTools: Bool
     let onToggleTools: () -> Void
     let onSelectChapter: (AidokuRunner.Chapter) -> Void
@@ -60,6 +61,7 @@ struct CommunityPageView: View {
     @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
     @State private var displayedSpread: DisplayedSpread?
+    @State private var webtoonVisibleRange: ClosedRange<Int>?
     @State private var spreadRetry = 0
     @State private var status = "正在加载章节…"
 
@@ -68,6 +70,7 @@ struct CommunityPageView: View {
         manga: AidokuRunner.Manga,
         chapter: AidokuRunner.Chapter,
         chapters: [AidokuRunner.Chapter],
+        preloader: CommunityReaderPreloader,
         showsTools: Bool,
         onToggleTools: @escaping () -> Void,
         onSelectChapter: @escaping (AidokuRunner.Chapter) -> Void,
@@ -78,6 +81,7 @@ struct CommunityPageView: View {
         self.manga = manga
         self.chapter = chapter
         self.chapters = chapters
+        self.preloader = preloader
         self.showsTools = showsTools
         self.onToggleTools = onToggleTools
         self.onSelectChapter = onSelectChapter
@@ -143,11 +147,16 @@ struct CommunityPageView: View {
                         }
                     }
                 }
+                .onChange(of: preloadWindow(for: visibleSpread), initial: true) { _, window in
+                    guard case .online(let loaded) = origin else { return }
+                    preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: nextChapter)
+                }
         }
         .task(id: chapter.key) {
             await loadPages()
         }
         .onChange(of: readingMode) { _, mode in
+            webtoonVisibleRange = nil
             if mode == .webtoon {
                 displayedSpread = nil
             } else {
@@ -174,7 +183,9 @@ struct CommunityPageView: View {
                 loadPage: loadPage(at:),
                 onDisplay: recordWebtoonPage,
                 onAdvanceChapter: selectNextChapter,
-                onContentClick: onToggleTools
+                onContentClick: onToggleTools,
+                preloadsOnline: isOnline,
+                onPreloadRange: { webtoonVisibleRange = $0 }
             )
         } else if let visibleSpread {
             pagedContent(visibleSpread, pairPages: pairPages)
@@ -286,12 +297,26 @@ struct CommunityPageView: View {
         .help("选择章节 · \(chapter.communityDisplayTitle)")
     }
 
-    private func selectNextChapter() {
-        guard let index = chapters.firstIndex(where: { $0.key == chapter.key }) else { return }
+    private var isOnline: Bool {
+        if case .online = origin { return true }
+        return false
+    }
+
+    private func preloadWindow(for spread: ClosedRange<Int>?) -> CommunityReaderPreloader.Window? {
+        guard isOnline, novel == nil else { return nil }
+        let visible = readingMode == .webtoon ? webtoonVisibleRange : (displayedSpread?.indices == spread ? spread : nil)
+        guard let visible else { return nil }
+        return .init(visible: visible, count: min(max(defaults.pagesToPreload, 1), 10))
+    }
+
+    private var nextChapter: AidokuRunner.Chapter? {
+        guard let index = chapters.firstIndex(where: { $0.key == chapter.key }) else { return nil }
         // Source order is newest first, and forward reading walks it in reverse.
-        if let next = chapters.prefix(index).reversed().first(where: { !$0.locked }) {
-            selectChapter(next)
-        }
+        return chapters.prefix(index).reversed().first { !$0.locked }
+    }
+
+    private func selectNextChapter() {
+        if let nextChapter { selectChapter(nextChapter) }
     }
 
     private func selectChapter(_ item: AidokuRunner.Chapter) {
@@ -506,7 +531,7 @@ struct CommunityPageView: View {
                     status = "此章节已锁定。"
                     return
                 }
-                let online = try await loaded.source.getPageList(manga: manga, chapter: chapter)
+                let online = try await preloader.chapterPages(source: loaded.source, manga: manga, chapter: chapter)
                 list = online.map { .online($0, loaded.source) }
             case .downloaded(let download):
                 let folder = try CommunityDownloads.folder(for: download.folderID)
@@ -604,7 +629,7 @@ struct CommunityPageView: View {
         guard pages.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
         switch pages[index] {
         case .online(let page, let source):
-            return try await CommunityPageLoader.load(page, source: source)
+            return try await preloader.page(page, at: index, chapterKey: chapter.key, source: source)
         case .downloaded(let file, let kind):
             return try kind.read(from: file)
         }

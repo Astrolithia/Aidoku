@@ -11,6 +11,7 @@ final class CommunityReaderPresentation {
         let chapter: AidokuRunner.Chapter
         let chapters: [AidokuRunner.Chapter]
         let openedFromDetails: Bool
+        let preloader: CommunityReaderPreloader
         let onClose: () -> Void
     }
 
@@ -27,13 +28,15 @@ final class CommunityReaderPresentation {
         guard session == nil else { return }
         session = Session(
             origin: origin, manga: manga, chapter: chapter, chapters: chapters,
-            openedFromDetails: openedFromDetails, onClose: onClose
+            openedFromDetails: openedFromDetails,
+            preloader: CommunityReaderPreloader(chapterKey: chapter.key), onClose: onClose
         )
     }
 
     func close() {
         let closing = session
         session = nil
+        closing?.preloader.close()
         closing?.onClose()
     }
 }
@@ -63,9 +66,13 @@ struct CommunityImmersiveReader: View {
             manga: session.manga,
             chapter: chapter,
             chapters: session.chapters,
+            preloader: session.preloader,
             showsTools: showsTools,
             onToggleTools: toggleTools,
-            onSelectChapter: { chapter = $0 },
+            onSelectChapter: { next in
+                session.preloader.enterChapter(next.key)
+                chapter = next
+            },
             onBack: onClose,
             onShowSynopsis: onShowSynopsis
         )
