@@ -4,6 +4,7 @@ struct ContentView: View {
     private enum Destination: String {
         case library
         case browse
+        case search
         case history
         case downloads
         case localReader
@@ -13,6 +14,7 @@ struct ContentView: View {
             switch self {
             case .library: "书库"
             case .browse: "浏览"
+            case .search: "搜索"
             case .history: "历史"
             case .downloads: "下载"
             case .localReader: "本地阅读"
@@ -24,6 +26,7 @@ struct ContentView: View {
             switch self {
             case .library: "books.vertical"
             case .browse: "globe"
+            case .search: "magnifyingglass"
             case .history: "clock"
             case .downloads: "arrow.down.circle"
             case .localReader: "folder"
@@ -74,6 +77,7 @@ struct ContentView: View {
                 }
                 Section("来源") {
                     sidebarRow(.browse)
+                    sidebarRow(.search)
                     sidebarRow(.localReader)
                 }
                 Section("应用") {
@@ -90,6 +94,8 @@ struct ContentView: View {
                 CommunityLibraryView()
             case .browse:
                 CommunitySourcesView()
+            case .search:
+                CommunityGlobalSearchView()
             case .history:
                 CommunityHistoryView()
             case .downloads:

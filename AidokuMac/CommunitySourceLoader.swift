@@ -3,12 +3,12 @@ import Darwin
 import AidokuRunner
 import ZIPFoundation
 
-struct LoadedCommunitySource {
+nonisolated struct LoadedCommunitySource: Sendable {
     let source: AidokuRunner.Source
     let session: CommunitySourceSession
 }
 
-struct InstalledCommunitySource: Identifiable {
+nonisolated struct InstalledCommunitySource: Identifiable, Sendable {
     let id: String
     let name: String
     let version: Int
