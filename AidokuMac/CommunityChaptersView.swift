@@ -52,20 +52,35 @@ struct CommunityChaptersView: View {
         let scheduled = Set(downloads.scheduledIDs.lazy.filter { $0.manga == mangaID }.map(\.chapterKey))
         let eligible = chapters.filter { !$0.locked && !completed.contains($0.key) && !scheduled.contains($0.key) }
         let nextUnread = nextUnreadDownloads(eligible)
+        let canOpenDownloads = !eligible.isEmpty && downloads.canSchedule
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button(backTitle, action: onBack)
+                    .buttonStyle(.glass)
                 Spacer()
-                Menu("下载", systemImage: "arrow.down.circle") {
+                Menu {
                     Button("选择章节…") { showsDownloadSelection = true }
                         .disabled(eligible.isEmpty)
                     Button("下载接下来 5 话未读") { enqueue(nextUnread) }
                         .disabled(nextUnread.isEmpty)
+                } label: {
+                    HStack(spacing: 6) {
+                        Label("下载", systemImage: "arrow.down.circle")
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
                 }
-                .disabled(eligible.isEmpty || !downloads.canSchedule)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .glassEffect(.regular.interactive(canOpenDownloads), in: Capsule())
+                .disabled(!canOpenDownloads)
                 Button(isSaved ? "移出书库" : "加入书库") {
                     toggleFavorite()
                 }
+                .buttonStyle(.glass)
             }
             if let libraryError {
                 Text(libraryError).foregroundStyle(.red)
@@ -140,7 +155,7 @@ struct CommunityChaptersView: View {
                 Button(continuation.title, systemImage: "book") {
                     selectedChapter = continuation.chapter
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 Text(continuation.chapter.communityDisplayTitle)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
