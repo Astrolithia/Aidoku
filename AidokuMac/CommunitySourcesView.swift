@@ -35,10 +35,9 @@ struct CommunitySourcesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let loadedSource {
-                Button("返回扩展列表", systemImage: "chevron.left") {
+                CommunitySourceContentView(loaded: loadedSource) {
                     self.loadedSource = nil
                 }
-                CommunitySourceContentView(loaded: loadedSource)
             } else {
                 if let sourceError {
                     Text(sourceError).foregroundStyle(.red)
@@ -49,7 +48,7 @@ struct CommunitySourcesView: View {
             }
         }
         .padding()
-        .navigationTitle(loadedSource?.source.name ?? "浏览")
+        .navigationTitle("浏览")
         .toolbar {
             if loadedSource == nil {
                 ToolbarItem(placement: .primaryAction) {

@@ -1,0 +1,185 @@
+import AidokuRunner
+import SwiftUI
+
+struct CommunitySourceHomeView: View {
+    private typealias HomeLink = AidokuRunner.HomeComponent.Value.Link
+
+    private struct Shelf {
+        let title: String?
+        let subtitle: String?
+        let links: [HomeLink]
+        let listing: AidokuRunner.Listing?
+        let bannerAspect: CGFloat?
+
+        init?(_ component: AidokuRunner.HomeComponent) {
+            title = component.title
+            subtitle = component.subtitle
+            switch component.value {
+            case .imageScroller(let images, _, let width, let height):
+                links = images
+                listing = nil
+                if let width, let height, width > 0, height > 0 {
+                    bannerAspect = min(max(CGFloat(width) / CGFloat(height), 1.4), 3.0)
+                } else {
+                    bannerAspect = 2.0
+                }
+            case .bigScroller(let entries, _):
+                links = entries.map { $0.intoLink() }
+                listing = nil
+                bannerAspect = nil
+            case .scroller(let entries, let destination), .mangaList(_, _, let entries, let destination):
+                links = entries
+                listing = destination
+                bannerAspect = nil
+            case .mangaChapterList(_, let entries, let destination):
+                links = entries.map { item in
+                    var link = item.manga.intoLink()
+                    link.subtitle = item.chapter.communityDisplayTitle
+                    return link
+                }
+                listing = destination
+                bannerAspect = nil
+            case .links(let entries):
+                links = entries
+                listing = nil
+                bannerAspect = nil
+            case .filters:
+                return nil
+            }
+            guard !links.isEmpty else { return nil }
+        }
+    }
+
+    let home: AidokuRunner.Home
+    let onManga: (AidokuRunner.Manga) -> Void
+    let onListing: (AidokuRunner.Listing) -> Void
+
+    var body: some View {
+        let shelves = home.components.compactMap { Shelf($0) }
+        if shelves.isEmpty {
+            ContentUnavailableView("图源没有返回首页内容", systemImage: "books.vertical")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    ForEach(shelves.indices, id: \.self) { index in
+                        shelf(shelves[index])
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func shelf(_ shelf: Shelf) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = shelf.title, !title.isEmpty {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                        if let subtitle = shelf.subtitle, !subtitle.isEmpty {
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if let listing = shelf.listing {
+                        Button("查看全部", systemImage: "chevron.right") { onListing(listing) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .help("查看全部 · \(title)")
+                    }
+                }
+            }
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(shelf.links.indices, id: \.self) { index in
+                        let link = shelf.links[index]
+                        homeTile(link, bannerAspect: shelf.bannerAspect)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func homeTile(_ link: HomeLink, bannerAspect: CGFloat?) -> some View {
+        switch link.value {
+        case .manga(let manga):
+            Button { onManga(manga) } label: { tileContent(link, bannerAspect: bannerAspect) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityTitle(link))
+        case .listing(let listing):
+            Button { onListing(listing) } label: { tileContent(link, bannerAspect: bannerAspect) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityTitle(link))
+        case .url(let address):
+            if let url = webURL(address) {
+                Link(destination: url) { tileContent(link, bannerAspect: bannerAspect) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(accessibilityTitle(link))
+            } else {
+                tileContent(link, bannerAspect: bannerAspect)
+            }
+        case nil:
+            tileContent(link, bannerAspect: bannerAspect)
+        }
+    }
+
+    @ViewBuilder
+    private func tileContent(_ link: HomeLink, bannerAspect: CGFloat?) -> some View {
+        if let bannerAspect {
+            banner(link, width: 104 * bannerAspect)
+                .contentShape(Rectangle())
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                CommunityMangaCover(cover: link.imageUrl)
+                    .frame(width: 100, height: 150)
+                    .accessibilityHidden(true)
+                Text(link.title)
+                    .font(.caption)
+                    .lineLimit(2, reservesSpace: true)
+                if let subtitle = link.subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(width: 100, alignment: .leading)
+            .contentShape(Rectangle())
+            .help(link.title)
+        }
+    }
+
+    private func banner(_ link: HomeLink, width: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        return shape
+            .fill(.quaternary)
+            .overlay {
+                AsyncImage(url: webURL(link.imageUrl)) { phase in
+                    if case .success(let image) = phase {
+                        image.resizable().scaledToFill().frame(width: width, height: 104)
+                    } else if case .empty = phase, webURL(link.imageUrl) != nil {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(link.title.isEmpty ? "推荐" : link.title, systemImage: "photo")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .padding(8)
+                    }
+                }
+            }
+            .frame(width: width, height: 104)
+            .clipShape(shape)
+            .help(accessibilityTitle(link))
+    }
+
+    private func accessibilityTitle(_ link: HomeLink) -> String {
+        link.title.isEmpty ? "推荐横幅" : link.title
+    }
+
+    private func webURL(_ address: String?) -> URL? {
+        guard let address, let url = URL(string: address), url.host != nil,
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return nil }
+        return url
+    }
+}

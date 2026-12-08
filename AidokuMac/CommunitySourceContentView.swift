@@ -8,6 +8,7 @@ struct CommunitySourceContentView: View {
     }
 
     private enum Tab: Hashable {
+        case home
         case search
         case listing(AidokuRunner.Listing)
     }
@@ -24,9 +25,13 @@ struct CommunitySourceContentView: View {
     }
 
     let loaded: LoadedCommunitySource
+    let onBack: () -> Void
 
     @AppStorage("browse.community.resultLayout") private var resultLayout = ResultLayout.coverCards
-    @State private var tab: Tab = .search
+    @State private var tab: Tab
+    @State private var home: AidokuRunner.Home?
+    @State private var homeError: String?
+    @State private var homeRequest = UUID()
     @State private var listings: [AidokuRunner.Listing] = []
     @State private var query = ""
     @State private var isSearchPresented = false
@@ -49,6 +54,12 @@ struct CommunitySourceContentView: View {
         GridItem(.adaptive(minimum: 120, maximum: 184), spacing: 10, alignment: .top)
     ]
 
+    init(loaded: LoadedCommunitySource, onBack: @escaping () -> Void) {
+        self.loaded = loaded
+        self.onBack = onBack
+        _tab = State(initialValue: loaded.source.features.providesHome ? .home : .search)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let selectedManga {
@@ -62,25 +73,29 @@ struct CommunitySourceContentView: View {
         .task(id: loaded.source.key) {
             await loadListings()
         }
+        .task(id: homeRequest) { [active = homeRequest] in
+            await loadHome(active)
+        }
         .task(id: request) {
             if let request { await loadResults(request) }
         }
     }
 
     private var sourceResults: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !listings.isEmpty {
-                if listings.count <= 3 {
-                    listingPicker.pickerStyle(.segmented)
-                } else {
-                    listingPicker.pickerStyle(.menu)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            sourceHeader
+            if !browseTabs.isEmpty {
+                categoryBar
             }
             if let listingError {
                 Text(listingError).foregroundStyle(.secondary)
             }
 
-            resultsContent
+            if tab == .home {
+                homeContent
+            } else {
+                resultsContent
+            }
         }
         .searchable(
             text: $query,
@@ -90,18 +105,20 @@ struct CommunitySourceContentView: View {
         )
         .onSubmit(of: .search, submitSearch)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("漫画布局", selection: $resultLayout) {
-                    Label("封面卡片", systemImage: "square.grid.2x2")
-                        .labelStyle(.iconOnly)
-                        .tag(ResultLayout.coverCards)
-                    Label("紧凑列表", systemImage: "list.bullet")
-                        .labelStyle(.iconOnly)
-                        .tag(ResultLayout.compactList)
+            if tab != .home {
+                ToolbarItem(placement: .primaryAction) {
+                    Picker("漫画布局", selection: $resultLayout) {
+                        Label("封面卡片", systemImage: "square.grid.2x2")
+                            .labelStyle(.iconOnly)
+                            .tag(ResultLayout.coverCards)
+                        Label("紧凑列表", systemImage: "list.bullet")
+                            .labelStyle(.iconOnly)
+                            .tag(ResultLayout.compactList)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .help("在封面卡片和紧凑列表之间切换")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .help("在封面卡片和紧凑列表之间切换")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -120,15 +137,122 @@ struct CommunitySourceContentView: View {
     private func retryAfterSignIn() {
         // Keep the current tab and already loaded pages. If it failed, try that
         // same request once more with the newly authenticated session.
-        if resultError != nil { retryResults() }
+        if tab == .home, homeError != nil {
+            retryHome()
+        } else if resultError != nil {
+            retryResults()
+        }
     }
 
-    private var listingPicker: some View {
-        Picker("图源浏览", selection: Binding(get: { tab }, set: select)) {
-            ForEach(listings, id: \.id) { listing in
-                Text(listingTitle(listing)).tag(Tab.listing(listing))
+    private var sourceHeader: some View {
+        Button(action: onBack) {
+            Label("返回扩展列表", systemImage: "chevron.left")
+                .labelStyle(.iconOnly)
+        }
+        .buttonBorderShape(.circle)
+        .help("返回扩展列表")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay {
+            Text(loaded.source.name)
+                .font(.headline)
+                .lineLimit(1)
+                .padding(.horizontal, 55)
+                .allowsHitTesting(false)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var browseTabs: [Tab] {
+        var tabs: [Tab] = loaded.source.features.providesHome ? [.home] : []
+        tabs += listings.map(Tab.listing)
+        if case .listing(let active) = tab, !listings.contains(where: { $0.id == active.id }) {
+            tabs.append(tab)
+        }
+        if !tabs.isEmpty, tab == .search || lastSearch != nil {
+            tabs.append(.search)
+        }
+        return tabs
+    }
+
+    private var categoryBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(browseTabs, id: \.self) { destination in
+                    categoryButton(destination)
+                }
             }
-            Text("搜索").tag(Tab.search)
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder
+    private func categoryButton(_ destination: Tab) -> some View {
+        let title = switch destination {
+        case .home: "首页"
+        case .search: "搜索"
+        case .listing(let listing): listingTitle(listing)
+        }
+        if tab == destination {
+            Button(title) { }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityAddTraits(.isSelected)
+        } else {
+            Button(title) { select(destination) }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var homeContent: some View {
+        if let home {
+            CommunitySourceHomeView(
+                home: home,
+                onManga: { selectedManga = $0 },
+                onListing: { listing in
+                    select(.listing(listings.first { $0.id == listing.id } ?? listing))
+                }
+            )
+        } else if let homeError {
+            VStack(spacing: 8) {
+                Text(homeError).foregroundStyle(.red)
+                HStack {
+                    Button("重试", action: retryHome)
+                    Button("改用标题搜索", action: focusSearch)
+                }
+                .buttonStyle(.bordered)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ProgressView("正在加载图源首页…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func focusSearch() {
+        select(.search)
+        isSearchPresented = true
+    }
+
+    private func retryHome() {
+        homeError = nil
+        homeRequest = UUID()
+    }
+
+    private func loadHome(_ active: UUID) async {
+        guard loaded.source.features.providesHome else { return }
+        do {
+            let response = try await loaded.source.getHome()
+            guard !Task.isCancelled, homeRequest == active else { return }
+            home = response
+        } catch {
+            guard !Task.isCancelled, homeRequest == active else { return }
+            homeError = "加载首页失败：\(sourceErrorDescription(error))"
         }
     }
 
@@ -212,10 +336,7 @@ struct CommunitySourceContentView: View {
             HStack {
                 Button("重试", action: retryResults)
                 if offersSearch {
-                    Button("改用标题搜索") {
-                        select(.search)
-                        isSearchPresented = true
-                    }
+                    Button("改用标题搜索", action: focusSearch)
                 }
             }
             .buttonStyle(.bordered)
@@ -306,20 +427,26 @@ struct CommunitySourceContentView: View {
     private func select(_ newTab: Tab) {
         tab = newTab
         switch newTab {
+        case .home:
+            resetResults()
         case .listing(let listing):
             start(.listing(listing))
         case .search:
             if let lastSearch {
                 start(.search(lastSearch))
             } else {
-                request = nil
-                results = []
-                nextPage = nil
-                consecutiveEmptyPages = 0
-                resultError = nil
-                isLoadingResults = false
+                resetResults()
             }
         }
+    }
+
+    private func resetResults() {
+        request = nil
+        results = []
+        nextPage = nil
+        consecutiveEmptyPages = 0
+        resultError = nil
+        isLoadingResults = false
     }
 
     private func submitSearch() {
@@ -366,7 +493,8 @@ struct CommunitySourceContentView: View {
 
             var ids: Set<String> = []
             listings = available.filter { ids.insert($0.id).inserted }
-            if let first = listings.first, request == nil {
+            if let first = listings.first, !source.features.providesHome,
+               request == nil, !isSearchPresented {
                 select(.listing(first))
             }
         } catch {
