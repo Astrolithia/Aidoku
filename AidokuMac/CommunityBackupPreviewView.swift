@@ -28,7 +28,7 @@ struct CommunityBackupPreviewView: View {
     @State private var showsImportConfirmation = false
     @State private var importFeedback: ImportFeedback?
 
-    private let backupType = UTType(filenameExtension: "aib", conformingTo: .data) ?? .data
+    private let backupType = UTType.aidokuBackup
 
     private var importFinished: Bool {
         if case .completed? = importFeedback { return true }
@@ -159,7 +159,7 @@ struct CommunityBackupPreviewView: View {
                 LabeledContent("名称", value: preview.name ?? request?.url.lastPathComponent ?? "Aidoku")
                     .lineLimit(1)
                 LabeledContent("备份时间", value: preview.date.formatted(date: .abbreviated, time: .shortened))
-                if let version = preview.version { LabeledContent("原版版本", value: version) }
+                if let version = preview.version { LabeledContent("备份版本", value: version) }
             }
 
             if let reconciliation = preview.reconciliation {

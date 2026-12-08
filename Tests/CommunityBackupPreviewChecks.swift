@@ -73,7 +73,8 @@ struct CommunityBackupPreviewChecks {
         } catch CommunityBackupPreview.ReadError.tooLarge { }
         try verifyReconciliation(date: date)
         try verifyLibraryMerge(date: date)
-        print("Community backup preview, reconciliation, and library merge checks passed")
+        try verifyLibraryExport(date: date)
+        print("Community backup preview, library merge, and export checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -221,6 +222,68 @@ struct CommunityBackupPreviewChecks {
                    "refuse to merge when the current library cannot be read")
         try expect(plan.merge(into: [kept], installedSources: nil, identity: \.id, makeEntry: makeEntry) == nil,
                    "refuse to merge when current sources cannot be confirmed")
+    }
+
+    private static func verifyLibraryExport(date: Date) throws {
+        // Independent projection of upstream's required fields. The Mac preview alone is lenient about these.
+        struct OriginalBackup: Decodable {
+            struct LibraryWork: Decodable {
+                let lastOpened: Date
+                let lastUpdated: Date
+                let dateAdded: Date
+                let sourceId: String
+                let mangaId: String
+            }
+            struct Manga: Decodable {
+                let sourceId: String
+                let id: String
+                let title: String
+                let status: Int
+                let nsfw: Int
+                let viewer: Int
+            }
+            let library: [LibraryWork]
+            let manga: [Manga]
+            let sources: [String]
+            let date: Date
+            let version: String
+        }
+
+        typealias Book = CommunityBackupLibraryMerge.Book
+        let first = Book(id: .init(sourceID: "zh.first", mangaKey: "shared")!, title: "第一部 📚",
+                         url: "https://example.invalid/work", cover: "https://example.invalid/cover.png", viewer: 1)
+        let second = Book(id: .init(sourceID: "zh.second", mangaKey: "shared")!, title: "Second",
+                          url: nil, cover: nil, viewer: 4)
+        let data = try CommunityBackupExport.encode(books: [first, second, first], date: date, version: "1.0")
+        try expect(data.starts(with: Data("bplist00".utf8)), "export uses upstream binary plist, not renamed JSON")
+        let upstream = try PropertyListDecoder().decode(OriginalBackup.self, from: data)
+        try expect(upstream.library.count == 2 && upstream.manga.count == 2, "upstream required records and de-duplication")
+        try expect(upstream.library.allSatisfy { $0.mangaId == "shared" && $0.dateAdded == date
+                   && $0.lastOpened == .distantPast && $0.lastUpdated == .distantPast }, "upstream dates and canonical work keys")
+        try expect(upstream.manga.map(\.sourceId) == ["zh.first", "zh.second"] && upstream.manga.map(\.viewer) == [1, 4],
+                   "works from different sources remain distinct and keep their viewer values")
+        try expect(upstream.manga.allSatisfy { $0.id == "shared" && $0.status == 0 && $0.nsfw == -1 }, "required unknown metadata")
+        try expect(upstream.date == date && upstream.version == "1.0" && upstream.sources == ["zh.first", "zh.second"],
+                   "backup metadata and source references")
+
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        try expect(Set(plist?.keys.map { $0 } ?? []) == ["library", "manga", "sources", "date", "version", "name", "automatic"],
+                   "omits unexported sections rather than emitting empty replacements")
+        let preview = try CommunityBackupPreview.decode(
+            data, installedSourceIDs: ["zh.first", "zh.second"], local: .init(library: [], history: [])
+        )
+        try expect(preview.reconciliation?.libraryMerge.additions == [first, second], "exported works round-trip through the Mac importer")
+        try expect(preview.counts.history == 0 && preview.counts.readingProgress == 0, "does not export history or progress")
+
+        do {
+            _ = try CommunityBackupExport.encode(books: [], date: date, version: nil)
+            throw Failure(reason: "empty export was allowed")
+        } catch CommunityBackupExport.ExportError.emptyLibrary { }
+        do {
+            let invalid = Book(id: first.id, title: "  ", url: nil, cover: nil, viewer: nil)
+            _ = try CommunityBackupExport.encode(books: [invalid], date: date, version: nil)
+            throw Failure(reason: "incomplete library was exported")
+        } catch CommunityBackupExport.ExportError.invalidWork { }
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

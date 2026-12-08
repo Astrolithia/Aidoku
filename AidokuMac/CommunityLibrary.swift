@@ -85,6 +85,24 @@ final class CommunityLibrary: ObservableObject {
         try save(entries.filter { $0.id != id })
     }
 
+    func backupBooks() throws -> [CommunityBackupLibraryMerge.Book] {
+        if let loadError { throw loadError }
+        return try entries.map { entry in
+            guard let id = CommunityBackupReconciliation.WorkID(sourceID: entry.sourceID, mangaKey: entry.mangaKey) else {
+                throw CommunityBackupExport.ExportError.invalidWork
+            }
+            let viewer: CommunityBackupLibraryMerge.Book.Viewer = switch entry.viewer {
+            case .unknown: .unknown
+            case .rightToLeft: .rightToLeft
+            case .leftToRight: .leftToRight
+            case .vertical: .vertical
+            case .webtoon: .webtoon
+            @unknown default: .unknown
+            }
+            return .init(id: id, title: entry.title, url: entry.url?.absoluteString, cover: entry.cover, viewer: viewer.rawValue)
+        }
+    }
+
     /// Only apply the additions shown in the preview, against the latest readable library.
     func importBackup(_ plan: CommunityBackupLibraryMerge) throws -> Int {
         if let loadError { throw loadError }

@@ -121,10 +121,15 @@ struct CommunityReadingSettingsView: View {
                 }
             }
 
-            Section("备份与迁移") {
+            Section {
+                CommunityBackupExportButton()
                 Button("导入 Aidoku 备份…", systemImage: "doc.text.magnifyingglass") {
                     activeSheet = .backupPreview
                 }
+            } header: {
+                Text("备份与迁移")
+            } footer: {
+                Text("Mac 导出只包含书库和作品资料。使用原版 Aidoku 恢复前，请先备份它原有的书库；原版恢复可能替换已有书库。")
             }
         }
         .formStyle(.grouped)
