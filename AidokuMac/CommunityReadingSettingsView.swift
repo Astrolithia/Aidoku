@@ -54,7 +54,12 @@ struct CommunityNovelPreferences: DynamicProperty {
 }
 
 struct CommunityReadingSettingsView: View {
-    @State private var showsFonts = false
+    private enum SettingsSheet: String, Identifiable {
+        case fonts, backupPreview
+        var id: String { rawValue }
+    }
+
+    @State private var activeSheet: SettingsSheet?
     private var preferences = CommunityNovelPreferences()
     private var manga = CommunityMangaPreferences()
 
@@ -103,7 +108,7 @@ struct CommunityReadingSettingsView: View {
                 .help("只在分页模式下使用；系统启用「减少动态效果」时不播放。")
 
                 LabeledContent("字体") {
-                    Button(displayFont) { showsFonts = true }
+                    Button(displayFont) { activeSheet = .fonts }
                 }
                 Stepper(value: preferences.$fontSize, in: 10...44) {
                     LabeledContent("字号", value: "\(preferences.fontSize) pt")
@@ -115,13 +120,22 @@ struct CommunityReadingSettingsView: View {
                     LabeledContent("左右留白", value: "\(preferences.horizontalPadding) pt")
                 }
             }
+
+            Section("备份与迁移") {
+                Button("预览 Aidoku 备份…", systemImage: "doc.text.magnifyingglass") {
+                    activeSheet = .backupPreview
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(maxWidth: 680)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("设置")
-        .sheet(isPresented: $showsFonts) {
-            NovelFontPicker(selection: preferences.$fontName)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .fonts: NovelFontPicker(selection: preferences.$fontName)
+            case .backupPreview: CommunityBackupPreviewView()
+            }
         }
     }
 
