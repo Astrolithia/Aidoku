@@ -10,6 +10,7 @@ final class CommunityReaderPresentation {
         let manga: AidokuRunner.Manga
         let chapter: AidokuRunner.Chapter
         let chapters: [AidokuRunner.Chapter]
+        let openedFromDetails: Bool
         let onClose: () -> Void
     }
 
@@ -20,10 +21,14 @@ final class CommunityReaderPresentation {
         manga: AidokuRunner.Manga,
         chapter: AidokuRunner.Chapter,
         chapters: [AidokuRunner.Chapter],
+        openedFromDetails: Bool = false,
         onClose: @escaping () -> Void = {}
     ) {
         guard session == nil else { return }
-        session = Session(origin: origin, manga: manga, chapter: chapter, chapters: chapters, onClose: onClose)
+        session = Session(
+            origin: origin, manga: manga, chapter: chapter, chapters: chapters,
+            openedFromDetails: openedFromDetails, onClose: onClose
+        )
     }
 
     func close() {
@@ -36,13 +41,19 @@ final class CommunityReaderPresentation {
 struct CommunityImmersiveReader: View {
     let session: CommunityReaderPresentation.Session
     let onClose: () -> Void
+    let onShowSynopsis: () -> Void
 
     @State private var chapter: AidokuRunner.Chapter
     @State private var showsTools = false
 
-    init(session: CommunityReaderPresentation.Session, onClose: @escaping () -> Void) {
+    init(
+        session: CommunityReaderPresentation.Session,
+        onClose: @escaping () -> Void,
+        onShowSynopsis: @escaping () -> Void
+    ) {
         self.session = session
         self.onClose = onClose
+        self.onShowSynopsis = onShowSynopsis
         _chapter = State(initialValue: session.chapter)
     }
 
@@ -55,7 +66,8 @@ struct CommunityImmersiveReader: View {
             showsTools: showsTools,
             onToggleTools: toggleTools,
             onSelectChapter: { chapter = $0 },
-            onBack: onClose
+            onBack: onClose,
+            onShowSynopsis: onShowSynopsis
         )
         .id(chapter.key)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

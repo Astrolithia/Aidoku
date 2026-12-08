@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var selection: Destination? = .library
     @State private var localSession = LocalReaderView.Session()
     @State private var reader = CommunityReaderPresentation()
+    @State private var synopsis: CommunityReaderSynopsis?
 
     var body: some View {
         let isReading = reader.session != nil
@@ -47,14 +48,20 @@ struct ContentView: View {
                 .disabled(isReading)
 
             if let session = reader.session {
-                CommunityImmersiveReader(session: session, onClose: reader.close)
-                    .id(session.id)
+                CommunityImmersiveReader(session: session, onClose: reader.close) {
+                    reader.close()
+                    if !session.openedFromDetails {
+                        synopsis = CommunityReaderSynopsis(manga: session.manga, origin: session.origin)
+                    }
+                }
+                .id(session.id)
             }
         }
         .toolbarVisibility(isReading ? .hidden : .automatic, for: .windowToolbar)
         .environment(reader)
         .frame(minWidth: 660, minHeight: 440)
         .onDisappear { reader.close() }
+        .sheet(item: $synopsis) { CommunityReaderSynopsisView(synopsis: $0) }
     }
 
     private var mainNavigation: some View {

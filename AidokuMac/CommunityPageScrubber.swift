@@ -45,7 +45,9 @@ struct CommunityPageScrubber: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, 6)
+        .padding(.vertical, 5)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
     }
 
     private func handleEditing(_ editing: Bool) {

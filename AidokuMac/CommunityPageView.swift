@@ -48,6 +48,7 @@ struct CommunityPageView: View {
     let onToggleTools: () -> Void
     let onSelectChapter: (AidokuRunner.Chapter) -> Void
     let onBack: () -> Void
+    let onShowSynopsis: () -> Void
 
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pagedFocusRequest = 0
@@ -70,7 +71,8 @@ struct CommunityPageView: View {
         showsTools: Bool,
         onToggleTools: @escaping () -> Void,
         onSelectChapter: @escaping (AidokuRunner.Chapter) -> Void,
-        onBack: @escaping () -> Void
+        onBack: @escaping () -> Void,
+        onShowSynopsis: @escaping () -> Void
     ) {
         self.origin = origin
         self.manga = manga
@@ -80,6 +82,7 @@ struct CommunityPageView: View {
         self.onToggleTools = onToggleTools
         self.onSelectChapter = onSelectChapter
         self.onBack = onBack
+        self.onShowSynopsis = onShowSynopsis
         overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
     }
 
@@ -115,23 +118,29 @@ struct CommunityPageView: View {
                 // The overlays never change the viewport used to lay out the pages.
                 .overlay(alignment: .top) {
                     if showsTools {
-                        readerControls(visibleSpread, pairPages: pairPages)
-                            .padding(8)
+                        readerControls
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if showsTools, readingMode != .webtoon, novel == nil,
-                       let pageIndex, let visibleSpread {
-                        CommunityPageScrubber(
-                            pageIndex: pageIndex,
-                            pageCount: pages.count,
-                            pageLabel: pageLabel(for: visibleSpread),
-                            isRightToLeft: readingMode == .rightToLeft
-                        ) { seekPage($0, pairPages: pairPages) }
-                        .padding(.top, 6)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        .contentShape(Rectangle())
-                        .padding(8)
+                    if showsTools, novel == nil, let pageIndex {
+                        if readingMode == .webtoon {
+                            Text("\(pageIndex + 1) / \(pages.count)")
+                                .font(.caption.monospacedDigit())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .glassEffect(.regular, in: Capsule())
+                                .padding(8)
+                        } else if let visibleSpread {
+                            CommunityPageScrubber(
+                                pageIndex: pageIndex,
+                                pageCount: pages.count,
+                                pageLabel: pageLabel(for: visibleSpread),
+                                isRightToLeft: readingMode == .rightToLeft
+                            ) { seekPage($0, pairPages: pairPages) }
+                            .padding(8)
+                        }
                     }
                 }
         }
@@ -178,27 +187,31 @@ struct CommunityPageView: View {
         }
     }
 
-    private func readerControls(_ visibleSpread: ClosedRange<Int>?, pairPages: Bool) -> some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+    private var readerControls: some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 4) {
+                Button(action: onShowSynopsis) {
+                    Text(manga.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .help("返回作品简介")
+                chapterMenu
+            }
+            .padding(.horizontal, 48)
+
+            HStack {
                 Button("退出阅读", systemImage: "xmark", action: onBack)
                     .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
                     .help("退出阅读")
                 Spacer()
-
-                if readingMode == .webtoon, let pageIndex {
-                    Text("\(pageIndex + 1) / \(pages.count)").monospacedDigit()
-                } else if let visibleSpread {
-                    pageButton(for: visibleSpread, pairPages: pairPages, by: leadingPageOffset)
-                    pageButton(for: visibleSpread, pairPages: pairPages, by: -leadingPageOffset)
-                }
                 if novel == nil { imageReaderSettings }
             }
-            chapterNavigation
         }
-        .padding(8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .contentShape(Rectangle())
     }
 
     private var imageReaderSettings: some View {
@@ -230,62 +243,55 @@ struct CommunityPageView: View {
                 Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
             }
         } label: {
-            Label("本漫画阅读设置", systemImage: "book")
+            Label("本漫画阅读设置", systemImage: "gearshape")
+                .labelStyle(.iconOnly)
+                .frame(width: 30, height: 30)
         }
-        .help("只修改本漫画，其他作品仍使用各自的设置")
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .help("本漫画阅读设置")
     }
 
-    private var chapterNavigation: some View {
-        let previous = adjacentChapter(newer: false)
-        let next = adjacentChapter(newer: true)
-
-        return HStack(spacing: 8) {
-            Button("上一话", systemImage: "chevron.left") {
-                if let previous { selectChapter(previous) }
-            }
-            .disabled(previous == nil)
-
-            Spacer(minLength: 4)
-            Menu {
-                ForEach(chapters) { item in
-                    Button {
-                        selectChapter(item)
-                    } label: {
-                        if item.key == chapter.key {
-                            Label(item.communityDisplayTitle, systemImage: "checkmark")
-                        } else if item.locked {
-                            Label(item.communityDisplayTitle, systemImage: "lock")
-                        } else {
-                            Text(item.communityDisplayTitle)
-                        }
+    private var chapterMenu: some View {
+        let title = chapter.chapterNumber.map { "第 \($0.formatted()) 话" } ?? chapter.communityDisplayTitle
+        return Menu {
+            ForEach(chapters) { item in
+                Button {
+                    selectChapter(item)
+                } label: {
+                    if item.key == chapter.key {
+                        Label(item.communityDisplayTitle, systemImage: "checkmark")
+                    } else if item.locked {
+                        Label(item.communityDisplayTitle, systemImage: "lock")
+                    } else {
+                        Text(item.communityDisplayTitle)
                     }
-                    .disabled(item.locked || item.key == chapter.key)
                 }
-            } label: {
-                Label(chapter.communityDisplayTitle, systemImage: "list.bullet")
-                    .lineLimit(1)
+                .disabled(item.locked || item.key == chapter.key)
             }
-            .help("选择章节")
-            .frame(maxWidth: 320)
-            .layoutPriority(-1)
-
-            Spacer(minLength: 4)
-            Button("下一话", systemImage: "chevron.right", action: selectNextChapter)
-            .disabled(next == nil)
+        } label: {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
         }
-    }
-
-    private func adjacentChapter(newer: Bool) -> AidokuRunner.Chapter? {
-        guard let index = chapters.firstIndex(where: { $0.key == chapter.key }) else { return nil }
-        // Source order is newest first, and forward reading walks it in reverse.
-        if newer {
-            return chapters.prefix(index).reversed().first { !$0.locked }
-        }
-        return chapters.dropFirst(index + 1).first { !$0.locked }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .help("选择章节 · \(chapter.communityDisplayTitle)")
     }
 
     private func selectNextChapter() {
-        if let next = adjacentChapter(newer: true) { selectChapter(next) }
+        guard let index = chapters.firstIndex(where: { $0.key == chapter.key }) else { return }
+        // Source order is newest first, and forward reading walks it in reverse.
+        if let next = chapters.prefix(index).reversed().first(where: { !$0.locked }) {
+            selectChapter(next)
+        }
     }
 
     private func selectChapter(_ item: AidokuRunner.Chapter) {
@@ -359,27 +365,19 @@ struct CommunityPageView: View {
         pagedFocusRequest &+= 1
     }
 
-    private func pageButton(for visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) -> some View {
-        Button(offset > 0 ? "下一页" : "上一页") {
-            turnPage(from: visibleSpread, pairPages: pairPages, by: offset)
-            pagedFocusRequest &+= 1
-        }
-        .disabled(!pages.indices.contains(destination(from: visibleSpread, by: offset)))
-    }
-
     private func pagedContent(_ indices: ClosedRange<Int>, pairPages: Bool) -> some View {
-        ZStack {
+        GeometryReader { viewport in
             if let displayedSpread, displayedSpread.indices == indices {
                 spreadPages(displayedSpread, pairPages: pairPages)
             } else {
                 ProgressView("正在加载 \(pageLabel(for: indices))…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .onTapGesture(perform: contentClicked)
+                    .gesture(SpatialTapGesture().onEnded { tap in
+                        contentClicked(at: tap.location.x, width: viewport.size.width, indices: indices, pairPages: pairPages)
+                    })
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
         .background(alignment: .topLeading) {
             CommunityReaderKeyInput(focusRequest: pagedFocusRequest) { event in
                 handlePagedKey(event, indices: indices, pairPages: pairPages)
@@ -426,12 +424,16 @@ struct CommunityPageView: View {
             let width = max(1, (geometry.size.width - gap) / CGFloat(indices.count))
             HStack(spacing: gap) {
                 ForEach(indices, id: \.self) { index in
-                    let side: Alignment = indices.count == 1 ? .center : (index == indices.first ? .trailing : .leading)
+                    let isLeft = index == indices.first
+                    let side: Alignment = indices.count == 1 ? .center : (isLeft ? .trailing : .leading)
                     let page = displayed.content[index]
                     spreadPage(page)
                         .frame(width: width, height: geometry.size.height, alignment: side)
                         .contentShape(Rectangle())
-                        .gesture(TapGesture().onEnded { contentClicked() }, including: allowsContentClick(page) ? .all : .subviews)
+                        .gesture(SpatialTapGesture().onEnded { tap in
+                            let x = (isLeft ? 0 : width + gap) + tap.location.x
+                            contentClicked(at: x, width: geometry.size.width, indices: displayed.indices, pairPages: pairPages)
+                        }, including: allowsContentClick(page) ? .all : .subviews)
                         .contextMenu {
                             if pairPages {
                                 singlePageMenu(for: index)
@@ -439,12 +441,19 @@ struct CommunityPageView: View {
                         }
                 }
             }
+            // The reading mode, not the system language, sets the physical page order.
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 
-    private func contentClicked() {
+    private func contentClicked(at x: CGFloat, width: CGFloat, indices: ClosedRange<Int>, pairPages: Bool) {
+        guard width > 0 else { return }
         pagedFocusRequest &+= 1
-        onToggleTools()
+        switch x / width {
+        case ..<0.3: turnPage(from: indices, pairPages: pairPages, by: leadingPageOffset)
+        case 0.7...: turnPage(from: indices, pairPages: pairPages, by: -leadingPageOffset)
+        default: onToggleTools()
+        }
     }
 
     private func allowsContentClick(_ page: Result<CommunityReaderPage, Error>?) -> Bool {

@@ -156,7 +156,7 @@ struct CommunityChaptersView: View {
     private func openChapter(_ chapter: AidokuRunner.Chapter) {
         reader.open(
             .online(loaded), manga: manga, chapter: chapter, chapters: chapters,
-            onClose: refreshContinuation
+            openedFromDetails: true, onClose: refreshContinuation
         )
     }
 
