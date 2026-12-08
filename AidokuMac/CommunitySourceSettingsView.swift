@@ -14,6 +14,10 @@ struct CommunitySourceSettingsView: View {
     @State private var isLoading = false
     @State private var showsForm = false
     @State private var feedback: String?
+    @State private var preferences: CommunitySourcePreferences?
+    @State private var preferenceValues: [String: CommunitySourcePreferences.Value] = [:]
+    @State private var isApplyingPreference = false
+    @State private var preferenceFeedback: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -28,18 +32,28 @@ struct CommunitySourceSettingsView: View {
             Text(source.name).font(.title3.weight(.semibold))
 
             Divider()
-            if isLoading {
+            if isLoading, preferences == nil {
                 ProgressView("正在读取图源配置…")
-            } else if !options.isEmpty {
-                signInControls
-            } else if feedback == nil {
-                Text("此扩展没有可用的账号密码登录入口。")
-                    .foregroundStyle(.secondary)
+            } else {
+                if let preferences, !preferences.groups.isEmpty {
+                    preferenceControls(preferences)
+                    if !options.isEmpty { Divider() }
+                }
+                if !options.isEmpty {
+                    signInControls
+                } else if preferences?.groups.isEmpty != false && preferenceFeedback == nil {
+                    Text("此图源没有可用的配置项。")
+                        .foregroundStyle(.secondary)
+                }
+                if preferences?.hasUnsupportedSettings == true {
+                    Text("其他类型或需要设备认证的设置暂不支持。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            if let feedback {
-                Text(feedback).foregroundStyle(.red)
-            }
+            if let preferenceFeedback { Text(preferenceFeedback).foregroundStyle(.secondary) }
+            if let feedback { Text(feedback).foregroundStyle(.red) }
         }
         .padding(20)
         .frame(width: 430, alignment: .leading)
@@ -48,6 +62,54 @@ struct CommunitySourceSettingsView: View {
         .onDisappear {
             username = ""
             password = ""
+        }
+    }
+
+    private func preferenceControls(_ preferences: CommunitySourcePreferences) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(preferences.groups) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let title = group.title {
+                            Text(title).font(.subheadline.weight(.semibold))
+                        }
+                        ForEach(group.controls) { control in
+                            preferenceControl(control)
+                                .disabled(!preferences.isEnabled(control))
+                        }
+                    }
+                }
+            }
+            .padding(.trailing, 4)
+        }
+        .frame(maxHeight: 300)
+        .disabled(session.isSigningIn || isApplyingPreference || isLoading)
+        .accessibilityLabel("图源设置")
+    }
+
+    @ViewBuilder
+    private func preferenceControl(_ control: CommunitySourcePreferences.Control) -> some View {
+        switch control.kind {
+        case .toggle(let fallback, let subtitle):
+            Toggle(isOn: Binding {
+                if case .toggle(let value)? = preferenceValues[control.id] { return value }
+                return fallback
+            } set: { updatePreference(control, to: .toggle($0)) }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(control.title)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        case .select(let choices, let fallback):
+            Picker(control.title, selection: Binding {
+                if case .selection(let id)? = preferenceValues[control.id] { return id }
+                return fallback
+            } set: { updatePreference(control, to: .selection($0)) }) {
+                ForEach(choices) { choice in Text(choice.title).tag(choice.id) }
+            }
+            .pickerStyle(.menu)
         }
     }
 
@@ -97,7 +159,7 @@ struct CommunitySourceSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(session.isSigningIn)
+        .disabled(session.isSigningIn || isApplyingPreference || isLoading)
     }
 
     private var usesEmail: Bool {
@@ -107,18 +169,61 @@ struct CommunitySourceSettingsView: View {
     }
 
     private func loadOptions() async {
-        guard source.features.handlesBasicLogin else { return }
         isLoading = true
         defer { isLoading = false }
+        var settings = source.staticSettings
         do {
-            let settings = try await source.getSettings()
-            guard !Task.isCancelled else { return }
-            var keys: Set<String> = []
-            options = Self.basicLogins(in: settings).filter { keys.insert($0.key).inserted }
-            selectedKey = options.first?.key ?? ""
+            settings = try await source.getSettings()
         } catch {
             guard !Task.isCancelled else { return }
-            feedback = "读取图源配置失败。请关闭窗口后重试。"
+            preferenceFeedback = "读取动态配置失败，暂时只显示扩展提供的静态配置。"
+        }
+        guard !Task.isCancelled else { return }
+        let scope = currentScope() ?? .init(sourceID: source.key, installedIDs: [])
+        let ordinary = CommunitySourcePreferences(settings: settings, scope: scope)
+        preferences = ordinary
+        preferenceValues = ordinary.values()
+
+        var keys: Set<String> = []
+        options = source.features.handlesBasicLogin ? Self.basicLogins(in: settings).filter { keys.insert($0.key).inserted } : []
+        if !options.contains(where: { $0.key == selectedKey }) { selectedKey = options.first?.key ?? "" }
+    }
+
+    private func currentScope() -> CommunitySourcePreferences.Scope? {
+        guard let installed = try? CommunitySourceLoader.installedSources() else { return nil }
+        return .init(sourceID: source.key, installedIDs: Set(installed.map(\.id)))
+    }
+
+    private func updatePreference(_ control: CommunitySourcePreferences.Control, to value: CommunitySourcePreferences.Value) {
+        guard !isApplyingPreference, !session.isSigningIn, let preferences else { return }
+        guard let liveScope = currentScope(), liveScope.key(control.id) != nil else {
+            preferenceFeedback = "无法确认当前图源的配置范围。请关闭窗口后重试。"
+            return
+        }
+        guard preferences.store(value, for: control.id, using: liveScope) else {
+            preferenceValues = preferences.values()
+            return
+        }
+        preferenceValues = preferences.values()
+        preferenceFeedback = nil
+        guard (control.notification != nil && source.features.handlesNotifications) || control.refreshesSettings else { return }
+
+        isApplyingPreference = true
+        Task {
+            defer { isApplyingPreference = false }
+            if let notification = control.notification, source.features.handlesNotifications {
+                do {
+                    try await source.handleNotification(notification: notification)
+                } catch {
+                    preferenceFeedback = "设置已保存，但图源未能处理变更通知。"
+                }
+            }
+            if control.refreshesSettings {
+                await loadOptions()
+            } else if let current = self.preferences {
+                preferenceValues = current.values()
+            }
+            // Do not apply the plugin's content/listing refresh hints to the open results.
         }
     }
 
@@ -134,7 +239,7 @@ struct CommunitySourceSettingsView: View {
     }
 
     private func submit() {
-        guard !session.isSigningIn,
+        guard !session.isSigningIn, !isApplyingPreference,
               let setting = options.first(where: { $0.key == selectedKey }) else { return }
         let enteredName = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let enteredPassword = password
