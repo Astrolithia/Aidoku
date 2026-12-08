@@ -57,7 +57,7 @@ struct CommunitySourceFilterBar: View {
                 }
                 if !overrides.isEmpty {
                     Button("重置筛选", systemImage: "arrow.counterclockwise", action: onReset)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.glass)
                 }
             }
             .controlSize(.small)
@@ -86,6 +86,8 @@ struct CommunitySourceFilterBar: View {
                     }
                 }
             }
+            .menuStyle(.button)
+            .buttonStyle(.glass)
         case .sort(let options, let canAscend, let defaultIndex, let defaultAscending):
             let selected: SortFilterValue? = if case .sort(let value)? = overrides[filter.id] { value } else { nil }
             let index = selected.map { Int($0.index) } ?? defaultIndex
@@ -112,6 +114,8 @@ struct CommunitySourceFilterBar: View {
                     }
                 }
             }
+            .menuStyle(.button)
+            .buttonStyle(.glass)
         }
     }
 
