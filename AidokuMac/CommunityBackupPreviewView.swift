@@ -15,6 +15,8 @@ struct CommunityBackupPreviewView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var history: CommunityReadingHistory
     @State private var showsPicker = false
     @State private var request: Request?
     @State private var phase: Phase = .chooseFile
@@ -71,8 +73,18 @@ struct CommunityBackupPreviewView: View {
 
     private func inspect(_ url: URL) async {
         let installed = (try? CommunitySourceLoader.installedSources()).map { Set($0.map(\.id)) }
+        let local = CommunityBackupReconciliation.LocalSnapshot(
+            library: library.loadError == nil ? Set(library.entries.compactMap { entry in
+                CommunityBackupReconciliation.WorkID(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
+            }) : nil,
+            history: history.storageError == nil ? Set(history.entries.compactMap { entry in
+                CommunityBackupReconciliation.ChapterID(
+                    work: .init(sourceID: entry.manga.sourceID, mangaKey: entry.manga.mangaKey), chapterKey: entry.chapterKey
+                )
+            }) : nil
+        )
         do {
-            let preview = try await CommunityBackupPreview.read(from: url, installedSourceIDs: installed)
+            let preview = try await CommunityBackupPreview.read(from: url, installedSourceIDs: installed, local: local)
             guard !Task.isCancelled else { return }
             phase = .preview(preview)
         } catch {
@@ -90,7 +102,18 @@ struct CommunityBackupPreviewView: View {
                 if let version = preview.version { LabeledContent("原版版本", value: version) }
             }
 
-            Section("数据摘要") {
+            if let reconciliation = preview.reconciliation {
+                Section {
+                    reconciliationSummary("书库作品", reconciliation.library)
+                    reconciliationSummary("章节进度", reconciliation.progress)
+                } header: {
+                    Text("导入对账（仅预览）")
+                } footer: {
+                    Text("保留本机已有记录。只按本机数据估算，不会确认图源上的作品或章节是否仍可用。分类与历史不在本次对账范围内。")
+                }
+            }
+
+            Section("备份数据摘要") {
                 count("书库作品", preview.counts.library)
                 count("分类", preview.counts.categories)
                 count("历史记录", preview.counts.history)
@@ -122,6 +145,37 @@ struct CommunityBackupPreviewView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func reconciliationSummary(_ title: String, _ summary: CommunityBackupReconciliation.Summary) -> some View {
+        let totals = "新增 \(summary[.add].formatted()) · 保留 \(summary[.keepLocal].formatted()) · 跳过 \(summary.skipped.formatted())"
+        let breakdown = CommunityBackupReconciliation.Outcome.allCases.filter { $0.isSkipped && summary[$0] > 0 }
+        if breakdown.isEmpty {
+            LabeledContent(title, value: totals)
+        } else {
+            DisclosureGroup {
+                ForEach(breakdown, id: \.self) { reason in
+                    count(reasonLabel(reason), summary[reason])
+                }
+            } label: {
+                LabeledContent(title, value: totals)
+            }
+        }
+    }
+
+    private func reasonLabel(_ reason: CommunityBackupReconciliation.Outcome) -> String {
+        switch reason {
+        case .add: "预计新增"
+        case .keepLocal: "保留本机记录"
+        case .duplicate: "备份中重复"
+        case .invalidIdentity: "作品或章节标识缺失"
+        case .missingSource: "本机缺少对应图源"
+        case .unsupportedSource: "暂不支持的图源"
+        case .missingMetadata: "备份中缺少作品资料"
+        case .unknownSourceStatus: "暂无法确认图源安装状态"
+        case .unknownLocalStatus: "无法读取本机对应记录"
+        }
     }
 
     private func count(_ title: String, _ value: Int) -> some View {

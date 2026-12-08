@@ -1,6 +1,6 @@
 import Foundation
 
-struct CommunityChapterProgress {
+nonisolated struct CommunityChapterProgress {
     let pageKey: String
 
     var completedKey: String { pageKey + ".completed" }
@@ -10,6 +10,7 @@ struct CommunityChapterProgress {
 
     var savedTextOffset: Int { UserDefaults.standard.integer(forKey: textOffsetKey) }
 
+    @MainActor
     func recordTextPosition(_ offset: Int, reachedEnd: Bool) {
         UserDefaults.standard.set(offset, forKey: textOffsetKey)
         recordDisplayedPage(0, pageCount: 1, marksCompletion: reachedEnd)
@@ -19,6 +20,7 @@ struct CommunityChapterProgress {
         Set(UserDefaults.standard.array(forKey: singlePagesKey) as? [Int] ?? [])
     }
 
+    @MainActor
     func saveSinglePageOverrides(_ indices: Set<Int>) {
         let defaults = UserDefaults.standard
         if indices.isEmpty {
@@ -29,6 +31,12 @@ struct CommunityChapterProgress {
     }
 
     var isCompleted: Bool { UserDefaults.standard.bool(forKey: completedKey) }
+
+    func hasSavedProgress(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: pageKey) != nil
+            || defaults.bool(forKey: completedKey)
+            || defaults.object(forKey: textOffsetKey) != nil
+    }
 
     var lastReadAt: Date? {
         let defaults = UserDefaults.standard
@@ -48,6 +56,7 @@ struct CommunityChapterProgress {
         pageKey = "reader.community.page." + components.joined(separator: ".")
     }
 
+    @MainActor
     func recordDisplayedPage(_ index: Int, pageCount: Int, marksCompletion: Bool = true) {
         guard index >= 0, index < pageCount else { return }
 
@@ -59,10 +68,12 @@ struct CommunityChapterProgress {
         }
     }
 
+    @MainActor
     func markRead() {
         UserDefaults.standard.set(true, forKey: completedKey)
     }
 
+    @MainActor
     func markUnread() {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: pageKey)

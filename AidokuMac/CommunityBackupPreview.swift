@@ -22,6 +22,7 @@ nonisolated struct CommunityBackupPreview: Sendable {
     let missingSourceIDs: [String]?
     let unsupportedSourceIDs: [String]
     let unsupportedSections: [String]
+    let reconciliation: CommunityBackupReconciliation?
 
     enum ReadError: LocalizedError {
         case notAFile
@@ -38,7 +39,9 @@ nonisolated struct CommunityBackupPreview: Sendable {
     }
 
     @concurrent
-    static func read(from url: URL, installedSourceIDs: Set<String>?) async throws -> Self {
+    static func read(
+        from url: URL, installedSourceIDs: Set<String>?, local: CommunityBackupReconciliation.LocalSnapshot? = nil
+    ) async throws -> Self {
         try Task.checkCancellation()
         #if os(macOS)
         let hasAccess = url.startAccessingSecurityScopedResource()
@@ -52,10 +55,17 @@ nonisolated struct CommunityBackupPreview: Sendable {
         defer { try? file.close() }
         let data = try file.read(upToCount: maximumFileSize + 1) ?? Data()
         try Task.checkCancellation()
-        return try decode(data, installedSourceIDs: installedSourceIDs)
+        return try decode(data, installedSourceIDs: installedSourceIDs, local: local) { chapter in
+            CommunityChapterProgress(
+                sourceID: chapter.work.sourceID, mangaKey: chapter.work.mangaKey, chapterKey: chapter.chapterKey
+            ).hasSavedProgress()
+        }
     }
 
-    static func decode(_ data: Data, installedSourceIDs: Set<String>?) throws -> Self {
+    static func decode(
+        _ data: Data, installedSourceIDs: Set<String>?, local: CommunityBackupReconciliation.LocalSnapshot? = nil,
+        hasSavedProgress: (CommunityBackupReconciliation.ChapterID) -> Bool = { _ in false }
+    ) throws -> Self {
         guard data.count <= maximumFileSize else { throw ReadError.tooLarge }
         let document: Document
         // Current exports use a binary plist. Legacy JSON uses Unix timestamp dates.
@@ -74,6 +84,13 @@ nonisolated struct CommunityBackupPreview: Sendable {
                 || ["komga.", "kavita.", "suwayomi."].contains(where: { id.hasPrefix($0) })
         }
         let external = document.sourceIDs.subtracting(builtIn)
+        let reconciliation = try local.map {
+            try CommunityBackupReconciliation.make(
+                library: document.libraryCandidates, metadata: document.workMetadata, progress: document.progressCandidates,
+                installedSources: installedSourceIDs, unsupportedSources: builtIn, local: $0,
+                hasSavedProgress: hasSavedProgress
+            )
+        }
         return Self(
             name: document.name,
             date: document.date,
@@ -82,7 +99,8 @@ nonisolated struct CommunityBackupPreview: Sendable {
             sourceCount: document.sourceIDs.count,
             missingSourceIDs: installedSourceIDs.map { external.subtracting($0).sorted() },
             unsupportedSourceIDs: builtIn.sorted(),
-            unsupportedSections: document.unsupportedSections
+            unsupportedSections: document.unsupportedSections,
+            reconciliation: reconciliation
         )
     }
 }
@@ -96,17 +114,43 @@ nonisolated private extension CommunityBackupPreview {
         let sourceIDs: Set<String>
         let configuredSourceIDs: Set<String>
         let unsupportedSections: [String]
+        let libraryCandidates: [CommunityBackupReconciliation.WorkID?]
+        let workMetadata: Set<CommunityBackupReconciliation.WorkID>
+        let progressCandidates: [CommunityBackupReconciliation.ChapterID?]
 
         private enum Key: String, CodingKey {
             case date, name, version, automatic, library, categories, history, chapters, manga, sources
             case settings, trackItems, readingSessions, vocabulary, updates, sourceLists
         }
 
-        private struct SourceReference: Decodable { let sourceId: String }
+        private struct SourceReference: Decodable { let sourceId: String? }
+        private struct Library: Decodable {
+            let sourceId: String?
+            let mangaId: String?
+
+            var workID: CommunityBackupReconciliation.WorkID? { .init(sourceID: sourceId, mangaKey: mangaId) }
+        }
+        private struct Manga: Decodable {
+            let sourceId: String?
+            let id: String?
+            let title: String?
+
+            var usableWorkID: CommunityBackupReconciliation.WorkID? {
+                guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return .init(sourceID: sourceId, mangaKey: id)
+            }
+        }
         private struct History: Decodable {
-            let sourceId: String
+            let sourceId: String?
+            let mangaId: String?
+            let chapterId: String?
             let progress: Int?
             let completed: Bool?
+
+            var hasProgress: Bool { (progress ?? -1) >= 0 || completed == true }
+            var chapterID: CommunityBackupReconciliation.ChapterID? {
+                .init(work: .init(sourceID: sourceId, mangaKey: mangaId), chapterKey: chapterId)
+            }
         }
 
         private struct Source: Decodable {
@@ -151,26 +195,29 @@ nonisolated private extension CommunityBackupPreview {
             name = try root.decodeIfPresent(String.self, forKey: .name)
             version = try root.decodeIfPresent(String.self, forKey: .version)
 
-            let library = try root.decodeIfPresent([SourceReference].self, forKey: .library) ?? []
-            let manga = try root.decodeIfPresent([SourceReference].self, forKey: .manga) ?? []
+            let library = try root.decodeIfPresent([Library].self, forKey: .library) ?? []
+            let manga = try root.decodeIfPresent([Manga].self, forKey: .manga) ?? []
             let chapters = try root.decodeIfPresent([SourceReference].self, forKey: .chapters) ?? []
             let categories = try root.decodeIfPresent([Category].self, forKey: .categories) ?? []
             let history = try root.decodeIfPresent([History].self, forKey: .history) ?? []
             let sources = try root.decodeIfPresent([Source].self, forKey: .sources) ?? []
+            libraryCandidates = library.map(\.workID)
+            workMetadata = Set(manga.compactMap(\.usableWorkID))
+            progressCandidates = history.lazy.filter(\.hasProgress).map(\.chapterID)
             counts = Counts(
                 library: library.count,
                 categories: categories.count,
                 history: history.count,
-                readingProgress: history.count { ($0.progress ?? -1) >= 0 || $0.completed == true },
+                readingProgress: progressCandidates.count,
                 completed: history.count { $0.completed == true },
                 chapterMetadata: chapters.count
             )
 
             var ids = Set(sources.map(\.id))
-            ids.formUnion(library.map(\.sourceId))
-            ids.formUnion(manga.map(\.sourceId))
-            ids.formUnion(chapters.map(\.sourceId))
-            ids.formUnion(history.map(\.sourceId))
+            ids.formUnion(library.compactMap(\.sourceId))
+            ids.formUnion(manga.compactMap(\.sourceId))
+            ids.formUnion(chapters.compactMap(\.sourceId))
+            ids.formUnion(history.compactMap(\.sourceId))
             ids.remove("")
             sourceIDs = ids
             configuredSourceIDs = Set(sources.lazy.filter(\.hasConfig).map(\.id))
