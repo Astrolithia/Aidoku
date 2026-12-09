@@ -60,7 +60,8 @@ struct ContentView: View {
                 .id(session.id)
             }
         }
-        .toolbarVisibility(isReading ? .hidden : .automatic, for: .windowToolbar)
+        // Hide the navigation's toolbar items, not the title bar with the native window buttons.
+        .toolbarVisibility(isReading ? .hidden : .automatic, for: .automatic)
         .environment(reader)
         .frame(minWidth: 660, minHeight: 440)
         .onDisappear { reader.close() }

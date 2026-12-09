@@ -136,8 +136,18 @@ struct CommunityPageView: View {
                 .overlay(alignment: .top) {
                     if showsTools {
                         readerControls
-                            .padding(.horizontal, 8)
-                            .padding(.top, 4)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 12)
+                            .background {
+                                LinearGradient(
+                                    colors: [Color(nsColor: .windowBackgroundColor).opacity(0.92), .clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            }
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -148,15 +158,17 @@ struct CommunityPageView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .glassEffect(.regular, in: Capsule())
-                                .padding(8)
+                                .padding(.bottom, 12)
                         } else if let visibleSpread {
                             CommunityPageScrubber(
                                 pageIndex: pageIndex,
                                 pageCount: pages.count,
-                                pageLabel: pageLabel(for: visibleSpread),
+                                visibleSpread: visibleSpread,
                                 isRightToLeft: readingMode == .rightToLeft
                             ) { seekPage($0, pairPages: pairPages) }
-                            .padding(8)
+                            .frame(maxWidth: 1100)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
                         }
                     }
                 }
@@ -212,30 +224,54 @@ struct CommunityPageView: View {
     }
 
     private var readerControls: some View {
-        ZStack(alignment: .top) {
-            VStack(spacing: 4) {
-                Button(action: onShowSynopsis) {
-                    Text(manga.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .help("返回作品简介")
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                readerButton("退出阅读", systemImage: "xmark", action: onBack)
                 chapterMenu
             }
-            .padding(.horizontal, 48)
+            .frame(width: 80, alignment: .leading)
 
-            HStack {
-                Button("退出阅读", systemImage: "xmark", action: onBack)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .help("退出阅读")
-                Spacer()
+            chapterHeading
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+                .allowsHitTesting(false)
+
+            HStack(spacing: 6) {
                 if novel == nil { imageReaderSettings }
+                readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
             }
+            .frame(width: 80, alignment: .trailing)
         }
+    }
+
+    private var chapterHeading: some View {
+        VStack(spacing: 1) {
+            if chapter.chapterNumber != nil, let volume = chapter.volumeNumber {
+                Text("第 \(volume.formatted()) 卷")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Text(chapterHeadingTitle)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+        }
+    }
+
+    private var chapterHeadingTitle: String {
+        if let number = chapter.chapterNumber { return "第 \(number.formatted()) 话" }
+        if let volume = chapter.volumeNumber { return "第 \(volume.formatted()) 卷" }
+        return chapter.communityDisplayTitle
+    }
+
+    private func readerButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+                .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .help(title)
     }
 
     private var imageReaderSettings: some View {
@@ -267,7 +303,7 @@ struct CommunityPageView: View {
                 Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
             }
         } label: {
-            Label("本漫画阅读设置", systemImage: "gearshape")
+            Label("本漫画阅读设置", systemImage: "textformat.size")
                 .labelStyle(.iconOnly)
                 .frame(width: 30, height: 30)
         }
@@ -278,8 +314,7 @@ struct CommunityPageView: View {
     }
 
     private var chapterMenu: some View {
-        let title = chapter.chapterNumber.map { "第 \($0.formatted()) 话" } ?? chapter.communityDisplayTitle
-        return Menu {
+        Menu {
             ForEach(chapters) { item in
                 Button {
                     selectChapter(item)
@@ -295,18 +330,13 @@ struct CommunityPageView: View {
                 .disabled(item.locked || item.key == chapter.key)
             }
         } label: {
-            HStack(spacing: 6) {
-                Text(title).lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            Label("选择章节", systemImage: "list.bullet")
+                .labelStyle(.iconOnly)
+                .frame(width: 30, height: 30)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffect(.regular.interactive(), in: Circle())
         .help("选择章节 · \(chapter.communityDisplayTitle)")
     }
 
