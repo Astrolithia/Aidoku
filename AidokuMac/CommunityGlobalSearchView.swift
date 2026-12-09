@@ -7,9 +7,16 @@ struct CommunityGlobalSearchView: View {
         let query: String
     }
 
-    private struct Selection {
-        let loaded: LoadedCommunitySource
-        let manga: AidokuRunner.Manga
+    private enum Destination {
+        case manga(LoadedCommunitySource, AidokuRunner.Manga)
+        case source(LoadedCommunitySource, SearchSeed)
+
+        var title: String {
+            switch self {
+            case .manga(_, let manga): manga.title
+            case .source(let loaded, _): loaded.source.name
+            }
+        }
     }
 
     private enum SearchPhase {
@@ -17,12 +24,12 @@ struct CommunityGlobalSearchView: View {
         case failed(String)
     }
 
-    private typealias Pagination = CommunitySearchPagination<AidokuRunner.Manga>
+    private typealias SearchSeed = CommunitySourceSearchSeed<AidokuRunner.Manga>
 
     private nonisolated enum SourcePhase: Sendable {
         case pending, unsupported
         case failed(String)
-        case results(LoadedCommunitySource, Pagination)
+        case results(LoadedCommunitySource, SearchSeed)
     }
 
     private struct SourceGroup: Identifiable {
@@ -35,27 +42,30 @@ struct CommunityGlobalSearchView: View {
     @State private var request: Request?
     @State private var phase: SearchPhase = .idle
     @State private var groups: [SourceGroup] = []
-    @State private var pageTasks: [String: Task<Void, Never>] = [:]
-    @State private var selection: Selection?
+    @State private var destination: Destination?
 
     var body: some View {
         ZStack {
-            // Leave the results and their scroll positions intact while the detail is open.
+            // Keep the overview and its scroll positions mounted behind either destination.
             searchPage
-                .opacity(selection == nil ? 1 : 0)
-                .allowsHitTesting(selection == nil)
-                .accessibilityHidden(selection != nil)
-                .disabled(selection != nil)
-            if let selection {
-                CommunityChaptersView(loaded: selection.loaded, manga: selection.manga) { self.selection = nil }
+                .opacity(destination == nil ? 1 : 0)
+                .allowsHitTesting(destination == nil)
+                .accessibilityHidden(destination != nil)
+                .disabled(destination != nil)
+            switch destination {
+            case .manga(let loaded, let manga):
+                CommunityChaptersView(loaded: loaded, manga: manga) { destination = nil }
+            case .source(let loaded, let seed):
+                CommunitySourceContentView(loaded: loaded, searchSeed: seed, backTitle: "返回跨图源搜索") { destination = nil }
+            case nil:
+                EmptyView()
             }
         }
         .padding()
-        .navigationTitle(selection?.manga.title ?? "搜索")
+        .navigationTitle(destination?.title ?? "搜索")
         .task(id: request?.id) { [active = request] in
             if let active { await performSearch(active) }
         }
-        .onDisappear(perform: cancelPageLoads)
     }
 
     private var searchPage: some View {
@@ -104,9 +114,19 @@ struct CommunityGlobalSearchView: View {
 
     private func resultGroup(_ group: SourceGroup) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(group.source.name)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(group.source.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if case .results(let loaded, let seed) = group.phase, seed.canOpenFullResults {
+                    Button("展示更多") { destination = .source(loaded, seed) }
+                        .buttonStyle(.link)
+                        .fixedSize()
+                        .accessibilityLabel("\(group.source.name)：展示更多")
+                }
+            }
             switch group.phase {
             case .pending:
                 ProgressView("正在搜索或等待图源…").controlSize(.small)
@@ -114,49 +134,28 @@ struct CommunityGlobalSearchView: View {
                 Text("此图源不支持标题搜索").foregroundStyle(.secondary)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-            case .results(let loaded, let pagination):
-                if pagination.entries.isEmpty {
-                    Text(pagination.nextPage == nil ? "未找到结果" : "当前页没有作品")
+            case .results(let loaded, let seed):
+                if seed.entries.isEmpty {
+                    Text(seed.nextPage == nil ? "未找到结果" : "当前页没有作品")
                         .foregroundStyle(.secondary)
                 } else {
                     ScrollView(.horizontal) {
                         LazyHStack(alignment: .top, spacing: 12) {
-                            ForEach(pagination.entries, id: \.key) { manga in
+                            ForEach(seed.entries, id: \.key) { manga in
                                 resultTile(manga, loaded: loaded)
                             }
                         }
                         .padding(.bottom, 5)
                     }
                 }
-                paginationControls(pagination, source: group.source)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    private func paginationControls(_ pagination: Pagination, source: InstalledCommunitySource) -> some View {
-        if pagination.loading != nil {
-            ProgressView("正在加载下一页…").controlSize(.small)
-        } else if pagination.nextPage != nil || pagination.lastPageHadNoNewResults && !pagination.entries.isEmpty {
-            HStack(spacing: 8) {
-                if pagination.nextPage != nil {
-                    let title = pagination.error == nil ? "加载更多" : "重试加载更多"
-                    Button(title) { loadMore(source.id) }
-                        .accessibilityLabel("\(source.name)：\(title)")
-                }
-                if let error = pagination.error {
-                    Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-                } else if pagination.lastPageHadNoNewResults, !pagination.entries.isEmpty {
-                    Text("这一页没有新作品").foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
     private func resultTile(_ manga: AidokuRunner.Manga, loaded: LoadedCommunitySource) -> some View {
         Button {
-            selection = Selection(loaded: loaded, manga: manga)
+            destination = .manga(loaded, manga)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 CommunityMangaCover(cover: manga.cover)
@@ -177,7 +176,6 @@ struct CommunityGlobalSearchView: View {
     private func submit() {
         guard let query = CommunitySearchBatch.keyword(searchText) else { return }
         if request?.query == query, groups.contains(where: { if case .pending = $0.phase { true } else { false } }) { return }
-        cancelPageLoads()
         groups = []
         phase = .preparing
         request = Request(query: query)
@@ -207,41 +205,9 @@ struct CommunityGlobalSearchView: View {
         }
     }
 
-    private func loadMore(_ sourceID: String) {
-        guard let active = request, let index = groupIndex(sourceID, for: active),
-              case .results(let loaded, var pagination) = groups[index].phase,
-              let page = pagination.begin() else { return }
-        groups[index].phase = .results(loaded, pagination)
-        pageTasks[sourceID] = Task {
-            guard !Task.isCancelled else { return }
-            // Use the submitted query, not any unsubmitted edits in the search field.
-            let result = try? await loaded.source.getSearchMangaList(query: active.query, page: page.page, filters: [])
-            guard let current = groupIndex(sourceID, for: active),
-                  case .results(let source, var updated) = groups[current].phase, updated.loading == page else { return }
-            if let result {
-                updated.receive(result.entries, hasNextPage: result.hasNextPage, for: page, key: \.key)
-            } else {
-                updated.fail("下一页加载失败，已有结果已保留。", for: page)
-            }
-            groups[current].phase = .results(source, updated)
-            pageTasks[sourceID] = nil
-        }
-    }
-
     private func groupIndex(_ sourceID: String, for active: Request) -> Int? {
         guard request?.id == active.id, !Task.isCancelled else { return nil }
         return groups.firstIndex { $0.id == sourceID }
-    }
-
-    private func cancelPageLoads() {
-        for task in pageTasks.values { task.cancel() }
-        for index in groups.indices where pageTasks[groups[index].id] != nil {
-            if case .results(let loaded, var pagination) = groups[index].phase {
-                pagination.cancel()
-                groups[index].phase = .results(loaded, pagination)
-            }
-        }
-        pageTasks.removeAll()
     }
 
     private static func searchSource(id: String, query: String) async -> SourcePhase {
@@ -251,8 +217,8 @@ struct CommunityGlobalSearchView: View {
             try Task.checkCancellation()
             let page = try await loaded.source.getSearchMangaList(query: query, page: 1, filters: [])
             try Task.checkCancellation()
-            let pagination = Pagination(firstPage: page.entries, hasNextPage: page.hasNextPage, key: \.key)
-            return .results(loaded, pagination)
+            let seed = SearchSeed(query: query, firstPage: page.entries, hasNextPage: page.hasNextPage, key: \.key)
+            return .results(loaded, seed)
         } catch is CancellationError {
             return .failed("此图源的搜索已中断。")
         } catch AidokuRunner.SourceError.unimplemented {

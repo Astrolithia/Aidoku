@@ -26,6 +26,7 @@ struct CommunitySourceContentView: View {
     }
 
     let loaded: LoadedCommunitySource
+    private let backTitle: String
     let onBack: () -> Void
 
     @AppStorage("browse.community.resultLayout") private var resultLayout = ResultLayout.coverCards
@@ -33,7 +34,7 @@ struct CommunitySourceContentView: View {
     @State private var tab: Tab
     @State private var home: AidokuRunner.Home?
     @State private var homeError: String?
-    @State private var homeRequest = UUID()
+    @State private var homeRequest: UUID? = UUID()
     @State private var listings: [AidokuRunner.Listing] = []
     @State private var searchFilters: [CommunityBrowseFilter] = []
     @State private var filterOverrides: [String: FilterValue] = [:]
@@ -74,11 +75,27 @@ struct CommunitySourceContentView: View {
         GridItem(.adaptive(minimum: 120, maximum: 184), spacing: 10, alignment: .top)
     ]
 
-    init(loaded: LoadedCommunitySource, onBack: @escaping () -> Void) {
+    init(
+        loaded: LoadedCommunitySource,
+        searchSeed: CommunitySourceSearchSeed<AidokuRunner.Manga>? = nil,
+        backTitle: String = "返回扩展列表",
+        onBack: @escaping () -> Void
+    ) {
         self.loaded = loaded
+        self.backTitle = backTitle
         self.onBack = onBack
         _searchPresetData = AppStorage(CommunitySourceSearchPreset.storageKey(for: loaded.source.key))
-        _tab = State(initialValue: loaded.source.features.providesHome ? .home : .search)
+        if let searchSeed {
+            _tab = State(initialValue: .search)
+            _homeRequest = State(initialValue: nil)
+            _query = State(initialValue: searchSeed.query)
+            _lastSearch = State(initialValue: searchSeed.query)
+            _request = State(initialValue: Request(kind: .search(query: searchSeed.query, filters: []), page: 1))
+            _results = State(initialValue: searchSeed.entries)
+            _nextPage = State(initialValue: searchSeed.nextPage)
+        } else {
+            _tab = State(initialValue: loaded.source.features.providesHome ? .home : .search)
+        }
     }
 
     var body: some View {
@@ -97,7 +114,7 @@ struct CommunitySourceContentView: View {
             await loadSearchFilters()
         }
         .task(id: homeRequest) { [active = homeRequest] in
-            await loadHome(active)
+            if let active { await loadHome(active) }
         }
         .task(id: request) { [active = request] in
             if let active { await loadResults(active) }
@@ -279,12 +296,12 @@ struct CommunitySourceContentView: View {
 
     private var sourceHeader: some View {
         Button(action: onBack) {
-            Label("返回扩展列表", systemImage: "chevron.left")
+            Label(backTitle, systemImage: "chevron.left")
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .help("返回扩展列表")
+        .help(backTitle)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
             Text(loaded.source.name)
@@ -573,6 +590,7 @@ struct CommunitySourceContentView: View {
         switch newTab {
         case .home:
             resetResults()
+            if homeRequest == nil { retryHome() }
         case .browse:
             start(.search(query: nil, filters: activeFilters))
         case .listing(let listing):
@@ -692,7 +710,8 @@ struct CommunitySourceContentView: View {
     }
 
     private func loadResults(_ active: Request) async {
-        guard !Task.isCancelled, request == active else { return }
+        // A search handed off from the overview already has a completed first page.
+        guard isLoadingResults, !Task.isCancelled, request == active else { return }
         do {
             let page: AidokuRunner.MangaPageResult
             switch active.kind {
@@ -703,8 +722,7 @@ struct CommunitySourceContentView: View {
             }
 
             guard !Task.isCancelled, request == active else { return }
-            var keys = Set(results.map(\.key))
-            let newEntries = page.entries.filter { keys.insert($0.key).inserted }
+            let newEntries = CommunitySearchBatch.uniqueResults(page.entries, excluding: Set(results.map(\.key)), key: \.key)
             results.append(contentsOf: newEntries)
             nextPage = page.hasNextPage ? active.page + 1 : nil
             consecutiveEmptyPages = newEntries.isEmpty ? consecutiveEmptyPages + 1 : 0
