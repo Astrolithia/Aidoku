@@ -155,8 +155,6 @@ struct CommunityReadingSettingsView: View {
                     }
                     .help("按阅读窗口的宽高判断横向或纵向。")
                 }
-                Toggle("章末连读", isOn: webtoon.$continuesChapters)
-                    .help("手动读到章末后，再向下拖动或滚动一次才切章。自动滚动会进入下一话并继续播放。")
                 Toggle("自动滚动", isOn: webtoon.$autoScroll)
                 if webtoon.autoScroll {
                     ReadingNumberRow(title: "自动滚动速度", value: webtoon.$autoScrollSpeed,
@@ -172,7 +170,7 @@ struct CommunityReadingSettingsView: View {
             } header: {
                 Text("Webtoon · 纵向滚动")
             } footer: {
-                Text("两侧留白按比例收窄漫画画面，不裁切原图。启用自动滚动后，点阅读器底部的播放按钮才会开始。")
+                Text("手动读到章末后，再向下拖动或滚动一次进入下一话。自动滚动需要点按播放，读到章末后会在下一话继续。")
             }
 
             Section("小说阅读") {

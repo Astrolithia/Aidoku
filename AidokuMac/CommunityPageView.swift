@@ -96,7 +96,7 @@ struct CommunityPageView: View {
     let preloader: CommunityReaderPreloader
     let showsTools: Bool
     let chapterEntry: CommunityReaderChapterEntry
-    @Binding var isAutoScrolling: Bool
+    @State private var isAutoScrolling: Bool
     let onToggleTools: () -> Void
     let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry) -> Void
     let onBack: () -> Void
@@ -133,7 +133,6 @@ struct CommunityPageView: View {
         preloader: CommunityReaderPreloader,
         showsTools: Bool,
         chapterEntry: CommunityReaderChapterEntry,
-        isAutoScrolling: Binding<Bool>,
         onToggleTools: @escaping () -> Void,
         onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry) -> Void,
         onBack: @escaping () -> Void,
@@ -146,7 +145,8 @@ struct CommunityPageView: View {
         self.preloader = preloader
         self.showsTools = showsTools
         self.chapterEntry = chapterEntry
-        _isAutoScrolling = isAutoScrolling
+        // Playback belongs to this chapter; the route hands its start intent to the next instance.
+        _isAutoScrolling = State(initialValue: chapterEntry.startsPlayback)
         self.onToggleTools = onToggleTools
         self.onSelectChapter = onSelectChapter
         self.onBack = onBack
@@ -393,7 +393,6 @@ struct CommunityPageView: View {
             if readingMode == .webtoon {
                 Section("Webtoon · 全局设置") {
                     Toggle("两侧留白（Pillarbox）", isOn: webtoonPreferences.$pillarbox)
-                    Toggle("章末连读", isOn: webtoonPreferences.$continuesChapters)
                     Toggle("自动滚动", isOn: webtoonPreferences.$autoScroll)
                     if webtoonPreferences.autoScroll {
                         Picker("自动滚动速度", selection: webtoonPreferences.$autoScrollSpeed) {
@@ -906,7 +905,7 @@ struct CommunityPageView: View {
             }
 
             singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
-            pageIndex = chapterEntry == .resume || readingMode != .webtoon ? progress.resumePageIndex(
+            pageIndex = chapterEntry.usesSavedPosition || readingMode != .webtoon ? progress.resumePageIndex(
                 pageCount: list.count, allowsImportedResume: hasImagePageList
             ) : 0
         } catch {

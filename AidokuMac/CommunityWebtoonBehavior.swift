@@ -26,6 +26,13 @@ nonisolated enum CommunityWebtoonLayout {
     }
 }
 
+nonisolated enum CommunityReaderChapterEntry {
+    case resume, fromBeginning, autoScroll
+
+    var usesSavedPosition: Bool { self == .resume }
+    var startsPlayback: Bool { self == .autoScroll }
+}
+
 nonisolated enum CommunityWebtoonAutoScroll {
     enum ButtonSide: String, CaseIterable {
         case left, right
@@ -41,6 +48,13 @@ nonisolated enum CommunityWebtoonAutoScroll {
         let level = min(max(speed, speedRange.lowerBound), speedRange.upperBound)
         // Match Aidoku's points per second; don't jump ahead after a missed or blocked frame.
         return CGFloat(level * 100) * min(elapsed, 0.05)
+    }
+
+    static func loadRange(visible: ClosedRange<Int>, pageCount: Int, online: Bool, isPlaying: Bool) -> ClosedRange<Int>? {
+        guard pageCount > 0, visible.lowerBound >= 0, visible.upperBound < pageCount else { return nil }
+        let behind = online ? 0 : 1
+        let ahead = !online || isPlaying ? 1 : 0
+        return max(0, visible.lowerBound - behind)...min(pageCount - 1, visible.upperBound + ahead)
     }
 
     static func shouldMove(isPlaying: Bool, isManualScrolling: Bool, hasLoadedTopPage: Bool, isZoomed: Bool) -> Bool {
@@ -91,10 +105,10 @@ nonisolated struct CommunityWebtoonContinuation {
     }
 
     static func endAction(
-        isPlaying: Bool, atLoadedEnd: Bool, hasNext: Bool, enabled: Bool, isInteracting: Bool
+        isPlaying: Bool, atLoadedEnd: Bool, hasNext: Bool, isInteracting: Bool
     ) -> EndAction {
         guard isPlaying, atLoadedEnd, !isInteracting else { return .none }
-        return enabled && hasNext ? .advance : .pause
+        return hasNext ? .advance : .pause
     }
 
     mutating func grab(delta: CGFloat, canAdvance: Bool) -> Bool {

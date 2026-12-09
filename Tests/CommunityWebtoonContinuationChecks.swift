@@ -6,10 +6,22 @@ struct CommunityWebtoonContinuationChecks {
         try expect(!CommunityWebtoonContinuation.isAtEnd(offset: 0, maximum: 0, height: 0), "unmeasured viewport is not at the end")
         try expect(!CommunityWebtoonContinuation.isAtEnd(offset: 600, maximum: 900, height: 500), "seeing the last page isn't enough")
         try expect(CommunityWebtoonContinuation.isAtEnd(offset: 899, maximum: 900, height: 500), "allow subpixel rounding at the real end")
-        try expect(action() == .advance && action(enabled: false) == .pause && action(hasNext: false) == .pause,
-                   "only enabled autoplay with a successor carries on")
+        try expect(action() == .advance && action(hasNext: false) == .pause,
+                   "autoplay always carries on when there is a successor, and pauses otherwise")
         try expect(action(playing: false) == .none && action(loadedEnd: false) == .none && action(interacting: true) == .none,
                    "manual reading, placeholder end, and interaction never trigger autoplay handoff")
+
+        try expect(CommunityReaderChapterEntry.autoScroll.startsPlayback && !CommunityReaderChapterEntry.autoScroll.usesSavedPosition,
+                   "an automatic handoff starts a new playing chapter from its first page")
+        try expect(!CommunityReaderChapterEntry.fromBeginning.startsPlayback && !CommunityReaderChapterEntry.fromBeginning.usesSavedPosition
+                   && CommunityReaderChapterEntry.resume.usesSavedPosition, "manual continuation and opening from history stay distinct")
+        try expect(CommunityWebtoonAutoScroll.loadRange(visible: 0...0, pageCount: 4, online: true, isPlaying: true) == 0...1
+                   && CommunityWebtoonAutoScroll.loadRange(visible: 1...1, pageCount: 4, online: true, isPlaying: true) == 1...2
+                   && CommunityWebtoonAutoScroll.loadRange(visible: 3...3, pageCount: 4, online: true, isPlaying: true) == 3...3,
+                   "autoplay in the new chapter prepares each following image without stepping past its last page")
+        try expect(CommunityWebtoonAutoScroll.loadRange(visible: 1...1, pageCount: 4, online: true, isPlaying: false) == 1...1
+                   && CommunityWebtoonAutoScroll.loadRange(visible: 0...0, pageCount: 0, online: true, isPlaying: true) == nil,
+                   "normal online loading does not eagerly mount extra rows; an empty chapter has no load range")
 
         var drag = CommunityWebtoonContinuation()
         try expect(!drag.grab(delta: 8, canAdvance: false) && !drag.grab(delta: 200, canAdvance: true),
@@ -45,10 +57,10 @@ struct CommunityWebtoonContinuationChecks {
     }
 
     private static func action(
-        playing: Bool = true, loadedEnd: Bool = true, hasNext: Bool = true, enabled: Bool = true, interacting: Bool = false
+        playing: Bool = true, loadedEnd: Bool = true, hasNext: Bool = true, interacting: Bool = false
     ) -> CommunityWebtoonContinuation.EndAction {
         CommunityWebtoonContinuation.endAction(
-            isPlaying: playing, atLoadedEnd: loadedEnd, hasNext: hasNext, enabled: enabled, isInteracting: interacting
+            isPlaying: playing, atLoadedEnd: loadedEnd, hasNext: hasNext, isInteracting: interacting
         )
     }
 

@@ -19,7 +19,7 @@ struct CommunityWebtoonView: View {
     }
 
     let pageCount: Int
-    let startingPage: Int
+    @State private var startingPage: Int
     let hasNextChapter: Bool
     @Binding var isAutoScrolling: Bool
     let loadPage: (Int) async throws -> CommunityReaderPage
@@ -33,6 +33,7 @@ struct CommunityWebtoonView: View {
     @Environment(\.appearsActive) private var appearsActive
     @State private var openedAt = ContinuousClock.Instant.now
     @State private var didAdvance = false
+    @State private var isAtViewportStart = false
     @State private var isAtViewportEnd = false
     @State private var isManualScrolling = false
     @State private var isGrabbing = false
@@ -62,7 +63,7 @@ struct CommunityWebtoonView: View {
         onPreloadRange: @escaping (ClosedRange<Int>?) -> Void
     ) {
         self.pageCount = pageCount
-        self.startingPage = startingPage
+        _startingPage = State(initialValue: startingPage)
         self.hasNextChapter = hasNextChapter
         _isAutoScrolling = isAutoScrolling
         self.loadPage = loadPage
@@ -71,7 +72,8 @@ struct CommunityWebtoonView: View {
         self.onContentClick = onContentClick
         self.preloadsOnline = preloadsOnline
         self.onPreloadRange = onPreloadRange
-        _position = State(initialValue: ScrollPosition(id: startingPage, anchor: .top))
+        // A fresh chapter already starts at the top. Don't pin it to the first row while its image resizes.
+        _position = State(initialValue: startingPage == 0 ? ScrollPosition(idType: Int.self) : ScrollPosition(id: startingPage, anchor: .top))
     }
 
     var body: some View {
@@ -85,7 +87,7 @@ struct CommunityWebtoonView: View {
                 isManualScrolling = phase.isScrolling
             }
             .scrollPosition($position, anchor: .top)
-            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01, updateVisiblePages)
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.001, updateVisiblePages)
             .onChange(of: preloadRange, initial: true) { _, range in onPreloadRange(range) }
             .onScrollGeometryChange(for: Viewport.self) { geometry in
                 Viewport(
@@ -99,6 +101,9 @@ struct CommunityWebtoonView: View {
                 )
             } action: { _, measurement in
                 viewport.value = measurement
+                let atStart = measurement.height > 0 && measurement.offset <= 2
+                if isAtViewportStart != atStart { isAtViewportStart = atStart }
+                confirmTopEntry()
                 let atEnd = CommunityWebtoonContinuation.isAtEnd(
                     offset: measurement.offset, maximum: measurement.maximumOffset, height: measurement.height
                 )
@@ -127,7 +132,7 @@ struct CommunityWebtoonView: View {
 
     private func scrollView(width: CGFloat) -> some View {
         let wheelHandler: CommunityWebtoonScrollDriver.WheelHandler?
-        if preferences.continuesChapters && hasNextChapter {
+        if hasNextChapter {
             wheelHandler = { phase, down, timestamp in handleWheel(phase, down: down, timestamp: timestamp) }
         } else {
             wheelHandler = nil
@@ -171,13 +176,13 @@ struct CommunityWebtoonView: View {
     private var autoEndAction: CommunityWebtoonContinuation.EndAction {
         CommunityWebtoonContinuation.endAction(
             isPlaying: preferences.autoScroll && isAutoScrolling && !didAdvance,
-            atLoadedEnd: isAtLoadedEnd, hasNext: hasNextChapter, enabled: preferences.continuesChapters,
+            atLoadedEnd: isAtLoadedEnd, hasNext: hasNextChapter,
             isInteracting: isManualScrolling || isGrabbing || hasZoomedPage || !appearsActive
         )
     }
 
     private var canContinueManually: Bool {
-        preferences.continuesChapters && hasNextChapter && isAtLoadedEnd && !hasZoomedPage && !didAdvance
+        hasNextChapter && isAtLoadedEnd && !hasZoomedPage && !didAdvance
             // A stream of late wheel events cannot page through a just-opened short chapter.
             && openedAt.duration(to: .now) >= .milliseconds(400)
     }
@@ -228,7 +233,7 @@ struct CommunityWebtoonView: View {
         CommunityWebtoonAutoScroll.shouldMove(
             isPlaying: preferences.autoScroll && isAutoScrolling && restoredPosition && !isAtLoadedEnd && !didAdvance,
             isManualScrolling: isManualScrolling || isGrabbing,
-            hasLoadedTopPage: visiblePages.first.map { loadedPages.contains($0) } ?? false,
+            hasLoadedTopPage: topPage.map { loadedPages.contains($0) } ?? false,
             isZoomed: hasZoomedPage
         )
     }
@@ -323,17 +328,30 @@ struct CommunityWebtoonView: View {
         return first...last
     }
 
-    private func shouldLoad(_ index: Int) -> Bool {
-        guard restoredPosition, let first = visiblePages.first, let last = visiblePages.last else {
-            return index == startingPage
+    private var topPage: Int? {
+        visiblePages.first ?? (startingPage == 0 && isAtViewportStart ? 0 : nil)
+    }
+
+    private func confirmTopEntry() {
+        // The first row can already be drawn before SwiftUI reports its scroll target visibility.
+        if !restoredPosition, startingPage == 0, isAtViewportStart, loadedPages.contains(0) {
+            restoredPosition = true
+            reportVisiblePage()
         }
-        if preloadsOnline { return visiblePages.contains(index) }
-        return (first - 1...last + 1).contains(index)
+    }
+
+    private func shouldLoad(_ index: Int) -> Bool {
+        guard restoredPosition, let first = topPage else { return index == startingPage }
+        let visible = first...(visiblePages.last ?? first)
+        return CommunityWebtoonAutoScroll.loadRange(
+            visible: visible, pageCount: pageCount, online: preloadsOnline, isPlaying: isAutoScrolling
+        )?.contains(index) == true
     }
 
     private func setLoaded(_ isLoaded: Bool, at index: Int) {
         if isLoaded {
             loadedPages.insert(index)
+            confirmTopEntry()
             reportVisiblePage()
         } else {
             loadedPages.remove(index)
@@ -358,7 +376,8 @@ struct CommunityWebtoonView: View {
             // Do not overwrite the resume position while the initial page is loading.
             guard loadedPages.contains(startingPage) else { return }
             displayed = DisplayedPage(index: startingPage, reachedEnd: false)
-        } else if let first = visiblePages.first(where: { loadedPages.contains($0) }) {
+        } else if let first = visiblePages.first(where: { loadedPages.contains($0) }) ?? topPage,
+                  loadedPages.contains(first) {
             displayed = DisplayedPage(index: first, reachedEnd: false)
         } else {
             return

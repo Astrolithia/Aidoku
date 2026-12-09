@@ -41,19 +41,18 @@ final class CommunityReaderPresentation {
     }
 }
 
-enum CommunityReaderChapterEntry {
-    case resume, fromBeginning, autoScroll
-}
-
 struct CommunityImmersiveReader: View {
     let session: CommunityReaderPresentation.Session
     let onClose: () -> Void
     let onShowSynopsis: () -> Void
 
-    @State private var chapter: AidokuRunner.Chapter
+    private struct ChapterRoute {
+        let chapter: AidokuRunner.Chapter
+        let entry: CommunityReaderChapterEntry
+    }
+
+    @State private var route: ChapterRoute
     @State private var showsTools = false
-    @State private var isAutoScrolling = false
-    @State private var chapterEntry = CommunityReaderChapterEntry.resume
 
     init(
         session: CommunityReaderPresentation.Session,
@@ -63,31 +62,29 @@ struct CommunityImmersiveReader: View {
         self.session = session
         self.onClose = onClose
         self.onShowSynopsis = onShowSynopsis
-        _chapter = State(initialValue: session.chapter)
+        _route = State(initialValue: ChapterRoute(chapter: session.chapter, entry: .resume))
     }
 
     var body: some View {
+        let current = route
         CommunityPageView(
             origin: session.origin,
             manga: session.manga,
-            chapter: chapter,
+            chapter: current.chapter,
             chapters: session.chapters,
             preloader: session.preloader,
             showsTools: showsTools,
-            chapterEntry: chapterEntry,
-            isAutoScrolling: $isAutoScrolling,
+            chapterEntry: current.entry,
             onToggleTools: toggleTools,
-            onSelectChapter: { [currentKey = chapter.key] next, entry in
-                guard chapter.key == currentKey else { return }
+            onSelectChapter: { next, entry in
+                guard route.chapter.key == current.chapter.key else { return }
                 session.preloader.enterChapter(next.key)
-                chapterEntry = entry
-                isAutoScrolling = entry == .autoScroll
-                chapter = next
+                route = ChapterRoute(chapter: next, entry: entry)
             },
             onBack: onClose,
             onShowSynopsis: onShowSynopsis
         )
-        .id(chapter.key)
+        .id(current.chapter.key)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
         .navigationTitle(session.manga.title)
