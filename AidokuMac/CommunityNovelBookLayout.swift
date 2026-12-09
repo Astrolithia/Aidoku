@@ -22,7 +22,7 @@ nonisolated struct CommunityNovelBookLayout: Equatable {
     let columnSize: CGSize
     let gap: CGFloat
 
-    var spreadSize: CGSize {
+    var textSpreadSize: CGSize {
         CGSize(width: columnSize.width * CGFloat(columns) + gap, height: columnSize.height)
     }
 
@@ -43,11 +43,23 @@ nonisolated struct CommunityNovelBookLayout: Equatable {
     }
 
     func edgeRailWidth(in viewportWidth: CGFloat) -> CGFloat {
-        max(0, (viewportWidth - spreadSize.width) / 2)
+        max(0, (viewportWidth - textSpreadSize.width) / 2)
     }
 
     // On very wide spreads the preview remains proportional, but completing it should not need an arm-length drag.
-    var dragCommitWidth: CGFloat { min(spreadSize.width, 720) }
+    var dragCommitWidth: CGFloat { min(textSpreadSize.width, 720) }
+
+    /// Text stays inset on the paper; these frames are not the bounds of a page turn.
+    func textFrame(for logicalSlot: Int, in viewport: CGSize, rightToLeft: Bool) -> CGRect {
+        let slot = physicalSlot(for: logicalSlot, rightToLeft: rightToLeft)
+        let x = edgeRailWidth(in: viewport.width) + CGFloat(slot) * (columnSize.width + gap)
+        return CGRect(origin: CGPoint(x: x, y: Self.topMargin), size: columnSize)
+    }
+
+    func footerFrame(for logicalSlot: Int, in viewport: CGSize, rightToLeft: Bool) -> CGRect {
+        let text = textFrame(for: logicalSlot, in: viewport, rightToLeft: rightToLeft)
+        return CGRect(x: text.minX, y: text.maxY, width: text.width, height: Self.footerHeight)
+    }
 
     func physicalSlot(for logicalSlot: Int, rightToLeft: Bool) -> Int {
         rightToLeft ? columns - 1 - logicalSlot : logicalSlot

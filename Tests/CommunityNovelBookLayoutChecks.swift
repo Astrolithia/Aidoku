@@ -10,13 +10,13 @@ struct CommunityNovelBookLayoutChecks {
                                             padding: 24, fontSize: 17)
         try expect(wide.columns == 2 && wide.gap == 80 && wide.columnSize.height == 728,
                    "wide windows use two equal columns with a spine and reserved footer")
-        try expect(wide.spreadSize.width == wide.columnSize.width * 2 + wide.gap && wide.spreadSize.width < 1280,
+        try expect(wide.textSpreadSize.width == wide.columnSize.width * 2 + wide.gap && wide.textSpreadSize.width < 1280,
                    "the spread keeps margin space for the outside arrows")
         try expect(wide.physicalSlot(for: 0, rightToLeft: false) == 0 && wide.physicalSlot(for: 0, rightToLeft: true) == 1,
                    "the first logical page moves to the right for RTL without reordering the text")
         let narrow = CommunityNovelBookLayout(viewport: CGSize(width: 620, height: 540), preferred: .automatic,
                                               padding: 24, fontSize: 17)
-        try expect(narrow.columns == 1 && narrow.gap == 0 && narrow.spreadSize == narrow.columnSize,
+        try expect(narrow.columns == 1 && narrow.gap == 0 && narrow.textSpreadSize == narrow.columnSize,
                    "automatic falls back to one column on a narrow window")
         let tooNarrow = CommunityNovelBookLayout(viewport: CGSize(width: 390, height: 540), preferred: .double,
                                                  padding: 24, fontSize: 30)
@@ -40,10 +40,26 @@ struct CommunityNovelBookLayoutChecks {
         try expect(CommunityNovelSpread.index(containing: 380, in: spreads) == 0,
                    "a saved offset halfway through the second page still selects the first spread")
         let sidebar = wide.edgeRailWidth(in: 1280)
-        try expect(sidebar > 36 && sidebar * 2 + wide.spreadSize.width == 1280,
+        try expect(sidebar > 36 && sidebar * 2 + wide.textSpreadSize.width == 1280,
                    "both drag rails include all outer margin without overlapping text")
-        try expect(wide.dragCommitWidth == 720 && narrow.dragCommitWidth == narrow.spreadSize.width,
+        try expect(wide.dragCommitWidth == 720 && narrow.dragCommitWidth == narrow.textSpreadSize.width,
                    "a wide double spread does not demand an excessively long release gesture")
+        let viewport = CGSize(width: 1280, height: 800)
+        let sheet = CGRect(origin: .zero, size: viewport)
+        let left = wide.textFrame(for: 0, in: viewport, rightToLeft: false)
+        let right = wide.textFrame(for: 1, in: viewport, rightToLeft: false)
+        let rtlFirst = wide.textFrame(for: 0, in: viewport, rightToLeft: true)
+        let footer = wide.footerFrame(for: 1, in: viewport, rightToLeft: false)
+        try expect(left.minX == sidebar && left.minY == CommunityNovelBookLayout.topMargin && right.minX - left.maxX == wide.gap,
+                   "using the whole paper does not move the text columns or change their gutter")
+        try expect(rtlFirst == right && footer.midX == right.midX && footer.minY == right.maxY && sheet.contains(footer),
+                   "footer numbers are centered on their physical page inside the same viewport")
+        guard let curl = CommunityMangaCurlGeometry(rect: sheet, progress: 0, curlsFromRight: true) else {
+            throw Failure(reason: "visible paper must be a valid curl surface")
+        }
+        try expect(curl.crease.start == CGPoint(x: sheet.maxX, y: sheet.minY)
+                   && curl.crease.end == CGPoint(x: sheet.maxX, y: sheet.maxY) && right.maxX < curl.crease.start.x,
+                   "the curl starts at the full visible edge, spanning above the text and below its final line")
         let reflow = CommunityNovelSpread.group(pages, columns: 1)
         try expect(CommunityNovelSpread.index(containing: 380, in: reflow) == 1,
                    "switching back to a single page resolves that exact offset, not the previous spread number")

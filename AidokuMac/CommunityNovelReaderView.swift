@@ -126,7 +126,7 @@ private struct CommunityNovelPagedView: View {
         GeometryReader { geometry in
             let book = CommunityNovelBookLayout(viewport: geometry.size, preferred: columns,
                                                 padding: typography.horizontalPadding, fontSize: typography.fontSize)
-            paginatedBody(book: book, viewportWidth: geometry.size.width)
+            paginatedBody(book: book, viewport: geometry.size)
                 .onChange(of: Layout(book: book, typography: typography), initial: true) { _, layout in
                     cancelTurns()
                     let pages = CommunityNovelTextLayout.pageRanges(in: text, size: layout.book.columnSize)
@@ -153,29 +153,24 @@ private struct CommunityNovelPagedView: View {
     private var rightToLeft: Bool { direction == .rightToLeft }
 
     @ViewBuilder
-    private func paginatedBody(book: CommunityNovelBookLayout, viewportWidth: CGFloat) -> some View {
+    private func paginatedBody(book: CommunityNovelBookLayout, viewport: CGSize) -> some View {
         // During reflow the view may render once with the previous spread before onChange runs.
         if let index = spreadIndex, spreads[index].pages.count <= book.columns {
-            let spread = spreads[index]
-            VStack(spacing: 0) {
-                Color.clear.frame(height: CommunityNovelBookLayout.topMargin).allowsHitTesting(false)
-                CommunityNovelPageSurface(
-                    text: text, spread: spread, book: book, typography: typography, theme: theme,
-                    rightToLeft: rightToLeft, animates: animates, turn: pageTurn, edgeDrag: edgeDrag,
-                    onDragFinished: { id in
-                        if edgeDrag?.id == id { edgeDrag = nil }
-                    },
-                    onContentClick: {
-                        focusRequest &+= 1
-                        onContentClick()
-                    }
-                )
-                .frame(width: book.spreadSize.width, height: book.spreadSize.height)
-                .frame(maxWidth: .infinity)
-                .overlay { edgeControls(index: index, book: book, viewportWidth: viewportWidth) }
-                pageNumbers(spread, book: book)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            CommunityNovelPageSurface(
+                text: text, spread: spreads[index], book: book, typography: typography, theme: theme,
+                rightToLeft: rightToLeft, pageCount: pageCount, showsTotals: showsTools,
+                animates: animates, turn: pageTurn, edgeDrag: edgeDrag,
+                onDragFinished: { id in
+                    if edgeDrag?.id == id { edgeDrag = nil }
+                },
+                onContentClick: {
+                    focusRequest &+= 1
+                    onContentClick()
+                }
+            )
+            // Everything inside the reader viewport is paper. Text and page numbers are laid out inside it.
+            .frame(width: viewport.width, height: viewport.height)
+            .overlay { edgeControls(index: index, book: book, viewport: viewport) }
             .background(alignment: .topLeading) {
                 CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: handleKey)
                     .frame(width: 1, height: 1)
@@ -184,27 +179,6 @@ private struct CommunityNovelPagedView: View {
         } else {
             ProgressView("正在分页…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func pageNumbers(_ spread: CommunityNovelSpread, book: CommunityNovelBookLayout) -> some View {
-        HStack(spacing: book.gap) {
-            ForEach(0..<book.columns, id: \.self) { physicalSlot in
-                let logicalSlot = book.physicalSlot(for: physicalSlot, rightToLeft: rightToLeft)
-                Group {
-                    if spread.pages.indices.contains(logicalSlot) {
-                        let number = spread.firstPage + logicalSlot + 1
-                        Text(showsTools ? "\(number) / \(pageCount)" : "\(number)")
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(width: book.columnSize.width, height: CommunityNovelBookLayout.footerHeight)
-            }
-        }
-        .font(.caption2.monospacedDigit())
-        .foregroundStyle(Color(nsColor: theme.inkColor).opacity(0.63))
-        .environment(\.layoutDirection, .leftToRight)
-        .allowsHitTesting(false)
     }
 
     private func pageButton(index: Int, by delta: Int, symbol: String) -> some View {
@@ -245,19 +219,18 @@ private struct CommunityNovelPagedView: View {
         return true
     }
 
-    private func edgeControls(index: Int, book: CommunityNovelBookLayout, viewportWidth: CGFloat) -> some View {
-        let margin = book.edgeRailWidth(in: viewportWidth)
+    private func edgeControls(index: Int, book: CommunityNovelBookLayout, viewport: CGSize) -> some View {
+        let margin = book.edgeRailWidth(in: viewport.width)
         return HStack(spacing: 0) {
-            edgeRail(.left, index: index, width: margin, book: book)
+            edgeRail(.left, index: index, width: margin, viewport: viewport, commitWidth: book.dragCommitWidth)
             Spacer(minLength: 0)
-            edgeRail(.right, index: index, width: margin, book: book)
+            edgeRail(.right, index: index, width: margin, viewport: viewport, commitWidth: book.dragCommitWidth)
         }
         .environment(\.layoutDirection, .leftToRight)
-        .frame(height: book.spreadSize.height)
     }
 
     private func edgeRail(
-        _ side: CommunityMangaTurnInput.Side, index: Int, width: CGFloat, book: CommunityNovelBookLayout
+        _ side: CommunityMangaTurnInput.Side, index: Int, width: CGFloat, viewport: CGSize, commitWidth: CGFloat
     ) -> some View {
         let left = side == .left
         return ZStack(alignment: left ? .leading : .trailing) {
@@ -265,12 +238,12 @@ private struct CommunityNovelPagedView: View {
             pageButton(index: index, by: side.pageOffset(rightToLeft: rightToLeft), symbol: left ? "chevron.left" : "chevron.right")
                 .padding(.horizontal, 10)
         }
-        .frame(width: width, height: book.spreadSize.height)
+        .frame(width: width, height: viewport.height)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 10)
             .updating($isDraggingEdge) { _, state, _ in state = true }
-            .onChanged { value in updateDrag(value, side: side, size: book.spreadSize) }
-            .onEnded { value in endDrag(value, side: side, width: book.dragCommitWidth) })
+            .onChanged { value in updateDrag(value, side: side, size: viewport) }
+            .onEnded { value in endDrag(value, side: side, width: commitWidth) })
     }
 
     private func updateDrag(_ value: DragGesture.Value, side: CommunityMangaTurnInput.Side, size: CGSize) {

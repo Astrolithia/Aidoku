@@ -19,6 +19,8 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
     let typography: CommunityNovelPreferences.Typography
     let theme: CommunityNovelPreferences.Theme
     let rightToLeft: Bool
+    let pageCount: Int
+    let showsTotals: Bool
     let animates: Bool
     let turn: CommunityNovelPageTurn?
     let edgeDrag: CommunityNovelEdgeDrag?
@@ -30,7 +32,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
     func updateNSView(_ view: Surface, context: Context) {
         view.onContentClick = onContentClick
         view.present(text, spread: spread, book: book, typography: typography, theme: theme, rightToLeft: rightToLeft,
-                     turn: animates ? turn : nil, drag: animates ? edgeDrag : nil, onDragFinished: onDragFinished)
+                     pageCount: pageCount, showsTotals: showsTotals, turn: animates ? turn : nil, drag: animates ? edgeDrag : nil, onDragFinished: onDragFinished)
     }
 
     final class Surface: NSView {
@@ -44,6 +46,11 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
             let typography: CommunityNovelPreferences.Typography
             let theme: CommunityNovelPreferences.Theme
             let rightToLeft: Bool
+        }
+
+        private struct PageNumbers: Equatable {
+            let total: Int
+            let showsTotal: Bool
         }
 
         var onContentClick: (() -> Void)? { didSet { paper.onContentClick = onContentClick } }
@@ -91,12 +98,15 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
         func present(
             _ text: NSAttributedString, spread: CommunityNovelSpread, book: CommunityNovelBookLayout,
             typography: CommunityNovelPreferences.Typography, theme: CommunityNovelPreferences.Theme, rightToLeft: Bool,
-            turn: CommunityNovelPageTurn?, drag: CommunityNovelEdgeDrag?, onDragFinished: @escaping (UUID) -> Void
+            pageCount: Int, showsTotals: Bool, turn: CommunityNovelPageTurn?,
+            drag: CommunityNovelEdgeDrag?, onDragFinished: @escaping (UUID) -> Void
         ) {
             let appearance = Appearance(book: book, typography: typography, theme: theme, rightToLeft: rightToLeft)
+            let numbers = PageNumbers(total: pageCount, showsTotal: showsTotals)
             if displayedSpread == spread, displayedAppearance == appearance {
+                paper.updateNumbers(numbers, spread: spread)
                 if let drag, drag.turn.from == spread.range {
-                    showDrag(drag, text: text, appearance: appearance, onFinish: onDragFinished)
+                    showDrag(drag, text: text, appearance: appearance, numbers: numbers, onFinish: onDragFinished)
                 } else if preview != nil || turn == nil {
                     stopAnimation()
                 }
@@ -112,7 +122,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
 
             displayedSpread = spread
             displayedAppearance = appearance
-            paper.present(text, spread: spread, appearance: appearance)
+            paper.present(text, spread: spread, appearance: appearance, numbers: numbers)
             if let prepared, let turn {
                 playCurl(pages: prepared.pages, turn: turn, theme: theme, grip: prepared.drag.grip, from: prepared.drag.progress)
             } else if let outgoing, let incoming = snapshot(of: paper), let turn {
@@ -121,7 +131,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
         }
 
         private func showDrag(
-            _ drag: CommunityNovelEdgeDrag, text: NSAttributedString, appearance: Appearance,
+            _ drag: CommunityNovelEdgeDrag, text: NSAttributedString, appearance: Appearance, numbers: PageNumbers,
             onFinish: @escaping (UUID) -> Void
         ) {
             if preview?.drag.id != drag.id {
@@ -129,7 +139,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
                 if failedDragID != drag.id {
                     layoutSubtreeIfNeeded()
                     if let outgoing = snapshot(of: paper),
-                       let incoming = previewSnapshot(text, spread: drag.target, appearance: appearance) {
+                       let incoming = previewSnapshot(text, spread: drag.target, appearance: appearance, numbers: numbers) {
                         preview = Preview(drag: drag, pages: .init(outgoing: [outgoing], incoming: [incoming]))
                     } else {
                         failedDragID = drag.id
@@ -164,13 +174,15 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
             return bitmap.cgImage.map { NSImage(cgImage: $0, size: rect.size) }
         }
 
-        private func previewSnapshot(_ text: NSAttributedString, spread: CommunityNovelSpread, appearance: Appearance) -> NSImage? {
+        private func previewSnapshot(
+            _ text: NSAttributedString, spread: CommunityNovelSpread, appearance: Appearance, numbers: PageNumbers
+        ) -> NSImage? {
             // The live columns keep their text and selection until a drag is committed.
             let staging = Paper(frame: paper.frame)
             staging.setAccessibilityElement(false)
             addSubview(staging, positioned: .below, relativeTo: paper)
             defer { staging.removeFromSuperview() }
-            staging.present(text, spread: spread, appearance: appearance)
+            staging.present(text, spread: spread, appearance: appearance, numbers: numbers)
             return snapshot(of: staging)
         }
 
@@ -204,7 +216,13 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
 
         private final class Paper: NSView {
             private let textViews = (0..<2).map { _ in CommunityNovelTextLayout.makeTextView(inset: .zero) }
-            private var theme = CommunityNovelPreferences.Theme.system
+            private let footerLabels: [NSTextField] = (0..<2).map { _ in
+                let label = NSTextField(labelWithString: "")
+                label.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+                label.alignment = .center
+                return label
+            }
+            private var pageAppearance: Appearance?
             var onContentClick: (() -> Void)? {
                 didSet { for reader in textViews { reader.onContentClick = onContentClick } }
             }
@@ -215,33 +233,63 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
             override init(frame: NSRect) {
                 super.init(frame: frame)
                 for reader in textViews { addSubview(reader) }
+                for label in footerLabels { addSubview(label) }
             }
 
             required init?(coder: NSCoder) { nil }
 
             override func draw(_ dirtyRect: NSRect) {
-                theme.paperColor.setFill()
+                (pageAppearance?.theme ?? .system).paperColor.setFill()
                 NSBezierPath(rect: dirtyRect).fill()
             }
 
-            func present(_ text: NSAttributedString, spread: CommunityNovelSpread, appearance: Appearance) {
-                theme = appearance.theme
-                let layout = appearance.book
+            override func hitTest(_ point: NSPoint) -> NSView? {
+                let hit = super.hitTest(point)
+                return footerLabels.contains { $0 === hit } ? nil : hit
+            }
+
+            override func layout() {
+                super.layout()
+                guard let appearance = pageAppearance else { return }
+                for slot in 0..<appearance.book.columns {
+                    textViews[slot].frame = appearance.book.textFrame(for: slot, in: bounds.size, rightToLeft: appearance.rightToLeft)
+                    let footer = appearance.book.footerFrame(for: slot, in: bounds.size, rightToLeft: appearance.rightToLeft)
+                    footerLabels[slot].frame = CGRect(x: footer.minX, y: footer.midY - 8, width: footer.width, height: 16)
+                }
+            }
+
+            func present(_ text: NSAttributedString, spread: CommunityNovelSpread, appearance: Appearance, numbers: PageNumbers) {
+                pageAppearance = appearance
                 for (logical, reader) in textViews.enumerated() {
-                    guard spread.pages.indices.contains(logical), logical < layout.columns else {
+                    guard spread.pages.indices.contains(logical), logical < appearance.book.columns else {
                         reader.isHidden = true
                         continue
                     }
-                    let physical = layout.physicalSlot(for: logical, rightToLeft: appearance.rightToLeft)
-                    let x = CGFloat(physical) * (layout.columnSize.width + layout.gap)
-                    reader.frame = CGRect(origin: CGPoint(x: x, y: 0), size: layout.columnSize)
                     reader.textStorage?.setAttributedString(text.attributedSubstring(from: spread.pages[logical]))
                     reader.isHidden = false
                 }
+                updateNumbers(numbers, spread: spread)
+                needsLayout = true
                 needsDisplay = true
             }
 
+            func updateNumbers(_ numbers: PageNumbers, spread: CommunityNovelSpread) {
+                guard let appearance = pageAppearance else { return }
+                for (logical, label) in footerLabels.enumerated() {
+                    guard spread.pages.indices.contains(logical), logical < appearance.book.columns else {
+                        label.isHidden = true
+                        continue
+                    }
+                    let number = spread.firstPage + logical + 1
+                    let title = numbers.showsTotal ? "\(number) / \(numbers.total)" : "\(number)"
+                    if label.stringValue != title { label.stringValue = title }
+                    label.textColor = appearance.theme.inkColor.withAlphaComponent(0.63)
+                    label.isHidden = false
+                }
+            }
+
             func prepareForCapture() {
+                layoutSubtreeIfNeeded()
                 for reader in textViews where !reader.isHidden {
                     if let container = reader.textContainer { reader.layoutManager?.ensureLayout(for: container) }
                 }
