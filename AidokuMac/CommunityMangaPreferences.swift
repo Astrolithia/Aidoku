@@ -62,3 +62,12 @@ struct CommunityMangaOverrides: DynamicProperty {
         firstPageAlone = nil
     }
 }
+
+struct CommunityWebtoonPreferences: DynamicProperty {
+    @AppStorage("reader.community.webtoon.pillarbox") var pillarbox = false
+    @AppStorage("reader.community.webtoon.pillarboxAmount") var pillarboxAmount = CommunityWebtoonLayout.defaultPillarbox
+    @AppStorage("reader.community.webtoon.pillarboxOrientation") var pillarboxOrientation = CommunityWebtoonLayout.Orientation.both
+    @AppStorage("reader.community.webtoon.autoScroll") var autoScroll = false
+    @AppStorage("reader.community.webtoon.autoScrollSpeed") var autoScrollSpeed = CommunityWebtoonAutoScroll.defaultSpeed
+    @AppStorage("reader.community.webtoon.autoScrollButtonSide") var autoScrollButtonSide = CommunityWebtoonAutoScroll.ButtonSide.right
+}

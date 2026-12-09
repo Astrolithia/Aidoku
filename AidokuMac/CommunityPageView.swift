@@ -105,6 +105,7 @@ struct CommunityPageView: View {
     @State private var pagedFocusRequest = 0
     @State private var imageZooms: [Int: CommunityImageZoom] = [:]
     private var defaults = CommunityMangaPreferences()
+    private var webtoonPreferences = CommunityWebtoonPreferences()
     private var novelPreferences = CommunityNovelPreferences()
     private var overrides: CommunityMangaOverrides
     @State private var pages: [PageLocation] = []
@@ -380,7 +381,19 @@ struct CommunityPageView: View {
                 }
             }
 
-            if readingMode != .webtoon {
+            if readingMode == .webtoon {
+                Section("Webtoon · 全局设置") {
+                    Toggle("两侧留白（Pillarbox）", isOn: webtoonPreferences.$pillarbox)
+                    Toggle("自动滚动", isOn: webtoonPreferences.$autoScroll)
+                    if webtoonPreferences.autoScroll {
+                        Picker("自动滚动速度", selection: webtoonPreferences.$autoScrollSpeed) {
+                            ForEach(CommunityWebtoonAutoScroll.speedRange, id: \.self) { speed in
+                                Text(speed.formatted()).tag(speed)
+                            }
+                        }
+                    }
+                }
+            } else {
                 Divider()
                 Picker("分页布局", selection: overrides.$layout) {
                     Text("跟随全局（\(defaults.layout.title)）").tag(nil as CommunityMangaPreferences.PagedLayout?)
@@ -400,14 +413,14 @@ struct CommunityPageView: View {
                 Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
             }
         } label: {
-            Label("本漫画阅读设置", systemImage: "textformat.size")
+            Label("阅读设置", systemImage: "textformat.size")
                 .labelStyle(.iconOnly)
                 .frame(width: 30, height: 30)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .glassEffect(.regular.interactive(), in: Circle())
-        .help("本漫画阅读设置")
+        .help("阅读设置")
     }
 
     private var chapterMenu: some View {

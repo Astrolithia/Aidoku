@@ -107,6 +107,7 @@ struct CommunityReadingSettingsView: View {
     @State private var activeSheet: SettingsSheet?
     private var preferences = CommunityNovelPreferences()
     private var manga = CommunityMangaPreferences()
+    private var webtoon = CommunityWebtoonPreferences()
 
     var body: some View {
         Form {
@@ -138,6 +139,38 @@ struct CommunityReadingSettingsView: View {
                 Text("漫画阅读")
             } footer: {
                 Text("这些是全局默认值。阅读器里单独设过的作品会保留自己的设置。")
+            }
+
+            Section {
+                Toggle("两侧留白（Pillarbox）", isOn: webtoon.$pillarbox)
+                if webtoon.pillarbox {
+                    ReadingNumberRow(title: "填充比例", value: webtoon.$pillarboxAmount,
+                                     adjustment: .init(bounds: CommunityWebtoonLayout.pillarboxRange, step: 5)) {
+                        "\($0.formatted())%"
+                    }
+                    Picker("填充方向", selection: webtoon.$pillarboxOrientation) {
+                        ForEach(CommunityWebtoonLayout.Orientation.allCases, id: \.self) { orientation in
+                            Text(orientation.title).tag(orientation)
+                        }
+                    }
+                    .help("按阅读窗口的宽高判断横向或纵向。")
+                }
+                Toggle("自动滚动", isOn: webtoon.$autoScroll)
+                if webtoon.autoScroll {
+                    ReadingNumberRow(title: "自动滚动速度", value: webtoon.$autoScrollSpeed,
+                                     adjustment: .init(bounds: CommunityWebtoonAutoScroll.speedRange)) {
+                        $0.formatted()
+                    }
+                    Picker("播放按钮位置", selection: webtoon.$autoScrollButtonSide) {
+                        ForEach(CommunityWebtoonAutoScroll.ButtonSide.allCases, id: \.self) { side in
+                            Text(side.title).tag(side)
+                        }
+                    }
+                }
+            } header: {
+                Text("Webtoon · 纵向滚动")
+            } footer: {
+                Text("两侧留白按比例收窄漫画画面，不裁切原图。启用自动滚动后，点阅读器底部的播放按钮才会开始。")
             }
 
             Section("小说阅读") {

@@ -26,9 +26,13 @@ struct CommunityWebtoonView: View {
     let preloadsOnline: Bool
     let onPreloadRange: (ClosedRange<Int>?) -> Void
 
+    private var preferences = CommunityWebtoonPreferences()
+    @State private var isAutoScrolling = false
+    @State private var isManualScrolling = false
+    @State private var zoomedPages: Set<Int> = []
     @State private var focusRequest = 0
     @State private var position: ScrollPosition
-    // Geometry changes while scrolling, but these measurements only drive keyboard actions.
+    // Geometry changes while scrolling; keep measurements out of SwiftUI state updates.
     @State private var viewport = ViewportCache()
     @State private var visiblePages: [Int] = []
     @State private var loadedPages: Set<Int> = []
@@ -59,9 +63,22 @@ struct CommunityWebtoonView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = max(1, min(geometry.size.width - 16, 760))
+            let width = CommunityWebtoonLayout.pageWidth(
+                in: geometry.size, pillarbox: preferences.pillarbox,
+                amount: preferences.pillarboxAmount, orientation: preferences.pillarboxOrientation
+            )
             ScrollView(.vertical) {
                 pageStack(width: width)
+                    .background(alignment: .topLeading) {
+                        // The probe lives in the document (not a separate scroll view or a lazy row).
+                        CommunityWebtoonScrollDriver(isRunning: shouldAutoScroll, speed: preferences.autoScrollSpeed)
+                            .frame(width: 1, height: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+            }
+            .onScrollPhaseChange { _, phase in
+                isManualScrolling = phase.isScrolling
             }
             .scrollPosition($position, anchor: .top)
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01, updateVisiblePages)
@@ -80,12 +97,53 @@ struct CommunityWebtoonView: View {
                 viewport.value = measurement
             }
             .contentShape(Rectangle())
+            .overlay(alignment: preferences.autoScrollButtonSide == .left ? .bottomLeading : .bottomTrailing) {
+                if preferences.autoScroll { autoScrollButton }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .onChange(of: preferences.autoScroll) { _, enabled in
+                if !enabled { isAutoScrolling = false }
+            }
+            .onChange(of: reachedLoadedEnd) { _, reachedEnd in
+                if reachedEnd { isAutoScrolling = false }
+            }
             .background(alignment: .topLeading) {
                 CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: scrollByKey)
                     .frame(width: 1, height: 1)
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private var reachedLoadedEnd: Bool {
+        atBottom && visiblePages.contains(pageCount - 1) && loadedPages.contains(pageCount - 1)
+    }
+
+    private var shouldAutoScroll: Bool {
+        CommunityWebtoonAutoScroll.shouldMove(
+            isPlaying: preferences.autoScroll && isAutoScrolling && restoredPosition && !reachedLoadedEnd,
+            isManualScrolling: isManualScrolling,
+            hasLoadedTopPage: visiblePages.first.map { loadedPages.contains($0) } ?? false,
+            isZoomed: visiblePages.contains(where: zoomedPages.contains)
+        )
+    }
+
+    private var autoScrollButton: some View {
+        let title = isAutoScrolling ? "暂停自动滚动" : "开始自动滚动"
+        return Button {
+            isAutoScrolling.toggle()
+            focusRequest &+= 1
+        } label: {
+            Label(title, systemImage: isAutoScrolling ? "pause.fill" : "play.fill")
+                .labelStyle(.iconOnly)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .help(title)
+        .disabled(!restoredPosition || reachedLoadedEnd)
+        .padding(12)
     }
 
     private func scrollByKey(_ event: NSEvent) -> Bool {
@@ -95,15 +153,16 @@ struct CommunityWebtoonView: View {
 
         let line: CGFloat = 48
         let screen = max(line, measurement.height - line)
-        let current = position.isPositionedByUser ? measurement.offset : (position.y ?? measurement.offset)
+        // The native driver can move independently of the last ScrollPosition command.
+        let current = measurement.offset
         let delta: CGFloat
         switch motion {
         case .up: delta = -line
         case .down: delta = line
         case .screenUp, .screenDown:
             if event.isARepeat { return true }
-            if motion == .screenDown, atBottom, loadedPages.contains(pageCount - 1),
-               min(current, measurement.offset) >= measurement.maximumOffset - 2 {
+            if motion == .screenDown, reachedLoadedEnd, current >= measurement.maximumOffset - 2 {
+                isAutoScrolling = false
                 reportVisiblePage()
                 onAdvanceChapter()
                 return true
@@ -112,6 +171,7 @@ struct CommunityWebtoonView: View {
         case .left, .right: return false
         }
 
+        isAutoScrolling = false
         let next = min(max(current + delta, 0), measurement.maximumOffset)
         if next != current { position.scrollTo(y: next) }
         return true
@@ -134,6 +194,9 @@ struct CommunityWebtoonView: View {
             isLastPage: index == pageCount - 1,
             load: { try await loadPage(index) },
             onLoaded: { isLoaded in setLoaded(isLoaded, at: index) },
+            onZoomChange: { isZoomed in
+                if isZoomed { zoomedPages.insert(index) } else { zoomedPages.remove(index) }
+            },
             onBottomVisibility: { isVisible in setBottomVisible(isVisible) },
             onContentClick: {
                 focusRequest &+= 1
@@ -170,6 +233,7 @@ struct CommunityWebtoonView: View {
             reportVisiblePage()
         } else {
             loadedPages.remove(index)
+            zoomedPages.remove(index)
             if index == pageCount - 1 { atBottom = false }
         }
     }
@@ -184,7 +248,7 @@ struct CommunityWebtoonView: View {
 
         let last = pageCount - 1
         let displayed: DisplayedPage
-        if atBottom, visiblePages.contains(last), loadedPages.contains(last) {
+        if reachedLoadedEnd {
             displayed = DisplayedPage(index: last, reachedEnd: true)
         } else if lastDisplayed == nil, visiblePages.contains(startingPage) {
             // Do not overwrite the resume position while the initial page is loading.
@@ -209,6 +273,7 @@ private struct CommunityWebtoonPageView: View {
     let isLastPage: Bool
     let load: () async throws -> CommunityReaderPage
     let onLoaded: (Bool) -> Void
+    let onZoomChange: (Bool) -> Void
     let onBottomVisibility: (Bool) -> Void
     let onContentClick: () -> Void
 
@@ -223,7 +288,7 @@ private struct CommunityWebtoonPageView: View {
             switch content {
             case .image(let image):
                 CommunityZoomableImage(image: image, zoom: $zoom, fillsViewport: true, onClick: { _ in onContentClick() })
-                    .frame(width: width, height: placeholderHeight)
+                    .frame(width: width, height: width * heightRatio)
                     .contextMenu { CommunitySavePageImageButton(image: image, pageNumber: index + 1) }
             case .text(let text):
                 Text(text)
@@ -233,23 +298,34 @@ private struct CommunityWebtoonPageView: View {
                         heightRatio = height / width
                     }
             case nil:
-                Rectangle()
-                    .fill(.quaternary)
-                    .frame(width: width, height: placeholderHeight)
-                    .overlay {
-                        if let loadError {
-                            VStack(spacing: 8) {
-                                Text("第 \(index + 1) 页无法加载")
-                                Text(loadError).font(.caption)
-                                Button("重试") { retry += 1 }
-                            }
-                            .multilineTextAlignment(.center)
-                            .padding()
-                        } else if shouldLoad {
-                            ProgressView("正在加载第 \(index + 1) 页…")
-                                .controlSize(.small)
-                        }
+                if let loadError {
+                    VStack(spacing: 8) {
+                        Text("第 \(index + 1) 页无法加载")
+                        Text(loadError).font(.caption)
+                        Button("重试") { retry += 1 }
                     }
+                    .multilineTextAlignment(.center)
+                    .padding(8)
+                    .frame(width: max(width, 180))
+                    .frame(minHeight: max(placeholderHeight, 110))
+                    .background(.quaternary)
+                } else {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .frame(width: width, height: placeholderHeight)
+                        .overlay {
+                            if shouldLoad {
+                                let title = "正在加载第 \(index + 1) 页…"
+                                if width < 160 {
+                                    ProgressView(title)
+                                        .labelsHidden()
+                                        .controlSize(.small)
+                                } else {
+                                    ProgressView(title).controlSize(.small)
+                                }
+                            }
+                        }
+                }
             }
         }
         .contentShape(Rectangle())
@@ -270,6 +346,7 @@ private struct CommunityWebtoonPageView: View {
         .task(id: shouldLoad ? Optional(retry) : nil) {
             await refresh()
         }
+        .onChange(of: zoom.isZoomed) { _, isZoomed in onZoomChange(isZoomed) }
         .onDisappear(perform: releaseContent)
     }
 
