@@ -70,7 +70,7 @@ struct CommunityChaptersView: View {
             List {
                 Section {
                     CommunityMangaDetailsHeader(manga: details ?? manga, sourceName: loaded.source.name)
-                    if isSaved && !chapters.isEmpty {
+                    if !chapters.isEmpty {
                         continuationControl
                     }
                 }
