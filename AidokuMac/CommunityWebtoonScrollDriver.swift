@@ -2,14 +2,34 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// Advances the existing native scroll view without replacing its lazy stack or ID-based resume position.
+/// Moves the native scroll view without replacing its lazy stack or ID-based resume position.
 struct CommunityWebtoonScrollDriver: NSViewRepresentable {
+    final class Controller {
+        fileprivate weak var driver: Driver?
+        private var grab = CommunityWebtoonGrab()
+
+        @discardableResult
+        func updateGrab(translation: CGSize) -> Bool {
+            guard let driver, let delta = grab.scrollDelta(for: translation) else { return false }
+            driver.moveForGrab(by: delta)
+            return true
+        }
+
+        func endGrab() { grab = CommunityWebtoonGrab() }
+    }
+
+    let controller: Controller
     let isRunning: Bool
     let speed: Int
 
-    func makeNSView(context: Context) -> Driver { Driver(frame: .zero) }
+    func makeNSView(context: Context) -> Driver {
+        let driver = Driver(frame: .zero)
+        controller.driver = driver
+        return driver
+    }
 
     func updateNSView(_ view: Driver, context: Context) {
+        controller.driver = view
         view.update(isRunning: isRunning, speed: speed)
     }
 
@@ -67,9 +87,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
         }
 
         private func advance(at timestamp: TimeInterval) {
-            guard let window, window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive,
-                  !isHiddenOrHasHiddenAncestor, let scroll = enclosingScrollView,
-                  scroll.documentView != nil else { resetMotion(); return }
+            guard let scroll = activeScrollView else { resetMotion(); return }
             let previous = lastTimestamp
             lastTimestamp = timestamp
             guard let previous else { return }
@@ -77,19 +95,37 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
             let distance = amount + fraction
             guard distance > 0 else { fraction = distance; return }
 
+            // Carry subpixel rounding, but never build up distance at the bottom of the document.
+            let moved = moveViewport(in: scroll, by: distance)
+            fraction = min(max(distance - moved, -1), 1)
+        }
+
+        fileprivate func moveForGrab(by distance: CGFloat) {
+            guard let scroll = activeScrollView else { return }
+            resetMotion()
+            _ = moveViewport(in: scroll, by: distance)
+        }
+
+        private var activeScrollView: NSScrollView? {
+            guard let window, window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive,
+                  !isHiddenOrHasHiddenAncestor, let scroll = enclosingScrollView,
+                  scroll.documentView != nil else { return nil }
+            return scroll
+        }
+
+        private func moveViewport(in scroll: NSScrollView, by distance: CGFloat) -> CGFloat {
+            guard distance != 0 else { return 0 }
             let clip = scroll.contentView
             let direction: CGFloat = clip.isFlipped ? 1 : -1
             var proposed = clip.bounds
             let current = proposed.origin.y
             proposed.origin.y += direction * distance
             let target = clip.constrainBoundsRect(proposed).origin
-            if direction * (target.y - current) > 0 {
-                clip.scroll(to: target)
-                scroll.reflectScrolledClipView(clip)
-            }
-            // Carry subpixel rounding, but never build up distance at the bottom of the document.
-            let moved = direction * (clip.bounds.origin.y - current)
-            fraction = min(max(distance - moved, -1), 1)
+            let proposedTravel = direction * (target.y - current)
+            guard proposedTravel.sign == distance.sign, proposedTravel != 0 else { return 0 }
+            clip.scroll(to: target)
+            scroll.reflectScrolledClipView(clip)
+            return direction * (clip.bounds.origin.y - current)
         }
     }
 }

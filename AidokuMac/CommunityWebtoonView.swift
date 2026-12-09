@@ -29,6 +29,9 @@ struct CommunityWebtoonView: View {
     private var preferences = CommunityWebtoonPreferences()
     @State private var isAutoScrolling = false
     @State private var isManualScrolling = false
+    @State private var isGrabbing = false
+    @GestureState private var dragIsActive = false
+    @State private var scrollController = CommunityWebtoonScrollDriver.Controller()
     @State private var zoomedPages: Set<Int> = []
     @State private var focusRequest = 0
     @State private var position: ScrollPosition
@@ -71,10 +74,12 @@ struct CommunityWebtoonView: View {
                 pageStack(width: width)
                     .background(alignment: .topLeading) {
                         // The probe lives in the document (not a separate scroll view or a lazy row).
-                        CommunityWebtoonScrollDriver(isRunning: shouldAutoScroll, speed: preferences.autoScrollSpeed)
-                            .frame(width: 1, height: 1)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        CommunityWebtoonScrollDriver(
+                            controller: scrollController, isRunning: shouldAutoScroll, speed: preferences.autoScrollSpeed
+                        )
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
             }
             .onScrollPhaseChange { _, phase in
@@ -97,6 +102,10 @@ struct CommunityWebtoonView: View {
                 viewport.value = measurement
             }
             .contentShape(Rectangle())
+            .simultaneousGesture(grabGesture, isEnabled: restoredPosition && !hasZoomedPage)
+            .onChange(of: dragIsActive) { _, active in
+                if !active { endGrab() } // Includes system cancellation and leaving the reader.
+            }
             .overlay(alignment: preferences.autoScrollButtonSide == .left ? .bottomLeading : .bottomTrailing) {
                 if preferences.autoScroll { autoScrollButton }
             }
@@ -119,12 +128,33 @@ struct CommunityWebtoonView: View {
         atBottom && visiblePages.contains(pageCount - 1) && loadedPages.contains(pageCount - 1)
     }
 
+    private var hasZoomedPage: Bool { visiblePages.contains(where: zoomedPages.contains) }
+
+    private var grabGesture: some Gesture {
+        // Keep coordinates in the stationary viewport so scrolling doesn't move the gesture's origin.
+        DragGesture(minimumDistance: CommunityWebtoonGrab.minimumDistance)
+            .updating($dragIsActive) { _, active, _ in active = true }
+            .onChanged { value in
+                guard scrollController.updateGrab(translation: value.translation), !isGrabbing else { return }
+                isGrabbing = true
+            }
+            .onEnded { _ in endGrab() }
+    }
+
+    private func endGrab() {
+        scrollController.endGrab()
+        if isGrabbing {
+            isGrabbing = false
+            focusRequest &+= 1
+        }
+    }
+
     private var shouldAutoScroll: Bool {
         CommunityWebtoonAutoScroll.shouldMove(
             isPlaying: preferences.autoScroll && isAutoScrolling && restoredPosition && !reachedLoadedEnd,
-            isManualScrolling: isManualScrolling,
+            isManualScrolling: isManualScrolling || isGrabbing,
             hasLoadedTopPage: visiblePages.first.map { loadedPages.contains($0) } ?? false,
-            isZoomed: visiblePages.contains(where: zoomedPages.contains)
+            isZoomed: hasZoomedPage
         )
     }
 

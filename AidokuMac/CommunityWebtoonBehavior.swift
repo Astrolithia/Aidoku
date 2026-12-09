@@ -47,3 +47,25 @@ nonisolated enum CommunityWebtoonAutoScroll {
         isPlaying && !isManualScrolling && hasLoadedTopPage && !isZoomed
     }
 }
+
+/// Convert viewport-relative pointer translation into incremental, content-following scroll steps.
+nonisolated struct CommunityWebtoonGrab {
+    static let minimumDistance: CGFloat = 8
+
+    private var vertical: Bool?
+    private var lastY: CGFloat = 0
+
+    mutating func scrollDelta(for translation: CGSize) -> CGFloat? {
+        let x = abs(translation.width)
+        let y = abs(translation.height)
+        guard x.isFinite, y.isFinite else { return nil }
+        if vertical == nil {
+            guard max(x, y) >= Self.minimumDistance else { return nil }
+            vertical = y > x
+        }
+        guard vertical == true else { return nil }
+        let delta = lastY - translation.height
+        lastY = translation.height
+        return delta
+    }
+}
