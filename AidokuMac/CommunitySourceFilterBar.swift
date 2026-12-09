@@ -9,13 +9,14 @@ struct CommunitySourceFilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(filters) { filter in
                     filterMenu(filter)
                 }
                 if !overrides.isEmpty {
                     Button("重置筛选", systemImage: "arrow.counterclockwise", action: onReset)
                         .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
                 }
             }
             .controlSize(.small)
@@ -74,19 +75,16 @@ struct CommunitySourceFilterBar: View {
     }
 
     private func glassMenu<Items: View>(_ title: String, @ViewBuilder items: () -> Items) -> some View {
-        // macOS renders a native Menu bezel instead of the glass button style.
         Menu(content: items) {
-            HStack(spacing: 6) {
-                Text(title)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            Text(title).lineLimit(1)
         }
         .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .menuIndicator(.visible)
+        .font(.callout)
+        // Native macOS menus can flatten custom labels. Pad the rendered menu, not its label.
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .frame(minHeight: 24)
         .glassEffect(.regular.interactive(), in: Capsule())
     }
 
