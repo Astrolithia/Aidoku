@@ -77,6 +77,14 @@ struct CommunityReadingSettingsView: View {
                     }
                 }
                 Toggle("首页单独展示", isOn: manga.$firstPageAlone)
+                Toggle("翻页动画", isOn: manga.$turnAnimationEnabled)
+                    .help("只用于手动翻到相邻漫画页；系统启用「减少动态效果」时不播放。")
+                Picker("动画样式", selection: manga.$turnAnimationStyle) {
+                    ForEach(CommunityMangaTurn.Style.allCases, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .disabled(!manga.turnAnimationEnabled)
                 Stepper(value: manga.$pagesToPreload, in: 1...10) {
                     LabeledContent("预加载页数", value: "\(manga.pagesToPreload) 页")
                 }

@@ -11,6 +11,16 @@ struct CommunityPageView: View {
     private struct DisplayedSpread {
         let indices: ClosedRange<Int>
         let content: [Int: Result<CommunityReaderPage, Error>]
+
+        var hasAllImages: Bool {
+            indices.allSatisfy { if case .success(.image)? = content[$0] { true } else { false } }
+        }
+    }
+
+    private struct ActiveTurn {
+        let id = UUID()
+        let plan: CommunityMangaTurn
+        let outgoing: DisplayedSpread
     }
 
     enum Origin {
@@ -63,6 +73,7 @@ struct CommunityPageView: View {
     let onBack: () -> Void
     let onShowSynopsis: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pagedFocusRequest = 0
     private var defaults = CommunityMangaPreferences()
@@ -74,6 +85,8 @@ struct CommunityPageView: View {
     @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
     @State private var displayedSpread: DisplayedSpread?
+    @State private var pendingTurn: CommunityMangaTurn?
+    @State private var activeTurn: ActiveTurn?
     @State private var webtoonVisibleRange: ClosedRange<Int>?
     @State private var spreadRetry = 0
     @State private var status = "正在加载章节…"
@@ -106,6 +119,11 @@ struct CommunityPageView: View {
     private var readingMode: CommunityMangaPreferences.ReadingMode { overrides.mode ?? defaults.mode }
     private var pagedLayout: CommunityMangaPreferences.PagedLayout { overrides.layout ?? defaults.layout }
     private var firstPageAlone: Bool { overrides.firstPageAlone ?? defaults.firstPageAlone }
+    private var turnStyle: CommunityMangaTurn.Style? {
+        defaults.turnAnimationStyle.effective(
+            enabled: defaults.turnAnimationEnabled, isPaged: readingMode != .webtoon, reduceMotion: reduceMotion
+        )
+    }
 
     private var leadingPageOffset: Int {
         readingMode == .rightToLeft ? 1 : -1
@@ -172,6 +190,7 @@ struct CommunityPageView: View {
                         }
                     }
                 }
+                .onChange(of: geometry.size) { _, _ in clearTurns() }
                 .onChange(of: preloadWindow(for: visibleSpread), initial: true) { _, window in
                     guard case .online(let loaded) = origin else { return }
                     preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: nextChapter)
@@ -180,7 +199,11 @@ struct CommunityPageView: View {
         .task(id: chapter.key) {
             await loadPages()
         }
+        .onChange(of: turnStyle) { _, _ in clearTurns() }
+        .onChange(of: pagedLayout) { _, _ in clearTurns() }
+        .onChange(of: firstPageAlone) { _, _ in clearTurns() }
         .onChange(of: readingMode) { _, mode in
+            clearTurns()
             webtoonVisibleRange = nil
             if mode == .webtoon {
                 displayedSpread = nil
@@ -394,6 +417,7 @@ struct CommunityPageView: View {
 
     private func setSinglePage(_ index: Int, enabled: Bool) {
         guard pages.indices.contains(index) else { return }
+        clearTurns()
         if enabled {
             singlePageOverrides.insert(index)
         } else {
@@ -418,11 +442,24 @@ struct CommunityPageView: View {
     private func turnPage(from visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) {
         let index = destination(from: visibleSpread, by: offset)
         guard pages.indices.contains(index) else { return }
-        pageIndex = spread(containing: index, pairPages: pairPages).lowerBound
+        let target = spread(containing: index, pairPages: pairPages)
+        clearTurns()
+        if let turnStyle, let displayedSpread, displayedSpread.indices == visibleSpread, displayedSpread.hasAllImages {
+            pendingTurn = CommunityMangaTurn(
+                from: visibleSpread, to: target, rightToLeft: readingMode == .rightToLeft, style: turnStyle
+            )
+        }
+        pageIndex = target.lowerBound
+    }
+
+    private func clearTurns() {
+        pendingTurn = nil
+        activeTurn = nil
     }
 
     private func seekPage(_ index: Int, pairPages: Bool) {
         guard pages.indices.contains(index) else { return }
+        clearTurns()
         if pageIndex != index {
             pageIndex = index
             // Seeking within the displayed spread doesn't restart its load task.
@@ -437,13 +474,38 @@ struct CommunityPageView: View {
         GeometryReader { viewport in
             if let displayedSpread, displayedSpread.indices == indices {
                 spreadPages(displayedSpread, pairPages: pairPages)
+                    .overlay {
+                        if let activeTurn, activeTurn.plan.to == indices, activeTurn.plan.style == turnStyle {
+                            CommunityMangaTurnOverlay(
+                                turn: activeTurn.plan,
+                                hinge: pageTurnHinge(for: activeTurn, viewport: viewport.size),
+                                outgoing: spreadPages(activeTurn.outgoing, pairPages: pairPages),
+                                incoming: spreadPages(displayedSpread, pairPages: pairPages)
+                            ) {
+                                if self.activeTurn?.id == activeTurn.id { self.activeTurn = nil }
+                            }
+                            .id(activeTurn.id)
+                        }
+                    }
             } else {
-                ProgressView("正在加载 \(pageLabel(for: indices))…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(SpatialTapGesture().onEnded { tap in
-                        contentClicked(at: tap.location.x, width: viewport.size.width, indices: indices, pairPages: pairPages)
-                    })
+                ZStack {
+                    if let pendingTurn, pendingTurn.to == indices, pendingTurn.style == turnStyle,
+                       let displayedSpread, displayedSpread.indices == pendingTurn.from {
+                        spreadPages(displayedSpread, pairPages: pairPages)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        ProgressView("正在加载 \(pageLabel(for: indices))…")
+                            .padding(10)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        ProgressView("正在加载 \(pageLabel(for: indices))…")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    contentClicked(at: tap.location.x, width: viewport.size.width, indices: indices, pairPages: pairPages)
+                })
             }
         }
         .background(alignment: .topLeading) {
@@ -483,6 +545,23 @@ struct CommunityPageView: View {
         }
         turnPage(from: indices, pairPages: pairPages, by: offset)
         return true
+    }
+
+    private func pageTurnHinge(for turn: ActiveTurn, viewport: CGSize) -> UnitPoint {
+        guard turn.plan.style == .pageFlip, viewport.width > 0 else { return .center }
+        let spread = turn.outgoing
+        let leading = turn.plan.travelsLeft
+        let leftToRight = readingMode != .rightToLeft
+        let index = leading == leftToRight ? spread.indices.lowerBound : spread.indices.upperBound
+        guard case .success(.image(let image))? = spread.content[index], image.size.height > 0 else { return .center }
+
+        // Anchor to the edge of the fitted artwork, not to the edge of a wide window's gutter.
+        let paired = spread.indices.count > 1
+        let availableWidth = paired ? max(1, (viewport.width - 1) / 2) : viewport.width
+        let fittedWidth = min(availableWidth, viewport.height * image.size.width / image.size.height)
+        let distanceFromCenter = (paired ? 0.5 + fittedWidth : fittedWidth / 2) / viewport.width
+        let x = 0.5 + (leading ? -distanceFromCenter : distanceFromCenter)
+        return UnitPoint(x: min(max(x, 0), 1), y: 0.5)
     }
 
     private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool) -> some View {
@@ -584,6 +663,7 @@ struct CommunityPageView: View {
             }
             guard !Task.isCancelled else { return }
 
+            clearTurns()
             displayedSpread = nil
             pages = list
             hasImagePageList = !list.isEmpty && list.allSatisfy(\.isImagePage)
@@ -657,6 +737,14 @@ struct CommunityPageView: View {
         guard !Task.isCancelled, readingMode != .webtoon,
               let pageIndex, indices.contains(pageIndex) else { return }
         let displayed = DisplayedSpread(indices: indices, content: content)
+        if let pendingTurn, pendingTurn.to == indices, pendingTurn.style == turnStyle,
+           let outgoing = displayedSpread, outgoing.indices == pendingTurn.from,
+           outgoing.hasAllImages, displayed.hasAllImages {
+            activeTurn = ActiveTurn(plan: pendingTurn, outgoing: outgoing)
+        } else {
+            activeTurn = nil
+        }
+        pendingTurn = nil
         displayedSpread = displayed
         recordDisplayedSpread(displayed, at: pageIndex)
     }

@@ -35,6 +35,8 @@ struct CommunityMangaPreferences: DynamicProperty {
     @AppStorage("reader.community.pagedLayout") var layout = PagedLayout.single
     @AppStorage("reader.community.firstPageAlone") var firstPageAlone = false
     @AppStorage("reader.community.pagesToPreload") var pagesToPreload = 2
+    @AppStorage("reader.community.turnAnimationEnabled") var turnAnimationEnabled = false
+    @AppStorage("reader.community.turnAnimationStyle") var turnAnimationStyle = CommunityMangaTurn.Style.slide
 }
 
 struct CommunityMangaOverrides: DynamicProperty {
