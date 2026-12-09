@@ -3,8 +3,28 @@ import Foundation
 import CoreGraphics
 #endif
 
-/// A curved fold in page coordinates, mirrored around the sheet for the opposite turn.
+/// A side-to-side paper roll in artwork coordinates, mirrored for the opposite turn.
 nonisolated struct CommunityMangaCurlGeometry {
+    struct Grip {
+        static let centered = Self(anchor: 0.5, pull: 0)
+        let anchor: CGFloat
+        let pull: CGFloat
+
+        init(startY: CGFloat, translationY: CGFloat, in artwork: CGRect) {
+            guard artwork.height > 0, startY.isFinite, translationY.isFinite else {
+                self = .centered
+                return
+            }
+            self.init(anchor: min(max((startY - artwork.minY) / artwork.height, 0), 1),
+                      pull: min(max(translationY / artwork.height, -0.4), 0.4))
+        }
+
+        private init(anchor: CGFloat, pull: CGFloat) {
+            self.anchor = anchor
+            self.pull = pull
+        }
+    }
+
     struct Curve {
         let start: CGPoint
         let control: CGPoint
@@ -23,34 +43,34 @@ nonisolated struct CommunityMangaCurlGeometry {
     let frontSide: [CGPoint]
     let foldWidth: CGFloat
 
-    init?(rect: CGRect, progress: CGFloat, curlsFromRight: Bool) {
-        guard rect.width >= 1, rect.height >= 1, progress.isFinite else { return nil }
+    init?(rect: CGRect, progress: CGFloat, curlsFromRight: Bool, grip: Grip = .centered) {
+        guard rect.width.isFinite, rect.height.isFinite, rect.width >= 1, rect.height >= 1, progress.isFinite else { return nil }
         let phase = min(max(progress, 0), 1)
-        let shortSide = min(rect.width, rect.height)
-        let angle = (36 - 18 * phase) * .pi / 180
-        let nx = cos(angle)
-        let ny = sin(angle)
-        let corner = nx * rect.width + ny * rect.height
-        let reach = corner * (1 - phase) - shortSide * 0.12 * phase
-        let curveWeight = sin(.pi * phase)
-        let bow = shortSide * 0.052 * curveWeight
-        let width = shortSide * 0.12 * curveWeight
-        // Tangent range spans the sheet with a small overscan; only the sheet itself is painted.
-        let start = -ny * rect.width - shortSide * 0.18
-        let end = nx * rect.height + shortSide * 0.18
-        let mid = (start + end) / 2
+        let envelope = sin(.pi * phase)
+        let reach = rect.width * (1 - 1.04 * phase)
+        let width = min(rect.width, rect.height) * 0.18 * envelope
+        // The crease is vertical for a centered pull. Hold it near the grabbed height as it tilts.
+        let slope = min(max((0.5 - grip.anchor) * 0.42 + grip.pull * 1.4, -0.28), 0.28)
+        let tilt = slope * rect.width * envelope
+        let bow = width * 0.15
+        let top = reach - tilt * grip.anchor
+        let bottom = reach + tilt * (1 - grip.anchor)
+        let middle = (top + bottom) / 2 - bow
+        let taper = min(max((0.5 - grip.anchor) * 0.45 + grip.pull * 0.4, -0.3), 0.3)
+        let startWidth = width * (1 + taper)
+        let endWidth = width * (1 - taper)
 
-        func point(_ distance: CGFloat, _ tangent: CGFloat) -> CGPoint {
-            let x = nx * distance - ny * tangent
-            let y = ny * distance + nx * tangent
-            return CGPoint(x: rect.minX + (curlsFromRight ? x : rect.width - x), y: rect.minY + y)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + (curlsFromRight ? x : rect.width - x), y: rect.minY + y)
         }
 
         self.rect = rect
-        normal = CGPoint(x: curlsFromRight ? nx : -nx, y: ny)
-        crease = Curve(start: point(reach, start), control: point(reach + 2 * bow, mid), end: point(reach, end))
-        paperEdge = Curve(start: crease.start, control: point(reach + 2 * (bow - width), mid), end: crease.end)
-        frontSide = [point(-shortSide, end), point(-shortSide, start)]
+        let length = hypot(rect.height, tilt)
+        normal = CGPoint(x: (curlsFromRight ? 1 : -1) * rect.height / length, y: -tilt / length)
+        crease = Curve(start: point(top, 0), control: point(middle, rect.height / 2), end: point(bottom, rect.height))
+        paperEdge = Curve(start: point(top - startWidth, 0), control: point(middle - width * 1.15, rect.height / 2),
+                          end: point(bottom - endWidth, rect.height))
+        frontSide = [point(-rect.width, rect.height), point(-rect.width, 0)]
         foldWidth = width
     }
 

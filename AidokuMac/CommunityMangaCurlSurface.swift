@@ -11,6 +11,7 @@ struct CommunityMangaCurlSurface: View, Animatable {
 
     let pages: Pages
     let curlsFromRight: Bool
+    let grip: CommunityMangaCurlGeometry.Grip
     var progress: CGFloat
 
     var animatableData: CGFloat {
@@ -28,7 +29,7 @@ struct CommunityMangaCurlSurface: View, Animatable {
                 context.draw(oldImage, in: oldRect)
             } else if progress >= 1 || oldRect.isEmpty || newRect.isEmpty {
                 context.draw(newImage, in: newRect)
-            } else if let fold = CommunityMangaCurlGeometry(rect: oldRect, progress: progress, curlsFromRight: curlsFromRight) {
+            } else if let fold = CommunityMangaCurlGeometry(rect: oldRect, progress: progress, curlsFromRight: curlsFromRight, grip: grip) {
                 drawFold(fold, oldImage: oldImage, newImage: newImage, newRect: newRect, size: size, in: context)
             } else {
                 context.draw(newImage, in: newRect)
@@ -54,6 +55,7 @@ struct CommunityMangaCurlSurface: View, Animatable {
         let back = Path { path in
             path.move(to: fold.crease.start)
             path.addQuadCurve(to: fold.crease.end, control: fold.crease.control)
+            path.addLine(to: fold.paperEdge.end)
             path.addQuadCurve(to: fold.paperEdge.start, control: fold.paperEdge.control)
             path.closeSubpath()
         }
@@ -66,7 +68,7 @@ struct CommunityMangaCurlSurface: View, Animatable {
             outside.addRect(fold.rect)
             var gutter = context
             gutter.clip(to: outside, style: FillStyle(eoFill: true))
-            gutter.opacity = min(Double(progress) * 3, 1)
+            gutter.opacity = Double(progress * progress * (3 - 2 * progress))
             gutter.draw(newImage, in: newRect)
         }
 
@@ -77,9 +79,9 @@ struct CommunityMangaCurlSurface: View, Animatable {
         var exposed = onSheet
         exposed.clip(to: front, options: .inverse)
         exposed.fill(sheet, with: .linearGradient(
-            Gradient(colors: [.black.opacity(0.22), .black.opacity(0.06), .clear]),
+            Gradient(colors: [.black.opacity(0.20), .black.opacity(0.045), .clear]),
             startPoint: fold.alongNormal(from: center, distance: -lighting * 0.3),
-            endPoint: fold.alongNormal(from: center, distance: lighting * 0.75)
+            endPoint: fold.alongNormal(from: center, distance: lighting * 1.15)
         ))
 
         var face = onSheet
@@ -93,16 +95,16 @@ struct CommunityMangaCurlSurface: View, Animatable {
 
         var paper = onSheet
         paper.clip(to: back)
-        paper.fill(sheet, with: .color(Color(red: 0.96, green: 0.95, blue: 0.92)))
+        paper.fill(sheet, with: .color(Color(white: 0.94)))
         var ink = paper
-        ink.opacity = 0.14
+        ink.opacity = 0.10
         ink.concatenate(reflection(for: fold))
         ink.draw(oldImage, in: fold.rect)
         paper.fill(sheet, with: .linearGradient(
             Gradient(stops: [
-                .init(color: .black.opacity(0.16), location: 0),
+                .init(color: .black.opacity(0.09), location: 0),
                 .init(color: .clear, location: 0.25),
-                .init(color: .white.opacity(0.30), location: 0.6),
+                .init(color: .white.opacity(0.52), location: 0.48),
                 .init(color: .black.opacity(0.13), location: 1)
             ]),
             startPoint: fold.paperEdge.midpoint,

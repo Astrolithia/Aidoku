@@ -5,6 +5,7 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
     let turn: CommunityMangaTurn
     let hinge: UnitPoint
     let curlPages: CommunityMangaCurlSurface.Pages?
+    let grip: CommunityMangaCurlGeometry.Grip
     let outgoing: Spread
     let incoming: Spread
     let progress: CGFloat
@@ -21,7 +22,7 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
                         .offset(x: movement * (progress - 1) * geometry.size.width)
                 case .pageFlip:
                     if let curlPages {
-                        CommunityMangaCurlSurface(pages: curlPages, curlsFromRight: turn.travelsLeft, progress: progress)
+                        CommunityMangaCurlSurface(pages: curlPages, curlsFromRight: turn.travelsLeft, grip: grip, progress: progress)
                     } else {
                         // A later pass will handle a curl across the spine of a double spread.
                         incoming

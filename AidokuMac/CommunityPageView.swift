@@ -26,13 +26,8 @@ struct CommunityPageView: View {
         let id = UUID()
         let plan: CommunityMangaTurn
         let outgoing: DisplayedSpread
-        let startingProgress: CGFloat
-
-        init(plan: CommunityMangaTurn, outgoing: DisplayedSpread, startingProgress: CGFloat = 0) {
-            self.plan = plan
-            self.outgoing = outgoing
-            self.startingProgress = startingProgress
-        }
+        var startingProgress: CGFloat = 0
+        var grip: CommunityMangaCurlGeometry.Grip = .centered
     }
 
     private struct PageDrag {
@@ -40,7 +35,9 @@ struct CommunityPageView: View {
         let side: CommunityMangaTurnInput.Side
         let plan: CommunityMangaTurn
         let width: CGFloat
+        let artwork: CGRect
         var progress: CGFloat = 0
+        var grip: CommunityMangaCurlGeometry.Grip = .centered
         var incoming: DisplayedSpread?
         var returning = false
     }
@@ -516,7 +513,7 @@ struct CommunityPageView: View {
                     .overlay {
                         if let drag = pageDrag, drag.plan.from == indices, drag.plan.style == turnStyle, let incoming = drag.incoming {
                             turnSurface(drag.plan, from: displayedSpread, to: incoming,
-                                        progress: drag.progress, viewport: viewport.size, pairPages: pairPages)
+                                        progress: drag.progress, grip: drag.grip, viewport: viewport.size, pairPages: pairPages)
                         } else if let turn = activeTurn, turn.plan.to == indices, turn.plan.style == turnStyle {
                             completedTurn(turn, incoming: displayedSpread, viewport: viewport.size, pairPages: pairPages)
                         }
@@ -589,14 +586,15 @@ struct CommunityPageView: View {
         return CommunityMangaTurnPlayback(from: turn.startingProgress, to: 1, duration: duration) {
             if activeTurn?.id == turn.id { activeTurn = nil }
         } surface: { fraction in
-            turnSurface(turn.plan, from: turn.outgoing, to: incoming, progress: fraction, viewport: viewport, pairPages: pairPages)
+            turnSurface(turn.plan, from: turn.outgoing, to: incoming, progress: fraction,
+                        grip: turn.grip, viewport: viewport, pairPages: pairPages)
         }
         .id(turn.id)
     }
 
     private func turnSurface(
         _ plan: CommunityMangaTurn, from outgoing: DisplayedSpread, to incoming: DisplayedSpread,
-        progress: CGFloat, viewport: CGSize, pairPages: Bool
+        progress: CGFloat, grip: CommunityMangaCurlGeometry.Grip, viewport: CGSize, pairPages: Bool
     ) -> some View {
         let curl: CommunityMangaCurlSurface.Pages? = if plan.style == .pageFlip,
                                                         let oldImage = outgoing.singleImage, let newImage = incoming.singleImage {
@@ -605,7 +603,7 @@ struct CommunityPageView: View {
             nil
         }
         return CommunityMangaTurnSurface(
-            turn: plan, hinge: pageTurnHinge(for: plan, spread: outgoing, viewport: viewport), curlPages: curl,
+            turn: plan, hinge: pageTurnHinge(for: plan, spread: outgoing, viewport: viewport), curlPages: curl, grip: grip,
             outgoing: spreadPages(outgoing, pairPages: pairPages), incoming: spreadPages(incoming, pairPages: pairPages),
             progress: progress
         )
@@ -680,14 +678,15 @@ struct CommunityPageView: View {
         DragGesture(minimumDistance: 10)
             .updating($isDraggingPage) { _, state, _ in state = true }
             .onChanged { value in
-                updateDrag(value.translation, from: outgoing, pairPages: pairPages, viewport: viewport)
+                updateDrag(value, from: outgoing, pairPages: pairPages, viewport: viewport)
             }
             .onEnded { value in
                 endDrag(value, from: outgoing, pairPages: pairPages)
             }
     }
 
-    private func updateDrag(_ translation: CGSize, from outgoing: DisplayedSpread, pairPages: Bool, viewport: CGSize) {
+    private func updateDrag(_ value: DragGesture.Value, from outgoing: DisplayedSpread, pairPages: Bool, viewport: CGSize) {
+        let translation = value.translation
         if pageDrag == nil {
             guard activeTurn == nil, outgoing.hasAllImages,
                   let side = CommunityMangaTurnInput.dragSide(horizontal: translation.width, vertical: translation.height) else { return }
@@ -697,11 +696,16 @@ struct CommunityPageView: View {
             let target = spread(containing: index, pairPages: pairPages)
             guard let plan = CommunityMangaTurn(from: outgoing.indices, to: target, rightToLeft: rightToLeft,
                                                style: turnStyle ?? .slide) else { return }
-            let width = turnStyle == .slide ? viewport.width : readingBounds(for: outgoing, viewport: viewport).width
-            pageDrag = PageDrag(side: side, plan: plan, width: width)
+            let artwork = readingBounds(for: outgoing, viewport: viewport)
+            let width = turnStyle == .slide ? viewport.width : artwork.width
+            pageDrag = PageDrag(side: side, plan: plan, width: width, artwork: artwork)
         }
-        guard let drag = pageDrag, drag.plan.from == outgoing.indices, !drag.returning else { return }
-        pageDrag?.progress = CommunityMangaTurnInput.dragProgress(horizontal: translation.width, width: drag.width, from: drag.side)
+        guard var drag = pageDrag, drag.plan.from == outgoing.indices, !drag.returning else { return }
+        drag.progress = CommunityMangaTurnInput.dragProgress(horizontal: translation.width, width: drag.width, from: drag.side)
+        if drag.plan.style == .pageFlip {
+            drag.grip = .init(startY: value.startLocation.y, translationY: translation.height, in: drag.artwork)
+        }
+        pageDrag = drag
     }
 
     private func loadDragPreview(_ drag: PageDrag) async {
@@ -731,7 +735,7 @@ struct CommunityPageView: View {
         }
         clearTurns()
         let index = incoming.indices.lowerBound
-        activeTurn = ActiveTurn(plan: drag.plan, outgoing: outgoing, startingProgress: drag.progress)
+        activeTurn = ActiveTurn(plan: drag.plan, outgoing: outgoing, startingProgress: drag.progress, grip: drag.grip)
         pageIndex = index
         displayedSpread = incoming
         recordDisplayedSpread(incoming, at: index)

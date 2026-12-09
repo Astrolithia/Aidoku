@@ -58,17 +58,34 @@ struct CommunityMangaTurnChecks {
         func close(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.001 }
         func mirror(_ a: CGPoint, _ b: CGPoint) -> Bool { close(a.x + b.x, rect.minX + rect.maxX) && close(a.y, b.y) }
 
-        try expect(start.foldWidth == 0 && close(
-            projection(start.crease.midpoint, along: start.normal),
-            projection(CGPoint(x: rect.maxX, y: rect.maxY), along: start.normal)
-        ), "the curl starts exactly at the lower corner")
-        try expect(right.foldWidth > 0 && right.crease.start == right.paperEdge.start && right.crease.end == right.paperEdge.end,
-                   "a paper back opens between the two eased curves without seams")
-        try expect(close(projection(right.crease.midpoint, along: right.normal) - projection(right.paperEdge.midpoint, along: right.normal), right.foldWidth),
-                   "paper width is measured perpendicular to the crease")
+        try expect(start.foldWidth == 0 && close(start.crease.start.x, rect.maxX) && close(start.crease.end.x, rect.maxX),
+                   "the curl starts along the side rather than at one corner")
+        try expect(right.foldWidth > 0 && close(right.crease.start.x, right.crease.end.x)
+                   && right.crease.start.y == rect.minY && right.crease.end.y == rect.maxY,
+                   "a centered turn rolls across the full height with a nearly vertical crease")
+        try expect(right.paperEdge.start.x < right.crease.start.x && right.paperEdge.end.x < right.crease.end.x
+                   && right.paperEdge.midpoint.x < right.crease.midpoint.x,
+                   "paper back spans the sheet instead of tapering into a pointed corner")
         try expect(mirror(right.crease.control, left.crease.control) && mirror(right.paperEdge.midpoint, left.paperEdge.midpoint)
                    && close(right.normal.x, -left.normal.x) && close(right.normal.y, left.normal.y),
                    "a reverse turn mirrors the fold, paper and shadow normal")
+
+        let upperGrip = CommunityMangaCurlGeometry.Grip(startY: rect.minY + rect.height / 4, translationY: 0, in: rect)
+        let lowerGrip = CommunityMangaCurlGeometry.Grip(startY: rect.maxY - rect.height / 4, translationY: 0, in: rect)
+        let pullingDown = CommunityMangaCurlGeometry.Grip(startY: rect.midY, translationY: rect.height / 8, in: rect)
+        guard let upper = CommunityMangaCurlGeometry(rect: rect, progress: 0.5, curlsFromRight: true, grip: upperGrip),
+              let lower = CommunityMangaCurlGeometry(rect: rect, progress: 0.5, curlsFromRight: true, grip: lowerGrip),
+              let down = CommunityMangaCurlGeometry(rect: rect, progress: 0.5, curlsFromRight: true, grip: pullingDown),
+              let opposite = CommunityMangaCurlGeometry(rect: rect, progress: 0.5, curlsFromRight: false, grip: pullingDown) else {
+            throw Failure(reason: "off-center drags have a valid fold")
+        }
+        try expect(upper.crease.start.x < upper.crease.end.x && lower.crease.start.x > lower.crease.end.x,
+                   "grabbing away from the middle tilts toward the pointer instead of forcing the bottom corner")
+        try expect(down.crease.start.x < down.crease.end.x && mirror(down.crease.end, opposite.crease.end),
+                   "vertical movement affects the crease and mirrors consistently")
+        let beyond = CommunityMangaCurlGeometry.Grip(startY: rect.maxY + 100, translationY: .greatestFiniteMagnitude, in: rect)
+        try expect(beyond.anchor == 1 && beyond.pull == 0.4, "extreme drags keep grip geometry bounded")
+
         let original = CGPoint(x: rect.midX, y: rect.midY)
         let reflected = right.reflect(original)
         let restored = right.reflect(reflected)
