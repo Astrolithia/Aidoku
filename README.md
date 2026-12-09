@@ -34,6 +34,18 @@ We have an AltStore repo that contains the latest releases ipa. You can copy the
 
 The latest ipa file will always be available from the [releases page](https://github.com/Aidoku/Aidoku/releases). Nightly ipas are also built on each commit, but it's not recommended to use these since they may have in-progress changes that could cause issues when updating later.
 
+### Native macOS DMG (Astrolithia fork)
+
+On an Apple silicon Mac with Xcode 27 or later selected, run from this checkout:
+
+```sh
+./scripts/build-mac-dmg.sh
+```
+
+The script builds the `AidokuMac` Release scheme for macOS 27.0 or later and saves an `AidokuMac-<version>-<commit>-arm64.dmg` in `~/Downloads`. Pass an output directory as the only argument to save it elsewhere. A build from a working tree with uncommitted changes has `-dirty` in its filename.
+
+The DMG contains the app and an Applications link. The app is ad-hoc signed for personal use, not notarized. The script verifies the disk image and the mounted app's signature and entitlements; it does not run the app or install anything. Xcode build output is cached in `~/Library/Caches/AidokuMac-dmg`.
+
 ## Contributing
 
 Aidoku is still in a beta phase, and there are a lot of planned features and fixes. If you're interested in contributing, I'd first recommend checking with me on [Discord](https://discord.gg/kh2PYT8V8d) in the app development channel.
