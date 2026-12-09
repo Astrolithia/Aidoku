@@ -85,8 +85,8 @@ struct CommunityReadingSettingsView: View {
                     }
                 }
                 .disabled(!manga.turnAnimationEnabled)
-                Stepper(value: manga.$pagesToPreload, in: 1...10) {
-                    LabeledContent("预加载页数", value: "\(manga.pagesToPreload) 页")
+                ReadingNumberRow(title: "预加载页数", value: manga.$pagesToPreload, adjustment: .init(bounds: 1...10)) {
+                    "\($0.formatted()) 页"
                 }
                 .help("在线阅读时预读附近页面，接近章末时预读下一话。")
             } header: {
@@ -118,14 +118,14 @@ struct CommunityReadingSettingsView: View {
                 LabeledContent("字体") {
                     Button(displayFont) { activeSheet = .fonts }
                 }
-                Stepper(value: preferences.$fontSize, in: 10...44) {
-                    LabeledContent("字号", value: "\(preferences.fontSize) pt")
+                ReadingNumberRow(title: "字号", value: preferences.$fontSize, adjustment: .init(bounds: 10...44)) {
+                    "\($0.formatted()) pt"
                 }
-                Stepper(value: preferences.$lineHeight, in: 1...2.5, step: 0.1) {
-                    LabeledContent("行高", value: "\(preferences.lineHeight.formatted(.number.precision(.fractionLength(1)))) 倍")
+                ReadingNumberRow(title: "行高", value: lineHeightTenths, adjustment: .init(bounds: 10...25)) {
+                    "\((Double($0) / 10).formatted(.number.precision(.fractionLength(1)))) 倍"
                 }
-                Stepper(value: preferences.$horizontalPadding, in: 0...88, step: 4) {
-                    LabeledContent("左右留白", value: "\(preferences.horizontalPadding) pt")
+                ReadingNumberRow(title: "左右留白", value: preferences.$horizontalPadding, adjustment: .init(bounds: 0...88, step: 4)) {
+                    "\($0.formatted()) pt"
                 }
             }
 
@@ -152,8 +152,61 @@ struct CommunityReadingSettingsView: View {
         }
     }
 
+    private var lineHeightTenths: Binding<Int> {
+        Binding {
+            CommunityReadingAdjustment.lineHeightTenths(preferences.lineHeight)
+        } set: { tenths in
+            preferences.lineHeight = Double(tenths) / 10
+        }
+    }
+
     private var displayFont: String {
         NSFont(name: preferences.fontName, size: 13)?.displayName ?? "系统字体"
+    }
+}
+
+private struct ReadingNumberRow: View {
+    let title: String
+    @Binding var value: Int
+    let adjustment: CommunityReadingAdjustment
+    let display: (Int) -> String
+
+    var body: some View {
+        let current = adjustment.clamped(value)
+        let formatted = display(current)
+        LabeledContent(title) {
+            HStack(spacing: 9) {
+                Text(formatted)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                ControlGroup {
+                    Button("减少\(title)", systemImage: "minus") { adjust(increasing: false) }
+                        .disabled(current <= adjustment.bounds.lowerBound)
+                    Button("增加\(title)", systemImage: "plus") { adjust(increasing: true) }
+                        .disabled(current >= adjustment.bounds.upperBound)
+                }
+                .labelStyle(.iconOnly)
+                .controlSize(.small)
+                .buttonRepeatBehavior(.enabled)
+                .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(formatted))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: adjust(increasing: true)
+            case .decrement: adjust(increasing: false)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func adjust(increasing: Bool) {
+        let next = adjustment.adjusted(value, increasing: increasing)
+        if next != value { value = next }
     }
 }
 
