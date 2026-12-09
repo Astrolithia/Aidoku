@@ -4,6 +4,7 @@ import SwiftUI
 struct CommunityMangaTurnOverlay<Spread: View>: View {
     let turn: CommunityMangaTurn
     let hinge: UnitPoint
+    let curlPages: CommunityMangaCurlSurface.Pages?
     let outgoing: Spread
     let incoming: Spread
     let onFinish: () -> Void
@@ -21,15 +22,20 @@ struct CommunityMangaTurnOverlay<Spread: View>: View {
                     incoming
                         .offset(x: movement * (progress - 1) * geometry.size.width)
                 case .pageFlip:
-                    incoming
-                    outgoing
-                        .brightness(-0.18 * Double(progress))
-                        .rotation3DEffect(
-                            .degrees(90 * Double(movement * progress)),
-                            axis: (x: 0, y: 1, z: 0),
-                            anchor: hinge,
-                            perspective: 0.55
-                        )
+                    if let curlPages {
+                        CommunityMangaCurlSurface(pages: curlPages, curlsFromRight: turn.travelsLeft, progress: progress)
+                    } else {
+                        // A later pass will handle a curl across the spine of a double spread.
+                        incoming
+                        outgoing
+                            .brightness(-0.18 * Double(progress))
+                            .rotation3DEffect(
+                                .degrees(90 * Double(movement * progress)),
+                                axis: (x: 0, y: 1, z: 0),
+                                anchor: hinge,
+                                perspective: 0.55
+                            )
+                    }
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -41,7 +47,10 @@ struct CommunityMangaTurnOverlay<Spread: View>: View {
         .task {
             await Task.yield()
             guard !Task.isCancelled else { return }
-            let duration = turn.style == .slide ? 0.22 : 0.36
+            let duration = switch turn.style {
+            case .slide: 0.22
+            case .pageFlip: curlPages == nil ? 0.36 : 0.42
+            }
             withAnimation(.easeInOut(duration: duration), completionCriteria: .removed) {
                 progress = 1
             } completion: {

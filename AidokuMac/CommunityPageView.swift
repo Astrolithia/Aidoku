@@ -15,6 +15,11 @@ struct CommunityPageView: View {
         var hasAllImages: Bool {
             indices.allSatisfy { if case .success(.image)? = content[$0] { true } else { false } }
         }
+
+        var singleImage: NSImage? {
+            guard indices.count == 1, case .success(.image(let image))? = content[indices.lowerBound] else { return nil }
+            return image
+        }
     }
 
     private struct ActiveTurn {
@@ -479,6 +484,7 @@ struct CommunityPageView: View {
                             CommunityMangaTurnOverlay(
                                 turn: activeTurn.plan,
                                 hinge: pageTurnHinge(for: activeTurn, viewport: viewport.size),
+                                curlPages: curlPages(from: activeTurn, to: displayedSpread),
                                 outgoing: spreadPages(activeTurn.outgoing, pairPages: pairPages),
                                 incoming: spreadPages(displayedSpread, pairPages: pairPages)
                             ) {
@@ -545,6 +551,12 @@ struct CommunityPageView: View {
         }
         turnPage(from: indices, pairPages: pairPages, by: offset)
         return true
+    }
+
+    private func curlPages(from turn: ActiveTurn, to incoming: DisplayedSpread) -> CommunityMangaCurlSurface.Pages? {
+        guard turn.plan.style == .pageFlip, let oldImage = turn.outgoing.singleImage,
+              let newImage = incoming.singleImage else { return nil }
+        return .init(outgoing: oldImage, incoming: newImage)
     }
 
     private func pageTurnHinge(for turn: ActiveTurn, viewport: CGSize) -> UnitPoint {

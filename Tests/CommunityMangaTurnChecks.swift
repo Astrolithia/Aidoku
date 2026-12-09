@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 @main
 struct CommunityMangaTurnChecks {
@@ -29,7 +32,49 @@ struct CommunityMangaTurnChecks {
                    "reflowing a spread is not a turn")
         try expect(CommunityMangaTurn(from: spread, to: spread, rightToLeft: false, style: .pageFlip) == nil,
                    "retrying the same spread is not a turn")
-        print("Community manga turn checks passed")
+        try checkCurl()
+        print("Community manga turn and curl geometry checks passed")
+    }
+
+    private static func checkCurl() throws {
+        let viewport = CGSize(width: 1_200, height: 800)
+        let rect = CommunityMangaCurlGeometry.fittedRect(imageSize: CGSize(width: 600, height: 1_200), in: viewport)
+        try expect(rect == CGRect(x: 400, y: 0, width: 400, height: 800), "portrait curl follows the artwork rather than the window gutters")
+        let wide = CommunityMangaCurlGeometry.fittedRect(imageSize: CGSize(width: 2_400, height: 1_200), in: viewport)
+        try expect(wide == CGRect(x: 0, y: 100, width: 1_200, height: 600), "landscape images also preserve their fitted aspect ratio")
+        try expect(CommunityMangaCurlGeometry(rect: .zero, progress: 0.5, curlsFromRight: true) == nil,
+                   "an empty viewport cannot create a fold")
+        try expect(CommunityMangaCurlGeometry(rect: rect, progress: .nan, curlsFromRight: true) == nil,
+                   "non-finite progress cannot create drawing geometry")
+
+        guard let start = CommunityMangaCurlGeometry(rect: rect, progress: 0, curlsFromRight: true),
+              let right = CommunityMangaCurlGeometry(rect: rect, progress: 0.5, curlsFromRight: true),
+              let left = CommunityMangaCurlGeometry(rect: rect, progress: 0.5, curlsFromRight: false),
+              let end = CommunityMangaCurlGeometry(rect: rect, progress: 1, curlsFromRight: true) else {
+            throw Failure(reason: "all stages must have geometry")
+        }
+        func projection(_ point: CGPoint, along normal: CGPoint) -> CGFloat { point.x * normal.x + point.y * normal.y }
+        func close(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.001 }
+        func mirror(_ a: CGPoint, _ b: CGPoint) -> Bool { close(a.x + b.x, rect.minX + rect.maxX) && close(a.y, b.y) }
+
+        try expect(start.foldWidth == 0 && close(
+            projection(start.crease.midpoint, along: start.normal),
+            projection(CGPoint(x: rect.maxX, y: rect.maxY), along: start.normal)
+        ), "the curl starts exactly at the lower corner")
+        try expect(right.foldWidth > 0 && right.crease.start == right.paperEdge.start && right.crease.end == right.paperEdge.end,
+                   "a paper back opens between the two eased curves without seams")
+        try expect(close(projection(right.crease.midpoint, along: right.normal) - projection(right.paperEdge.midpoint, along: right.normal), right.foldWidth),
+                   "paper width is measured perpendicular to the crease")
+        try expect(mirror(right.crease.control, left.crease.control) && mirror(right.paperEdge.midpoint, left.paperEdge.midpoint)
+                   && close(right.normal.x, -left.normal.x) && close(right.normal.y, left.normal.y),
+                   "a reverse turn mirrors the fold, paper and shadow normal")
+        let original = CGPoint(x: rect.midX, y: rect.midY)
+        let reflected = right.reflect(original)
+        let restored = right.reflect(reflected)
+        try expect(close(restored.x, original.x) && close(restored.y, original.y) && right.reflect(right.crease.midpoint) == right.crease.midpoint,
+                   "reflected ink is symmetric about the crease")
+        try expect(end.foldWidth < 0.001 && projection(end.crease.midpoint, along: end.normal) < projection(rect.origin, along: end.normal),
+                   "the back collapses and the entire new page is exposed by the end")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {
