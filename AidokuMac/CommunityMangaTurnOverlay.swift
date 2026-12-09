@@ -3,7 +3,6 @@ import SwiftUI
 /// The same drawing is used for automatic turns, live drag previews, and release animations.
 struct CommunityMangaTurnSurface<Spread: View>: View {
     let turn: CommunityMangaTurn
-    let hinge: UnitPoint
     let curlPages: CommunityMangaCurlSurface.Pages?
     let grip: CommunityMangaCurlGeometry.Grip
     let outgoing: Spread
@@ -24,16 +23,7 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
                     if let curlPages {
                         CommunityMangaCurlSurface(pages: curlPages, curlsFromRight: turn.travelsLeft, grip: grip, progress: progress)
                     } else {
-                        // A later pass will handle a curl across the spine of a double spread.
                         incoming
-                        outgoing
-                            .brightness(-0.18 * Double(progress))
-                            .rotation3DEffect(
-                                .degrees(90 * Double(movement * progress)),
-                                axis: (x: 0, y: 1, z: 0),
-                                anchor: hinge,
-                                perspective: 0.55
-                            )
                     }
                 }
             }

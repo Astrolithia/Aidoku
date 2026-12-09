@@ -5,8 +5,29 @@ import SwiftUI
 /// Draws the old face, the exposed new page, and the curved paper back in the fitted image area.
 struct CommunityMangaCurlSurface: View, Animatable {
     struct Pages {
-        let outgoing: NSImage
-        let incoming: NSImage
+        let outgoing: [NSImage]
+        let incoming: [NSImage]
+    }
+
+    private struct Spread {
+        let layout: CommunityMangaSpreadLayout
+        let images: [GraphicsContext.ResolvedImage]
+
+        init?(_ pages: [NSImage], in size: CGSize, context: GraphicsContext) {
+            guard let layout = CommunityMangaSpreadLayout(sizes: pages.map(\.size), viewport: size) else { return nil }
+            self.layout = layout
+            images = pages.map { context.resolve(Image(nsImage: $0)) }
+        }
+
+        var artwork: Path {
+            Path { path in
+                for rect in layout.pageRects { path.addRect(rect) }
+            }
+        }
+
+        func draw(in context: GraphicsContext) {
+            for (image, rect) in zip(images, layout.pageRects) { context.draw(image, in: rect) }
+        }
     }
 
     let pages: Pages
@@ -21,27 +42,26 @@ struct CommunityMangaCurlSurface: View, Animatable {
 
     var body: some View {
         Canvas { context, size in
-            let oldImage = context.resolve(Image(nsImage: pages.outgoing))
-            let newImage = context.resolve(Image(nsImage: pages.incoming))
-            let oldRect = CommunityMangaCurlGeometry.fittedRect(imageSize: pages.outgoing.size, in: size)
-            let newRect = CommunityMangaCurlGeometry.fittedRect(imageSize: pages.incoming.size, in: size)
-            if progress <= 0 {
-                context.draw(oldImage, in: oldRect)
-            } else if progress >= 1 || oldRect.isEmpty || newRect.isEmpty {
-                context.draw(newImage, in: newRect)
-            } else if let fold = CommunityMangaCurlGeometry(rect: oldRect, progress: progress, curlsFromRight: curlsFromRight, grip: grip) {
-                drawFold(fold, oldImage: oldImage, newImage: newImage, newRect: newRect, size: size, in: context)
-            } else {
-                context.draw(newImage, in: newRect)
+            let oldSpread = Spread(pages.outgoing, in: size, context: context)
+            let newSpread = Spread(pages.incoming, in: size, context: context)
+            if progress <= 0 || newSpread == nil {
+                oldSpread?.draw(in: context)
+            } else if let newSpread {
+                if progress < 1, let oldSpread,
+                   let fold = CommunityMangaCurlGeometry(rect: oldSpread.layout.bounds, progress: progress,
+                                                         curlsFromRight: curlsFromRight, grip: grip) {
+                    drawFold(fold, outgoing: oldSpread, incoming: newSpread, size: size, in: context)
+                } else {
+                    newSpread.draw(in: context)
+                }
             }
         }
     }
 
     private func drawFold(
         _ fold: CommunityMangaCurlGeometry,
-        oldImage: GraphicsContext.ResolvedImage,
-        newImage: GraphicsContext.ResolvedImage,
-        newRect: CGRect,
+        outgoing: Spread,
+        incoming: Spread,
         size: CGSize,
         in context: GraphicsContext
     ) {
@@ -63,30 +83,33 @@ struct CommunityMangaCurlSurface: View, Animatable {
         let lighting = max(1, fold.foldWidth)
 
         // A differently sized next page should not suddenly appear in the gutters on the first frame.
-        if !fold.rect.contains(newRect) {
+        if !fold.rect.contains(incoming.layout.bounds) {
             var outside = Path(CGRect(origin: .zero, size: size))
             outside.addRect(fold.rect)
             var gutter = context
             gutter.clip(to: outside, style: FillStyle(eoFill: true))
             gutter.opacity = Double(progress * progress * (3 - 2 * progress))
-            gutter.draw(newImage, in: newRect)
+            incoming.draw(in: gutter)
         }
 
         var onSheet = context
         onSheet.clip(to: sheet)
-        onSheet.draw(newImage, in: newRect)
 
         var exposed = onSheet
         exposed.clip(to: front, options: .inverse)
+        exposed.clip(to: incoming.artwork)
+        incoming.draw(in: exposed)
         exposed.fill(sheet, with: .linearGradient(
             Gradient(colors: [.black.opacity(0.20), .black.opacity(0.045), .clear]),
             startPoint: fold.alongNormal(from: center, distance: -lighting * 0.3),
             endPoint: fold.alongNormal(from: center, distance: lighting * 1.15)
         ))
 
+        let artwork = outgoing.artwork
         var face = onSheet
+        face.clip(to: artwork)
         face.clip(to: front)
-        face.draw(oldImage, in: fold.rect)
+        outgoing.draw(in: face)
         face.fill(sheet, with: .linearGradient(
             Gradient(colors: [.clear, .black.opacity(0.13)]),
             startPoint: fold.alongNormal(from: center, distance: -lighting * 1.35),
@@ -94,12 +117,13 @@ struct CommunityMangaCurlSurface: View, Animatable {
         ))
 
         var paper = onSheet
+        paper.clip(to: artwork)
         paper.clip(to: back)
         paper.fill(sheet, with: .color(Color(white: 0.94)))
         var ink = paper
         ink.opacity = 0.10
         ink.concatenate(reflection(for: fold))
-        ink.draw(oldImage, in: fold.rect)
+        outgoing.draw(in: ink)
         paper.fill(sheet, with: .linearGradient(
             Gradient(stops: [
                 .init(color: .black.opacity(0.09), location: 0),

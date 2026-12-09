@@ -16,9 +16,17 @@ struct CommunityPageView: View {
             indices.allSatisfy { if case .success(.image)? = content[$0] { true } else { false } }
         }
 
-        var singleImage: NSImage? {
-            guard indices.count == 1, case .success(.image(let image))? = content[indices.lowerBound] else { return nil }
-            return image
+        func displayOrder(rightToLeft: Bool) -> [Int] {
+            rightToLeft ? Array(indices.reversed()) : Array(indices)
+        }
+
+        func imagesInDisplayOrder(rightToLeft: Bool) -> [NSImage]? {
+            let ordered = displayOrder(rightToLeft: rightToLeft)
+            let images = ordered.compactMap { index -> NSImage? in
+                guard case .success(.image(let image))? = content[index] else { return nil }
+                return image
+            }
+            return images.count == ordered.count ? images : nil
         }
     }
 
@@ -513,9 +521,9 @@ struct CommunityPageView: View {
                     .overlay {
                         if let drag = pageDrag, drag.plan.from == indices, drag.plan.style == turnStyle, let incoming = drag.incoming {
                             turnSurface(drag.plan, from: displayedSpread, to: incoming,
-                                        progress: drag.progress, grip: drag.grip, viewport: viewport.size, pairPages: pairPages)
+                                        progress: drag.progress, grip: drag.grip, pairPages: pairPages)
                         } else if let turn = activeTurn, turn.plan.to == indices, turn.plan.style == turnStyle {
-                            completedTurn(turn, incoming: displayedSpread, viewport: viewport.size, pairPages: pairPages)
+                            completedTurn(turn, incoming: displayedSpread, pairPages: pairPages)
                         }
                     }
             } else {
@@ -578,58 +586,44 @@ struct CommunityPageView: View {
         return true
     }
 
-    private func completedTurn(_ turn: ActiveTurn, incoming: DisplayedSpread, viewport: CGSize, pairPages: Bool) -> some View {
+    private func completedTurn(_ turn: ActiveTurn, incoming: DisplayedSpread, pairPages: Bool) -> some View {
         let duration = switch turn.plan.style {
         case .slide: 0.22
-        case .pageFlip: turn.outgoing.singleImage != nil && incoming.singleImage != nil ? 0.42 : 0.36
+        case .pageFlip: 0.42
         }
         return CommunityMangaTurnPlayback(from: turn.startingProgress, to: 1, duration: duration) {
             if activeTurn?.id == turn.id { activeTurn = nil }
         } surface: { fraction in
             turnSurface(turn.plan, from: turn.outgoing, to: incoming, progress: fraction,
-                        grip: turn.grip, viewport: viewport, pairPages: pairPages)
+                        grip: turn.grip, pairPages: pairPages)
         }
         .id(turn.id)
     }
 
     private func turnSurface(
         _ plan: CommunityMangaTurn, from outgoing: DisplayedSpread, to incoming: DisplayedSpread,
-        progress: CGFloat, grip: CommunityMangaCurlGeometry.Grip, viewport: CGSize, pairPages: Bool
+        progress: CGFloat, grip: CommunityMangaCurlGeometry.Grip, pairPages: Bool
     ) -> some View {
+        let rightToLeft = readingMode == .rightToLeft
         let curl: CommunityMangaCurlSurface.Pages? = if plan.style == .pageFlip,
-                                                        let oldImage = outgoing.singleImage, let newImage = incoming.singleImage {
-            .init(outgoing: oldImage, incoming: newImage)
+                                                        let oldPages = outgoing.imagesInDisplayOrder(rightToLeft: rightToLeft),
+                                                        let newPages = incoming.imagesInDisplayOrder(rightToLeft: rightToLeft) {
+            .init(outgoing: oldPages, incoming: newPages)
         } else {
             nil
         }
         return CommunityMangaTurnSurface(
-            turn: plan, hinge: pageTurnHinge(for: plan, spread: outgoing, viewport: viewport), curlPages: curl, grip: grip,
+            turn: plan, curlPages: curl, grip: grip,
             outgoing: spreadPages(outgoing, pairPages: pairPages), incoming: spreadPages(incoming, pairPages: pairPages),
             progress: progress
         )
     }
 
-    private func pageTurnHinge(for plan: CommunityMangaTurn, spread: DisplayedSpread, viewport: CGSize) -> UnitPoint {
-        guard plan.style == .pageFlip, viewport.width > 0 else { return .center }
-        let leading = plan.travelsLeft
-        let leftToRight = readingMode != .rightToLeft
-        let index = leading == leftToRight ? spread.indices.lowerBound : spread.indices.upperBound
-        guard case .success(.image(let image))? = spread.content[index], image.size.height > 0 else { return .center }
-
-        // Anchor to the edge of the fitted artwork, not to the edge of a wide window's gutter.
-        let paired = spread.indices.count > 1
-        let availableWidth = paired ? max(1, (viewport.width - 1) / 2) : viewport.width
-        let fittedWidth = min(availableWidth, viewport.height * image.size.width / image.size.height)
-        let distanceFromCenter = (paired ? 0.5 + fittedWidth : fittedWidth / 2) / viewport.width
-        let x = 0.5 + (leading ? -distanceFromCenter : distanceFromCenter)
-        return UnitPoint(x: min(max(x, 0), 1), y: 0.5)
-    }
-
     private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool) -> some View {
-        let indices = readingMode == .rightToLeft ? Array(displayed.indices.reversed()) : Array(displayed.indices)
-        let gap: CGFloat = indices.count == 1 ? 0 : 1
+        let indices = displayed.displayOrder(rightToLeft: readingMode == .rightToLeft)
+        let gap = CommunityMangaSpreadLayout.gap(pageCount: indices.count)
         return GeometryReader { geometry in
-            let width = max(1, (geometry.size.width - gap) / CGFloat(indices.count))
+            let width = CommunityMangaSpreadLayout.columnWidth(viewportWidth: geometry.size.width, pageCount: indices.count)
             HStack(spacing: gap) {
                 ForEach(indices, id: \.self) { index in
                     let isLeft = index == indices.first
@@ -655,9 +649,9 @@ struct CommunityPageView: View {
     }
 
     private func readingBounds(for spread: DisplayedSpread?, viewport: CGSize) -> CGRect {
-        if let image = spread?.singleImage {
-            let rect = CommunityMangaCurlGeometry.fittedRect(imageSize: image.size, in: viewport)
-            if !rect.isEmpty { return rect }
+        if let images = spread?.imagesInDisplayOrder(rightToLeft: readingMode == .rightToLeft),
+           let layout = CommunityMangaSpreadLayout(sizes: images.map(\.size), viewport: viewport) {
+            return layout.bounds
         }
         return CGRect(origin: .zero, size: viewport)
     }
