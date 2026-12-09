@@ -22,7 +22,8 @@ enum CommunityWebtoonPreview {
 
 /// A row in the same scroll document, not an overlay or a timer in front of the next chapter.
 struct CommunityWebtoonChapterBridge: View {
-    let title: String
+    let currentTitle: String
+    let nextTitle: String
     let width: CGFloat
     let height: CGFloat
     let viewportHeight: CGFloat
@@ -34,45 +35,20 @@ struct CommunityWebtoonChapterBridge: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityHidden(true)
-                Text("即将阅读")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(title)
-                    .font(.headline)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                if let result {
-                    switch result {
-                    case .failure:
-                        Button("重试加载下一话", systemImage: "arrow.clockwise", action: onRetry)
-                            .controlSize(.small)
-                    case .success(.openSeparately):
-                        Button("打开下一话", action: onOpenSeparately)
-                            .controlSize(.small)
-                    case .success(.opening):
-                        EmptyView()
-                    }
-                } else {
-                    ProgressView("正在准备下一话…")
-                        .labelsHidden()
-                        .controlSize(.small)
-                }
+                chapterLabel("已阅：", title: currentTitle)
+                chapterLabel("接下来阅读：", title: nextTitle)
+                status
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 12)
             .frame(width: max(width, 230), height: height)
-            .overlay(alignment: .top) { Divider().accessibilityHidden(true) }
-            .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
 
             if let opening {
                 let imageHeight = width * opening.ratio
                 Image(nsImage: opening.image)
                     .resizable()
                     .frame(width: width, height: imageHeight)
-                    .accessibilityLabel(Text("\(title)开头"))
+                    .accessibilityLabel(Text("\(nextTitle)开头"))
                 // Let even a short first panel reach the top, where the full next chapter takes over.
                 Color.clear.frame(height: max(0, viewportHeight - imageHeight))
                     .accessibilityHidden(true)
@@ -80,5 +56,32 @@ struct CommunityWebtoonChapterBridge: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func chapterLabel(_ caption: String, title: String) -> some View {
+        VStack(spacing: 1) {
+            Text(caption).fontWeight(.semibold)
+            Text(title).lineLimit(1)
+        }
+        .font(.caption2)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        switch result {
+        case .failure:
+            Button("重试加载下一话", systemImage: "arrow.clockwise", action: onRetry)
+                .controlSize(.small)
+        case .success(.openSeparately):
+            Button("打开下一话", action: onOpenSeparately)
+                .controlSize(.small)
+        case .success(.opening):
+            EmptyView()
+        case nil:
+            ProgressView("正在准备下一话…")
+                .labelsHidden()
+                .controlSize(.small)
+        }
     }
 }

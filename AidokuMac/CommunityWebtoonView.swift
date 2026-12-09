@@ -23,6 +23,7 @@ struct CommunityWebtoonView: View {
         var seam: CommunityWebtoonContinuation.Seam?
     }
 
+    let chapterTitle: String
     let pageCount: Int
     @State private var startingPage: Int
     let successor: Successor?
@@ -60,6 +61,7 @@ struct CommunityWebtoonView: View {
     @State private var previewRetry = 0
 
     init(
+        chapterTitle: String,
         pageCount: Int,
         startingPage: Int,
         successor: Successor?,
@@ -72,6 +74,7 @@ struct CommunityWebtoonView: View {
         preloadsOnline: Bool,
         onPreloadRange: @escaping (ClosedRange<Int>?) -> Void
     ) {
+        self.chapterTitle = chapterTitle
         self.pageCount = pageCount
         _startingPage = State(initialValue: startingPage)
         self.successor = successor
@@ -325,9 +328,10 @@ struct CommunityWebtoonView: View {
                 pageRow(at: index, width: width).id(index)
             }
             if let successor {
-                let cardHeight = min(max(viewportHeight * 0.32, 150), 260)
+                let cardHeight = CommunityWebtoonContinuation.Seam.interstitialHeight
                 CommunityWebtoonChapterBridge(
-                    title: successor.title, width: width, height: cardHeight, viewportHeight: viewportHeight,
+                    currentTitle: chapterTitle, nextTitle: successor.title, width: width,
+                    height: cardHeight, viewportHeight: viewportHeight,
                     result: previewResult, opening: opening,
                     onRetry: { previewResult = nil; previewRetry &+= 1 }, onOpenSeparately: openSeparately
                 )

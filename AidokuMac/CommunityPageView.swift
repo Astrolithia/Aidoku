@@ -293,6 +293,7 @@ struct CommunityPageView: View {
             )
         } else if readingMode == .webtoon, let pageIndex {
             CommunityWebtoonView(
+                chapterTitle: chapter.communityDisplayTitle,
                 pageCount: pages.count,
                 startingPage: pageIndex,
                 successor: webtoonSuccessor,

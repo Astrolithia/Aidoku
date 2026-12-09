@@ -42,6 +42,11 @@ struct CommunityWebtoonContinuationChecks {
         try expect(seam(top: -450).handoffOffset(openingHeight: 100) == 99
                    && seam(top: -450).handoffOffset(openingHeight: 0) == nil,
                    "never skip past a short opening image or hand off into an unavailable image")
+        let compactHeight = CommunityWebtoonContinuation.Seam.interstitialHeight
+        let compactCard = CommunityWebtoonContinuation.Seam(cardTop: -compactHeight + 8, cardHeight: compactHeight, viewportHeight: 600)
+        let compactSeam = CommunityWebtoonContinuation.Seam(cardTop: -compactHeight, cardHeight: compactHeight, viewportHeight: 600)
+        try expect(!compactCard.reachedOpening && compactSeam.handoffOffset(openingHeight: 500) == 0,
+                   "the compact interstitial still scrolls off screen before the next chapter takes over")
         print("Community Webtoon continuation checks passed")
     }
 

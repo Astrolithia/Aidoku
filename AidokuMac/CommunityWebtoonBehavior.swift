@@ -94,6 +94,8 @@ nonisolated enum CommunityWebtoonContinuation {
     }
 
     struct Seam: Equatable {
+        static let interstitialHeight: CGFloat = 96
+
         let cardTop: CGFloat
         let cardHeight: CGFloat
         let viewportHeight: CGFloat
