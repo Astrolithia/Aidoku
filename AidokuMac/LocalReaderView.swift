@@ -19,6 +19,7 @@ struct LocalReaderView: View {
 
     @Binding var session: Session
     @State private var isPickingFile = false
+    @State private var zoom = CommunityImageZoom()
     @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
 
     private let cbzType = UTType(filenameExtension: "cbz") ?? .zip
@@ -32,9 +33,8 @@ struct LocalReaderView: View {
                     description: Text(errorMessage)
                 )
             } else if let image = session.image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
+                CommunityZoomableImage(image: image, zoom: $zoom)
+                    .contextMenu { CommunitySavePageImageButton(image: image, pageNumber: session.pageIndex + 1) }
                     .padding()
             } else {
                 ContentUnavailableView {
@@ -48,6 +48,8 @@ struct LocalReaderView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("本地阅读")
+        .onChange(of: session.pageIndex) { _, _ in zoom = CommunityImageZoom() }
+        .onChange(of: session.sourceURL) { _, _ in zoom = CommunityImageZoom() }
         .toolbar {
             if !session.pages.isEmpty {
                 ToolbarItem(placement: .primaryAction) {

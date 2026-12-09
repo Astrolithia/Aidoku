@@ -103,6 +103,7 @@ struct CommunityPageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pagedFocusRequest = 0
+    @State private var imageZooms: [Int: CommunityImageZoom] = [:]
     private var defaults = CommunityMangaPreferences()
     private var overrides: CommunityMangaOverrides
     @State private var pages: [PageLocation] = []
@@ -220,6 +221,7 @@ struct CommunityPageView: View {
                     }
                 }
                 .onChange(of: geometry.size) { _, _ in clearTurns() }
+                .onChange(of: visibleSpread) { _, _ in imageZooms.removeAll() }
                 .onChange(of: preloadWindow(for: visibleSpread), initial: true) { _, window in
                     guard case .online(let loaded) = origin else { return }
                     preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: nextChapter)
@@ -485,7 +487,8 @@ struct CommunityPageView: View {
         guard pages.indices.contains(index) else { return }
         let target = spread(containing: index, pairPages: pairPages)
         clearTurns()
-        if let turnStyle, let displayedSpread, displayedSpread.indices == visibleSpread, displayedSpread.hasAllImages {
+        if imageZooms.isEmpty, let turnStyle, let displayedSpread, displayedSpread.indices == visibleSpread,
+           displayedSpread.hasAllImages {
             pendingTurn = CommunityMangaTurn(
                 from: visibleSpread, to: target, rightToLeft: readingMode == .rightToLeft, style: turnStyle
             )
@@ -515,9 +518,9 @@ struct CommunityPageView: View {
     private func pagedContent(_ indices: ClosedRange<Int>, pairPages: Bool) -> some View {
         GeometryReader { viewport in
             if let displayedSpread, displayedSpread.indices == indices {
-                spreadPages(displayedSpread, pairPages: pairPages)
+                spreadPages(displayedSpread, pairPages: pairPages, interactive: true)
                     .simultaneousGesture(pageDragGesture(from: displayedSpread, pairPages: pairPages, viewport: viewport.size),
-                                         including: displayedSpread.hasAllImages ? .all : .subviews)
+                                         including: displayedSpread.hasAllImages && imageZooms.isEmpty ? .all : .subviews)
                     .overlay {
                         if let drag = pageDrag, drag.plan.from == indices, drag.plan.style == turnStyle, let incoming = drag.incoming {
                             turnSurface(drag.plan, from: displayedSpread, to: incoming,
@@ -619,7 +622,7 @@ struct CommunityPageView: View {
         )
     }
 
-    private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool) -> some View {
+    private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool, interactive: Bool = false) -> some View {
         let indices = displayed.displayOrder(rightToLeft: readingMode == .rightToLeft)
         let gap = CommunityMangaSpreadLayout.gap(pageCount: indices.count)
         return GeometryReader { geometry in
@@ -629,22 +632,44 @@ struct CommunityPageView: View {
                     let isLeft = index == indices.first
                     let side: Alignment = indices.count == 1 ? .center : (isLeft ? .trailing : .leading)
                     let page = displayed.content[index]
-                    spreadPage(page)
-                        .frame(width: width, height: geometry.size.height, alignment: side)
-                        .contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { tap in
-                            let x = (isLeft ? 0 : width + gap) + tap.location.x
-                            contentClicked(at: x, viewport: geometry.size, indices: displayed.indices, pairPages: pairPages)
-                        }, including: allowsContentClick(page) ? .all : .subviews)
-                        .contextMenu {
-                            if pairPages {
-                                singlePageMenu(for: index)
+                    let onClick: (CGPoint) -> Void = { point in
+                        let x = (isLeft ? 0 : width + gap) + point.x
+                        contentClicked(at: x, viewport: geometry.size, indices: displayed.indices, pairPages: pairPages)
+                    }
+                    if interactive, case .success(.image(let image))? = page {
+                        CommunityZoomableImage(image: image, zoom: zoomBinding(for: index), alignment: side, onClick: onClick)
+                            .frame(width: width, height: geometry.size.height)
+                            .contextMenu {
+                                CommunitySavePageImageButton(image: image, pageNumber: index + 1)
+                                if pairPages {
+                                    Divider()
+                                    singlePageMenu(for: index)
+                                }
                             }
-                        }
+                    } else {
+                        spreadPage(page)
+                            .frame(width: width, height: geometry.size.height, alignment: side)
+                            .contentShape(Rectangle())
+                            .gesture(SpatialTapGesture().onEnded { onClick($0.location) },
+                                     including: interactive && allowsContentClick(page) ? .all : .subviews)
+                    }
                 }
             }
             // The reading mode, not the system language, sets the physical page order.
             .environment(\.layoutDirection, .leftToRight)
+        }
+    }
+
+    private func zoomBinding(for index: Int) -> Binding<CommunityImageZoom> {
+        Binding {
+            imageZooms[index] ?? CommunityImageZoom()
+        } set: { value in
+            if value.isZoomed {
+                if imageZooms[index] == nil { clearTurns() }
+                imageZooms[index] = value
+            } else {
+                imageZooms[index] = nil
+            }
         }
     }
 

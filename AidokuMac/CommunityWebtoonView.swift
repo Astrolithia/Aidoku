@@ -213,6 +213,7 @@ private struct CommunityWebtoonPageView: View {
     let onContentClick: () -> Void
 
     @State private var content: CommunityReaderPage?
+    @State private var zoom = CommunityImageZoom()
     @State private var heightRatio: CGFloat = 1.4
     @State private var loadError: String?
     @State private var retry = 0
@@ -221,9 +222,9 @@ private struct CommunityWebtoonPageView: View {
         Group {
             switch content {
             case .image(let image):
-                Image(nsImage: image)
-                    .resizable()
+                CommunityZoomableImage(image: image, zoom: $zoom, fillsViewport: true, onClick: { _ in onContentClick() })
                     .frame(width: width, height: placeholderHeight)
+                    .contextMenu { CommunitySavePageImageButton(image: image, pageNumber: index + 1) }
             case .text(let text):
                 Text(text)
                     .frame(width: width, alignment: .leading)
@@ -252,7 +253,7 @@ private struct CommunityWebtoonPageView: View {
             }
         }
         .contentShape(Rectangle())
-        .gesture(TapGesture().onEnded { onContentClick() }, including: loadError == nil ? .all : .subviews)
+        .gesture(TapGesture().onEnded { onContentClick() }, including: acceptsRowClick ? .all : .subviews)
         .overlay(alignment: .bottom) {
             // Only the loaded last page has an end marker, so a placeholder
             // resizing when the image arrives cannot mark the chapter read.
@@ -272,11 +273,17 @@ private struct CommunityWebtoonPageView: View {
         .onDisappear(perform: releaseContent)
     }
 
+    private var acceptsRowClick: Bool {
+        if case .image? = content { return false } // The image distinguishes a single click from a double click.
+        return loadError == nil
+    }
+
     private var placeholderHeight: CGFloat { max(32, width * heightRatio) }
 
     private func releaseContent() {
         guard content != nil else { return }
         content = nil
+        zoom = CommunityImageZoom()
         onLoaded(false)
     }
 
