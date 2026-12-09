@@ -95,8 +95,10 @@ struct CommunityPageView: View {
     let chapters: [AidokuRunner.Chapter]
     let preloader: CommunityReaderPreloader
     let showsTools: Bool
+    let chapterEntry: CommunityReaderChapterEntry
+    @Binding var isAutoScrolling: Bool
     let onToggleTools: () -> Void
-    let onSelectChapter: (AidokuRunner.Chapter) -> Void
+    let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry) -> Void
     let onBack: () -> Void
     let onShowSynopsis: () -> Void
 
@@ -130,8 +132,10 @@ struct CommunityPageView: View {
         chapters: [AidokuRunner.Chapter],
         preloader: CommunityReaderPreloader,
         showsTools: Bool,
+        chapterEntry: CommunityReaderChapterEntry,
+        isAutoScrolling: Binding<Bool>,
         onToggleTools: @escaping () -> Void,
-        onSelectChapter: @escaping (AidokuRunner.Chapter) -> Void,
+        onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry) -> Void,
         onBack: @escaping () -> Void,
         onShowSynopsis: @escaping () -> Void
     ) {
@@ -141,6 +145,8 @@ struct CommunityPageView: View {
         self.chapters = chapters
         self.preloader = preloader
         self.showsTools = showsTools
+        self.chapterEntry = chapterEntry
+        _isAutoScrolling = isAutoScrolling
         self.onToggleTools = onToggleTools
         self.onSelectChapter = onSelectChapter
         self.onBack = onBack
@@ -253,6 +259,7 @@ struct CommunityPageView: View {
             if mode == .webtoon {
                 displayedSpread = nil
             } else {
+                isAutoScrolling = false
                 pagedFocusRequest &+= 1
             }
         }
@@ -267,12 +274,14 @@ struct CommunityPageView: View {
                 showsTools: showsTools,
                 onContentClick: onToggleTools,
                 onRead: recordNovelPosition,
-                onAdvanceChapter: selectNextChapter
+                onAdvanceChapter: { selectNextChapter() }
             )
         } else if readingMode == .webtoon, let pageIndex {
             CommunityWebtoonView(
                 pageCount: pages.count,
                 startingPage: pageIndex,
+                hasNextChapter: nextChapter != nil,
+                isAutoScrolling: $isAutoScrolling,
                 loadPage: loadPage(at:),
                 onDisplay: recordWebtoonPage,
                 onAdvanceChapter: selectNextChapter,
@@ -384,6 +393,7 @@ struct CommunityPageView: View {
             if readingMode == .webtoon {
                 Section("Webtoon · 全局设置") {
                     Toggle("两侧留白（Pillarbox）", isOn: webtoonPreferences.$pillarbox)
+                    Toggle("章末连读", isOn: webtoonPreferences.$continuesChapters)
                     Toggle("自动滚动", isOn: webtoonPreferences.$autoScroll)
                     if webtoonPreferences.autoScroll {
                         Picker("自动滚动速度", selection: webtoonPreferences.$autoScrollSpeed) {
@@ -468,13 +478,13 @@ struct CommunityPageView: View {
         return chapters.prefix(index).reversed().first { !$0.locked }
     }
 
-    private func selectNextChapter() {
-        if let nextChapter { selectChapter(nextChapter) }
+    private func selectNextChapter(_ entry: CommunityReaderChapterEntry = .resume) {
+        if let nextChapter { selectChapter(nextChapter, entry: entry) }
     }
 
-    private func selectChapter(_ item: AidokuRunner.Chapter) {
+    private func selectChapter(_ item: AidokuRunner.Chapter, entry: CommunityReaderChapterEntry = .resume) {
         guard !item.locked, item.key != chapter.key else { return }
-        onSelectChapter(item)
+        onSelectChapter(item, entry)
     }
 
     private func usesDoublePages(in size: CGSize) -> Bool {
@@ -865,6 +875,7 @@ struct CommunityPageView: View {
             switch origin {
             case .online(let loaded):
                 guard !chapter.locked else {
+                    isAutoScrolling = false
                     status = "此章节已锁定。"
                     return
                 }
@@ -883,21 +894,24 @@ struct CommunityPageView: View {
             pages = list
             hasImagePageList = !list.isEmpty && list.allSatisfy(\.isImagePage)
             guard !list.isEmpty else {
+                isAutoScrolling = false
                 status = "图源没有返回页面。"
                 return
             }
 
             if list.allSatisfy(\.isText) {
+                isAutoScrolling = false
                 try loadNovel(list)
                 return
             }
 
             singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
-            pageIndex = progress.resumePageIndex(
+            pageIndex = chapterEntry == .resume || readingMode != .webtoon ? progress.resumePageIndex(
                 pageCount: list.count, allowsImportedResume: hasImagePageList
-            )
+            ) : 0
         } catch {
             guard !Task.isCancelled else { return }
+            isAutoScrolling = false
             status = "加载章节失败：\(error.localizedDescription)"
         }
     }

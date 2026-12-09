@@ -69,3 +69,68 @@ nonisolated struct CommunityWebtoonGrab {
         return delta
     }
 }
+
+/// A new manual gesture must begin while already at the loaded end of the chapter.
+nonisolated struct CommunityWebtoonContinuation {
+    enum WheelPhase {
+        case began, changed, ended, discrete, momentum
+    }
+
+    enum EndAction: Equatable {
+        case none, pause, advance
+    }
+
+    static let inputThreshold: CGFloat = 22
+    static let wheelBurstGap: TimeInterval = 0.23
+    private var grabDistance: CGFloat?
+    private var wheelDistance: CGFloat?
+    private var lastDiscreteWheel: TimeInterval?
+
+    static func isAtEnd(offset: CGFloat, maximum: CGFloat, height: CGFloat) -> Bool {
+        height > 0 && offset >= maximum - 2
+    }
+
+    static func endAction(
+        isPlaying: Bool, atLoadedEnd: Bool, hasNext: Bool, enabled: Bool, isInteracting: Bool
+    ) -> EndAction {
+        guard isPlaying, atLoadedEnd, !isInteracting else { return .none }
+        return enabled && hasNext ? .advance : .pause
+    }
+
+    mutating func grab(delta: CGFloat, canAdvance: Bool) -> Bool {
+        if grabDistance == nil { grabDistance = canAdvance ? 0 : -.infinity }
+        return Self.push(delta, while: canAdvance, distance: &grabDistance)
+    }
+
+    mutating func endGrab() { grabDistance = nil }
+
+    mutating func wheel(phase: WheelPhase, down: CGFloat, timestamp: TimeInterval, canAdvance: Bool) -> Bool {
+        switch phase {
+        case .began:
+            wheelDistance = canAdvance ? 0 : nil
+        case .changed:
+            break
+        case .ended:
+            wheelDistance = nil
+            return false
+        case .discrete:
+            guard down != 0 else { return false }
+            let previous = lastDiscreteWheel
+            lastDiscreteWheel = timestamp
+            // Treat a burst of wheel notches as one downward operation, just like one trackpad gesture.
+            return canAdvance && down > 0 && (previous.map { timestamp - $0 >= Self.wheelBurstGap } ?? true)
+        case .momentum:
+            return false
+        }
+        return Self.push(down, while: canAdvance, distance: &wheelDistance)
+    }
+
+    private static func push(_ down: CGFloat, while canAdvance: Bool, distance: inout CGFloat?) -> Bool {
+        guard let current = distance, current.isFinite else { return false }
+        guard canAdvance, down >= 0 else { distance = -.infinity; return false }
+        let next = current + down
+        guard next >= inputThreshold else { distance = next; return false }
+        distance = -.infinity
+        return true
+    }
+}

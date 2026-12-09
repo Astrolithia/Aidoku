@@ -41,6 +41,10 @@ final class CommunityReaderPresentation {
     }
 }
 
+enum CommunityReaderChapterEntry {
+    case resume, fromBeginning, autoScroll
+}
+
 struct CommunityImmersiveReader: View {
     let session: CommunityReaderPresentation.Session
     let onClose: () -> Void
@@ -48,6 +52,8 @@ struct CommunityImmersiveReader: View {
 
     @State private var chapter: AidokuRunner.Chapter
     @State private var showsTools = false
+    @State private var isAutoScrolling = false
+    @State private var chapterEntry = CommunityReaderChapterEntry.resume
 
     init(
         session: CommunityReaderPresentation.Session,
@@ -68,9 +74,14 @@ struct CommunityImmersiveReader: View {
             chapters: session.chapters,
             preloader: session.preloader,
             showsTools: showsTools,
+            chapterEntry: chapterEntry,
+            isAutoScrolling: $isAutoScrolling,
             onToggleTools: toggleTools,
-            onSelectChapter: { next in
+            onSelectChapter: { [currentKey = chapter.key] next, entry in
+                guard chapter.key == currentKey else { return }
                 session.preloader.enterChapter(next.key)
+                chapterEntry = entry
+                isAutoScrolling = entry == .autoScroll
                 chapter = next
             },
             onBack: onClose,

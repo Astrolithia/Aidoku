@@ -15,19 +15,25 @@ struct CommunityWebtoonView: View {
 
     private final class ViewportCache {
         var value = Viewport()
+        var continuation = CommunityWebtoonContinuation()
     }
 
     let pageCount: Int
     let startingPage: Int
+    let hasNextChapter: Bool
+    @Binding var isAutoScrolling: Bool
     let loadPage: (Int) async throws -> CommunityReaderPage
     let onDisplay: (Int, Bool) -> Void
-    let onAdvanceChapter: () -> Void
+    let onAdvanceChapter: (CommunityReaderChapterEntry) -> Void
     let onContentClick: () -> Void
     let preloadsOnline: Bool
     let onPreloadRange: (ClosedRange<Int>?) -> Void
 
     private var preferences = CommunityWebtoonPreferences()
-    @State private var isAutoScrolling = false
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var openedAt = ContinuousClock.Instant.now
+    @State private var didAdvance = false
+    @State private var isAtViewportEnd = false
     @State private var isManualScrolling = false
     @State private var isGrabbing = false
     @GestureState private var dragIsActive = false
@@ -46,15 +52,19 @@ struct CommunityWebtoonView: View {
     init(
         pageCount: Int,
         startingPage: Int,
+        hasNextChapter: Bool,
+        isAutoScrolling: Binding<Bool>,
         loadPage: @escaping (Int) async throws -> CommunityReaderPage,
         onDisplay: @escaping (Int, Bool) -> Void,
-        onAdvanceChapter: @escaping () -> Void,
+        onAdvanceChapter: @escaping (CommunityReaderChapterEntry) -> Void,
         onContentClick: @escaping () -> Void,
         preloadsOnline: Bool,
         onPreloadRange: @escaping (ClosedRange<Int>?) -> Void
     ) {
         self.pageCount = pageCount
         self.startingPage = startingPage
+        self.hasNextChapter = hasNextChapter
+        _isAutoScrolling = isAutoScrolling
         self.loadPage = loadPage
         self.onDisplay = onDisplay
         self.onAdvanceChapter = onAdvanceChapter
@@ -70,18 +80,7 @@ struct CommunityWebtoonView: View {
                 in: geometry.size, pillarbox: preferences.pillarbox,
                 amount: preferences.pillarboxAmount, orientation: preferences.pillarboxOrientation
             )
-            ScrollView(.vertical) {
-                pageStack(width: width)
-                    .background(alignment: .topLeading) {
-                        // The probe lives in the document (not a separate scroll view or a lazy row).
-                        CommunityWebtoonScrollDriver(
-                            controller: scrollController, isRunning: shouldAutoScroll, speed: preferences.autoScrollSpeed
-                        )
-                        .frame(width: 1, height: 1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-            }
+            scrollView(width: width)
             .onScrollPhaseChange { _, phase in
                 isManualScrolling = phase.isScrolling
             }
@@ -100,6 +99,10 @@ struct CommunityWebtoonView: View {
                 )
             } action: { _, measurement in
                 viewport.value = measurement
+                let atEnd = CommunityWebtoonContinuation.isAtEnd(
+                    offset: measurement.offset, maximum: measurement.maximumOffset, height: measurement.height
+                )
+                if isAtViewportEnd != atEnd { isAtViewportEnd = atEnd }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(grabGesture, isEnabled: restoredPosition && !hasZoomedPage)
@@ -110,12 +113,10 @@ struct CommunityWebtoonView: View {
                 if preferences.autoScroll { autoScrollButton }
             }
             .environment(\.layoutDirection, .leftToRight)
-            .onChange(of: preferences.autoScroll) { _, enabled in
+            .onChange(of: preferences.autoScroll, initial: true) { _, enabled in
                 if !enabled { isAutoScrolling = false }
             }
-            .onChange(of: reachedLoadedEnd) { _, reachedEnd in
-                if reachedEnd { isAutoScrolling = false }
-            }
+            .task(id: autoEndAction) { [action = autoEndAction] in await handleAutoEnd(action) }
             .background(alignment: .topLeading) {
                 CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: scrollByKey)
                     .frame(width: 1, height: 1)
@@ -124,8 +125,76 @@ struct CommunityWebtoonView: View {
         }
     }
 
+    private func scrollView(width: CGFloat) -> some View {
+        let wheelHandler: CommunityWebtoonScrollDriver.WheelHandler?
+        if preferences.continuesChapters && hasNextChapter {
+            wheelHandler = { phase, down, timestamp in handleWheel(phase, down: down, timestamp: timestamp) }
+        } else {
+            wheelHandler = nil
+        }
+        return ScrollView(.vertical) {
+            pageStack(width: width)
+                .background(alignment: .topLeading) {
+                    // The probe lives in the document (not a separate scroll view or a lazy row).
+                    CommunityWebtoonScrollDriver(
+                        controller: scrollController, isRunning: shouldAutoScroll, speed: preferences.autoScrollSpeed,
+                        onWheel: wheelHandler
+                    )
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+        }
+    }
+
+    private func handleAutoEnd(_ action: CommunityWebtoonContinuation.EndAction) async {
+        switch action {
+        case .none:
+            break
+        case .pause:
+            isAutoScrolling = false
+        case .advance:
+            // Keep the final panel on screen briefly; a one-screen chapter gets extra reading time.
+            let delay: Duration = viewport.value.maximumOffset <= 2 ? .seconds(2) : .milliseconds(700)
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, autoEndAction == .advance, scrollController.canInteract else { return }
+            requestAdvance(.autoScroll)
+        }
+    }
+
     private var reachedLoadedEnd: Bool {
         atBottom && visiblePages.contains(pageCount - 1) && loadedPages.contains(pageCount - 1)
+    }
+
+    private var isAtLoadedEnd: Bool { restoredPosition && isAtViewportEnd && reachedLoadedEnd }
+
+    private var autoEndAction: CommunityWebtoonContinuation.EndAction {
+        CommunityWebtoonContinuation.endAction(
+            isPlaying: preferences.autoScroll && isAutoScrolling && !didAdvance,
+            atLoadedEnd: isAtLoadedEnd, hasNext: hasNextChapter, enabled: preferences.continuesChapters,
+            isInteracting: isManualScrolling || isGrabbing || hasZoomedPage || !appearsActive
+        )
+    }
+
+    private var canContinueManually: Bool {
+        preferences.continuesChapters && hasNextChapter && isAtLoadedEnd && !hasZoomedPage && !didAdvance
+            // A stream of late wheel events cannot page through a just-opened short chapter.
+            && openedAt.duration(to: .now) >= .milliseconds(400)
+    }
+
+    private func handleWheel(_ phase: CommunityWebtoonContinuation.WheelPhase, down: CGFloat, timestamp: TimeInterval) -> Bool {
+        let canAdvance = canContinueManually
+        guard viewport.continuation.wheel(phase: phase, down: down, timestamp: timestamp, canAdvance: canAdvance) else { return false }
+        return requestAdvance(.fromBeginning)
+    }
+
+    @discardableResult
+    private func requestAdvance(_ entry: CommunityReaderChapterEntry) -> Bool {
+        guard hasNextChapter, isAtLoadedEnd, !didAdvance else { return false }
+        didAdvance = true
+        reportVisiblePage()
+        onAdvanceChapter(entry)
+        return true
     }
 
     private var hasZoomedPage: Bool { visiblePages.contains(where: zoomedPages.contains) }
@@ -135,23 +204,29 @@ struct CommunityWebtoonView: View {
         DragGesture(minimumDistance: CommunityWebtoonGrab.minimumDistance)
             .updating($dragIsActive) { _, active, _ in active = true }
             .onChanged { value in
-                guard scrollController.updateGrab(translation: value.translation), !isGrabbing else { return }
-                isGrabbing = true
+                guard !didAdvance else { return }
+                let moved = scrollController.updateGrab(translation: value.translation) { delta in
+                    let canAdvance = canContinueManually
+                    guard viewport.continuation.grab(delta: delta, canAdvance: canAdvance) else { return false }
+                    return requestAdvance(.fromBeginning)
+                }
+                if moved, !isGrabbing, !didAdvance { isGrabbing = true }
             }
             .onEnded { _ in endGrab() }
     }
 
     private func endGrab() {
         scrollController.endGrab()
+        viewport.continuation.endGrab()
         if isGrabbing {
             isGrabbing = false
-            focusRequest &+= 1
+            if !didAdvance { focusRequest &+= 1 }
         }
     }
 
     private var shouldAutoScroll: Bool {
         CommunityWebtoonAutoScroll.shouldMove(
-            isPlaying: preferences.autoScroll && isAutoScrolling && restoredPosition && !reachedLoadedEnd,
+            isPlaying: preferences.autoScroll && isAutoScrolling && restoredPosition && !isAtLoadedEnd && !didAdvance,
             isManualScrolling: isManualScrolling || isGrabbing,
             hasLoadedTopPage: visiblePages.first.map { loadedPages.contains($0) } ?? false,
             isZoomed: hasZoomedPage
@@ -172,7 +247,7 @@ struct CommunityWebtoonView: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: Circle())
         .help(title)
-        .disabled(!restoredPosition || reachedLoadedEnd)
+        .disabled(!restoredPosition || didAdvance || (isAtLoadedEnd && !isAutoScrolling))
         .padding(12)
     }
 
@@ -191,10 +266,9 @@ struct CommunityWebtoonView: View {
         case .down: delta = line
         case .screenUp, .screenDown:
             if event.isARepeat { return true }
-            if motion == .screenDown, reachedLoadedEnd, current >= measurement.maximumOffset - 2 {
+            if motion == .screenDown, isAtLoadedEnd {
                 isAutoScrolling = false
-                reportVisiblePage()
-                onAdvanceChapter()
+                requestAdvance(.resume)
                 return true
             }
             delta = motion == .screenUp ? -screen : screen

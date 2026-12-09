@@ -155,6 +155,8 @@ struct CommunityReadingSettingsView: View {
                     }
                     .help("按阅读窗口的宽高判断横向或纵向。")
                 }
+                Toggle("章末连读", isOn: webtoon.$continuesChapters)
+                    .help("手动读到章末后，再向下拖动或滚动一次才切章。自动滚动会进入下一话并继续播放。")
                 Toggle("自动滚动", isOn: webtoon.$autoScroll)
                 if webtoon.autoScroll {
                     ReadingNumberRow(title: "自动滚动速度", value: webtoon.$autoScrollSpeed,

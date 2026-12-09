@@ -4,14 +4,17 @@ import SwiftUI
 
 /// Moves the native scroll view without replacing its lazy stack or ID-based resume position.
 struct CommunityWebtoonScrollDriver: NSViewRepresentable {
+    typealias WheelHandler = (CommunityWebtoonContinuation.WheelPhase, CGFloat, TimeInterval) -> Bool
+
     final class Controller {
         fileprivate weak var driver: Driver?
         private var grab = CommunityWebtoonGrab()
 
-        @discardableResult
-        func updateGrab(translation: CGSize) -> Bool {
-            guard let driver, let delta = grab.scrollDelta(for: translation) else { return false }
-            driver.moveForGrab(by: delta)
+        var canInteract: Bool { driver?.activeScrollView != nil }
+
+        func updateGrab(translation: CGSize, shouldAdvance: (CGFloat) -> Bool) -> Bool {
+            guard let driver, canInteract, let delta = grab.scrollDelta(for: translation) else { return false }
+            if !shouldAdvance(delta) { driver.moveForGrab(by: delta) }
             return true
         }
 
@@ -21,6 +24,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
     let controller: Controller
     let isRunning: Bool
     let speed: Int
+    var onWheel: WheelHandler?
 
     func makeNSView(context: Context) -> Driver {
         let driver = Driver(frame: .zero)
@@ -30,10 +34,10 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
 
     func updateNSView(_ view: Driver, context: Context) {
         controller.driver = view
-        view.update(isRunning: isRunning, speed: speed)
+        view.update(isRunning: isRunning, speed: speed, onWheel: onWheel)
     }
 
-    static func dismantleNSView(_ view: Driver, coordinator: Void) { view.stop() }
+    static func dismantleNSView(_ view: Driver, coordinator: Void) { view.tearDown() }
 
     final class Driver: NSView {
         private final class FrameTarget: NSObject {
@@ -49,6 +53,8 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
         private var speed = CommunityWebtoonAutoScroll.defaultSpeed
         private var lastTimestamp: TimeInterval?
         private var fraction: CGFloat = 0
+        private var wheelMonitor: Any?
+        private var onWheel: WheelHandler?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -56,12 +62,62 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
             super.viewDidMoveToWindow()
             stop()
             syncDisplayLink()
+            syncWheelMonitor()
         }
 
-        func update(isRunning: Bool, speed: Int) {
+        func update(
+            isRunning: Bool, speed: Int,
+            onWheel: WheelHandler?
+        ) {
             self.isRunning = isRunning
             self.speed = speed
+            self.onWheel = onWheel
             syncDisplayLink()
+            syncWheelMonitor()
+        }
+
+        func tearDown() {
+            onWheel = nil
+            removeWheelMonitor()
+            stop()
+        }
+
+        private func syncWheelMonitor() {
+            guard window != nil, onWheel != nil else { removeWheelMonitor(); return }
+            guard wheelMonitor == nil else { return }
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self else { return event }
+                let consumed = MainActor.assumeIsolated { self.shouldConsumeWheel(event) }
+                return consumed ? nil : event
+            }
+        }
+
+        private func removeWheelMonitor() {
+            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+            wheelMonitor = nil
+        }
+
+        private func shouldConsumeWheel(_ event: NSEvent) -> Bool {
+            guard let onWheel, let scroll = activeScrollView, event.window === window,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  scroll.visibleRect.contains(scroll.convert(event.locationInWindow, from: nil)) else { return false }
+            let phase: CommunityWebtoonContinuation.WheelPhase
+            if !event.momentumPhase.isEmpty {
+                phase = .momentum
+            } else if event.phase.contains(.began) {
+                phase = .began
+            } else if event.phase.contains(.changed) {
+                phase = .changed
+            } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                phase = .ended
+            } else if event.phase.isEmpty {
+                phase = .discrete
+            } else {
+                return false
+            }
+            let down = -event.scrollingDeltaY
+            // Preserve native wheel delivery unless this exact event commits a chapter change.
+            return onWheel(phase, abs(event.scrollingDeltaX) > abs(down) ? 0 : down, event.timestamp)
         }
 
         private func syncDisplayLink() {
@@ -75,7 +131,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
             self.link = link
         }
 
-        func stop() {
+        private func stop() {
             link?.invalidate()
             link = nil
             resetMotion()
@@ -106,7 +162,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
             _ = moveViewport(in: scroll, by: distance)
         }
 
-        private var activeScrollView: NSScrollView? {
+        fileprivate var activeScrollView: NSScrollView? {
             guard let window, window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive,
                   !isHiddenOrHasHiddenAncestor, let scroll = enclosingScrollView,
                   scroll.documentView != nil else { return nil }

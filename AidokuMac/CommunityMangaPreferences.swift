@@ -64,6 +64,7 @@ struct CommunityMangaOverrides: DynamicProperty {
 }
 
 struct CommunityWebtoonPreferences: DynamicProperty {
+    @AppStorage("reader.community.webtoon.continuesChapters") var continuesChapters = true
     @AppStorage("reader.community.webtoon.pillarbox") var pillarbox = false
     @AppStorage("reader.community.webtoon.pillarboxAmount") var pillarboxAmount = CommunityWebtoonLayout.defaultPillarbox
     @AppStorage("reader.community.webtoon.pillarboxOrientation") var pillarboxOrientation = CommunityWebtoonLayout.Orientation.both
