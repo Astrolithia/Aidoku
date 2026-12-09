@@ -3,12 +3,14 @@ import SwiftUI
 
 struct CommunityMangaPreferences: DynamicProperty {
     enum ReadingMode: String, CaseIterable {
+        case automatic
         case leftToRight
         case rightToLeft
         case webtoon
 
         var title: String {
             switch self {
+            case .automatic: "自动 · 按图片比例"
             case .leftToRight: "分页 · 从左到右"
             case .rightToLeft: "分页 · 从右到左"
             case .webtoon: "Webtoon · 纵向滚动"
@@ -30,8 +32,8 @@ struct CommunityMangaPreferences: DynamicProperty {
         }
     }
 
-    // Existing preferences are the global defaults; no migration is needed.
-    @AppStorage("reader.community.direction") var mode = ReadingMode.leftToRight
+    // Keep explicit saved modes. Readers without a saved choice get automatic detection.
+    @AppStorage("reader.community.direction") var mode = ReadingMode.automatic
     @AppStorage("reader.community.pagedLayout") var layout = PagedLayout.single
     @AppStorage("reader.community.firstPageAlone") var firstPageAlone = false
     @AppStorage("reader.community.pagesToPreload") var pagesToPreload = 2

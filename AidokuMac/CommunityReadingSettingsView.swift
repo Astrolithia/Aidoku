@@ -117,6 +117,7 @@ struct CommunityReadingSettingsView: View {
                         Text(mode.title).tag(mode)
                     }
                 }
+                .help("自动模式参考章节开头的图片比例：条漫纵向滚动，普通漫画从右往左。")
                 Picker("分页布局", selection: manga.$layout) {
                     ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
                         Text(layout.title).tag(layout)

@@ -118,6 +118,10 @@ struct CommunityPageView: View {
     @State private var novel: String?
     @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
+    @State private var widePages: Set<Int> = []
+    @State private var regroupedPages: [Int: CommunityReaderPage] = [:]
+    @State private var detectedReadingMode: CommunityMangaLayoutRules.DetectedMode?
+    @State private var modeSample: (index: Int, page: CommunityReaderPage)?
     @State private var displayedSpread: DisplayedSpread?
     @State private var pendingTurn: CommunityMangaTurn?
     @State private var activeTurn: ActiveTurn?
@@ -157,6 +161,8 @@ struct CommunityPageView: View {
             _pages = State(initialValue: locations)
             _hasImagePageList = State(initialValue: locations.allSatisfy(\.isImagePage))
             _pageIndex = State(initialValue: 0)
+            // This chapter already has a visible opening in the Webtoon scroll document.
+            _detectedReadingMode = State(initialValue: .webtoon)
         } else {
             loadedFromBridge = false
         }
@@ -169,7 +175,14 @@ struct CommunityPageView: View {
         overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
     }
 
-    private var readingMode: CommunityMangaPreferences.ReadingMode { overrides.mode ?? defaults.mode }
+    private var preferredReadingMode: CommunityMangaPreferences.ReadingMode { overrides.mode ?? defaults.mode }
+    private var needsReadingModeDetection: Bool {
+        preferredReadingMode == .automatic && detectedReadingMode == nil && pageIndex != nil && novel == nil
+    }
+    private var readingMode: CommunityMangaPreferences.ReadingMode {
+        guard preferredReadingMode == .automatic else { return preferredReadingMode }
+        return detectedReadingMode == .webtoon ? .webtoon : .rightToLeft
+    }
     private var pagedLayout: CommunityMangaPreferences.PagedLayout { overrides.layout ?? defaults.layout }
     private var firstPageAlone: Bool { overrides.firstPageAlone ?? defaults.firstPageAlone }
     private var turnStyle: CommunityMangaTurn.Style? {
@@ -200,7 +213,7 @@ struct CommunityPageView: View {
     var body: some View {
         GeometryReader { geometry in
             let pairPages = usesDoublePages(in: geometry.size)
-            let visibleSpread = pageIndex.map { spread(containing: $0, pairPages: pairPages) }
+            let visibleSpread = needsReadingModeDetection ? nil : pageIndex.map { spread(containing: $0, pairPages: pairPages) }
 
             readingContent(visibleSpread, pairPages: pairPages)
                 // The overlays never change the viewport used to lay out the pages.
@@ -222,7 +235,7 @@ struct CommunityPageView: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if showsTools, novel == nil, let pageIndex {
+                    if showsTools, novel == nil, !needsReadingModeDetection, let pageIndex {
                         if readingMode == .webtoon {
                             Text("\(pageIndex + 1) / \(pages.count)")
                                 .font(.caption.monospacedDigit())
@@ -252,6 +265,9 @@ struct CommunityPageView: View {
         }
         .task(id: chapter.key) {
             await loadPages()
+        }
+        .task(id: needsReadingModeDetection) {
+            if needsReadingModeDetection { await detectReadingMode() }
         }
         .task(id: pageDrag?.id) { [drag = pageDrag] in
             if let drag { await loadDragPreview(drag) }
@@ -291,6 +307,11 @@ struct CommunityPageView: View {
                 onRead: recordNovelPosition,
                 onAdvanceChapter: { selectNextChapter() }
             )
+        } else if needsReadingModeDetection {
+            ProgressView("正在识别阅读方式…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onToggleTools)
         } else if readingMode == .webtoon, let pageIndex {
             CommunityWebtoonView(
                 chapterTitle: chapter.communityDisplayTitle,
@@ -408,6 +429,9 @@ struct CommunityPageView: View {
                 }
             }
 
+            if preferredReadingMode == .automatic, detectedReadingMode != nil {
+                Text("已识别为：\(readingMode.title)")
+            }
             if readingMode == .webtoon {
                 Section("Webtoon · 全局设置") {
                     Toggle("两侧留白（Pillarbox）", isOn: webtoonPreferences.$pillarbox)
@@ -521,21 +545,11 @@ struct CommunityPageView: View {
         }
     }
 
-    private func isSinglePage(_ index: Int) -> Bool {
-        singlePageOverrides.contains(index) || (firstPageAlone && index == 0)
-    }
-
     private func spread(containing index: Int, pairPages: Bool) -> ClosedRange<Int> {
-        guard pairPages, !isSinglePage(index) else { return index...index }
-
-        // Each isolated page ends one run of pages that can be paired.
-        let previousOverride = singlePageOverrides.lazy.filter { $0 < index }.max() ?? -1
-        let previousSingle = max(previousOverride, firstPageAlone ? 0 : -1)
-        let firstPaired = previousSingle + 1
-        let start = index - (index - firstPaired) % 2
-        let partner = start + 1
-        let end = pages.indices.contains(partner) && !isSinglePage(partner) ? partner : start
-        return start...end
+        CommunityMangaLayoutRules.spread(
+            containing: index, pageCount: pages.count, pairPages: pairPages,
+            singlePages: singlePageOverrides.union(widePages), firstPageAlone: firstPageAlone
+        )
     }
 
     private func setSinglePage(_ index: Int, enabled: Bool) {
@@ -573,7 +587,8 @@ struct CommunityPageView: View {
                 from: visibleSpread, to: target, rightToLeft: readingMode == .rightToLeft, style: turnStyle
             )
         }
-        pageIndex = target.lowerBound
+        // The actual adjacent page remains the anchor if decoding later changes the pairing.
+        pageIndex = index
     }
 
     private func clearTurns() {
@@ -638,7 +653,7 @@ struct CommunityPageView: View {
             .accessibilityHidden(true)
         }
         .task(id: SpreadRequest(pages: indices, retry: spreadRetry)) {
-            await showSpread(indices)
+            await showSpread(indices, pairPages: pairPages)
         }
     }
 
@@ -816,6 +831,8 @@ struct CommunityPageView: View {
             content[index] = .success(page)
         }
         guard !Task.isCancelled, pageDrag?.id == drag.id, pageDrag?.returning == false else { return }
+        // A wide page should never appear as half of a spread, even in a drag preview.
+        guard drag.plan.to.count == 1 || widePageIndices(in: content).isEmpty else { return }
         pageDrag?.incoming = DisplayedSpread(indices: drag.plan.to, content: content)
     }
 
@@ -833,7 +850,9 @@ struct CommunityPageView: View {
             return
         }
         clearTurns()
-        let index = incoming.indices.lowerBound
+        let adjacent = destination(from: outgoing.indices, by: drag.side.pageOffset(rightToLeft: readingMode == .rightToLeft))
+        let index = incoming.indices.contains(adjacent) ? adjacent : incoming.indices.lowerBound
+        widePages.formUnion(widePageIndices(in: incoming.content))
         activeTurn = ActiveTurn(plan: drag.plan, outgoing: outgoing, startingProgress: drag.progress, grip: drag.grip)
         pageIndex = index
         displayedSpread = incoming
@@ -865,6 +884,9 @@ struct CommunityPageView: View {
             Button("取消单页展示", systemImage: "rectangle.portrait.slash") {
                 setSinglePage(index, enabled: false)
             }
+        } else if widePages.contains(index) {
+            Button("宽图自动单页") { }
+                .disabled(true)
         } else if firstPageAlone && index == 0 {
             Button("首页单独展示已开启") { }
                 .disabled(true)
@@ -972,15 +994,49 @@ struct CommunityPageView: View {
         }
     }
 
-    private func showSpread(_ indices: ClosedRange<Int>) async {
+    private func detectReadingMode() async {
+        guard needsReadingModeDetection else { return }
+        let sampleIndices = Array(pages.indices.lazy.filter { pages[$0].isImagePage }.prefix(CommunityMangaLayoutRules.sampleLimit))
+        var sizes: [CGSize] = []
+        var sampledWidePages: Set<Int> = []
+        var opening: (Int, CommunityReaderPage)?
+        for index in sampleIndices {
+            guard !Task.isCancelled, needsReadingModeDetection else { return }
+            guard let page = try? await loadPage(at: index), case .image(let image) = page else { continue }
+            if index == pageIndex { opening = (index, page) }
+            sizes.append(image.size)
+            if CommunityMangaLayoutRules.isWidePage(image.size) { sampledWidePages.insert(index) }
+            if CommunityMangaLayoutRules.isVeryTallPage(image.size)
+                || (sizes.count >= 2 && CommunityMangaLayoutRules.detectMode(in: sizes) == .webtoon) { break }
+        }
+        guard !Task.isCancelled, needsReadingModeDetection else { return }
+        if let opening { modeSample = (index: opening.0, page: opening.1) }
+        widePages.formUnion(sampledWidePages)
+        detectedReadingMode = CommunityMangaLayoutRules.detectMode(in: sizes)
+    }
+
+    private func widePageIndices(in content: [Int: Result<CommunityReaderPage, Error>]) -> Set<Int> {
+        Set(content.compactMap { index, page in
+            guard case .success(.image(let image)) = page, CommunityMangaLayoutRules.isWidePage(image.size) else { return nil }
+            return index
+        })
+    }
+
+    private func showSpread(_ indices: ClosedRange<Int>, pairPages: Bool) async {
         guard !Task.isCancelled, readingMode != .webtoon else { return }
         // A completed drag may have already installed and recorded these decoded pages.
         if let displayedSpread, displayedSpread.indices == indices, displayedSpread.hasAllImages { return }
         let previous = displayedSpread?.content ?? [:]
+        let staged = regroupedPages
+        regroupedPages = [:]
         var content: [Int: Result<CommunityReaderPage, Error>] = [:]
 
         for index in indices {
             guard !Task.isCancelled else { return }
+            if let page = staged[index] {
+                content[index] = .success(page)
+                continue
+            }
             if case .success(let page)? = previous[index] {
                 content[index] = .success(page)
                 continue
@@ -997,6 +1053,17 @@ struct CommunityPageView: View {
 
         guard !Task.isCancelled, readingMode != .webtoon,
               let pageIndex, indices.contains(pageIndex) else { return }
+        widePages.formUnion(widePageIndices(in: content))
+        let resolved = spread(containing: pageIndex, pairPages: pairPages)
+        if resolved != indices {
+            // Replan before displaying or recording either page. Retain these two decodes for the next task.
+            regroupedPages = content.compactMapValues { try? $0.get() }
+            if let previous = pendingTurn, previous.to == indices {
+                pendingTurn = CommunityMangaTurn(from: previous.from, to: resolved,
+                                                 rightToLeft: readingMode == .rightToLeft, style: previous.style)
+            }
+            return
+        }
         let displayed = DisplayedSpread(indices: indices, content: content)
         if let pendingTurn, pendingTurn.to == indices, pendingTurn.style == turnStyle,
            let outgoing = displayedSpread, outgoing.indices == pendingTurn.from,
@@ -1020,7 +1087,12 @@ struct CommunityPageView: View {
     }
 
     private func loadPage(at index: Int) async throws -> CommunityReaderPage {
+        try Task.checkCancellation()
         guard pages.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
+        if let sample = modeSample, sample.index == index {
+            modeSample = nil
+            return sample.page
+        }
         switch pages[index] {
         case .online(let page, let source):
             return try await preloader.page(page, at: index, chapterKey: chapter.key, source: source)
