@@ -13,18 +13,20 @@ struct CommunityChaptersView: View {
     }
 
     @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(CommunityReaderPresentation.self) private var reader
     @State private var libraryError: String?
     @State private var details: AidokuRunner.Manga?
     @State private var chapters: [AidokuRunner.Chapter] = []
+    @State private var hasLoadedCatalogue = false
     @State private var status = "正在加载章节…"
     @State private var continuation: Continuation?
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
 
     var body: some View {
-        chapterList.task(id: manga.key) { await loadMangaDetails() }
+        chapterList.task(id: libraryEntry.id) { await loadMangaDetails() }
     }
 
     private var chapterList: some View {
@@ -220,6 +222,7 @@ struct CommunityChaptersView: View {
                 try library.remove(entry.id)
             } else {
                 try library.add(entry)
+                if hasLoadedCatalogue { updates.recordCatalogue(chapters, for: entry.id) }
             }
         } catch {
             libraryError = "更新书库失败：\(error.localizedDescription)"
@@ -238,7 +241,7 @@ struct CommunityChaptersView: View {
         }
 
         do {
-            let available: [AidokuRunner.Chapter]
+            let available: [AidokuRunner.Chapter]?
             if let returned = updated?.chapters {
                 available = returned
             } else {
@@ -248,11 +251,15 @@ struct CommunityChaptersView: View {
                     needsDetails: false,
                     needsChapters: true
                 )
-                available = chaptersOnly.chapters ?? []
+                available = chaptersOnly.chapters
             }
 
             guard !Task.isCancelled else { return }
-            chapters = available
+            chapters = available ?? []
+            hasLoadedCatalogue = available != nil
+            if let available, library.contains(libraryEntry.id) {
+                updates.recordCatalogue(available, for: libraryEntry.id)
+            }
             refreshContinuation()
             status = chapters.isEmpty ? "图源没有返回可显示的章节。" : ""
         } catch {

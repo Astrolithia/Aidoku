@@ -44,6 +44,26 @@ struct CommunityLibraryQueryChecks {
         try expect(Query(text: "", sourceID: nil, order: .libraryOrder, categoryID: UUID())
             .matchingIndices(in: categorized, locale: locale).isEmpty, "empty or unknown categories do not show unrelated works")
 
+        let unread: [CommunityLibraryChapterSnapshot.UnreadState] = [.hasUnread, .noUnread, .unknown, .hasUnread, .unknown]
+        var checked: [Int] = []
+        let matchingUnread = Query(text: "漫畫", sourceID: "zh.first", order: .title, categoryID: later, unreadOnly: true)
+            .matchingIndices(in: categorized, locale: locale) { index in
+                checked.append(index)
+                return unread[index]
+            }
+        try expect(matchingUnread == [0] && checked == [0, 1],
+                   "unread matching intersects title, source and category, and only looks up eligible works")
+        let unknown = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, unreadOnly: true)
+            .matchingIndices(in: categorized, locale: locale) { unread[$0] }
+        try expect(unknown.isEmpty, "unknown is excluded, not treated as a chapter to read")
+        checked.removeAll()
+        let all = Query(text: "", sourceID: nil, order: .libraryOrder)
+            .matchingIndices(in: categorized, locale: locale) { index in
+                checked.append(index)
+                return unread[index]
+            }
+        try expect(all == [0, 1, 2, 3, 4] && checked.isEmpty, "turning the toggle off restores all titles without checking progress")
+
         let sources = Query.sourceOptions(from: [
             ("zh.first", " Shared "), ("zh.first", "Older display name"), ("zh.second", "Shared"), ("zh.other", " ")
         ])

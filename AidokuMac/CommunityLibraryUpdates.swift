@@ -4,16 +4,7 @@ import Foundation
 
 @MainActor
 final class CommunityLibraryUpdates: ObservableObject {
-    private struct Snapshot: Codable, Equatable {
-        let sourceID: String
-        let mangaKey: String
-        var known: Set<String>
-        var new: Set<String>
-
-        var id: CommunityLibraryEntry.ID {
-            .init(sourceID: sourceID, mangaKey: mangaKey)
-        }
-    }
+    private typealias Snapshot = CommunityLibraryChapterSnapshot
 
     private enum RefreshError: LocalizedError {
         case sourceNotInstalled
@@ -33,13 +24,16 @@ final class CommunityLibraryUpdates: ObservableObject {
     @Published private(set) var failures: [String] = []
     @Published private(set) var storageError: String?
     private var loadFailed = false
+    private var catalogueTimes: [CommunityLibraryEntry.ID: ContinuousClock.Instant] = [:]
 
     init() {
         do {
             let file = try Self.fileURL()
             let data = try Data(contentsOf: file)
             let items = try JSONDecoder().decode([Snapshot].self, from: data)
-            snapshots = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            snapshots = Dictionary(items.map { item in
+                (CommunityLibraryEntry.ID(sourceID: item.sourceID, mangaKey: item.mangaKey), item)
+            }, uniquingKeysWith: { _, last in last })
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // The first successful check establishes the baseline.
         } catch {
@@ -52,9 +46,32 @@ final class CommunityLibraryUpdates: ObservableObject {
         snapshots[id]?.new.count ?? 0
     }
 
+    func unreadState(for id: CommunityLibraryEntry.ID) -> CommunityLibraryChapterSnapshot.UnreadState {
+        snapshots[id]?.unreadState { chapterKey in
+            CommunityChapterProgress(sourceID: id.sourceID, mangaKey: id.mangaKey, chapterKey: chapterKey).isCompleted
+        } ?? .unknown
+    }
+
+    /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
+    func recordCatalogue(_ chapters: [AidokuRunner.Chapter], for id: CommunityLibraryEntry.ID) {
+        guard !loadFailed else { return }
+        var snapshot = snapshots[id] ?? Snapshot(sourceID: id.sourceID, mangaKey: id.mangaKey)
+        snapshot.replaceCatalogue(with: Self.readableKeys(chapters))
+        do {
+            if snapshots[id] != snapshot {
+                var updated = snapshots
+                updated[id] = snapshot
+                try save(updated)
+            }
+            catalogueTimes[id] = .now
+        } catch {
+            storageError = "保存章节目录失败：\(error.localizedDescription)"
+        }
+    }
+
     func clearBadge(for id: CommunityLibraryEntry.ID) {
         guard !loadFailed, var snapshot = snapshots[id], !snapshot.new.isEmpty else { return }
-        snapshot.new.removeAll()
+        snapshot.clearBadge()
         var updated = snapshots
         updated[id] = snapshot
         do {
@@ -73,7 +90,7 @@ final class CommunityLibraryUpdates: ObservableObject {
         defer { isRefreshing = false }
 
         var sourceCache: [String: Result<LoadedCommunitySource, Error>] = [:]
-        var observations: [(CommunityLibraryEntry, Set<String>)] = []
+        var observations: [(entry: CommunityLibraryEntry, keys: Set<String>, observedAt: ContinuousClock.Instant)] = []
         var errors: [String] = []
 
         // Request chapters sequentially and reuse each source for this refresh.
@@ -102,8 +119,7 @@ final class CommunityLibraryUpdates: ObservableObject {
                     needsChapters: true
                 )
                 guard let chapters = result.chapters else { throw RefreshError.noChapterList }
-                let readable = Set(chapters.lazy.filter { !$0.locked }.map(\.key))
-                observations.append((entry, readable))
+                observations.append((entry, Self.readableKeys(chapters), .now))
             } catch {
                 errors.append("\(entry.title)（\(entry.sourceName)）：\(error.localizedDescription)")
             }
@@ -120,31 +136,30 @@ final class CommunityLibraryUpdates: ObservableObject {
         var baselines = 0
         var titlesWithUpdates = 0
         var detected = 0
-        for (entry, readable) in observations {
-            if var snapshot = updated[entry.id] {
-                let added = readable.subtracting(snapshot.known)
-                snapshot.known.formUnion(readable)
-                snapshot.new.formIntersection(readable)
-                snapshot.new.formUnion(added)
-                updated[entry.id] = snapshot
-
-                if !added.isEmpty {
-                    titlesWithUpdates += 1
-                    detected += added.count
-                }
-            } else {
-                updated[entry.id] = Snapshot(
-                    sourceID: entry.sourceID,
-                    mangaKey: entry.mangaKey,
-                    known: readable,
-                    new: []
-                )
+        var times = catalogueTimes
+        for (entry, keys, observedAt) in observations {
+            let id = entry.id
+            var snapshot = updated[id] ?? Snapshot(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
+            switch snapshot.updateBadgeBaseline(with: keys) {
+            case .baseline:
                 baselines += 1
+            case .checked(let newCount) where newCount > 0:
+                titlesWithUpdates += 1
+                detected += newCount
+            case .checked:
+                break
             }
+            // A detail opened during a long refresh might already have supplied a newer catalogue.
+            if times[id].map({ $0 <= observedAt }) ?? true {
+                snapshot.replaceCatalogue(with: keys)
+                times[id] = observedAt
+            }
+            updated[id] = snapshot
         }
 
         do {
             if updated != snapshots { try save(updated) }
+            catalogueTimes = times
             var notes: [String] = []
             if detected > 0 {
                 notes.append("\(titlesWithUpdates) 本漫画有 \(detected) 话新章。")
@@ -158,6 +173,10 @@ final class CommunityLibraryUpdates: ObservableObject {
         } catch {
             storageError = "保存新章记录失败：\(error.localizedDescription)"
         }
+    }
+
+    private static func readableKeys(_ chapters: [AidokuRunner.Chapter]) -> Set<String> {
+        Snapshot.readableKeys(from: chapters.map { (key: $0.key, locked: $0.locked) })
     }
 
     private func save(_ updated: [CommunityLibraryEntry.ID: Snapshot]) throws {

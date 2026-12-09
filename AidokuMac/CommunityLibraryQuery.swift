@@ -30,16 +30,21 @@ nonisolated struct CommunityLibraryQuery: Sendable {
     let sourceID: String?
     let order: Order
     var categoryID: UUID? = nil
+    var unreadOnly = false
 
-    func matchingIndices(in items: [Item], locale: Locale = .current) -> [Int] {
+    func matchingIndices(
+        in items: [Item], locale: Locale = .current,
+        unreadState: (Int) -> CommunityLibraryChapterSnapshot.UnreadState = { _ in .unknown }
+    ) -> [Int] {
         let terms = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let matches = items.indices.filter { index in
             let item = items[index]
             guard sourceID == nil || item.sourceID == sourceID else { return false }
             if let categoryID, !item.categoryIDs.contains(categoryID) { return false }
-            return terms.allSatisfy { term in
+            guard terms.allSatisfy({ term in
                 item.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale) != nil
-            }
+            }) else { return false }
+            return !unreadOnly || unreadState(index) == .hasUnread
         }
 
         switch order {

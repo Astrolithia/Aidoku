@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 import SwiftUI
 
 struct CommunityLibraryView: View {
@@ -29,6 +31,8 @@ struct CommunityLibraryView: View {
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
     @State private var sourceFilter: String?
+    @State private var unreadOnly = false
+    @State private var unreadProgressRevision = 0
     @State private var categoryFilter: UUID?
     @State private var categorySheet: CategorySheet?
     @State private var selection: Selection?
@@ -82,6 +86,10 @@ struct CommunityLibraryView: View {
         .onChange(of: library.categoryIndex.categories.map(\.id)) { _, categoryIDs in
             if let categoryFilter, !categoryIDs.contains(categoryFilter) { self.categoryFilter = nil }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)) { _ in
+            // Returning from details also recomputes the query; this covers progress marked in another window.
+            if unreadOnly, selection == nil { unreadProgressRevision &+= 1 }
+        }
         .sheet(item: $categorySheet) { sheet in
             switch sheet {
             case .manage:
@@ -127,11 +135,13 @@ struct CommunityLibraryView: View {
                     Text(source.title).tag(Optional(source.id))
                 }
             }
+            Divider()
+            Toggle("有未读章节", isOn: $unreadOnly)
         } label: {
-            Label("书库排序与筛选", systemImage: "line.3.horizontal.decrease.circle")
+            Label("书库排序与筛选", systemImage: unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .disabled(sources.isEmpty || library.loadError != nil)
-        .help("排序与图源筛选")
+        .help("排序、图源和未读筛选")
     }
 
     private var visibleEntries: [CommunityLibraryEntry] {
@@ -142,8 +152,10 @@ struct CommunityLibraryView: View {
             CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id],
                                        categoryIDs: membership[entry.id] ?? [])
         }
-        let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder, categoryID: activeCategory?.id)
-        return query.matchingIndices(in: items).map { entries[$0] }
+        _ = unreadProgressRevision
+        let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder,
+                                          categoryID: activeCategory?.id, unreadOnly: unreadOnly)
+        return query.matchingIndices(in: items) { updates.unreadState(for: entries[$0].id) }.map { entries[$0] }
     }
 
     private var libraryList: some View {
@@ -163,9 +175,28 @@ struct CommunityLibraryView: View {
                 )
             } else {
                 updateStatus
+                if unreadOnly {
+                    HStack(spacing: 8) {
+                        Label("有未读章节", systemImage: "book.closed")
+                            .font(.subheadline.weight(.medium))
+                        Text("未获取章节目录的作品不参与筛选")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("清除未读筛选") { unreadOnly = false }
+                    }
+                }
 
                 let matches = visibleEntries
-                if matches.isEmpty {
+                if matches.isEmpty && unreadOnly {
+                    ContentUnavailableView {
+                        Label("没有符合条件的未读作品", systemImage: "book.closed")
+                    } description: {
+                        Text("仅按已获取的章节判断。可打开作品详情或点「检查新章」更新目录。")
+                    } actions: {
+                        Button("清除搜索与筛选", action: clearFilters)
+                    }
+                } else if matches.isEmpty {
                     let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
                     ContentUnavailableView {
                         Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
@@ -173,11 +204,7 @@ struct CommunityLibraryView: View {
                     } description: {
                         Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
                     } actions: {
-                        Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选") {
-                            searchText = ""
-                            sourceFilter = nil
-                            categoryFilter = nil
-                        }
+                        Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: clearFilters)
                     }
                 } else {
                     ScrollView {
@@ -191,6 +218,13 @@ struct CommunityLibraryView: View {
                 }
             }
         }
+    }
+
+    private func clearFilters() {
+        searchText = ""
+        sourceFilter = nil
+        categoryFilter = nil
+        unreadOnly = false
     }
 
     @ViewBuilder
