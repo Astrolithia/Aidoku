@@ -29,6 +29,7 @@ struct CommunitySourceContentView: View {
     let onBack: () -> Void
 
     @AppStorage("browse.community.resultLayout") private var resultLayout = ResultLayout.coverCards
+    @AppStorage private var searchPresetData: Data?
     @State private var tab: Tab
     @State private var home: AidokuRunner.Home?
     @State private var homeError: String?
@@ -37,10 +38,12 @@ struct CommunitySourceContentView: View {
     @State private var searchFilters: [CommunityBrowseFilter] = []
     @State private var filterOverrides: [String: FilterValue] = [:]
     @State private var isLoadingFilters = false
+    @State private var didLoadSearchFilters = false
     @State private var filterError: String?
     @State private var query = ""
     @State private var isSearchPresented = false
     @State private var showsSettings = false
+    @State private var showsSearchPreset = false
     @State private var lastSearch: String?
     @State private var request: Request?
     @State private var results: [AidokuRunner.Manga] = []
@@ -74,6 +77,7 @@ struct CommunitySourceContentView: View {
     init(loaded: LoadedCommunitySource, onBack: @escaping () -> Void) {
         self.loaded = loaded
         self.onBack = onBack
+        _searchPresetData = AppStorage(CommunitySourceSearchPreset.storageKey(for: loaded.source.key))
         _tab = State(initialValue: loaded.source.features.providesHome ? .home : .search)
     }
 
@@ -152,6 +156,14 @@ struct CommunitySourceContentView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    showsSearchPreset = true
+                } label: {
+                    Label("搜索预设", systemImage: "bookmark").labelStyle(.iconOnly)
+                }
+                .help("搜索预设")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
                     showsSettings = true
                 } label: {
                     Label("图源配置", systemImage: "gearshape").labelStyle(.iconOnly)
@@ -162,6 +174,97 @@ struct CommunitySourceContentView: View {
         .sheet(isPresented: $showsSettings) {
             CommunitySourceSettingsView(source: loaded.source, onSignIn: retryAfterSignIn, session: loaded.session)
         }
+        .sheet(isPresented: $showsSearchPreset) { searchPresetSheet }
+    }
+
+    private var searchPresetSheet: some View {
+        let saved = CommunitySourceSearchPreset(data: searchPresetData)
+        let current = currentSearchPreset
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("搜索预设").font(.headline)
+                Spacer()
+                Button("完成") { showsSearchPreset = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+            Text(loaded.source.name).foregroundStyle(.secondary)
+            Divider()
+            if let saved {
+                savedSearchControls(saved)
+            } else {
+                Text("还没有保存搜索预设。").foregroundStyle(.secondary)
+            }
+            Divider()
+            if let current {
+                Button(saved == nil ? "保存当前搜索" : "用当前搜索替换") {
+                    searchPresetData = current.encoded()
+                }
+                .disabled(current == saved)
+            } else {
+                Text("在此图源提交一次搜索或按筛选浏览后，即可保存。")
+                    .foregroundStyle(.secondary)
+            }
+            Text("每个图源保存一套关键词和手动设置的筛选；未修改的筛选仍使用图源默认值。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(20)
+        .frame(width: 410, alignment: .leading)
+    }
+
+    private var currentSearchPreset: CommunitySourceSearchPreset? {
+        guard case .search(let query, let filters)? = request?.kind else { return nil }
+        return CommunitySourceSearchPreset(query: query, submitted: filters, filters: searchFilters)
+    }
+
+    @ViewBuilder
+    private func savedSearchControls(_ preset: CommunitySourceSearchPreset) -> some View {
+        let needsFilters = preset.query == nil || (preset.hasFilters && acceptsTitleFilters)
+        let waitingForFilters = needsFilters && !didLoadSearchFilters
+        let resolution = preset.resolve(against: searchFilters, acceptsTitleFilters: acceptsTitleFilters)
+        LabeledContent("关键词", value: preset.query ?? "无关键词")
+        if waitingForFilters {
+            if filterError == nil {
+                ProgressView("正在读取图源筛选…").controlSize(.small)
+            } else {
+                Text("无法检查已保存的筛选，请重新打开图源后重试。").foregroundStyle(.secondary)
+            }
+        } else if preset.query == nil && !canBrowseByFilter {
+            Text("此图源已不支持无关键词筛选浏览。").foregroundStyle(.secondary)
+        } else {
+            if !resolution.selections.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(resolution.selections) { selection in
+                            Text(selection.label)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 96)
+            }
+            if resolution.omittedCount > 0 {
+                Text("有 \(resolution.omittedCount) 项筛选已不适用，应用时会跳过。")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        HStack {
+            Button(preset.query == nil ? "应用并浏览" : "应用并搜索") {
+                applySearchPreset(preset, resolution: resolution)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(waitingForFilters || (preset.query == nil && !canBrowseByFilter))
+            Spacer()
+            Button("删除预设", role: .destructive) { searchPresetData = nil }
+        }
+    }
+
+    private func applySearchPreset(_ preset: CommunitySourceSearchPreset, resolution: CommunitySourceSearchPreset.Resolution) {
+        filterOverrides = resolution.overrides
+        query = preset.query ?? ""
+        lastSearch = preset.query
+        showsSearchPreset = false
+        select(preset.query == nil ? .browse : .search)
     }
 
     private func retryAfterSignIn() {
@@ -578,6 +681,7 @@ struct CommunitySourceContentView: View {
             var seen: Set<String> = []
             searchFilters = declared.compactMap { CommunityBrowseFilter($0) }
                 .filter { seen.insert($0.id).inserted }
+            didLoadSearchFilters = true
             if canBrowseByFilter, tab == .search, request == nil, !isSearchPresented {
                 select(.browse)
             }
