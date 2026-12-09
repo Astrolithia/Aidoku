@@ -27,7 +27,22 @@ struct CommunityNovelPageTurnChecks {
                    && CommunityNovelPageTurn(from: first, to: NSRange(location: 275, length: 0), rightToLeft: false) == nil
                    && CommunityNovelPageTurn(from: first, to: NSRange(location: NSNotFound, length: 1), rightToLeft: false) == nil,
                    "overlapping or invalid page ranges do not animate")
-        print("Community novel page turn checks passed")
+        let pages = [first, second, third]
+        try expect(CommunityNovelPageTurn.fromEdge(.right, horizontal: -85, vertical: 5, pageIndex: 1,
+                                                  ranges: pages, rightToLeft: false)?.to == third,
+                   "pulling in from the right advances an LTR novel")
+        try expect(CommunityNovelPageTurn.fromEdge(.right, horizontal: -85, vertical: 5, pageIndex: 1,
+                                                  ranges: pages, rightToLeft: true)?.to == first,
+                   "the same edge goes back in RTL rather than selecting the wrong page")
+        try expect(CommunityNovelPageTurn.fromEdge(.left, horizontal: -85, vertical: 5, pageIndex: 1,
+                                                  ranges: pages, rightToLeft: false) == nil
+                   && CommunityNovelPageTurn.fromEdge(.left, horizontal: 12, vertical: 35, pageIndex: 1,
+                                                      ranges: pages, rightToLeft: false) == nil,
+                   "outward and vertical drags don't turn from a novel edge")
+        try expect(CommunityNovelPageTurn.fromEdge(.right, horizontal: -85, vertical: 5, pageIndex: 2,
+                                                  ranges: pages, rightToLeft: false) == nil,
+                   "dragging on the final novel page cannot jump chapters")
+        print("Community novel page turn and edge drag checks passed")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

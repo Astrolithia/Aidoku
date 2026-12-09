@@ -105,6 +105,8 @@ private struct CommunityNovelPagedView: View {
 
     @State private var ranges: [NSRange] = []
     @State private var pageTurn: CommunityNovelPageTurn?
+    @State private var edgeDrag: CommunityNovelEdgeDrag?
+    @GestureState private var isDraggingEdge = false
     @State private var focusRequest = 0
 
     var body: some View {
@@ -113,13 +115,23 @@ private struct CommunityNovelPagedView: View {
                 width: max(1, floor(min(752, geometry.size.width) - typography.horizontalPadding * 2)),
                 height: max(1, floor(geometry.size.height - 48))
             )
-            paginatedBody(size: size)
+            paginatedBody(size: size, viewportWidth: geometry.size.width)
                 .onChange(of: Layout(size: size, typography: typography), initial: true) { _, layout in
-                    pageTurn = nil
+                    cancelTurns()
                     ranges = CommunityNovelTextLayout.pageRanges(in: text, size: layout.size)
                     // Preserve the actual character offset across repagination.
                     reportPage()
                 }
+        }
+        .onChange(of: animates) { _, _ in cancelTurns() }
+        .onChange(of: direction) { _, _ in cancelTurns() }
+        .onChange(of: isDraggingEdge) { _, isDragging in
+            if !isDragging, let drag = edgeDrag {
+                Task {
+                    await Task.yield()
+                    if !isDraggingEdge, edgeDrag?.id == drag.id { returnDrag(drag.id) }
+                }
+            }
         }
     }
 
@@ -128,7 +140,7 @@ private struct CommunityNovelPagedView: View {
     }
 
     @ViewBuilder
-    private func paginatedBody(size: CGSize) -> some View {
+    private func paginatedBody(size: CGSize, viewportWidth: CGFloat) -> some View {
         if let index = pageIndex {
             CommunityNovelPageSurface(
                 text: text,
@@ -136,6 +148,10 @@ private struct CommunityNovelPagedView: View {
                 typography: typography,
                 animates: animates,
                 turn: pageTurn,
+                edgeDrag: edgeDrag,
+                onDragFinished: { id in
+                    if edgeDrag?.id == id { edgeDrag = nil }
+                },
                 onContentClick: {
                     focusRequest &+= 1
                     onContentClick()
@@ -148,6 +164,7 @@ private struct CommunityNovelPagedView: View {
                     .frame(width: 1, height: 1)
                     .accessibilityHidden(true)
             }
+            .overlay { edgeDragTargets(size: size, viewportWidth: viewportWidth) }
             .overlay(alignment: .bottom) {
                 if showsTools {
                     pageControls(index)
@@ -197,15 +214,85 @@ private struct CommunityNovelPagedView: View {
         return true
     }
 
+    private func edgeDragTargets(size: CGSize, viewportWidth: CGFloat) -> some View {
+        let margin = max(0, (viewportWidth - size.width) / 2)
+        let band = min(36, max(3, margin))
+        return HStack(spacing: 0) {
+            dragTarget(.left, width: band, pageSize: size)
+            Spacer(minLength: 0)
+            dragTarget(.right, width: band, pageSize: size)
+        }
+        .padding(.horizontal, max(0, margin - band))
+        .frame(height: size.height)
+        .accessibilityHidden(true)
+    }
+
+    private func dragTarget(_ side: CommunityMangaTurnInput.Side, width: CGFloat, pageSize: CGSize) -> some View {
+        Color.clear
+            .frame(width: width, height: pageSize.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 10)
+                .updating($isDraggingEdge) { _, state, _ in state = true }
+                .onChanged { value in updateDrag(value, side: side, size: pageSize) }
+                .onEnded { value in endDrag(value, side: side, width: pageSize.width) })
+    }
+
+    private func updateDrag(_ value: DragGesture.Value, side: CommunityMangaTurnInput.Side, size: CGSize) {
+        let translation = value.translation
+        if edgeDrag == nil {
+            guard let pageIndex, let turn = CommunityNovelPageTurn.fromEdge(
+                side, horizontal: translation.width, vertical: translation.height,
+                pageIndex: pageIndex, ranges: ranges, rightToLeft: direction == .rightToLeft
+            ) else { return }
+            pageTurn = nil
+            edgeDrag = CommunityNovelEdgeDrag(side: side, turn: turn)
+        }
+        guard var drag = edgeDrag, drag.side == side, !drag.returning else { return }
+        drag.progress = CommunityMangaTurnInput.dragProgress(horizontal: translation.width, width: size.width, from: side)
+        drag.grip = .init(startY: value.startLocation.y, translationY: translation.height, in: CGRect(origin: .zero, size: size))
+        edgeDrag = drag
+    }
+
+    private func endDrag(_ value: DragGesture.Value, side: CommunityMangaTurnInput.Side, width: CGFloat) {
+        guard let drag = edgeDrag, drag.side == side, !drag.returning else { return }
+        if CommunityMangaTurnInput.commitsDrag(horizontal: value.translation.width, predicted: value.predictedEndTranslation.width,
+                                               width: width, from: side) {
+            go(to: drag.turn)
+        } else {
+            returnDrag(drag.id)
+        }
+    }
+
+    private func returnDrag(_ id: UUID) {
+        guard let drag = edgeDrag, drag.id == id, !drag.returning else { return }
+        if animates, drag.progress > 0 {
+            edgeDrag?.returning = true
+            // An appearance or layout change can remove the renderer mid-return.
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                if edgeDrag?.id == id { edgeDrag = nil }
+            }
+        } else {
+            edgeDrag = nil
+        }
+    }
+
+    private func cancelTurns() {
+        pageTurn = nil
+        edgeDrag = nil
+    }
+
     private func turn(by delta: Int) {
-        guard let pageIndex, ranges.indices.contains(pageIndex + delta) else { return }
-        let destination = ranges[pageIndex + delta]
-        pageTurn = animates ? CommunityNovelPageTurn(
-            from: ranges[pageIndex],
-            to: destination,
-            rightToLeft: direction == .rightToLeft
-        ) : nil
-        offset = destination.location
+        guard let pageIndex, ranges.indices.contains(pageIndex + delta),
+              let turn = CommunityNovelPageTurn(from: ranges[pageIndex], to: ranges[pageIndex + delta],
+                                                rightToLeft: direction == .rightToLeft) else { return }
+        go(to: turn)
+    }
+
+    private func go(to turn: CommunityNovelPageTurn) {
+        edgeDrag = nil
+        pageTurn = animates ? turn : nil
+        offset = turn.to.location
         focusRequest &+= 1
         reportPage()
     }
