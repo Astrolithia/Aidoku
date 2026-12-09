@@ -20,6 +20,8 @@ struct LocalReaderView: View {
     @Binding var session: Session
     @State private var isPickingFile = false
     @State private var zoom = CommunityImageZoom()
+    @Environment(\.colorScheme) private var systemColorScheme
+    private var preferences = CommunityMangaPreferences()
     @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
 
     private let cbzType = UTType(filenameExtension: "cbz") ?? .zip
@@ -36,6 +38,9 @@ struct LocalReaderView: View {
                 CommunityZoomableImage(image: image, zoom: $zoom)
                     .contextMenu { CommunitySavePageImageButton(image: image, pageNumber: session.pageIndex + 1) }
                     .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(preferences.background.color(following: systemColorScheme))
+                    .environment(\.colorScheme, preferences.background.scheme(following: systemColorScheme))
             } else {
                 ContentUnavailableView {
                     Label("本地阅读", systemImage: "book")

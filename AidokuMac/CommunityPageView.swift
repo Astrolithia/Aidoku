@@ -105,6 +105,7 @@ struct CommunityPageView: View {
     let onShowSynopsis: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var systemColorScheme
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pagedFocusRequest = 0
     @State private var imageZooms: [Int: CommunityImageZoom] = [:]
@@ -185,6 +186,7 @@ struct CommunityPageView: View {
     }
     private var pagedLayout: CommunityMangaPreferences.PagedLayout { overrides.layout ?? defaults.layout }
     private var firstPageAlone: Bool { overrides.firstPageAlone ?? defaults.firstPageAlone }
+    private var mangaPaperColor: Color { defaults.background.color(following: systemColorScheme) }
     private var turnStyle: CommunityMangaTurn.Style? {
         defaults.turnAnimationStyle.effective(
             enabled: defaults.turnAnimationEnabled, isPaged: readingMode != .webtoon, reduceMotion: reduceMotion
@@ -225,7 +227,7 @@ struct CommunityPageView: View {
                             .padding(.bottom, 12)
                             .background {
                                 LinearGradient(
-                                    colors: [Color(nsColor: novel == nil ? .windowBackgroundColor : novelPreferences.theme.paperColor).opacity(0.92), .clear],
+                                    colors: [(novel == nil ? mangaPaperColor : Color(nsColor: novelPreferences.theme.paperColor)).opacity(0.92), .clear],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
@@ -263,6 +265,9 @@ struct CommunityPageView: View {
                     preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: nextChapter)
                 }
         }
+        .background(novel == nil ? mangaPaperColor : .clear)
+        // Keep the controls legible on this canvas without changing the window's appearance.
+        .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
         .task(id: chapter.key) {
             await loadPages()
         }
@@ -429,6 +434,11 @@ struct CommunityPageView: View {
                 }
             }
 
+            Picker("漫画背景（全局）", selection: defaults.$background) {
+                ForEach(CommunityMangaPreferences.ReadingBackground.allCases, id: \.self) { background in
+                    Text(background.title).tag(background)
+                }
+            }
             if preferredReadingMode == .automatic, detectedReadingMode != nil {
                 Text("已识别为：\(readingMode.title)")
             }
@@ -713,7 +723,7 @@ struct CommunityPageView: View {
         return CommunityMangaTurnSurface(
             turn: plan, curlPages: curl, grip: grip,
             outgoing: spreadPages(outgoing, pairPages: pairPages), incoming: spreadPages(incoming, pairPages: pairPages),
-            progress: progress
+            progress: progress, paperColor: mangaPaperColor
         )
     }
 

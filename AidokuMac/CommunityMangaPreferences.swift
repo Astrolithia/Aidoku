@@ -32,8 +32,33 @@ struct CommunityMangaPreferences: DynamicProperty {
         }
     }
 
+    enum ReadingBackground: String, CaseIterable {
+        case system, black, white
+
+        var title: String {
+            switch self {
+            case .system: "跟随系统"
+            case .black: "黑色"
+            case .white: "白色"
+            }
+        }
+
+        func scheme(following system: ColorScheme) -> ColorScheme {
+            switch self {
+            case .system: system
+            case .black: .dark
+            case .white: .light
+            }
+        }
+
+        func color(following system: ColorScheme) -> Color {
+            scheme(following: system) == .dark ? .black : .white
+        }
+    }
+
     // Keep explicit saved modes. Readers without a saved choice get automatic detection.
     @AppStorage("reader.community.direction") var mode = ReadingMode.automatic
+    @AppStorage("reader.community.mangaBackground") var background = ReadingBackground.system
     @AppStorage("reader.community.pagedLayout") var layout = PagedLayout.single
     @AppStorage("reader.community.firstPageAlone") var firstPageAlone = false
     @AppStorage("reader.community.pagesToPreload") var pagesToPreload = 2

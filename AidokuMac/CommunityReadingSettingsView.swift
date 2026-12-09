@@ -123,6 +123,12 @@ struct CommunityReadingSettingsView: View {
                         Text(layout.title).tag(layout)
                     }
                 }
+                Picker("漫画背景", selection: manga.$background) {
+                    ForEach(CommunityMangaPreferences.ReadingBackground.allCases, id: \.self) { background in
+                        Text(background.title).tag(background)
+                    }
+                }
+                .help("只改变漫画画面周围的底色，不改变原图。")
                 Toggle("首页单独展示", isOn: manga.$firstPageAlone)
                 Toggle("翻页动画", isOn: manga.$turnAnimationEnabled)
                     .help("只用于手动翻到相邻漫画页；系统启用「减少动态效果」时不播放。")

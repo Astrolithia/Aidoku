@@ -8,6 +8,7 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
     let outgoing: Spread
     let incoming: Spread
     let progress: CGFloat
+    let paperColor: Color
 
     var body: some View {
         GeometryReader { geometry in
@@ -28,7 +29,7 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            .background(.background)
+            .background(paperColor)
             .clipped()
         }
         .allowsHitTesting(false)
