@@ -14,9 +14,10 @@ struct CommunitySourceFilterBar: View {
                     filterMenu(filter)
                 }
                 if !overrides.isEmpty {
-                    Button("重置筛选", systemImage: "arrow.counterclockwise", action: onReset)
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
+                    Button(action: onReset) {
+                        pill(Label("重置筛选", systemImage: "arrow.counterclockwise"))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .controlSize(.small)
@@ -75,17 +76,21 @@ struct CommunitySourceFilterBar: View {
     }
 
     private func glassMenu<Items: View>(_ title: String, @ViewBuilder items: () -> Items) -> some View {
-        Menu(content: items) {
-            Text(title).lineLimit(1)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.visible)
-        .font(.callout)
-        // Native macOS menus can flatten custom labels. Pad the rendered menu, not its label.
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        .frame(minHeight: 24)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        // Native macOS menus can flatten custom labels. Size the pill around the rendered menu.
+        pill(
+            Menu(content: items) { Text(title).lineLimit(1) }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.visible)
+        )
+    }
+
+    private func pill<Content: View>(_ content: Content) -> some View {
+        content
+            .font(.callout)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .contentShape(Capsule())
+            .glassEffect(.regular.interactive(), in: Capsule())
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
