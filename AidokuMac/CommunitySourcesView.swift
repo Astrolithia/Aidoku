@@ -2,20 +2,8 @@ import AppKit
 import AidokuRunner
 import SwiftUI
 
-private struct CommunityCatalog: Decodable {
-    let name: String
-    let sources: [Entry]
-
-    struct Entry: Decodable, Identifiable {
-        let id: String
-        let name: String
-        let downloadURL: String
-        let version: Int
-    }
-}
-
 struct CommunitySourcesView: View {
-    @State private var catalog: CommunityCatalog?
+    @State private var catalog: CommunitySourceCatalog?
     @State private var installedSources: [InstalledCommunitySource] = []
     @State private var catalogError: String?
     @State private var sourceError: String?
@@ -113,7 +101,7 @@ struct CommunitySourcesView: View {
 
     private func installedSourceRow(
         _ source: InstalledCommunitySource,
-        update: CommunityCatalog.Entry?
+        update: CommunitySourceCatalog.Entry?
     ) -> some View {
         Button {
             Task { await openSource(source) }
@@ -176,15 +164,19 @@ struct CommunitySourcesView: View {
             if let icon = NSImage(contentsOf: url) {
                 Image(nsImage: icon).resizable().scaledToFit()
             } else {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(.quaternary)
-                    .overlay {
-                        Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary)
-                    }
+                sourceIconPlaceholder
             }
         }
         .frame(width: 32, height: 32)
         .clipShape(RoundedRectangle(cornerRadius: 7))
+    }
+
+    private var sourceIconPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .fill(.quaternary)
+            .overlay {
+                Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary)
+            }
     }
 
     private var installer: some View {
@@ -195,28 +187,37 @@ struct CommunitySourcesView: View {
                 || source.name.localizedStandardContains(query) || source.id.localizedStandardContains(query))
         }
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("安装扩展").font(.headline)
-                Spacer()
-                Button("刷新扩展目录", systemImage: "arrow.clockwise") {
-                    Task { await loadCatalog() }
-                }
-                .labelStyle(.iconOnly)
-                .help("刷新扩展目录")
-                .disabled(isBusy || isLoadingCatalog)
-                Button("完成") { showsInstaller = false }
-                    .keyboardShortcut(.cancelAction)
+        return VStack(alignment: .leading, spacing: 14) {
+            installerHeader
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("搜索扩展名称或 ID", text: $installQuery)
+                    .textFieldStyle(.plain)
             }
-            TextField("搜索扩展名称或 ID", text: $installQuery)
-                .textFieldStyle(.roundedBorder)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(.quaternary, in: Capsule())
 
-            if let error = installError ?? catalogError {
-                Text(error).foregroundStyle(.red)
+            if let error = installError ?? (catalog != nil ? catalogError : nil) {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
-            if catalog == nil && (isLoadingCatalog || catalogError == nil) {
-                ProgressView("正在加载扩展目录…")
+            if catalog == nil {
+                if let catalogError {
+                    ContentUnavailableView {
+                        Label("无法加载扩展目录", systemImage: "puzzlepiece.extension")
+                    } description: {
+                        Text(catalogError)
+                    } actions: {
+                        Button("重试") { Task { await loadCatalog() } }
+                            .buttonStyle(.glass)
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("正在加载扩展目录…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if available.isEmpty {
                 ContentUnavailableView(
                     query.isEmpty ? "没有可安装的扩展" : "没有匹配的扩展",
@@ -226,26 +227,87 @@ struct CommunitySourcesView: View {
                 List {
                     Section(catalog?.name ?? "社区扩展") {
                         ForEach(available) { source in
-                            HStack {
-                                Text(source.name)
-                                Spacer()
-                                Button(installingID == source.id ? "安装中…" : "安装") {
-                                    Task { await install(source) }
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(isBusy)
-                            }
+                            catalogSourceRow(source)
+                                .listRowInsets(.init(top: 8, leading: 14, bottom: 8, trailing: 14))
                         }
                     }
                 }
                 .listStyle(.inset)
             }
         }
-        .padding()
-        .frame(minWidth: 440, minHeight: 390)
+        .padding(16)
+        .frame(minWidth: 520, idealWidth: 600, minHeight: 460, idealHeight: 540)
         .task {
             if catalog == nil { await loadCatalog() }
         }
+    }
+
+    private var installerHeader: some View {
+        ZStack {
+            Text("添加扩展")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Button("关闭", systemImage: "xmark") { showsInstaller = false }
+                    .keyboardShortcut(.cancelAction)
+                    .help("关闭扩展安装页")
+                Spacer()
+                Button("刷新扩展目录", systemImage: "arrow.clockwise") {
+                    Task { await loadCatalog() }
+                }
+                .help("刷新扩展目录")
+                .disabled(isBusy || isLoadingCatalog)
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+        }
+    }
+
+    private func catalogSourceRow(_ source: CommunitySourceCatalog.Entry) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: source.iconAddress(relativeTo: CommunitySourceLoader.catalogURL)) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFit()
+                } else {
+                    sourceIconPlaceholder
+                }
+            }
+            .frame(width: 36, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(source.name).lineLimit(1)
+                    Text("v\(source.version)").foregroundStyle(.secondary).font(.caption)
+                }
+                if let languages = source.languages, !languages.isEmpty {
+                    Text(languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }.joined(separator: "、"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            Button {
+                Task { await install(source) }
+            } label: {
+                HStack(spacing: 5) {
+                    if installingID == source.id {
+                        ProgressView().controlSize(.small)
+                        Text("安装中…")
+                    } else {
+                        Text("安装")
+                    }
+                }
+                .frame(minWidth: 54)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .disabled(isBusy)
+        }
+        .frame(minHeight: 36)
     }
 
     private func showInstaller() {
@@ -269,7 +331,7 @@ struct CommunitySourcesView: View {
         }
     }
 
-    private func install(_ entry: CommunityCatalog.Entry) async {
+    private func install(_ entry: CommunitySourceCatalog.Entry) async {
         guard !isBusy else { return }
         installingID = entry.id
         installError = nil
@@ -282,7 +344,7 @@ struct CommunitySourcesView: View {
         }
     }
 
-    private func updateSource(_ source: InstalledCommunitySource, using entry: CommunityCatalog.Entry) async {
+    private func updateSource(_ source: InstalledCommunitySource, using entry: CommunitySourceCatalog.Entry) async {
         guard !isBusy else { return }
         updatingID = source.id
         sourceError = nil
@@ -339,7 +401,7 @@ struct CommunitySourcesView: View {
                   (200..<300).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
             }
-            catalog = try JSONDecoder().decode(CommunityCatalog.self, from: data)
+            catalog = try JSONDecoder().decode(CommunitySourceCatalog.self, from: data)
         } catch {
             guard !Task.isCancelled else { return }
             catalogError = "加载扩展目录失败：\(error.localizedDescription)"
