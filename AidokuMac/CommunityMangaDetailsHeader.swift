@@ -46,6 +46,25 @@ struct CommunityMangaDetailsHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            let tags = CommunityMangaTags.displayNames(manga.tags)
+            if !tags.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("标签").font(.headline).accessibilityAddTraits(.isHeader)
+                    TagFlowLayout {
+                        ForEach(tags, id: \.self) { tag in
+                            Text(tag)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(.quaternary, in: Capsule())
+                                .help(tag)
+                        }
+                    }
+                }
+            }
+
             if let synopsis {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("简介").font(.headline)
@@ -95,5 +114,29 @@ struct CommunityMangaDetailsHeader: View {
         case .unknown: nil
         @unknown default: nil
         }
+    }
+}
+
+private struct TagFlowLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        layout(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = layout(width: bounds.width, subviews: subviews)
+        for (subview, frame) in zip(subviews, layout.frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func layout(width: CGFloat?, subviews: Subviews) -> CommunityMangaTagLayout {
+        let limit = CommunityMangaTagLayout.widthLimit(width)
+        let sizes = subviews.map { subview in
+            let ideal = subview.sizeThatFits(.unspecified)
+            guard let limit, ideal.width > limit else { return ideal }
+            return subview.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+        }
+        return CommunityMangaTagLayout(sizes: sizes, width: limit)
     }
 }
