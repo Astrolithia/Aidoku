@@ -414,7 +414,8 @@ struct CommunitySourceContentView: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .help(backTitle)
+        .keyboardShortcut(.cancelAction)
+        .help("\(backTitle)（Esc）")
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
             Text(loaded.source.name)
