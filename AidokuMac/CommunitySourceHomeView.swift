@@ -100,6 +100,7 @@ struct CommunitySourceHomeView: View {
                     }
                 }
             }
+            .scrollIndicators(.hidden)
         }
     }
 
