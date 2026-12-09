@@ -105,6 +105,7 @@ struct CommunityPageView: View {
     @State private var pagedFocusRequest = 0
     @State private var imageZooms: [Int: CommunityImageZoom] = [:]
     private var defaults = CommunityMangaPreferences()
+    private var novelPreferences = CommunityNovelPreferences()
     private var overrides: CommunityMangaOverrides
     @State private var pages: [PageLocation] = []
     @State private var hasImagePageList = false
@@ -189,7 +190,7 @@ struct CommunityPageView: View {
                             .padding(.bottom, 12)
                             .background {
                                 LinearGradient(
-                                    colors: [Color(nsColor: .windowBackgroundColor).opacity(0.92), .clear],
+                                    colors: [Color(nsColor: novel == nil ? .windowBackgroundColor : novelPreferences.theme.paperColor).opacity(0.92), .clear],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
@@ -303,11 +304,41 @@ struct CommunityPageView: View {
                 .allowsHitTesting(false)
 
             HStack(spacing: 6) {
-                if novel == nil { imageReaderSettings }
+                if novel == nil { imageReaderSettings } else { novelReaderSettings }
                 readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
             }
             .frame(width: 80, alignment: .trailing)
         }
+        .foregroundStyle(novel == nil ? Color.primary : Color(nsColor: novelPreferences.theme.inkColor))
+    }
+
+    private var novelReaderSettings: some View {
+        Menu {
+            Picker("阅读方式", selection: novelPreferences.$layout) {
+                ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
+                    Text(layout.title).tag(layout)
+                }
+            }
+            Picker("分页栏数", selection: novelPreferences.$columns) {
+                ForEach(CommunityNovelBookLayout.Columns.allCases, id: \.self) { columns in
+                    Text(columns.title).tag(columns)
+                }
+            }
+            .disabled(novelPreferences.layout != .paged)
+            Picker("阅读背景", selection: novelPreferences.$theme) {
+                ForEach(CommunityNovelPreferences.Theme.allCases, id: \.self) { theme in
+                    Text(theme.title).tag(theme)
+                }
+            }
+        } label: {
+            Label("小说显示设置", systemImage: "textformat.size")
+                .labelStyle(.iconOnly)
+                .frame(width: 30, height: 30)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .help("小说显示设置")
     }
 
     private var chapterHeading: some View {

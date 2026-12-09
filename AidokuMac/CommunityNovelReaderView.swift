@@ -2,9 +2,14 @@ import AppKit
 import SwiftUI
 
 struct CommunityNovelReaderView: View {
+    private struct Appearance: Hashable {
+        let typography: CommunityNovelPreferences.Typography
+        let theme: CommunityNovelPreferences.Theme
+    }
+
     private struct PreparedNovel {
         let text: NSAttributedString
-        let typography: CommunityNovelPreferences.Typography
+        let appearance: Appearance
     }
 
     let text: String
@@ -40,7 +45,9 @@ struct CommunityNovelReaderView: View {
                 if preferences.layout == .paged {
                     CommunityNovelPagedView(
                         text: prepared.text,
-                        typography: prepared.typography,
+                        typography: prepared.appearance.typography,
+                        columns: preferences.columns,
+                        theme: prepared.appearance.theme,
                         direction: preferences.direction,
                         animates: preferences.animation == .pageCurl && !reduceMotion,
                         offset: $offset,
@@ -53,13 +60,13 @@ struct CommunityNovelReaderView: View {
                     GeometryReader { geometry in
                         CommunityNovelScrollView(
                             text: prepared.text,
-                            horizontalPadding: prepared.typography.horizontalPadding,
+                            horizontalPadding: prepared.appearance.typography.horizontalPadding,
                             startingOffset: offset,
                             onContentClick: onContentClick,
                             onRead: reportScroll,
                             onAdvanceChapter: onAdvanceChapter
                         )
-                        .id(prepared.typography)
+                        .id(prepared.appearance)
                         .frame(width: min(geometry.size.width, 752))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -70,12 +77,14 @@ struct CommunityNovelReaderView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onContentClick)
+            Color(nsColor: preferences.theme.paperColor)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onContentClick)
         }
-        .onChange(of: preferences.typography, initial: true) { _, typography in
+        .onChange(of: Appearance(typography: preferences.typography, theme: preferences.theme), initial: true) { _, appearance in
             prepared = PreparedNovel(
-                text: CommunityNovelTextLayout.styledText(text, typography: typography),
-                typography: typography
+                text: CommunityNovelTextLayout.styledText(text, typography: appearance.typography, theme: appearance.theme),
+                appearance: appearance
             )
         }
     }
@@ -89,12 +98,14 @@ struct CommunityNovelReaderView: View {
 
 private struct CommunityNovelPagedView: View {
     private struct Layout: Equatable {
-        let size: CGSize
+        let book: CommunityNovelBookLayout
         let typography: CommunityNovelPreferences.Typography
     }
 
     let text: NSAttributedString
     let typography: CommunityNovelPreferences.Typography
+    let columns: CommunityNovelBookLayout.Columns
+    let theme: CommunityNovelPreferences.Theme
     let direction: CommunityNovelPreferences.Direction
     let animates: Bool
     @Binding var offset: Int
@@ -103,7 +114,8 @@ private struct CommunityNovelPagedView: View {
     let onRead: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
 
-    @State private var ranges: [NSRange] = []
+    @State private var spreads: [CommunityNovelSpread] = []
+    @State private var pageCount = 0
     @State private var pageTurn: CommunityNovelPageTurn?
     @State private var edgeDrag: CommunityNovelEdgeDrag?
     @GestureState private var isDraggingEdge = false
@@ -111,20 +123,21 @@ private struct CommunityNovelPagedView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let size = CGSize(
-                width: max(1, floor(min(752, geometry.size.width) - typography.horizontalPadding * 2)),
-                height: max(1, floor(geometry.size.height - 48))
-            )
-            paginatedBody(size: size, viewportWidth: geometry.size.width)
-                .onChange(of: Layout(size: size, typography: typography), initial: true) { _, layout in
+            let book = CommunityNovelBookLayout(viewport: geometry.size, preferred: columns,
+                                                padding: typography.horizontalPadding, fontSize: typography.fontSize)
+            paginatedBody(book: book, viewportWidth: geometry.size.width)
+                .onChange(of: Layout(book: book, typography: typography), initial: true) { _, layout in
                     cancelTurns()
-                    ranges = CommunityNovelTextLayout.pageRanges(in: text, size: layout.size)
-                    // Preserve the actual character offset across repagination.
+                    let pages = CommunityNovelTextLayout.pageRanges(in: text, size: layout.book.columnSize)
+                    pageCount = pages.count
+                    spreads = CommunityNovelSpread.group(pages, columns: layout.book.columns)
+                    // Layout changes never move the saved UTF-16 character offset.
                     reportPage()
                 }
         }
         .onChange(of: animates) { _, _ in cancelTurns() }
         .onChange(of: direction) { _, _ in cancelTurns() }
+        .onChange(of: theme) { _, _ in cancelTurns() }
         .onChange(of: isDraggingEdge) { _, isDragging in
             if !isDragging, let drag = edgeDrag {
                 Task {
@@ -135,65 +148,87 @@ private struct CommunityNovelPagedView: View {
         }
     }
 
-    private var pageIndex: Int? {
-        ranges.lastIndex { $0.location <= offset }
-    }
+    private var spreadIndex: Int? { CommunityNovelSpread.index(containing: offset, in: spreads) }
+    private var rightToLeft: Bool { direction == .rightToLeft }
 
     @ViewBuilder
-    private func paginatedBody(size: CGSize, viewportWidth: CGFloat) -> some View {
-        if let index = pageIndex {
-            CommunityNovelPageSurface(
-                text: text,
-                range: ranges[index],
-                typography: typography,
-                animates: animates,
-                turn: pageTurn,
-                edgeDrag: edgeDrag,
-                onDragFinished: { id in
-                    if edgeDrag?.id == id { edgeDrag = nil }
-                },
-                onContentClick: {
-                    focusRequest &+= 1
-                    onContentClick()
-                }
-            )
-            .frame(width: size.width, height: size.height)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func paginatedBody(book: CommunityNovelBookLayout, viewportWidth: CGFloat) -> some View {
+        // During reflow the view may render once with the previous spread before onChange runs.
+        if let index = spreadIndex, spreads[index].pages.count <= book.columns {
+            let spread = spreads[index]
+            VStack(spacing: 0) {
+                Color.clear.frame(height: CommunityNovelBookLayout.topMargin).allowsHitTesting(false)
+                CommunityNovelPageSurface(
+                    text: text, spread: spread, book: book, typography: typography, theme: theme,
+                    rightToLeft: rightToLeft, animates: animates, turn: pageTurn, edgeDrag: edgeDrag,
+                    onDragFinished: { id in
+                        if edgeDrag?.id == id { edgeDrag = nil }
+                    },
+                    onContentClick: {
+                        focusRequest &+= 1
+                        onContentClick()
+                    }
+                )
+                .frame(width: book.spreadSize.width, height: book.spreadSize.height)
+                .frame(maxWidth: .infinity)
+                .overlay { edgeDragTargets(size: book.spreadSize, viewportWidth: viewportWidth) }
+                pageNumbers(spread, book: book)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(alignment: .topLeading) {
                 CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: handleKey)
                     .frame(width: 1, height: 1)
                     .accessibilityHidden(true)
             }
-            .overlay { edgeDragTargets(size: size, viewportWidth: viewportWidth) }
-            .overlay(alignment: .bottom) {
-                if showsTools {
-                    pageControls(index)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(.regularMaterial, in: Capsule())
-                        .contentShape(Capsule())
-                        .padding(.bottom, 8)
+            .overlay {
+                HStack {
+                    pageButton(index: index, by: direction.leftOffset, symbol: "chevron.left")
+                    Spacer(minLength: 0)
+                    pageButton(index: index, by: -direction.leftOffset, symbol: "chevron.right")
                 }
+                .environment(\.layoutDirection, .leftToRight)
+                .padding(.horizontal, 10)
             }
         } else {
             ProgressView("正在分页…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func pageControls(_ index: Int) -> some View {
-        HStack(spacing: 12) {
-            pageButton(index: index, by: direction.leftOffset, symbol: "chevron.left")
-            Text("\(index + 1) / \(ranges.count)")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            pageButton(index: index, by: -direction.leftOffset, symbol: "chevron.right")
+    private func pageNumbers(_ spread: CommunityNovelSpread, book: CommunityNovelBookLayout) -> some View {
+        HStack(spacing: book.gap) {
+            ForEach(0..<book.columns, id: \.self) { physicalSlot in
+                let logicalSlot = book.physicalSlot(for: physicalSlot, rightToLeft: rightToLeft)
+                Group {
+                    if spread.pages.indices.contains(logicalSlot) {
+                        let number = spread.firstPage + logicalSlot + 1
+                        Text(showsTools ? "\(number) / \(pageCount)" : "\(number)")
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: book.columnSize.width, height: CommunityNovelBookLayout.footerHeight)
+            }
         }
-        .buttonStyle(.bordered)
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(Color(nsColor: theme.inkColor).opacity(0.63))
+        .environment(\.layoutDirection, .leftToRight)
+        .allowsHitTesting(false)
     }
 
-    private func pageButton(index: Int, by offset: Int, symbol: String) -> some View {
-        Button(offset > 0 ? "下一页" : "上一页", systemImage: symbol) { turn(by: offset) }
-            .disabled(!ranges.indices.contains(index + offset))
+    private func pageButton(index: Int, by delta: Int, symbol: String) -> some View {
+        let available = spreads.indices.contains(index + delta)
+        let title = delta > 0 ? "下一页" : "上一页"
+        return Button { turn(by: delta) } label: {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.medium))
+                .frame(width: 30, height: 42)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color(nsColor: theme.inkColor).opacity(available ? 0.85 : 0.22))
+        .disabled(!available)
+        .help(title)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -205,7 +240,7 @@ private struct CommunityNovelPagedView: View {
         case .up, .screenUp: turn(by: -1)
         case .down: turn(by: 1)
         case .screenDown:
-            if let pageIndex, pageIndex == ranges.count - 1 {
+            if let spreadIndex, spreadIndex == spreads.count - 1 {
                 onAdvanceChapter()
             } else {
                 turn(by: 1)
@@ -222,6 +257,7 @@ private struct CommunityNovelPagedView: View {
             Spacer(minLength: 0)
             dragTarget(.right, width: band, pageSize: size)
         }
+        .environment(\.layoutDirection, .leftToRight)
         .padding(.horizontal, max(0, margin - band))
         .frame(height: size.height)
         .accessibilityHidden(true)
@@ -240,12 +276,13 @@ private struct CommunityNovelPagedView: View {
     private func updateDrag(_ value: DragGesture.Value, side: CommunityMangaTurnInput.Side, size: CGSize) {
         let translation = value.translation
         if edgeDrag == nil {
-            guard let pageIndex, let turn = CommunityNovelPageTurn.fromEdge(
+            guard let spreadIndex, let turn = CommunityNovelPageTurn.fromEdge(
                 side, horizontal: translation.width, vertical: translation.height,
-                pageIndex: pageIndex, ranges: ranges, rightToLeft: direction == .rightToLeft
+                pageIndex: spreadIndex, ranges: spreads.map(\.range), rightToLeft: rightToLeft
             ) else { return }
+            let target = spreads[spreadIndex + side.pageOffset(rightToLeft: rightToLeft)]
             pageTurn = nil
-            edgeDrag = CommunityNovelEdgeDrag(side: side, turn: turn)
+            edgeDrag = CommunityNovelEdgeDrag(side: side, turn: turn, target: target)
         }
         guard var drag = edgeDrag, drag.side == side, !drag.returning else { return }
         drag.progress = CommunityMangaTurnInput.dragProgress(horizontal: translation.width, width: size.width, from: side)
@@ -267,7 +304,6 @@ private struct CommunityNovelPagedView: View {
         guard let drag = edgeDrag, drag.id == id, !drag.returning else { return }
         if animates, drag.progress > 0 {
             edgeDrag?.returning = true
-            // An appearance or layout change can remove the renderer mid-return.
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
                 if edgeDrag?.id == id { edgeDrag = nil }
@@ -283,9 +319,9 @@ private struct CommunityNovelPagedView: View {
     }
 
     private func turn(by delta: Int) {
-        guard let pageIndex, ranges.indices.contains(pageIndex + delta),
-              let turn = CommunityNovelPageTurn(from: ranges[pageIndex], to: ranges[pageIndex + delta],
-                                                rightToLeft: direction == .rightToLeft) else { return }
+        guard let spreadIndex, spreads.indices.contains(spreadIndex + delta),
+              let turn = CommunityNovelPageTurn(from: spreads[spreadIndex].range, to: spreads[spreadIndex + delta].range,
+                                                rightToLeft: rightToLeft) else { return }
         go(to: turn)
     }
 
@@ -298,8 +334,8 @@ private struct CommunityNovelPagedView: View {
     }
 
     private func reportPage() {
-        guard let pageIndex else { return }
-        onRead(offset, pageIndex == ranges.count - 1)
+        guard let spreadIndex else { return }
+        onRead(offset, spreadIndex == spreads.count - 1)
     }
 }
 
@@ -307,14 +343,15 @@ private struct CommunityNovelPagedView: View {
 enum CommunityNovelTextLayout {
     static func styledText(
         _ string: String,
-        typography: CommunityNovelPreferences.Typography
+        typography: CommunityNovelPreferences.Typography,
+        theme: CommunityNovelPreferences.Theme
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineHeightMultiple = typography.lineHeight
         return NSAttributedString(string: string, attributes: [
             .font: typography.font,
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: theme.inkColor,
             .paragraphStyle: paragraph
         ])
     }

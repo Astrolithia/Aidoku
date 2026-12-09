@@ -24,6 +24,46 @@ struct CommunityNovelPreferences: DynamicProperty {
         var title: String { self == .pageCurl ? "仿真翻页" : "无动画" }
     }
 
+    enum Theme: String, CaseIterable {
+        case system, paper, sepia, dark
+
+        var title: String {
+            switch self {
+            case .system: "跟随系统"
+            case .paper: "白纸"
+            case .sepia: "暖纸"
+            case .dark: "深色"
+            }
+        }
+
+        var paperColor: NSColor {
+            switch self {
+            case .system: .textBackgroundColor
+            case .paper: NSColor(srgbRed: 0.965, green: 0.955, blue: 0.95, alpha: 1)
+            case .sepia: NSColor(srgbRed: 0.96, green: 0.915, blue: 0.835, alpha: 1)
+            case .dark: NSColor(srgbRed: 0.11, green: 0.113, blue: 0.126, alpha: 1)
+            }
+        }
+
+        var inkColor: NSColor {
+            switch self {
+            case .system: .labelColor
+            case .paper: NSColor(white: 0.16, alpha: 1)
+            case .sepia: NSColor(srgbRed: 0.246, green: 0.184, blue: 0.132, alpha: 1)
+            case .dark: NSColor(white: 0.88, alpha: 1)
+            }
+        }
+
+        func curlPalette(systemScheme: ColorScheme) -> CommunityPageCurlSurface.Palette {
+            switch self {
+            case .system: systemScheme == .dark ? .darkPaper : .paper
+            case .paper: .paper
+            case .sepia: .init(back: Color(red: 0.91, green: 0.84, blue: 0.70), highlightOpacity: 0.27)
+            case .dark: .darkPaper
+            }
+        }
+    }
+
     struct Typography: Hashable {
         let fontName: String
         let fontSize: CGFloat
@@ -36,6 +76,8 @@ struct CommunityNovelPreferences: DynamicProperty {
     }
 
     @AppStorage("reader.community.novelLayout") var layout = Layout.scroll
+    @AppStorage("reader.community.novelColumns") var columns = CommunityNovelBookLayout.Columns.automatic
+    @AppStorage("reader.community.novelTheme") var theme = Theme.system
     @AppStorage("reader.community.novelDirection") var direction = Direction.leftToRight
     @AppStorage("reader.community.novelAnimation") var animation = Animation.pageCurl
     @AppStorage("reader.community.novelFontName") var fontName = ""
@@ -99,6 +141,18 @@ struct CommunityReadingSettingsView: View {
                 Picker("阅读方式", selection: preferences.$layout) {
                     ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
                         Text(layout.title).tag(layout)
+                    }
+                }
+                Picker("分页栏数", selection: preferences.$columns) {
+                    ForEach(CommunityNovelBookLayout.Columns.allCases, id: \.self) { columns in
+                        Text(columns.title).tag(columns)
+                    }
+                }
+                .disabled(preferences.layout != .paged)
+                .help("双栏保留中缝与外侧边距；空间不足时使用单栏。")
+                Picker("阅读背景", selection: preferences.$theme) {
+                    ForEach(CommunityNovelPreferences.Theme.allCases, id: \.self) { theme in
+                        Text(theme.title).tag(theme)
                     }
                 }
                 Picker("翻页方向", selection: preferences.$direction) {
