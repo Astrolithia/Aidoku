@@ -131,30 +131,35 @@ struct CommunityMangaTurnChecks {
         let viewport = CGSize(width: 1201, height: 800)
         let portrait = CGSize(width: 400, height: 800)
         let landscape = CGSize(width: 1000, height: 600)
-        guard let cover = CommunityMangaSpreadLayout(sizes: [portrait], viewport: viewport),
-              let pair = CommunityMangaSpreadLayout(sizes: [portrait, landscape], viewport: viewport),
-              let reversed = CommunityMangaSpreadLayout(sizes: [landscape, portrait], viewport: viewport) else {
+        guard let cover = CommunityMangaSpreadLayout(sizes: [portrait], viewport: viewport, displayScale: 1),
+              let pair = CommunityMangaSpreadLayout(sizes: [portrait, landscape], viewport: viewport, displayScale: 1),
+              let reversed = CommunityMangaSpreadLayout(sizes: [landscape, portrait], viewport: viewport, displayScale: 1) else {
             throw Failure(reason: "a single cover and asymmetric spreads must fit the same viewport")
         }
         try expect(cover.pageRects == [CGRect(x: 400.5, y: 0, width: 400, height: 800)],
                    "a single cover remains centered during a transition into a pair")
-        try expect(pair.pageRects == [CGRect(x: 200, y: 0, width: 400, height: 800),
+        try expect(pair.pageRects == [CGRect(x: 201, y: 0, width: 400, height: 800),
                                       CGRect(x: 601, y: 220, width: 600, height: 360)],
                    "two different aspect ratios fit against the same spine without stretching")
-        try expect(pair.bounds == CGRect(x: 200, y: 0, width: 1001, height: 800)
-                   && pair.pageRects[1].minX - pair.pageRects[0].maxX == 1,
-                   "the curl uses the actual cross-page bounds and a one-point seam")
-        try expect(reversed.pageRects == [CGRect(x: 0, y: 220, width: 600, height: 360),
-                                          CGRect(x: 601, y: 0, width: 400, height: 800)],
-                   "reversed physical page order swaps sides without reordering the fitted images")
+        try expect(pair.bounds == CGRect(x: 201, y: 0, width: 1000, height: 800)
+                   && pair.pageRects[0].maxX == pair.pageRects[1].minX,
+                   "the curl joins both inner edges with no gap")
+        try expect(reversed.pageRects[0].minX == 0 && reversed.pageRects[0].width == 601
+                   && reversed.pageRects[0].maxX == reversed.pageRects[1].minX
+                   && reversed.pageRects[1].width == 400,
+                   "reversed physical page order still meets at the same pixel-aligned spine")
+        let retinaWidths = CommunityMangaSpreadLayout.columnWidths(viewportWidth: 1201, pageCount: 2, displayScale: 2)
+        let fractionalWidths = CommunityMangaSpreadLayout.columnWidths(viewportWidth: 1201.5, pageCount: 2, displayScale: 2)
+        try expect(retinaWidths == [600.5, 600.5] && fractionalWidths == [601, 600.5],
+                   "Retina columns meet on a backing pixel and still fill the full viewport")
         guard let leftEdge = CommunityMangaCurlGeometry(rect: reversed.bounds, progress: 0, curlsFromRight: false),
               let rightEdge = CommunityMangaCurlGeometry(rect: pair.bounds, progress: 0, curlsFromRight: true) else {
             throw Failure(reason: "both outer edges must support a curl")
         }
         try expect(leftEdge.crease.midpoint.x == reversed.bounds.minX && rightEdge.crease.midpoint.x == pair.bounds.maxX,
                    "a double spread starts curling from its outside edge, not the middle seam")
-        try expect(CommunityMangaSpreadLayout(sizes: [portrait, .zero], viewport: viewport) == nil
-                   && CommunityMangaSpreadLayout(sizes: [portrait, portrait, portrait], viewport: viewport) == nil,
+        try expect(CommunityMangaSpreadLayout(sizes: [portrait, .zero], viewport: viewport, displayScale: 1) == nil
+                   && CommunityMangaSpreadLayout(sizes: [portrait, portrait, portrait], viewport: viewport, displayScale: 1) == nil,
                    "empty or unsupported spreads never create invalid drawing geometry")
     }
 

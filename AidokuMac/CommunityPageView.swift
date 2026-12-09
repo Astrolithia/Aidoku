@@ -105,6 +105,7 @@ struct CommunityPageView: View {
     let onShowSynopsis: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var systemColorScheme
     @EnvironmentObject private var history: CommunityReadingHistory
     @State private var pagedFocusRequest = 0
@@ -729,16 +730,18 @@ struct CommunityPageView: View {
 
     private func spreadPages(_ displayed: DisplayedSpread, pairPages: Bool, interactive: Bool = false) -> some View {
         let indices = displayed.displayOrder(rightToLeft: readingMode == .rightToLeft)
-        let gap = CommunityMangaSpreadLayout.gap(pageCount: indices.count)
         return GeometryReader { geometry in
-            let width = CommunityMangaSpreadLayout.columnWidth(viewportWidth: geometry.size.width, pageCount: indices.count)
-            HStack(spacing: gap) {
+            let widths = CommunityMangaSpreadLayout.columnWidths(
+                viewportWidth: geometry.size.width, pageCount: indices.count, displayScale: displayScale
+            )
+            HStack(spacing: 0) {
                 ForEach(indices, id: \.self) { index in
                     let isLeft = index == indices.first
+                    let width = widths[isLeft ? 0 : 1]
                     let side: Alignment = indices.count == 1 ? .center : (isLeft ? .trailing : .leading)
                     let page = displayed.content[index]
                     let onClick: (CGPoint) -> Void = { point in
-                        let x = (isLeft ? 0 : width + gap) + point.x
+                        let x = (isLeft ? 0 : widths[0]) + point.x
                         contentClicked(at: x, viewport: geometry.size, indices: displayed.indices, pairPages: pairPages)
                     }
                     if interactive, case .success(.image(let image))? = page {
@@ -780,7 +783,7 @@ struct CommunityPageView: View {
 
     private func readingBounds(for spread: DisplayedSpread?, viewport: CGSize) -> CGRect {
         if let images = spread?.imagesInDisplayOrder(rightToLeft: readingMode == .rightToLeft),
-           let layout = CommunityMangaSpreadLayout(sizes: images.map(\.size), viewport: viewport) {
+           let layout = CommunityMangaSpreadLayout(sizes: images.map(\.size), viewport: viewport, displayScale: displayScale) {
             return layout.bounds
         }
         return CGRect(origin: .zero, size: viewport)
