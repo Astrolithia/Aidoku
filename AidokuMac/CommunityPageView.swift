@@ -96,9 +96,11 @@ struct CommunityPageView: View {
     let preloader: CommunityReaderPreloader
     let showsTools: Bool
     let chapterEntry: CommunityReaderChapterEntry
+    private let loadedFromBridge: Bool
+    @State private var pendingWebtoonHandoff: CommunityWebtoonHandoff?
     @State private var isAutoScrolling: Bool
     let onToggleTools: () -> Void
-    let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry) -> Void
+    let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityWebtoonHandoff?) -> Void
     let onBack: () -> Void
     let onShowSynopsis: () -> Void
 
@@ -133,8 +135,9 @@ struct CommunityPageView: View {
         preloader: CommunityReaderPreloader,
         showsTools: Bool,
         chapterEntry: CommunityReaderChapterEntry,
+        webtoonHandoff: CommunityWebtoonHandoff?,
         onToggleTools: @escaping () -> Void,
-        onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry) -> Void,
+        onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityWebtoonHandoff?) -> Void,
         onBack: @escaping () -> Void,
         onShowSynopsis: @escaping () -> Void
     ) {
@@ -145,6 +148,18 @@ struct CommunityPageView: View {
         self.preloader = preloader
         self.showsTools = showsTools
         self.chapterEntry = chapterEntry
+        if let webtoonHandoff, webtoonHandoff.opening.chapterKey == chapter.key,
+           !webtoonHandoff.opening.pages.isEmpty, case .online(let loaded) = origin {
+            loadedFromBridge = true
+            _pendingWebtoonHandoff = State(initialValue: webtoonHandoff)
+            let locations = webtoonHandoff.opening.pages.map { PageLocation.online($0, loaded.source) }
+            // The opening is already on screen. Enter with the same decoded pixels rather than a loading view.
+            _pages = State(initialValue: locations)
+            _hasImagePageList = State(initialValue: locations.allSatisfy(\.isImagePage))
+            _pageIndex = State(initialValue: 0)
+        } else {
+            loadedFromBridge = false
+        }
         // Playback belongs to this chapter; the route hands its start intent to the next instance.
         _isAutoScrolling = State(initialValue: chapterEntry.startsPlayback)
         self.onToggleTools = onToggleTools
@@ -280,15 +295,17 @@ struct CommunityPageView: View {
             CommunityWebtoonView(
                 pageCount: pages.count,
                 startingPage: pageIndex,
-                hasNextChapter: nextChapter != nil,
+                successor: webtoonSuccessor,
+                handoff: pendingWebtoonHandoff,
                 isAutoScrolling: $isAutoScrolling,
                 loadPage: loadPage(at:),
                 onDisplay: recordWebtoonPage,
-                onAdvanceChapter: selectNextChapter,
+                onAdvanceChapter: { entry, handoff in selectNextChapter(entry, handoff: handoff) },
                 onContentClick: onToggleTools,
                 preloadsOnline: isOnline,
                 onPreloadRange: { webtoonVisibleRange = $0 }
             )
+            .onAppear { pendingWebtoonHandoff = nil }
         } else if let visibleSpread {
             pagedContent(visibleSpread, pairPages: pairPages)
         } else {
@@ -477,13 +494,22 @@ struct CommunityPageView: View {
         return chapters.prefix(index).reversed().first { !$0.locked }
     }
 
-    private func selectNextChapter(_ entry: CommunityReaderChapterEntry = .resume) {
-        if let nextChapter { selectChapter(nextChapter, entry: entry) }
+    private var webtoonSuccessor: CommunityWebtoonView.Successor? {
+        guard case .online(let loaded) = origin, let nextChapter else { return nil }
+        return CommunityWebtoonView.Successor(title: nextChapter.communityDisplayTitle) {
+            try await preloader.webtoonPreview(after: chapter.key, source: loaded.source, manga: manga, next: nextChapter)
+        }
     }
 
-    private func selectChapter(_ item: AidokuRunner.Chapter, entry: CommunityReaderChapterEntry = .resume) {
+    private func selectNextChapter(_ entry: CommunityReaderChapterEntry = .resume, handoff: CommunityWebtoonHandoff? = nil) {
+        if let nextChapter { selectChapter(nextChapter, entry: entry, handoff: handoff) }
+    }
+
+    private func selectChapter(
+        _ item: AidokuRunner.Chapter, entry: CommunityReaderChapterEntry = .resume, handoff: CommunityWebtoonHandoff? = nil
+    ) {
         guard !item.locked, item.key != chapter.key else { return }
-        onSelectChapter(item, entry)
+        onSelectChapter(item, entry, handoff)
     }
 
     private func usesDoublePages(in size: CGSize) -> Bool {
@@ -869,6 +895,10 @@ struct CommunityPageView: View {
     }
 
     private func loadPages() async {
+        if loadedFromBridge {
+            singlePageOverrides = progress.singlePageOverrides.filter { pages.indices.contains($0) }
+            return
+        }
         do {
             let list: [PageLocation]
             switch origin {

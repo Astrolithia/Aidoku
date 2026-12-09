@@ -84,22 +84,7 @@ nonisolated struct CommunityWebtoonGrab {
     }
 }
 
-/// A new manual gesture must begin while already at the loaded end of the chapter.
-nonisolated struct CommunityWebtoonContinuation {
-    enum WheelPhase {
-        case began, changed, ended, discrete, momentum
-    }
-
-    enum EndAction: Equatable {
-        case none, pause, advance
-    }
-
-    static let inputThreshold: CGFloat = 22
-    static let wheelBurstGap: TimeInterval = 0.23
-    private var grabDistance: CGFloat?
-    private var wheelDistance: CGFloat?
-    private var lastDiscreteWheel: TimeInterval?
-
+nonisolated enum CommunityWebtoonContinuation {
     static func isAtEnd(offset: CGFloat, maximum: CGFloat, height: CGFloat) -> Bool {
         height > 0 && offset >= maximum - 2
     }
@@ -108,47 +93,23 @@ nonisolated struct CommunityWebtoonContinuation {
         pageCount > 0 && lastVisible == pageCount - 1 && lastLoaded && atScrollEnd
     }
 
-    static func endAction(
-        isPlaying: Bool, atLoadedEnd: Bool, hasNext: Bool, isInteracting: Bool
-    ) -> EndAction {
-        guard isPlaying, atLoadedEnd, !isInteracting else { return .none }
-        return hasNext ? .advance : .pause
-    }
+    struct Seam: Equatable {
+        let cardTop: CGFloat
+        let cardHeight: CGFloat
+        let viewportHeight: CGFloat
 
-    mutating func grab(delta: CGFloat, canAdvance: Bool) -> Bool {
-        if grabDistance == nil { grabDistance = canAdvance ? 0 : -.infinity }
-        return Self.push(delta, while: canAdvance, distance: &grabDistance)
-    }
-
-    mutating func endGrab() { grabDistance = nil }
-
-    mutating func wheel(phase: WheelPhase, down: CGFloat, timestamp: TimeInterval, canAdvance: Bool) -> Bool {
-        switch phase {
-        case .began:
-            wheelDistance = canAdvance ? 0 : nil
-        case .changed:
-            break
-        case .ended:
-            wheelDistance = nil
-            return false
-        case .discrete:
-            guard down != 0 else { return false }
-            let previous = lastDiscreteWheel
-            lastDiscreteWheel = timestamp
-            // Treat a burst of wheel notches as one downward operation, just like one trackpad gesture.
-            return canAdvance && down > 0 && (previous.map { timestamp - $0 >= Self.wheelBurstGap } ?? true)
-        case .momentum:
-            return false
+        var showsEndOfArtwork: Bool {
+            viewportHeight > 0 && cardTop.isFinite && cardTop <= viewportHeight + 2
         }
-        return Self.push(down, while: canAdvance, distance: &wheelDistance)
-    }
 
-    private static func push(_ down: CGFloat, while canAdvance: Bool, distance: inout CGFloat?) -> Bool {
-        guard let current = distance, current.isFinite else { return false }
-        guard canAdvance, down >= 0 else { distance = -.infinity; return false }
-        let next = current + down
-        guard next >= inputThreshold else { distance = next; return false }
-        distance = -.infinity
-        return true
+        var reachedOpening: Bool {
+            showsEndOfArtwork && cardHeight > 0 && cardHeight.isFinite && cardTop + cardHeight <= 1
+        }
+
+        /// Carry only the distance already scrolled into the real opening image.
+        func handoffOffset(openingHeight: CGFloat) -> CGFloat? {
+            guard reachedOpening, openingHeight > 0, openingHeight.isFinite else { return nil }
+            return min(max(0, -(cardTop + cardHeight)), max(0, openingHeight - 1))
+        }
     }
 }

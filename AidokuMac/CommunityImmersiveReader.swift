@@ -49,6 +49,7 @@ struct CommunityImmersiveReader: View {
     private struct ChapterRoute {
         let chapter: AidokuRunner.Chapter
         let entry: CommunityReaderChapterEntry
+        var webtoonHandoff: CommunityWebtoonHandoff?
     }
 
     @State private var route: ChapterRoute
@@ -75,11 +76,12 @@ struct CommunityImmersiveReader: View {
             preloader: session.preloader,
             showsTools: showsTools,
             chapterEntry: current.entry,
+            webtoonHandoff: current.webtoonHandoff,
             onToggleTools: toggleTools,
-            onSelectChapter: { next, entry in
+            onSelectChapter: { next, entry, handoff in
                 guard route.chapter.key == current.chapter.key else { return }
                 session.preloader.enterChapter(next.key)
-                route = ChapterRoute(chapter: next, entry: entry)
+                route = ChapterRoute(chapter: next, entry: entry, webtoonHandoff: handoff)
             },
             onBack: onClose,
             onShowSynopsis: onShowSynopsis

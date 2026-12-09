@@ -84,6 +84,30 @@ final class CommunityReaderPreloader {
         return try await loadPage(page, key: PageKey(chapter: chapterKey, index: index), source: source, priority: .userInitiated)
     }
 
+    func webtoonPreview(
+        after currentKey: String, source: AidokuRunner.Source, manga: AidokuRunner.Manga, next: AidokuRunner.Chapter
+    ) async throws -> CommunityWebtoonPreview {
+        try Task.checkCancellation()
+        guard activeChapter == currentKey, next.key != currentKey, !next.locked else { throw CancellationError() }
+        foregroundLoads += 1
+        defer { finishForegroundLoad() }
+        let pages = try await loadList(source: source, manga: manga, chapter: next, priority: .userInitiated)
+        guard let first = pages.first else { throw CocoaError(.fileReadCorruptFile) }
+        switch first.content {
+        case .image, .url:
+            let key = PageKey(chapter: next.key, index: 0)
+            let page = try await loadPage(first, key: key, source: source, priority: .userInitiated)
+            try Task.checkCancellation()
+            guard activeChapter == currentKey else { throw CancellationError() }
+            guard case .image(let image) = page, image.size.width > 0, image.size.height > 0 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return .opening(CommunityWebtoonOpening(chapterKey: next.key, pages: pages, image: image))
+        case .text, .zipFile:
+            return .openSeparately
+        }
+    }
+
     func updateWindow(
         _ window: Window?, source: AidokuRunner.Source, manga: AidokuRunner.Manga,
         chapterKey: String, next: AidokuRunner.Chapter?

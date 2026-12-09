@@ -14,11 +14,6 @@ struct CommunityWebtoonContinuationChecks {
                    "don't advance mid-page, at an unloaded placeholder, or on a chapter length estimate")
         try expect(!CommunityWebtoonContinuation.reachedLoadedEnd(pageCount: 0, lastVisible: nil, lastLoaded: false, atScrollEnd: true),
                    "an empty chapter is not a readable end")
-        try expect(action() == .advance && action(hasNext: false) == .pause,
-                   "autoplay always carries on when there is a successor, and pauses otherwise")
-        try expect(action(playing: false) == .none && action(loadedEnd: false) == .none && action(interacting: true) == .none,
-                   "manual reading, placeholder end, and interaction never trigger autoplay handoff")
-
         try expect(CommunityReaderChapterEntry.autoScroll.startsPlayback && !CommunityReaderChapterEntry.autoScroll.usesSavedPosition,
                    "an automatic handoff starts a new playing chapter from its first page")
         try expect(!CommunityReaderChapterEntry.fromBeginning.startsPlayback && !CommunityReaderChapterEntry.fromBeginning.usesSavedPosition
@@ -31,45 +26,27 @@ struct CommunityWebtoonContinuationChecks {
                    && CommunityWebtoonAutoScroll.loadRange(visible: 0...0, pageCount: 0, online: true, isPlaying: true) == nil,
                    "normal online loading does not eagerly mount extra rows; an empty chapter has no load range")
 
-        var drag = CommunityWebtoonContinuation()
-        try expect(!drag.grab(delta: 8, canAdvance: false) && !drag.grab(delta: 200, canAdvance: true),
-                   "one long drag that reaches the end doesn't advance")
-        drag.endGrab()
-        try expect(!drag.grab(delta: 8, canAdvance: true) && drag.grab(delta: 15, canAdvance: true)
-                   && !drag.grab(delta: 40, canAdvance: true), "a new downward drag at the end advances exactly once")
-        drag.endGrab()
-        try expect(!drag.grab(delta: -8, canAdvance: true) && !drag.grab(delta: 30, canAdvance: true),
-                   "pulling back up and reversing doesn't count as a new downward drag")
-
-        var trackpad = CommunityWebtoonContinuation()
-        try expect(!trackpad.wheel(phase: .began, down: 0, timestamp: 0, canAdvance: false)
-                   && !trackpad.wheel(phase: .changed, down: 44, timestamp: 0.1, canAdvance: true)
-                   && !trackpad.wheel(phase: .momentum, down: 80, timestamp: 0.5, canAdvance: true),
-                   "same gesture and trackpad momentum cannot advance at the end")
-        try expect(!trackpad.wheel(phase: .began, down: 0, timestamp: 1, canAdvance: true)
-                   && !trackpad.wheel(phase: .changed, down: 12, timestamp: 1.1, canAdvance: true)
-                   && trackpad.wheel(phase: .changed, down: 12, timestamp: 1.2, canAdvance: true)
-                   && !trackpad.wheel(phase: .changed, down: 80, timestamp: 1.3, canAdvance: true),
-                   "a fresh gesture accumulates an intentional downward pull once")
-        var newChapter = CommunityWebtoonContinuation()
-        try expect(!newChapter.wheel(phase: .changed, down: 70, timestamp: 2, canAdvance: true),
-                   "a gesture from the prior chapter cannot arm the new chapter")
-
-        var wheel = CommunityWebtoonContinuation()
-        try expect(!wheel.wheel(phase: .discrete, down: 1, timestamp: 0, canAdvance: false)
-                   && !wheel.wheel(phase: .discrete, down: 1, timestamp: 0.1, canAdvance: true)
-                   && !wheel.wheel(phase: .discrete, down: 1, timestamp: 0.2, canAdvance: true)
-                   && wheel.wheel(phase: .discrete, down: 1, timestamp: 0.5, canAdvance: true),
-                   "a burst of notches stops before requiring a fresh downward wheel input")
+        let notYet = seam(top: 650)
+        try expect(!notYet.showsEndOfArtwork && !notYet.reachedOpening, "the last artwork still extends beyond the viewport")
+        let cardEnters = seam(top: 430)
+        try expect(cardEnters.showsEndOfArtwork && cardEnters.handoffOffset(openingHeight: 1300) == nil,
+                   "reaching the chapter end reveals the card instead of replacing the chapter")
+        let openingPartlyVisible = seam(top: -80)
+        try expect(openingPartlyVisible.handoffOffset(openingHeight: 1300) == nil,
+                   "keep the two chapters and card in the same scroll document while the card is visible")
+        let openingAtTop = seam(top: -200)
+        try expect(openingAtTop.reachedOpening && openingAtTop.handoffOffset(openingHeight: 1300) == 0,
+                   "handoff sticks to the exact first image when the card leaves the top")
+        try expect(seam(top: -247).handoffOffset(openingHeight: 1300) == 47,
+                   "carried scroll distance prevents a jump backwards at the seam")
+        try expect(seam(top: -450).handoffOffset(openingHeight: 100) == 99
+                   && seam(top: -450).handoffOffset(openingHeight: 0) == nil,
+                   "never skip past a short opening image or hand off into an unavailable image")
         print("Community Webtoon continuation checks passed")
     }
 
-    private static func action(
-        playing: Bool = true, loadedEnd: Bool = true, hasNext: Bool = true, interacting: Bool = false
-    ) -> CommunityWebtoonContinuation.EndAction {
-        CommunityWebtoonContinuation.endAction(
-            isPlaying: playing, atLoadedEnd: loadedEnd, hasNext: hasNext, isInteracting: interacting
-        )
+    private static func seam(top: CGFloat) -> CommunityWebtoonContinuation.Seam {
+        .init(cardTop: top, cardHeight: 200, viewportHeight: 600)
     }
 
     private static func expect(_ condition: Bool, _ reason: String) throws {
