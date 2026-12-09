@@ -62,8 +62,9 @@ struct CommunityDownloadsView: View {
                     if !downloads.pending.isEmpty {
                         Section("等待下载") {
                             ForEach(downloads.pending) { item in
-                                HStack {
-                                    Text(itemTitle(item))
+                                HStack(spacing: 10) {
+                                    CommunityMangaThumbnail(cover: item.cover)
+                                    Text(itemTitle(item)).lineLimit(2)
                                     Spacer()
                                     Button("移出队列") { downloads.cancel(item.id) }
                                         .buttonStyle(.bordered)
@@ -75,9 +76,10 @@ struct CommunityDownloadsView: View {
                     if !downloads.failures.isEmpty {
                         Section("下载失败") {
                             ForEach(downloads.failures) { failure in
-                                HStack {
+                                HStack(spacing: 10) {
+                                    CommunityMangaThumbnail(cover: failure.item.cover)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(itemTitle(failure.item))
+                                        Text(itemTitle(failure.item)).lineLimit(2)
                                         Text(failure.reason)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
@@ -112,11 +114,15 @@ struct CommunityDownloadsView: View {
                 chapters: [entry.chapter]
             )
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.manga.title)
-                Text("\(entry.chapter.communityDisplayTitle) · \(entry.pageKinds.count) 页")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                CommunityMangaThumbnail(cover: entry.manga.cover)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.manga.title).lineLimit(2)
+                    Text("\(entry.chapter.communityDisplayTitle) · \(entry.pageKinds.count) 页")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -141,9 +147,10 @@ struct CommunityDownloadsView: View {
     }
 
     private func activeRow(_ active: CommunityDownloads.ActiveDownload) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
+            CommunityMangaThumbnail(cover: active.item.cover)
             VStack(alignment: .leading, spacing: 6) {
-                Text(itemTitle(active.item))
+                Text(itemTitle(active.item)).lineLimit(2)
                 if active.isCancelling {
                     ProgressView("正在取消…").controlSize(.small)
                 } else if let total = active.totalPages {

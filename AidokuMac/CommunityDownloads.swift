@@ -40,6 +40,7 @@ final class CommunityDownloads: ObservableObject {
         let id: CommunityHistoryEntry.ID
         let mangaTitle: String
         let chapterTitle: String
+        let cover: String?
     }
 
     struct ActiveDownload {
@@ -64,7 +65,7 @@ final class CommunityDownloads: ObservableObject {
 
         var id: CommunityHistoryEntry.ID { .init(manga: entry.id, chapterKey: chapter.key) }
         var item: QueueItem {
-            QueueItem(id: id, mangaTitle: entry.title, chapterTitle: chapter.communityDisplayTitle)
+            QueueItem(id: id, mangaTitle: entry.title, chapterTitle: chapter.communityDisplayTitle, cover: entry.cover)
         }
     }
 

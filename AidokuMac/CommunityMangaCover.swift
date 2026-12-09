@@ -2,8 +2,10 @@ import SwiftUI
 
 struct CommunityMangaCover: View {
     let cover: String?
+    var cornerRadius: CGFloat = 8
+    var placeholderFont: Font = .largeTitle
 
-    private let shape = RoundedRectangle(cornerRadius: 8)
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: cornerRadius) }
 
     var body: some View {
         shape
@@ -42,7 +44,18 @@ struct CommunityMangaCover: View {
 
     private var placeholder: some View {
         Image(systemName: "book.closed")
-            .font(.largeTitle)
+            .font(placeholderFont)
             .foregroundStyle(.secondary)
+    }
+}
+
+/// A fixed portrait slot keeps dense lists aligned while covers are loading or missing.
+struct CommunityMangaThumbnail: View {
+    let cover: String?
+
+    var body: some View {
+        CommunityMangaCover(cover: cover, cornerRadius: 5, placeholderFont: .callout)
+            .frame(width: 40, height: 60)
+            .accessibilityHidden(true)
     }
 }

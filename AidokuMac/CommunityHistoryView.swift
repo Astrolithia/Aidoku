@@ -42,11 +42,15 @@ struct CommunityHistoryView: View {
             Button {
                 Task { await open(entry) }
             } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.manga.title)
-                    Text("\(entry.chapterTitle) · \(entry.manga.sourceName)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    CommunityMangaThumbnail(cover: entry.manga.cover)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.manga.title).lineLimit(2)
+                        Text("\(entry.chapterTitle) · \(entry.manga.sourceName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
