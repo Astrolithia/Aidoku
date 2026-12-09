@@ -38,7 +38,10 @@ struct CommunityGlobalSearchView: View {
         var id: String { source.id }
     }
 
+    private let contentInset: CGFloat = 24
+
     @State private var searchText = ""
+    @State private var isSearchPresented = false
     @State private var request: Request?
     @State private var phase: SearchPhase = .idle
     @State private var groups: [SourceGroup] = []
@@ -47,7 +50,8 @@ struct CommunityGlobalSearchView: View {
     var body: some View {
         ZStack {
             // Keep the overview and its scroll positions mounted behind either destination.
-            searchPage
+            searchBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(destination == nil ? 1 : 0)
                 .allowsHitTesting(destination == nil)
                 .accessibilityHidden(destination != nil)
@@ -55,73 +59,88 @@ struct CommunityGlobalSearchView: View {
             switch destination {
             case .manga(let loaded, let manga):
                 CommunityChaptersView(loaded: loaded, manga: manga) { destination = nil }
+                    .padding()
             case .source(let loaded, let seed):
                 CommunitySourceContentView(loaded: loaded, searchSeed: seed, backTitle: "返回跨图源搜索") { destination = nil }
+                    .padding()
             case nil:
-                EmptyView()
+                searchToolbar
             }
         }
-        .padding()
         .navigationTitle(destination?.title ?? "搜索")
         .task(id: request?.id) { [active = request] in
             if let active { await performSearch(active) }
         }
     }
 
-    private var searchPage: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                TextField("输入漫画或小说标题", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(submit)
-                Button("搜索", systemImage: "magnifyingglass", action: submit)
-                    .buttonStyle(.glassProminent)
-                    .disabled(CommunitySearchBatch.keyword(searchText) == nil)
-            }
-            searchBody
-        }
+    private var searchToolbar: some View {
+        // Publish the native toolbar field only on the overview. The source route owns a separate field.
+        Color.clear
+            .frame(width: 0, height: 0)
+            .searchable(text: $searchText, isPresented: $isSearchPresented, placement: .toolbar, prompt: "搜索漫画或小说标题")
+            .onSubmit(of: .search, submit)
     }
 
     @ViewBuilder
     private var searchBody: some View {
         switch phase {
         case .idle:
-            ContentUnavailableView("搜索漫画", systemImage: "magnifyingglass", description: Text("输入标题，在已安装的图源中搜索。"))
+            ContentUnavailableView {
+                Label("搜索漫画与小说", systemImage: "magnifyingglass")
+            } description: {
+                Text("在已安装的图源中按标题搜索。")
+            } actions: {
+                Button("开始搜索") { isSearchPresented = true }
+            }
         case .preparing:
             ProgressView("正在读取已安装图源…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .noSources:
             ContentUnavailableView("还没有已安装的图源", systemImage: "puzzlepiece.extension", description: Text("先到「浏览」安装扩展，再回来搜索。"))
         case .failed(let message):
             ContentUnavailableView("无法开始搜索", systemImage: "exclamationmark.triangle", description: Text(message))
         case .results:
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    if let request {
-                        Text("「\(request.query)」的搜索结果")
-                            .font(.headline)
-                            .lineLimit(2)
-                    }
-                    ForEach(groups) { group in
-                        resultGroup(group)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            .id(request?.id)
+            resultsPage
         }
     }
 
+    private var resultsPage: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                if let request {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("「\(request.query)」的搜索结果")
+                            .font(.title2.weight(.semibold))
+                            .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("\(groups.count.formatted()) 个图源")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(groups) { group in
+                    VStack(alignment: .leading, spacing: 20) {
+                        resultGroup(group)
+                        if group.id != groups.last?.id { Divider() }
+                    }
+                }
+            }
+            .padding(.horizontal, contentInset)
+            .padding(.vertical, 20)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .id(request?.id)
+    }
+
     private func resultGroup(_ group: SourceGroup) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(group.source.name)
                     .font(.headline)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if case .results(let loaded, let seed) = group.phase, seed.canOpenFullResults {
-                    Button("展示更多") { destination = .source(loaded, seed) }
+                    Button("展示更多") { open(.source(loaded, seed)) }
                         .buttonStyle(.link)
                         .fixedSize()
                         .accessibilityLabel("\(group.source.name)：展示更多")
@@ -145,7 +164,6 @@ struct CommunityGlobalSearchView: View {
                                 resultTile(manga, loaded: loaded)
                             }
                         }
-                        .padding(.bottom, 5)
                     }
                 }
             }
@@ -155,7 +173,7 @@ struct CommunityGlobalSearchView: View {
 
     private func resultTile(_ manga: AidokuRunner.Manga, loaded: LoadedCommunitySource) -> some View {
         Button {
-            destination = .manga(loaded, manga)
+            open(.manga(loaded, manga))
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 CommunityMangaCover(cover: manga.cover)
@@ -171,6 +189,11 @@ struct CommunityGlobalSearchView: View {
         }
         .buttonStyle(.plain)
         .help(manga.title)
+    }
+
+    private func open(_ route: Destination) {
+        isSearchPresented = false
+        destination = route
     }
 
     private func submit() {
