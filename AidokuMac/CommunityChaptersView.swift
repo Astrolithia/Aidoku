@@ -325,6 +325,7 @@ private struct CommunityChapterRow: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(chapter.communityDisplayTitle)
+                        .foregroundStyle(isCompleted ? Color.secondary : Color.primary)
                         .lineLimit(1)
                     if let subtitle {
                         Text(subtitle)
