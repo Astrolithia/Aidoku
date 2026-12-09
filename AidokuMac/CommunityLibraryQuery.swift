@@ -18,6 +18,7 @@ nonisolated struct CommunityLibraryQuery: Sendable {
         let title: String
         let sourceID: String
         let lastReadAt: Date?
+        var categoryIDs: Set<UUID> = []
     }
 
     struct SourceOption: Identifiable, Sendable {
@@ -28,12 +29,15 @@ nonisolated struct CommunityLibraryQuery: Sendable {
     let text: String
     let sourceID: String?
     let order: Order
+    var categoryID: UUID? = nil
 
     func matchingIndices(in items: [Item], locale: Locale = .current) -> [Int] {
         let terms = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let matches = items.indices.filter { index in
             let item = items[index]
-            return (sourceID == nil || item.sourceID == sourceID) && terms.allSatisfy { term in
+            guard sourceID == nil || item.sourceID == sourceID else { return false }
+            if let categoryID, !item.categoryIDs.contains(categoryID) { return false }
+            return terms.allSatisfy { term in
                 item.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale) != nil
             }
         }

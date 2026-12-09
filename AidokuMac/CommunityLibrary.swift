@@ -3,10 +3,7 @@ import Combine
 import Foundation
 
 struct CommunityLibraryEntry: Codable, Identifiable {
-    struct ID: Hashable {
-        let sourceID: String
-        let mangaKey: String
-    }
+    typealias ID = CommunityLibraryCategories.WorkID
 
     let sourceID: String
     let sourceName: String
@@ -59,7 +56,9 @@ struct CommunityLibraryEntry: Codable, Identifiable {
 @MainActor
 final class CommunityLibrary: ObservableObject {
     @Published private(set) var entries: [CommunityLibraryEntry] = []
+    @Published private(set) var categoryIndex = CommunityLibraryCategories()
     private(set) var loadError: Error?
+    private(set) var categoryLoadError: Error?
 
     init() {
         do {
@@ -69,6 +68,41 @@ final class CommunityLibrary: ObservableObject {
         } catch {
             loadError = error
         }
+        do {
+            categoryIndex = try CommunityLibraryCategories.read(from: Self.fileURL(.categories))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // Older libraries have no category file.
+        } catch {
+            categoryLoadError = error
+        }
+    }
+
+    func createCategory(named name: String) throws -> UUID {
+        try editCategories { try $0.create(named: name) }
+    }
+
+    func renameCategory(_ id: UUID, to name: String) throws {
+        try editCategories { try $0.rename(id, to: name) }
+    }
+
+    func deleteCategory(_ id: UUID) throws {
+        try editCategories { $0.delete(id) }
+    }
+
+    func assignCategories(_ ids: Set<UUID>, to work: CommunityLibraryEntry.ID) throws {
+        guard contains(work) else { throw CommunityLibraryCategories.CategoryError.missingWork }
+        try editCategories { try $0.assign(ids, to: work) }
+    }
+
+    private func editCategories<T>(_ edit: (inout CommunityLibraryCategories) throws -> T) throws -> T {
+        if let categoryLoadError { throw categoryLoadError }
+        var draft = categoryIndex
+        let result = try edit(&draft)
+        if draft != categoryIndex {
+            try draft.write(to: Self.fileURL(.categories))
+            categoryIndex = draft
+        }
+        return result
     }
 
     func contains(_ id: CommunityLibraryEntry.ID) -> Bool {
@@ -147,7 +181,12 @@ final class CommunityLibrary: ObservableObject {
         entries = updated
     }
 
-    private static func fileURL() throws -> URL {
+    private enum StoreFile: String {
+        case library = "CommunityLibrary.json"
+        case categories = "CommunityLibraryCategories.json"
+    }
+
+    private static func fileURL(_ kind: StoreFile = .library) throws -> URL {
         try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -155,6 +194,6 @@ final class CommunityLibrary: ObservableObject {
             create: true
         )
         .appendingPathComponent("AidokuMac", isDirectory: true)
-        .appendingPathComponent("CommunityLibrary.json", isDirectory: false)
+        .appendingPathComponent(kind.rawValue, isDirectory: false)
     }
 }

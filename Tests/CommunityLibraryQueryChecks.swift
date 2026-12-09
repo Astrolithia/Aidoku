@@ -30,6 +30,20 @@ struct CommunityLibraryQueryChecks {
         let empty = Query(text: "", sourceID: nil, order: .title).matchingIndices(in: [])
         try expect(empty.isEmpty, "empty library")
 
+        let later = UUID()
+        let favorites = UUID()
+        var categorized = items
+        categorized[0].categoryIDs = [later]
+        categorized[1].categoryIDs = [later, favorites]
+        categorized[2].categoryIDs = [favorites]
+        categorized[3].categoryIDs = [later]
+        try expect(Query(text: "漫畫", sourceID: "zh.first", order: .title, categoryID: later)
+            .matchingIndices(in: categorized, locale: locale) == [1, 0], "category and source/title filters compose before sorting")
+        try expect(Query(text: "", sourceID: nil, order: .recentRead, categoryID: favorites)
+            .matchingIndices(in: categorized, locale: locale) == [2, 1], "a book in two categories appears correctly in either view")
+        try expect(Query(text: "", sourceID: nil, order: .libraryOrder, categoryID: UUID())
+            .matchingIndices(in: categorized, locale: locale).isEmpty, "empty or unknown categories do not show unrelated works")
+
         let sources = Query.sourceOptions(from: [
             ("zh.first", " Shared "), ("zh.first", "Older display name"), ("zh.second", "Shared"), ("zh.other", " ")
         ])

@@ -1,0 +1,106 @@
+import Foundation
+
+/// A local index kept separately from the library and reading progress.
+nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
+    struct WorkID: Codable, Hashable, Sendable {
+        let sourceID: String
+        let mangaKey: String
+    }
+
+    struct Category: Codable, Equatable, Identifiable, Sendable {
+        let id: UUID
+        fileprivate(set) var name: String
+        fileprivate(set) var members: Set<WorkID> = []
+    }
+
+    enum CategoryError: LocalizedError, Equatable {
+        case emptyName, nameTooLong, duplicateName, missingCategory, missingWork, invalidFile
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyName: "请输入分类名称。"
+            case .nameTooLong: "分类名称最多 40 个字。"
+            case .duplicateName: "已经有同名分类。"
+            case .missingCategory: "这个分类已不存在。"
+            case .missingWork: "这部作品已不在书库中。"
+            case .invalidFile: "书库分类文件损坏，未覆盖原数据。"
+            }
+        }
+    }
+
+    private(set) var categories: [Category] = []
+
+    var membershipByWork: [WorkID: Set<UUID>] {
+        var index: [WorkID: Set<UUID>] = [:]
+        for category in categories {
+            for work in category.members { index[work, default: []].insert(category.id) }
+        }
+        return index
+    }
+
+    func categoryIDs(for work: WorkID) -> Set<UUID> {
+        Set(categories.lazy.filter { $0.members.contains(work) }.map(\.id))
+    }
+
+    mutating func create(named input: String) throws -> UUID {
+        let name = try checkedName(input)
+        let id = UUID()
+        categories.append(Category(id: id, name: name))
+        return id
+    }
+
+    mutating func rename(_ id: UUID, to input: String) throws {
+        guard let index = categories.firstIndex(where: { $0.id == id }) else { throw CategoryError.missingCategory }
+        let name = try checkedName(input, excluding: id)
+        categories[index].name = name
+    }
+
+    mutating func delete(_ id: UUID) {
+        categories.removeAll { $0.id == id }
+    }
+
+    mutating func assign(_ ids: Set<UUID>, to work: WorkID) throws {
+        guard ids.isSubset(of: Set(categories.map(\.id))) else { throw CategoryError.missingCategory }
+        for index in categories.indices {
+            if ids.contains(categories[index].id) {
+                categories[index].members.insert(work)
+            } else {
+                categories[index].members.remove(work)
+            }
+        }
+    }
+
+    static func read(from url: URL) throws -> Self {
+        let index = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        var names: Set<String> = []
+        var ids: Set<UUID> = []
+        for category in index.categories {
+            guard !category.name.isEmpty, category.name.count <= 40,
+                  category.name == category.name.trimmingCharacters(in: .whitespacesAndNewlines),
+                  names.insert(nameKey(category.name)).inserted, ids.insert(category.id).inserted else {
+                throw CategoryError.invalidFile
+            }
+        }
+        return index
+    }
+
+    func write(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+
+    private func checkedName(_ input: String, excluding id: UUID? = nil) throws -> String {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw CategoryError.emptyName }
+        guard name.count <= 40 else { throw CategoryError.nameTooLong }
+        let key = Self.nameKey(name)
+        guard !categories.contains(where: { $0.id != id && Self.nameKey($0.name) == key }) else {
+            throw CategoryError.duplicateName
+        }
+        return name
+    }
+
+    private static func nameKey(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+}

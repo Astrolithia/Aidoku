@@ -6,12 +6,31 @@ struct CommunityLibraryView: View {
         let loaded: LoadedCommunitySource
     }
 
+    private enum CategorySheet: Identifiable {
+        enum ID: Hashable {
+            case manage
+            case assign(CommunityLibraryEntry.ID)
+        }
+
+        case manage
+        case assign(CommunityLibraryEntry)
+
+        var id: ID {
+            switch self {
+            case .manage: .manage
+            case .assign(let entry): .assign(entry.id)
+            }
+        }
+    }
+
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var history: CommunityReadingHistory
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
     @State private var sourceFilter: String?
+    @State private var categoryFilter: UUID?
+    @State private var categorySheet: CategorySheet?
     @State private var selection: Selection?
     @State private var openingID: CommunityLibraryEntry.ID?
     @State private var errorMessage: String?
@@ -41,6 +60,9 @@ struct CommunityLibraryView: View {
         .toolbar {
             if selection == nil {
                 ToolbarItem(placement: .primaryAction) {
+                    categoryOptions
+                }
+                ToolbarItem(placement: .primaryAction) {
                     libraryOptions(sources)
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -57,6 +79,39 @@ struct CommunityLibraryView: View {
         .onChange(of: sources.map(\.id)) { _, sourceIDs in
             if let sourceFilter, !sourceIDs.contains(sourceFilter) { self.sourceFilter = nil }
         }
+        .onChange(of: library.categoryIndex.categories.map(\.id)) { _, categoryIDs in
+            if let categoryFilter, !categoryIDs.contains(categoryFilter) { self.categoryFilter = nil }
+        }
+        .sheet(item: $categorySheet) { sheet in
+            switch sheet {
+            case .manage:
+                CommunityLibraryCategoryManager()
+            case .assign(let entry):
+                CommunityLibraryCategoryAssignment(entry: entry, selected: library.categoryIndex.categoryIDs(for: entry.id))
+            }
+        }
+    }
+
+    private var activeCategory: CommunityLibraryCategories.Category? {
+        library.categoryIndex.categories.first { $0.id == categoryFilter }
+    }
+
+    private var categoryOptions: some View {
+        Menu {
+            if !library.categoryIndex.categories.isEmpty {
+                Picker("分类", selection: $categoryFilter) {
+                    Text("全部分类").tag(nil as UUID?)
+                    ForEach(library.categoryIndex.categories) { category in
+                        Text(category.name).tag(Optional(category.id))
+                    }
+                }
+                Divider()
+            }
+            Button("管理分类…", systemImage: "tag") { categorySheet = .manage }
+        } label: {
+            Label(activeCategory?.name ?? "全部分类", systemImage: "tag")
+        }
+        .help(activeCategory.map { "当前分类：\($0.name)" } ?? "筛选或管理书库分类")
     }
 
     private func libraryOptions(_ sources: [CommunityLibraryQuery.SourceOption]) -> some View {
@@ -82,10 +137,12 @@ struct CommunityLibraryView: View {
     private var visibleEntries: [CommunityLibraryEntry] {
         let entries = library.entries
         let lastRead = Dictionary(history.entries.map { ($0.manga.id, $0.lastReadAt) }, uniquingKeysWith: max)
+        let membership = library.categoryIndex.membershipByWork
         let items = entries.map { entry in
-            CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id])
+            CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id],
+                                       categoryIDs: membership[entry.id] ?? [])
         }
-        let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder)
+        let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder, categoryID: activeCategory?.id)
         return query.matchingIndices(in: items).map { entries[$0] }
     }
 
@@ -109,14 +166,17 @@ struct CommunityLibraryView: View {
 
                 let matches = visibleEntries
                 if matches.isEmpty {
+                    let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
                     ContentUnavailableView {
-                        Label("没有符合条件的作品", systemImage: "magnifyingglass")
+                        Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
+                              systemImage: isEmptyCategory ? "tag" : "magnifyingglass")
                     } description: {
-                        Text("试试其他标题，或清除图源筛选。")
+                        Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
                     } actions: {
-                        Button("清除搜索与筛选") {
+                        Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选") {
                             searchText = ""
                             sourceFilter = nil
+                            categoryFilter = nil
                         }
                     }
                 } else {
@@ -205,6 +265,8 @@ struct CommunityLibraryView: View {
         .disabled(openingID != nil)
         .help(entry.title)
         .contextMenu {
+            Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
+                .disabled(openingID != nil)
             if newCount > 0 {
                 Button("清除新章提示", systemImage: "checkmark.circle") {
                     updates.clearBadge(for: entry.id)

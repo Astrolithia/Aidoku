@@ -21,6 +21,7 @@ struct CommunityChaptersView: View {
     @State private var status = "正在加载章节…"
     @State private var continuation: Continuation?
     @State private var showsDownloadSelection = false
+    @State private var showsCategoryAssignment = false
 
     var body: some View {
         chapterList.task(id: manga.key) { await loadMangaDetails() }
@@ -58,6 +59,12 @@ struct CommunityChaptersView: View {
                 .menuIndicator(.hidden)
                 .glassEffect(.regular.interactive(canOpenDownloads), in: Capsule())
                 .disabled(!canOpenDownloads)
+                if isSaved {
+                    Button("归类…", systemImage: "tag") { showsCategoryAssignment = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.glass)
+                        .help("归类到书库分类")
+                }
                 Button(isSaved ? "移出书库" : "加入书库") {
                     toggleFavorite()
                 }
@@ -98,6 +105,9 @@ struct CommunityChaptersView: View {
         }
         .sheet(isPresented: $showsDownloadSelection) {
             CommunityDownloadSelectionView(chapters: eligible, onDownload: enqueue)
+        }
+        .sheet(isPresented: $showsCategoryAssignment) {
+            CommunityLibraryCategoryAssignment(entry: libraryEntry, selected: library.categoryIndex.categoryIDs(for: mangaID))
         }
     }
 
