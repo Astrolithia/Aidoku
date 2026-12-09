@@ -1,15 +1,13 @@
 import SwiftUI
 
-/// Renders two decoded spreads without taking focus or changing the interactive reader underneath.
-struct CommunityMangaTurnOverlay<Spread: View>: View {
+/// The same drawing is used for automatic turns, live drag previews, and release animations.
+struct CommunityMangaTurnSurface<Spread: View>: View {
     let turn: CommunityMangaTurn
     let hinge: UnitPoint
     let curlPages: CommunityMangaCurlSurface.Pages?
     let outgoing: Spread
     let incoming: Spread
-    let onFinish: () -> Void
-
-    @State private var progress: CGFloat = 0
+    let progress: CGFloat
 
     var body: some View {
         GeometryReader { geometry in
@@ -44,18 +42,29 @@ struct CommunityMangaTurnOverlay<Spread: View>: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task {
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            let duration = switch turn.style {
-            case .slide: 0.22
-            case .pageFlip: curlPages == nil ? 0.36 : 0.42
+    }
+}
+
+struct CommunityMangaTurnPlayback<Surface: View>: View {
+    let from: CGFloat
+    let to: CGFloat
+    let duration: Double
+    let onFinish: () -> Void
+    @ViewBuilder let surface: (CGFloat) -> Surface
+
+    @State private var fraction: CGFloat = 0
+
+    var body: some View {
+        surface(from + (to - from) * fraction)
+            .task {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let time = max(0.1, duration * abs(Double(to - from)))
+                withAnimation(.easeInOut(duration: time), completionCriteria: .removed) {
+                    fraction = 1
+                } completion: {
+                    onFinish()
+                }
             }
-            withAnimation(.easeInOut(duration: duration), completionCriteria: .removed) {
-                progress = 1
-            } completion: {
-                onFinish()
-            }
-        }
     }
 }

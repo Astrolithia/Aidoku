@@ -33,7 +33,8 @@ struct CommunityMangaTurnChecks {
         try expect(CommunityMangaTurn(from: spread, to: spread, rightToLeft: false, style: .pageFlip) == nil,
                    "retrying the same spread is not a turn")
         try checkCurl()
-        print("Community manga turn and curl geometry checks passed")
+        try checkInput()
+        print("Community manga turn, curl, and input checks passed")
     }
 
     private static func checkCurl() throws {
@@ -75,6 +76,37 @@ struct CommunityMangaTurnChecks {
                    "reflected ink is symmetric about the crease")
         try expect(end.foldWidth < 0.001 && projection(end.crease.midpoint, along: end.normal) < projection(rect.origin, along: end.normal),
                    "the back collapses and the entire new page is exposed by the end")
+    }
+
+    private static func checkInput() throws {
+        let artwork = CGRect(x: 420, y: 0, width: 360, height: 900)
+        try expect(CommunityMangaTurnInput.clickSide(at: 428, in: artwork) == .left
+                   && CommunityMangaTurnInput.clickSide(at: 774, in: artwork) == .right,
+                   "portrait edges remain clickable even inside the middle of a wide window")
+        try expect(CommunityMangaTurnInput.clickSide(at: 600, in: artwork) == nil,
+                   "clicking the center still belongs to the reader tools")
+        try expect(CommunityMangaTurnInput.dragSide(horizontal: -16, vertical: 4) == .right
+                   && CommunityMangaTurnInput.dragSide(horizontal: 20, vertical: -8) == .left,
+                   "drag direction chooses the physical edge in either direction")
+        try expect(CommunityMangaTurnInput.dragSide(horizontal: 9, vertical: 0) == nil
+                   && CommunityMangaTurnInput.dragSide(horizontal: 32, vertical: 36) == nil,
+                   "tiny or mostly vertical movement cannot start a page drag")
+        try expect(CommunityMangaTurnInput.Side.right.pageOffset(rightToLeft: false) == 1
+                   && CommunityMangaTurnInput.Side.right.pageOffset(rightToLeft: true) == -1
+                   && CommunityMangaTurnInput.Side.left.pageOffset(rightToLeft: true) == 1,
+                   "the same physical input follows the current reading direction")
+        try expect(CommunityMangaTurnInput.dragProgress(horizontal: -250, width: 500, from: .right) == 0.5
+                   && CommunityMangaTurnInput.dragProgress(horizontal: 250, width: 500, from: .right) == 0
+                   && CommunityMangaTurnInput.dragProgress(horizontal: 800, width: 500, from: .left) == 1,
+                   "drag progress tracks movement, rolls back if reversed, and never overshoots")
+        try expect(CommunityMangaTurnInput.commitsDrag(horizontal: -150, predicted: -151, width: 500, from: .right),
+                   "a long, slow drag turns the page")
+        try expect(CommunityMangaTurnInput.commitsDrag(horizontal: 48, predicted: 225, width: 500, from: .left),
+                   "a deliberate flick can finish at shorter travel")
+        try expect(!CommunityMangaTurnInput.commitsDrag(horizontal: -25, predicted: -225, width: 500, from: .right)
+                   && !CommunityMangaTurnInput.commitsDrag(horizontal: 70, predicted: 80, width: 500, from: .left)
+                   && !CommunityMangaTurnInput.commitsDrag(horizontal: -90, predicted: -240, width: 500, from: .left),
+                   "a tiny, short, or reversed drag rolls back")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

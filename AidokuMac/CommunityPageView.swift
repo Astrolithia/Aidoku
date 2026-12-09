@@ -26,6 +26,23 @@ struct CommunityPageView: View {
         let id = UUID()
         let plan: CommunityMangaTurn
         let outgoing: DisplayedSpread
+        let startingProgress: CGFloat
+
+        init(plan: CommunityMangaTurn, outgoing: DisplayedSpread, startingProgress: CGFloat = 0) {
+            self.plan = plan
+            self.outgoing = outgoing
+            self.startingProgress = startingProgress
+        }
+    }
+
+    private struct PageDrag {
+        let id = UUID()
+        let side: CommunityMangaTurnInput.Side
+        let plan: CommunityMangaTurn
+        let width: CGFloat
+        var progress: CGFloat = 0
+        var incoming: DisplayedSpread?
+        var returning = false
     }
 
     enum Origin {
@@ -92,6 +109,8 @@ struct CommunityPageView: View {
     @State private var displayedSpread: DisplayedSpread?
     @State private var pendingTurn: CommunityMangaTurn?
     @State private var activeTurn: ActiveTurn?
+    @State private var pageDrag: PageDrag?
+    @GestureState private var isDraggingPage = false
     @State private var webtoonVisibleRange: ClosedRange<Int>?
     @State private var spreadRetry = 0
     @State private var status = "正在加载章节…"
@@ -203,6 +222,18 @@ struct CommunityPageView: View {
         }
         .task(id: chapter.key) {
             await loadPages()
+        }
+        .task(id: pageDrag?.id) { [drag = pageDrag] in
+            if let drag { await loadDragPreview(drag) }
+        }
+        .onChange(of: isDraggingPage) { _, isDragging in
+            if !isDragging, let drag = pageDrag {
+                // A system cancellation doesn't call onEnded. Let a normal release finish first.
+                Task {
+                    await Task.yield()
+                    if !isDraggingPage, pageDrag?.id == drag.id { returnDrag(drag.id) }
+                }
+            }
         }
         .onChange(of: turnStyle) { _, _ in clearTurns() }
         .onChange(of: pagedLayout) { _, _ in clearTurns() }
@@ -460,6 +491,7 @@ struct CommunityPageView: View {
     private func clearTurns() {
         pendingTurn = nil
         activeTurn = nil
+        pageDrag = nil
     }
 
     private func seekPage(_ index: Int, pairPages: Bool) {
@@ -479,18 +511,14 @@ struct CommunityPageView: View {
         GeometryReader { viewport in
             if let displayedSpread, displayedSpread.indices == indices {
                 spreadPages(displayedSpread, pairPages: pairPages)
+                    .simultaneousGesture(pageDragGesture(from: displayedSpread, pairPages: pairPages, viewport: viewport.size),
+                                         including: displayedSpread.hasAllImages ? .all : .subviews)
                     .overlay {
-                        if let activeTurn, activeTurn.plan.to == indices, activeTurn.plan.style == turnStyle {
-                            CommunityMangaTurnOverlay(
-                                turn: activeTurn.plan,
-                                hinge: pageTurnHinge(for: activeTurn, viewport: viewport.size),
-                                curlPages: curlPages(from: activeTurn, to: displayedSpread),
-                                outgoing: spreadPages(activeTurn.outgoing, pairPages: pairPages),
-                                incoming: spreadPages(displayedSpread, pairPages: pairPages)
-                            ) {
-                                if self.activeTurn?.id == activeTurn.id { self.activeTurn = nil }
-                            }
-                            .id(activeTurn.id)
+                        if let drag = pageDrag, drag.plan.from == indices, drag.plan.style == turnStyle, let incoming = drag.incoming {
+                            turnSurface(drag.plan, from: displayedSpread, to: incoming,
+                                        progress: drag.progress, viewport: viewport.size, pairPages: pairPages)
+                        } else if let turn = activeTurn, turn.plan.to == indices, turn.plan.style == turnStyle {
+                            completedTurn(turn, incoming: displayedSpread, viewport: viewport.size, pairPages: pairPages)
                         }
                     }
             } else {
@@ -510,7 +538,7 @@ struct CommunityPageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(SpatialTapGesture().onEnded { tap in
-                    contentClicked(at: tap.location.x, width: viewport.size.width, indices: indices, pairPages: pairPages)
+                    contentClicked(at: tap.location.x, viewport: viewport.size, indices: indices, pairPages: pairPages)
                 })
             }
         }
@@ -553,16 +581,39 @@ struct CommunityPageView: View {
         return true
     }
 
-    private func curlPages(from turn: ActiveTurn, to incoming: DisplayedSpread) -> CommunityMangaCurlSurface.Pages? {
-        guard turn.plan.style == .pageFlip, let oldImage = turn.outgoing.singleImage,
-              let newImage = incoming.singleImage else { return nil }
-        return .init(outgoing: oldImage, incoming: newImage)
+    private func completedTurn(_ turn: ActiveTurn, incoming: DisplayedSpread, viewport: CGSize, pairPages: Bool) -> some View {
+        let duration = switch turn.plan.style {
+        case .slide: 0.22
+        case .pageFlip: turn.outgoing.singleImage != nil && incoming.singleImage != nil ? 0.42 : 0.36
+        }
+        return CommunityMangaTurnPlayback(from: turn.startingProgress, to: 1, duration: duration) {
+            if activeTurn?.id == turn.id { activeTurn = nil }
+        } surface: { fraction in
+            turnSurface(turn.plan, from: turn.outgoing, to: incoming, progress: fraction, viewport: viewport, pairPages: pairPages)
+        }
+        .id(turn.id)
     }
 
-    private func pageTurnHinge(for turn: ActiveTurn, viewport: CGSize) -> UnitPoint {
-        guard turn.plan.style == .pageFlip, viewport.width > 0 else { return .center }
-        let spread = turn.outgoing
-        let leading = turn.plan.travelsLeft
+    private func turnSurface(
+        _ plan: CommunityMangaTurn, from outgoing: DisplayedSpread, to incoming: DisplayedSpread,
+        progress: CGFloat, viewport: CGSize, pairPages: Bool
+    ) -> some View {
+        let curl: CommunityMangaCurlSurface.Pages? = if plan.style == .pageFlip,
+                                                        let oldImage = outgoing.singleImage, let newImage = incoming.singleImage {
+            .init(outgoing: oldImage, incoming: newImage)
+        } else {
+            nil
+        }
+        return CommunityMangaTurnSurface(
+            turn: plan, hinge: pageTurnHinge(for: plan, spread: outgoing, viewport: viewport), curlPages: curl,
+            outgoing: spreadPages(outgoing, pairPages: pairPages), incoming: spreadPages(incoming, pairPages: pairPages),
+            progress: progress
+        )
+    }
+
+    private func pageTurnHinge(for plan: CommunityMangaTurn, spread: DisplayedSpread, viewport: CGSize) -> UnitPoint {
+        guard plan.style == .pageFlip, viewport.width > 0 else { return .center }
+        let leading = plan.travelsLeft
         let leftToRight = readingMode != .rightToLeft
         let index = leading == leftToRight ? spread.indices.lowerBound : spread.indices.upperBound
         guard case .success(.image(let image))? = spread.content[index], image.size.height > 0 else { return .center }
@@ -591,7 +642,7 @@ struct CommunityPageView: View {
                         .contentShape(Rectangle())
                         .gesture(SpatialTapGesture().onEnded { tap in
                             let x = (isLeft ? 0 : width + gap) + tap.location.x
-                            contentClicked(at: x, width: geometry.size.width, indices: displayed.indices, pairPages: pairPages)
+                            contentClicked(at: x, viewport: geometry.size, indices: displayed.indices, pairPages: pairPages)
                         }, including: allowsContentClick(page) ? .all : .subviews)
                         .contextMenu {
                             if pairPages {
@@ -605,13 +656,98 @@ struct CommunityPageView: View {
         }
     }
 
-    private func contentClicked(at x: CGFloat, width: CGFloat, indices: ClosedRange<Int>, pairPages: Bool) {
-        guard width > 0 else { return }
+    private func readingBounds(for spread: DisplayedSpread?, viewport: CGSize) -> CGRect {
+        if let image = spread?.singleImage {
+            let rect = CommunityMangaCurlGeometry.fittedRect(imageSize: image.size, in: viewport)
+            if !rect.isEmpty { return rect }
+        }
+        return CGRect(origin: .zero, size: viewport)
+    }
+
+    private func contentClicked(at x: CGFloat, viewport: CGSize, indices: ClosedRange<Int>, pairPages: Bool) {
+        guard viewport.width > 0, pageDrag == nil else { return }
+        let matching = displayedSpread?.indices == indices ? displayedSpread : nil
+        let bounds = readingBounds(for: matching, viewport: viewport)
         pagedFocusRequest &+= 1
-        switch x / width {
-        case ..<0.3: turnPage(from: indices, pairPages: pairPages, by: leadingPageOffset)
-        case 0.7...: turnPage(from: indices, pairPages: pairPages, by: -leadingPageOffset)
-        default: onToggleTools()
+        if let side = CommunityMangaTurnInput.clickSide(at: x, in: bounds) {
+            turnPage(from: indices, pairPages: pairPages, by: side.pageOffset(rightToLeft: readingMode == .rightToLeft))
+        } else {
+            onToggleTools()
+        }
+    }
+
+    private func pageDragGesture(from outgoing: DisplayedSpread, pairPages: Bool, viewport: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($isDraggingPage) { _, state, _ in state = true }
+            .onChanged { value in
+                updateDrag(value.translation, from: outgoing, pairPages: pairPages, viewport: viewport)
+            }
+            .onEnded { value in
+                endDrag(value, from: outgoing, pairPages: pairPages)
+            }
+    }
+
+    private func updateDrag(_ translation: CGSize, from outgoing: DisplayedSpread, pairPages: Bool, viewport: CGSize) {
+        if pageDrag == nil {
+            guard activeTurn == nil, outgoing.hasAllImages,
+                  let side = CommunityMangaTurnInput.dragSide(horizontal: translation.width, vertical: translation.height) else { return }
+            let rightToLeft = readingMode == .rightToLeft
+            let index = destination(from: outgoing.indices, by: side.pageOffset(rightToLeft: rightToLeft))
+            guard pages.indices.contains(index) else { return }
+            let target = spread(containing: index, pairPages: pairPages)
+            guard let plan = CommunityMangaTurn(from: outgoing.indices, to: target, rightToLeft: rightToLeft,
+                                               style: turnStyle ?? .slide) else { return }
+            let width = turnStyle == .slide ? viewport.width : readingBounds(for: outgoing, viewport: viewport).width
+            pageDrag = PageDrag(side: side, plan: plan, width: width)
+        }
+        guard let drag = pageDrag, drag.plan.from == outgoing.indices, !drag.returning else { return }
+        pageDrag?.progress = CommunityMangaTurnInput.dragProgress(horizontal: translation.width, width: drag.width, from: drag.side)
+    }
+
+    private func loadDragPreview(_ drag: PageDrag) async {
+        guard drag.plan.style == turnStyle, pageDrag?.id == drag.id else { return }
+        var content: [Int: Result<CommunityReaderPage, Error>] = [:]
+        for index in drag.plan.to {
+            guard !Task.isCancelled, pages.indices.contains(index), pages[index].isImagePage,
+                  let page = try? await loadPage(at: index), case .image = page else { return }
+            content[index] = .success(page)
+        }
+        guard !Task.isCancelled, pageDrag?.id == drag.id, pageDrag?.returning == false else { return }
+        pageDrag?.incoming = DisplayedSpread(indices: drag.plan.to, content: content)
+    }
+
+    private func endDrag(_ value: DragGesture.Value, from outgoing: DisplayedSpread, pairPages: Bool) {
+        guard let drag = pageDrag, drag.plan.from == outgoing.indices, !drag.returning else { return }
+        guard CommunityMangaTurnInput.commitsDrag(horizontal: value.translation.width, predicted: value.predictedEndTranslation.width,
+                                                  width: drag.width, from: drag.side) else {
+            returnDrag(drag.id)
+            return
+        }
+        pagedFocusRequest &+= 1
+        guard let incoming = drag.incoming, drag.plan.style == turnStyle else {
+            // If the preview wasn't ready, perform the usual load and animate only when it succeeds.
+            turnPage(from: outgoing.indices, pairPages: pairPages, by: drag.side.pageOffset(rightToLeft: readingMode == .rightToLeft))
+            return
+        }
+        clearTurns()
+        let index = incoming.indices.lowerBound
+        activeTurn = ActiveTurn(plan: drag.plan, outgoing: outgoing, startingProgress: drag.progress)
+        pageIndex = index
+        displayedSpread = incoming
+        recordDisplayedSpread(incoming, at: index)
+    }
+
+    private func returnDrag(_ id: UUID) {
+        guard let drag = pageDrag, drag.id == id, !drag.returning else { return }
+        guard drag.incoming != nil, drag.progress > 0 else {
+            pageDrag = nil
+            return
+        }
+        pageDrag?.returning = true
+        withAnimation(.easeOut(duration: 0.16), completionCriteria: .removed) {
+            pageDrag?.progress = 0
+        } completion: {
+            if pageDrag?.id == id { pageDrag = nil }
         }
     }
 
@@ -727,6 +863,8 @@ struct CommunityPageView: View {
 
     private func showSpread(_ indices: ClosedRange<Int>) async {
         guard !Task.isCancelled, readingMode != .webtoon else { return }
+        // A completed drag may have already installed and recorded these decoded pages.
+        if let displayedSpread, displayedSpread.indices == indices, displayedSpread.hasAllImages { return }
         let previous = displayedSpread?.content ?? [:]
         var content: [Int: Result<CommunityReaderPage, Error>] = [:]
 
