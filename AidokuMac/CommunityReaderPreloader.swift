@@ -23,14 +23,6 @@ final class CommunityReaderPreloader {
         let index: Int
     }
 
-    private struct CachedPage {
-        let value: CommunityReaderPage
-        let bytes: Int
-    }
-
-    private static let byteLimit = 96 * 1024 * 1024
-    private static let pageLimit = 28
-
     private var activeChapter: String?
     private var revision = 0
     private var foregroundLoads = 0
@@ -39,11 +31,11 @@ final class CommunityReaderPreloader {
     private let listsInFlight = SharedLoads<String, [AidokuRunner.Page]>()
     private let pagesInFlight = SharedLoads<PageKey, CommunityReaderPage>()
     private var lists: [String: [AidokuRunner.Page]] = [:]
-    private var cache: [PageKey: CachedPage] = [:]
-    private var leastRecentFirst: [PageKey] = []
-    private var cachedBytes = 0
+    private var cache = CommunityReaderImageCache<PageKey, CommunityReaderPage>(byteLimit: CommunityReaderCacheLimit.mib512.bytes)
 
     init(chapterKey: String) { activeChapter = chapterKey }
+
+    func setCacheLimit(_ limit: CommunityReaderCacheLimit) { cache.setByteLimit(limit.bytes) }
 
     func enterChapter(_ key: String) {
         guard activeChapter != key else { return }
@@ -61,7 +53,7 @@ final class CommunityReaderPreloader {
         listsInFlight.cancelUnless { $0 == key }
         pagesInFlight.cancelUnless { $0.chapter == key }
         lists = lists.filter { $0.key == key }
-        for page in leastRecentFirst.filter({ $0.chapter != key }) { evict(page) }
+        cache.retain { $0.chapter == key }
     }
 
     func chapterPages(
@@ -198,25 +190,12 @@ final class CommunityReaderPreloader {
     private func loadPage(
         _ page: AidokuRunner.Page, key: PageKey, source: AidokuRunner.Source, priority: TaskPriority
     ) async throws -> CommunityReaderPage {
-        if let cached = cache[key] {
-            if priority != .utility { touch(key) }
-            return cached.value
-        }
+        if let cached = cache[key] { return cached }
         return try await pagesInFlight.value(for: key, priority: priority) {
             try await CommunityPageLoader.load(page, source: source)
         } store: { [weak self] value in
             self?.store(value, at: key)
         }
-    }
-
-    private func touch(_ key: PageKey) {
-        leastRecentFirst.removeAll { $0 == key }
-        leastRecentFirst.append(key)
-    }
-
-    private func evict(_ key: PageKey) {
-        cachedBytes -= cache.removeValue(forKey: key)?.bytes ?? 0
-        leastRecentFirst.removeAll { $0 == key }
     }
 
     private func store(_ page: CommunityReaderPage, at key: PageKey) {
@@ -225,16 +204,8 @@ final class CommunityReaderPreloader {
         let pixels = image.representations.reduce(image.size.width * image.size.height) { existing, rep in
             max(existing, CGFloat(rep.pixelsWide) * CGFloat(rep.pixelsHigh))
         }
-        guard pixels.isFinite, pixels >= 0, pixels <= CGFloat(Self.byteLimit / 4) else { return }
-        let bytes = max(1, Int(pixels.rounded(.up)) * 4)
-        evict(key)
-        while cachedBytes + bytes > Self.byteLimit || cache.count >= Self.pageLimit {
-            guard let oldest = leastRecentFirst.first else { break }
-            evict(oldest)
-        }
-        cache[key] = CachedPage(value: page, bytes: bytes)
-        cachedBytes += bytes
-        touch(key)
+        guard pixels.isFinite, pixels > 0, pixels <= CGFloat(cache.byteLimit / 4) else { return }
+        cache.insert(page, for: key, bytes: Int(pixels.rounded(.up)) * 4)
     }
 }
 

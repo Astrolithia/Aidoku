@@ -269,7 +269,9 @@ struct CommunityPageView: View {
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
         .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
+        .onChange(of: defaults.cacheLimit) { _, limit in preloader.setCacheLimit(limit) }
         .task(id: chapter.key) {
+            preloader.setCacheLimit(defaults.cacheLimit)
             await loadPages()
         }
         .task(id: needsReadingModeDetection) {

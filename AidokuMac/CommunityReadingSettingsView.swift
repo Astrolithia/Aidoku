@@ -142,6 +142,12 @@ struct CommunityReadingSettingsView: View {
                     "\($0.formatted()) 页"
                 }
                 .help("在线阅读时预读附近页面，接近章末时预读下一话。")
+                Picker("图片缓存上限", selection: manga.$cacheLimit) {
+                    ForEach(CommunityReaderCacheLimit.allCases, id: \.self) { limit in
+                        Text(limit.title).tag(limit)
+                    }
+                }
+                .help("仅限在线漫画的会话内存，不会预先占用。达到上限时，最早缓存的图片先清理。")
             } header: {
                 Text("漫画阅读")
             } footer: {
