@@ -68,6 +68,7 @@ struct CommunityNovelPreferences: DynamicProperty {
         let fontName: String
         let fontSize: CGFloat
         let lineHeight: CGFloat
+        let paragraphSpacing: Int
         let horizontalPadding: CGFloat
 
         var font: NSFont {
@@ -83,6 +84,7 @@ struct CommunityNovelPreferences: DynamicProperty {
     @AppStorage("reader.community.novelFontName") var fontName = ""
     @AppStorage("reader.community.novelFontSize") var fontSize = 17
     @AppStorage("reader.community.novelLineHeight") var lineHeight = 1.3
+    @AppStorage("reader.community.novelParagraphSpacing") var paragraphSpacing = 5
     @AppStorage("reader.community.novelHorizontalPadding") var horizontalPadding = 24
 
     var typography: Typography {
@@ -90,6 +92,7 @@ struct CommunityNovelPreferences: DynamicProperty {
             fontName: fontName,
             fontSize: CGFloat(min(max(fontSize, 10), 44)),
             lineHeight: CGFloat(min(max(lineHeight, 1), 2.5)),
+            paragraphSpacing: min(max(paragraphSpacing, 0), 16),
             horizontalPadding: CGFloat(min(max(horizontalPadding, 0), 88))
         )
     }
@@ -178,6 +181,10 @@ struct CommunityReadingSettingsView: View {
                 ReadingNumberRow(title: "行高", value: lineHeightTenths, adjustment: .init(bounds: 10...25)) {
                     "\((Double($0) / 10).formatted(.number.precision(.fractionLength(1)))) 倍"
                 }
+                ReadingNumberRow(title: "段间距", value: preferences.$paragraphSpacing, adjustment: .init(bounds: 0...16)) {
+                    "\($0.formatted()) pt"
+                }
+                .help("调整正文用于分隔段落的空行，不改变段内行高。")
                 ReadingNumberRow(title: "左右留白", value: preferences.$horizontalPadding, adjustment: .init(bounds: 0...88, step: 4)) {
                     "\($0.formatted()) pt"
                 }

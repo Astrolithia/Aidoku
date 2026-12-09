@@ -42,6 +42,13 @@ nonisolated struct CommunityNovelBookLayout: Equatable {
         )
     }
 
+    func edgeRailWidth(in viewportWidth: CGFloat) -> CGFloat {
+        max(0, (viewportWidth - spreadSize.width) / 2)
+    }
+
+    // On very wide spreads the preview remains proportional, but completing it should not need an arm-length drag.
+    var dragCommitWidth: CGFloat { min(spreadSize.width, 720) }
+
     func physicalSlot(for logicalSlot: Int, rightToLeft: Bool) -> Int {
         rightToLeft ? columns - 1 - logicalSlot : logicalSlot
     }

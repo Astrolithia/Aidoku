@@ -119,6 +119,7 @@ private struct CommunityNovelPagedView: View {
     @State private var pageTurn: CommunityNovelPageTurn?
     @State private var edgeDrag: CommunityNovelEdgeDrag?
     @GestureState private var isDraggingEdge = false
+    @State private var arrowActivationBlockedUntil: ContinuousClock.Instant?
     @State private var focusRequest = 0
 
     var body: some View {
@@ -171,7 +172,7 @@ private struct CommunityNovelPagedView: View {
                 )
                 .frame(width: book.spreadSize.width, height: book.spreadSize.height)
                 .frame(maxWidth: .infinity)
-                .overlay { edgeDragTargets(size: book.spreadSize, viewportWidth: viewportWidth) }
+                .overlay { edgeControls(index: index, book: book, viewportWidth: viewportWidth) }
                 pageNumbers(spread, book: book)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -179,15 +180,6 @@ private struct CommunityNovelPagedView: View {
                 CommunityReaderKeyInput(focusRequest: focusRequest, onKeyDown: handleKey)
                     .frame(width: 1, height: 1)
                     .accessibilityHidden(true)
-            }
-            .overlay {
-                HStack {
-                    pageButton(index: index, by: direction.leftOffset, symbol: "chevron.left")
-                    Spacer(minLength: 0)
-                    pageButton(index: index, by: -direction.leftOffset, symbol: "chevron.right")
-                }
-                .environment(\.layoutDirection, .leftToRight)
-                .padding(.horizontal, 10)
             }
         } else {
             ProgressView("正在分页…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -218,7 +210,11 @@ private struct CommunityNovelPagedView: View {
     private func pageButton(index: Int, by delta: Int, symbol: String) -> some View {
         let available = spreads.indices.contains(index + delta)
         let title = delta > 0 ? "下一页" : "上一页"
-        return Button { turn(by: delta) } label: {
+        return Button {
+            guard spreadIndex == index, !isDraggingEdge, edgeDrag == nil,
+                  arrowActivationBlockedUntil.map({ $0 <= .now }) ?? true else { return }
+            turn(by: delta)
+        } label: {
             Label(title, systemImage: symbol)
                 .labelStyle(.iconOnly)
                 .font(.body.weight(.medium))
@@ -249,28 +245,32 @@ private struct CommunityNovelPagedView: View {
         return true
     }
 
-    private func edgeDragTargets(size: CGSize, viewportWidth: CGFloat) -> some View {
-        let margin = max(0, (viewportWidth - size.width) / 2)
-        let band = min(36, max(3, margin))
+    private func edgeControls(index: Int, book: CommunityNovelBookLayout, viewportWidth: CGFloat) -> some View {
+        let margin = book.edgeRailWidth(in: viewportWidth)
         return HStack(spacing: 0) {
-            dragTarget(.left, width: band, pageSize: size)
+            edgeRail(.left, index: index, width: margin, book: book)
             Spacer(minLength: 0)
-            dragTarget(.right, width: band, pageSize: size)
+            edgeRail(.right, index: index, width: margin, book: book)
         }
         .environment(\.layoutDirection, .leftToRight)
-        .padding(.horizontal, max(0, margin - band))
-        .frame(height: size.height)
-        .accessibilityHidden(true)
+        .frame(height: book.spreadSize.height)
     }
 
-    private func dragTarget(_ side: CommunityMangaTurnInput.Side, width: CGFloat, pageSize: CGSize) -> some View {
-        Color.clear
-            .frame(width: width, height: pageSize.height)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 10)
-                .updating($isDraggingEdge) { _, state, _ in state = true }
-                .onChanged { value in updateDrag(value, side: side, size: pageSize) }
-                .onEnded { value in endDrag(value, side: side, width: pageSize.width) })
+    private func edgeRail(
+        _ side: CommunityMangaTurnInput.Side, index: Int, width: CGFloat, book: CommunityNovelBookLayout
+    ) -> some View {
+        let left = side == .left
+        return ZStack(alignment: left ? .leading : .trailing) {
+            Color.clear.accessibilityHidden(true)
+            pageButton(index: index, by: side.pageOffset(rightToLeft: rightToLeft), symbol: left ? "chevron.left" : "chevron.right")
+                .padding(.horizontal, 10)
+        }
+        .frame(width: width, height: book.spreadSize.height)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 10)
+            .updating($isDraggingEdge) { _, state, _ in state = true }
+            .onChanged { value in updateDrag(value, side: side, size: book.spreadSize) }
+            .onEnded { value in endDrag(value, side: side, width: book.dragCommitWidth) })
     }
 
     private func updateDrag(_ value: DragGesture.Value, side: CommunityMangaTurnInput.Side, size: CGSize) {
@@ -291,6 +291,8 @@ private struct CommunityNovelPagedView: View {
     }
 
     private func endDrag(_ value: DragGesture.Value, side: CommunityMangaTurnInput.Side, width: CGFloat) {
+        // A release over the arrow can also arrive as a button activation; never turn twice.
+        arrowActivationBlockedUntil = ContinuousClock.Instant.now.advanced(by: .milliseconds(120))
         guard let drag = edgeDrag, drag.side == side, !drag.returning else { return }
         if CommunityMangaTurnInput.commitsDrag(horizontal: value.translation.width, predicted: value.predictedEndTranslation.width,
                                                width: width, from: side) {
@@ -349,11 +351,29 @@ enum CommunityNovelTextLayout {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineHeightMultiple = typography.lineHeight
-        return NSAttributedString(string: string, attributes: [
+        let styled = NSMutableAttributedString(string: string, attributes: [
             .font: typography.font,
             .foregroundColor: theme.inkColor,
             .paragraphStyle: paragraph
         ])
+        let blankParagraphs = CommunityNovelParagraphSpacing.blankParagraphs(in: string)
+        if !blankParagraphs.isEmpty {
+            let heights = Set(blankParagraphs.map { $0.height(points: typography.paragraphSpacing) })
+            let styles = Dictionary(uniqueKeysWithValues: heights.map { height in
+                let style = NSMutableParagraphStyle()
+                style.minimumLineHeight = height
+                style.maximumLineHeight = height
+                return (height, style)
+            })
+            styled.beginEditing()
+            for blank in blankParagraphs {
+                if let style = styles[blank.height(points: typography.paragraphSpacing)] {
+                    styled.addAttribute(.paragraphStyle, value: style, range: blank.range)
+                }
+            }
+            styled.endEditing()
+        }
+        return styled
     }
 
     static func pageRanges(in text: NSAttributedString, size: CGSize) -> [NSRange] {

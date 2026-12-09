@@ -39,6 +39,11 @@ struct CommunityNovelBookLayoutChecks {
                    "double spreads are contiguous UTF-16 ranges")
         try expect(CommunityNovelSpread.index(containing: 380, in: spreads) == 0,
                    "a saved offset halfway through the second page still selects the first spread")
+        let sidebar = wide.edgeRailWidth(in: 1280)
+        try expect(sidebar > 36 && sidebar * 2 + wide.spreadSize.width == 1280,
+                   "both drag rails include all outer margin without overlapping text")
+        try expect(wide.dragCommitWidth == 720 && narrow.dragCommitWidth == narrow.spreadSize.width,
+                   "a wide double spread does not demand an excessively long release gesture")
         let reflow = CommunityNovelSpread.group(pages, columns: 1)
         try expect(CommunityNovelSpread.index(containing: 380, in: reflow) == 1,
                    "switching back to a single page resolves that exact offset, not the previous spread number")
