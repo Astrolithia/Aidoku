@@ -30,6 +30,7 @@ struct CommunitySourceContentView: View {
     let onBack: () -> Void
 
     @AppStorage("browse.community.resultLayout") private var resultLayout = ResultLayout.coverCards
+    @AppStorage("browse.community.coverColumns") private var coverColumnSelection = CommunitySourceCoverColumns.defaultValue
     @AppStorage private var searchPresetData: Data?
     @State private var tab: Tab
     @State private var home: AidokuRunner.Home?
@@ -71,9 +72,22 @@ struct CommunitySourceContentView: View {
         searchFilters.compactMap { filterOverrides[$0.id] }
     }
 
-    private let coverColumns = [
-        GridItem(.adaptive(minimum: 120, maximum: 184), spacing: 10, alignment: .top)
-    ]
+    private var coverColumnChoice: CommunitySourceCoverColumns {
+        .init(storedValue: coverColumnSelection)
+    }
+
+    private func coverColumns(in width: CGFloat) -> [GridItem] {
+        let spacing = CommunitySourceCoverColumns.spacing
+        switch coverColumnChoice {
+        case .standard:
+            return [GridItem(.adaptive(minimum: 180, maximum: 240), spacing: spacing, alignment: .top)]
+        case .compact:
+            return [GridItem(.adaptive(minimum: 120, maximum: 184), spacing: spacing, alignment: .top)]
+        case .custom:
+            return Array(repeating: GridItem(.flexible(minimum: 0, maximum: 360), spacing: spacing, alignment: .top),
+                         count: coverColumnChoice.customCount(in: width) ?? 1)
+        }
+    }
 
     init(
         loaded: LoadedCommunitySource,
@@ -170,6 +184,9 @@ struct CommunitySourceContentView: View {
                     .labelsHidden()
                     .help("在封面卡片和紧凑列表之间切换")
                 }
+                if resultLayout == .coverCards {
+                    ToolbarItem(placement: .primaryAction) { coverColumnMenu }
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -192,6 +209,21 @@ struct CommunitySourceContentView: View {
             CommunitySourceSettingsView(source: loaded.source, onSignIn: retryAfterSignIn, session: loaded.session)
         }
         .sheet(isPresented: $showsSearchPreset) { searchPresetSheet }
+    }
+
+    private var coverColumnMenu: some View {
+        Menu {
+            Picker("每行封面数", selection: $coverColumnSelection) {
+                ForEach(CommunitySourceCoverColumns.menuChoices, id: \.storedValue) { choice in
+                    Text(choice.title).tag(choice.storedValue)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("每行封面数", systemImage: "rectangle.grid.3x2")
+                .labelStyle(.iconOnly)
+        }
+        .help("每行封面数：\(coverColumnChoice.title)。窗口过窄时会临时减少列数。")
     }
 
     private var searchPresetSheet: some View {
@@ -447,16 +479,18 @@ struct CommunitySourceContentView: View {
     }
 
     private var resultGrid: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 12) {
-                    ForEach(results, id: \.key) { manga in
-                        resultCard(manga)
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 12) {
+                    LazyVGrid(columns: coverColumns(in: geometry.size.width), alignment: .leading, spacing: 12) {
+                        ForEach(results, id: \.key) { manga in
+                            resultCard(manga)
+                        }
                     }
+                    paginationFooter
                 }
-                paginationFooter
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
         }
     }
 
