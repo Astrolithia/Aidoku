@@ -53,8 +53,8 @@ struct CommunityMangaDetailsHeader: View {
                     TagFlowLayout {
                         ForEach(tags, id: \.self) { tag in
                             Text(tag)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tint)
                                 .lineLimit(2)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
