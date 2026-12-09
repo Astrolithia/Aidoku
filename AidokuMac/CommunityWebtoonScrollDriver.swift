@@ -11,6 +11,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
         private var grab = CommunityWebtoonGrab()
 
         var canInteract: Bool { driver?.activeScrollView != nil }
+        var isAtBottom: Bool? { driver?.isAtBottom }
 
         func updateGrab(translation: CGSize, shouldAdvance: (CGFloat) -> Bool) -> Bool {
             guard let driver, canInteract, let delta = grab.scrollDelta(for: translation) else { return false }
@@ -25,6 +26,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
     let isRunning: Bool
     let speed: Int
     var onWheel: WheelHandler?
+    let onNativeEnd: () -> Void
 
     func makeNSView(context: Context) -> Driver {
         let driver = Driver(frame: .zero)
@@ -34,7 +36,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
 
     func updateNSView(_ view: Driver, context: Context) {
         controller.driver = view
-        view.update(isRunning: isRunning, speed: speed, onWheel: onWheel)
+        view.update(isRunning: isRunning, speed: speed, onWheel: onWheel, onNativeEnd: onNativeEnd)
     }
 
     static func dismantleNSView(_ view: Driver, coordinator: Void) { view.tearDown() }
@@ -55,6 +57,8 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
         private var fraction: CGFloat = 0
         private var wheelMonitor: Any?
         private var onWheel: WheelHandler?
+        private var onNativeEnd: (() -> Void)?
+        private var didReportEnd = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -67,17 +71,19 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
 
         func update(
             isRunning: Bool, speed: Int,
-            onWheel: WheelHandler?
+            onWheel: WheelHandler?, onNativeEnd: @escaping () -> Void
         ) {
             self.isRunning = isRunning
             self.speed = speed
             self.onWheel = onWheel
+            self.onNativeEnd = onNativeEnd
             syncDisplayLink()
             syncWheelMonitor()
         }
 
         func tearDown() {
             onWheel = nil
+            onNativeEnd = nil
             removeWheelMonitor()
             stop()
         }
@@ -140,6 +146,7 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
         private func resetMotion() {
             lastTimestamp = nil
             fraction = 0
+            didReportEnd = false
         }
 
         private func advance(at timestamp: TimeInterval) {
@@ -154,6 +161,26 @@ struct CommunityWebtoonScrollDriver: NSViewRepresentable {
             // Carry subpixel rounding, but never build up distance at the bottom of the document.
             let moved = moveViewport(in: scroll, by: distance)
             fraction = min(max(distance - moved, -1), 1)
+            if moved > 0 {
+                didReportEnd = false
+            } else if !didReportEnd, Self.isAtBottom(of: scroll.contentView) {
+                didReportEnd = true
+                onNativeEnd?()
+            }
+        }
+
+        fileprivate var isAtBottom: Bool? {
+            activeScrollView.map { Self.isAtBottom(of: $0.contentView) }
+        }
+
+        private static func isAtBottom(of clip: NSClipView) -> Bool {
+            let bounds = clip.bounds
+            guard bounds.height > 0 else { return false }
+            let direction: CGFloat = clip.isFlipped ? 1 : -1
+            var proposed = bounds
+            proposed.origin.y += direction * (clip.documentRect.height + bounds.height)
+            let limit = clip.constrainBoundsRect(proposed).origin.y
+            return direction * (limit - bounds.origin.y) <= 2
         }
 
         fileprivate func moveForGrab(by distance: CGFloat) {

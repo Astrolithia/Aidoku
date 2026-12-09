@@ -6,6 +6,14 @@ struct CommunityWebtoonContinuationChecks {
         try expect(!CommunityWebtoonContinuation.isAtEnd(offset: 0, maximum: 0, height: 0), "unmeasured viewport is not at the end")
         try expect(!CommunityWebtoonContinuation.isAtEnd(offset: 600, maximum: 900, height: 500), "seeing the last page isn't enough")
         try expect(CommunityWebtoonContinuation.isAtEnd(offset: 899, maximum: 900, height: 500), "allow subpixel rounding at the real end")
+        try expect(CommunityWebtoonContinuation.reachedLoadedEnd(pageCount: 50, lastVisible: 49, lastLoaded: true, atScrollEnd: true),
+                   "the real bottom of the decoded last page counts without a separate visibility marker")
+        try expect(!CommunityWebtoonContinuation.reachedLoadedEnd(pageCount: 50, lastVisible: 49, lastLoaded: true, atScrollEnd: false)
+                   && !CommunityWebtoonContinuation.reachedLoadedEnd(pageCount: 50, lastVisible: 49, lastLoaded: false, atScrollEnd: true)
+                   && !CommunityWebtoonContinuation.reachedLoadedEnd(pageCount: 50, lastVisible: 48, lastLoaded: true, atScrollEnd: true),
+                   "don't advance mid-page, at an unloaded placeholder, or on a chapter length estimate")
+        try expect(!CommunityWebtoonContinuation.reachedLoadedEnd(pageCount: 0, lastVisible: nil, lastLoaded: false, atScrollEnd: true),
+                   "an empty chapter is not a readable end")
         try expect(action() == .advance && action(hasNext: false) == .pause,
                    "autoplay always carries on when there is a successor, and pauses otherwise")
         try expect(action(playing: false) == .none && action(loadedEnd: false) == .none && action(interacting: true) == .none,

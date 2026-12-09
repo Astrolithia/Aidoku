@@ -47,7 +47,6 @@ struct CommunityWebtoonView: View {
     @State private var visiblePages: [Int] = []
     @State private var loadedPages: Set<Int> = []
     @State private var restoredPosition = false
-    @State private var atBottom = false
     @State private var lastDisplayed: DisplayedPage?
 
     init(
@@ -107,7 +106,7 @@ struct CommunityWebtoonView: View {
                 let atEnd = CommunityWebtoonContinuation.isAtEnd(
                     offset: measurement.offset, maximum: measurement.maximumOffset, height: measurement.height
                 )
-                if isAtViewportEnd != atEnd { isAtViewportEnd = atEnd }
+                updateViewportEnd(atEnd)
             }
             .contentShape(Rectangle())
             .simultaneousGesture(grabGesture, isEnabled: restoredPosition && !hasZoomedPage)
@@ -143,7 +142,7 @@ struct CommunityWebtoonView: View {
                     // The probe lives in the document (not a separate scroll view or a lazy row).
                     CommunityWebtoonScrollDriver(
                         controller: scrollController, isRunning: shouldAutoScroll, speed: preferences.autoScrollSpeed,
-                        onWheel: wheelHandler
+                        onWheel: wheelHandler, onNativeEnd: { updateViewportEnd(true) }
                     )
                     .frame(width: 1, height: 1)
                     .allowsHitTesting(false)
@@ -167,11 +166,25 @@ struct CommunityWebtoonView: View {
         }
     }
 
-    private var reachedLoadedEnd: Bool {
-        atBottom && visiblePages.contains(pageCount - 1) && loadedPages.contains(pageCount - 1)
+    private func updateViewportEnd(_ atEnd: Bool) {
+        guard isAtViewportEnd != atEnd else { return }
+        isAtViewportEnd = atEnd
+        if atEnd { reportVisiblePage() }
     }
 
-    private var isAtLoadedEnd: Bool { restoredPosition && isAtViewportEnd && reachedLoadedEnd }
+    private func hasReachedLoadedEnd(atScrollEnd: Bool) -> Bool {
+        restoredPosition && CommunityWebtoonContinuation.reachedLoadedEnd(
+            pageCount: pageCount, lastVisible: visiblePages.last ?? topPage,
+            lastLoaded: loadedPages.contains(pageCount - 1), atScrollEnd: atScrollEnd
+        )
+    }
+
+    private var isAtLoadedEnd: Bool { hasReachedLoadedEnd(atScrollEnd: isAtViewportEnd) }
+
+    // For user input, check the live offset before applying any of the incoming movement.
+    private var isAtLiveLoadedEnd: Bool {
+        hasReachedLoadedEnd(atScrollEnd: scrollController.isAtBottom ?? isAtViewportEnd)
+    }
 
     private var autoEndAction: CommunityWebtoonContinuation.EndAction {
         CommunityWebtoonContinuation.endAction(
@@ -182,7 +195,7 @@ struct CommunityWebtoonView: View {
     }
 
     private var canContinueManually: Bool {
-        hasNextChapter && isAtLoadedEnd && !hasZoomedPage && !didAdvance
+        hasNextChapter && isAtLiveLoadedEnd && !hasZoomedPage && !didAdvance
             // A stream of late wheel events cannot page through a just-opened short chapter.
             && openedAt.duration(to: .now) >= .milliseconds(400)
     }
@@ -195,9 +208,9 @@ struct CommunityWebtoonView: View {
 
     @discardableResult
     private func requestAdvance(_ entry: CommunityReaderChapterEntry) -> Bool {
-        guard hasNextChapter, isAtLoadedEnd, !didAdvance else { return false }
+        guard hasNextChapter, isAtLiveLoadedEnd, !didAdvance else { return false }
         didAdvance = true
-        reportVisiblePage()
+        reportVisiblePage(reachedEnd: true)
         onAdvanceChapter(entry)
         return true
     }
@@ -271,7 +284,7 @@ struct CommunityWebtoonView: View {
         case .down: delta = line
         case .screenUp, .screenDown:
             if event.isARepeat { return true }
-            if motion == .screenDown, isAtLoadedEnd {
+            if motion == .screenDown, isAtLiveLoadedEnd {
                 isAutoScrolling = false
                 requestAdvance(.resume)
                 return true
@@ -300,13 +313,11 @@ struct CommunityWebtoonView: View {
             index: index,
             width: width,
             shouldLoad: shouldLoad(index),
-            isLastPage: index == pageCount - 1,
             load: { try await loadPage(index) },
             onLoaded: { isLoaded in setLoaded(isLoaded, at: index) },
             onZoomChange: { isZoomed in
                 if isZoomed { zoomedPages.insert(index) } else { zoomedPages.remove(index) }
             },
-            onBottomVisibility: { isVisible in setBottomVisible(isVisible) },
             onContentClick: {
                 focusRequest &+= 1
                 onContentClick()
@@ -356,21 +367,15 @@ struct CommunityWebtoonView: View {
         } else {
             loadedPages.remove(index)
             zoomedPages.remove(index)
-            if index == pageCount - 1 { atBottom = false }
         }
     }
 
-    private func setBottomVisible(_ isVisible: Bool) {
-        atBottom = isVisible
-        if isVisible { reportVisiblePage() }
-    }
-
-    private func reportVisiblePage() {
+    private func reportVisiblePage(reachedEnd: Bool? = nil) {
         guard restoredPosition else { return }
 
         let last = pageCount - 1
         let displayed: DisplayedPage
-        if reachedLoadedEnd {
+        if reachedEnd ?? isAtLoadedEnd {
             displayed = DisplayedPage(index: last, reachedEnd: true)
         } else if lastDisplayed == nil, visiblePages.contains(startingPage) {
             // Do not overwrite the resume position while the initial page is loading.
@@ -393,11 +398,9 @@ private struct CommunityWebtoonPageView: View {
     let index: Int
     let width: CGFloat
     let shouldLoad: Bool
-    let isLastPage: Bool
     let load: () async throws -> CommunityReaderPage
     let onLoaded: (Bool) -> Void
     let onZoomChange: (Bool) -> Void
-    let onBottomVisibility: (Bool) -> Void
     let onContentClick: () -> Void
 
     @State private var content: CommunityReaderPage?
@@ -453,19 +456,6 @@ private struct CommunityWebtoonPageView: View {
         }
         .contentShape(Rectangle())
         .gesture(TapGesture().onEnded { onContentClick() }, including: acceptsRowClick ? .all : .subviews)
-        .overlay(alignment: .bottom) {
-            // Only the loaded last page has an end marker, so a placeholder
-            // resizing when the image arrives cannot mark the chapter read.
-            if isLastPage, content != nil {
-                Color.clear
-                    .frame(height: 2)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .onScrollVisibilityChange(threshold: 0.5) { isVisible in
-                        onBottomVisibility(isVisible)
-                    }
-            }
-        }
         .task(id: shouldLoad ? Optional(retry) : nil) {
             await refresh()
         }

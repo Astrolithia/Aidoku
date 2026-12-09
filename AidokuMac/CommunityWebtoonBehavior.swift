@@ -104,6 +104,10 @@ nonisolated struct CommunityWebtoonContinuation {
         height > 0 && offset >= maximum - 2
     }
 
+    static func reachedLoadedEnd(pageCount: Int, lastVisible: Int?, lastLoaded: Bool, atScrollEnd: Bool) -> Bool {
+        pageCount > 0 && lastVisible == pageCount - 1 && lastLoaded && atScrollEnd
+    }
+
     static func endAction(
         isPlaying: Bool, atLoadedEnd: Bool, hasNext: Bool, isInteracting: Bool
     ) -> EndAction {
