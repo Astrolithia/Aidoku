@@ -200,11 +200,11 @@ private struct CommunityNovelPagedView: View {
     private func turn(by delta: Int) {
         guard let pageIndex, ranges.indices.contains(pageIndex + delta) else { return }
         let destination = ranges[pageIndex + delta]
-        pageTurn = CommunityNovelPageTurn(
+        pageTurn = animates ? CommunityNovelPageTurn(
             from: ranges[pageIndex],
             to: destination,
-            curlsFromRight: delta == -direction.leftOffset
-        )
+            rightToLeft: direction == .rightToLeft
+        ) : nil
         offset = destination.location
         focusRequest &+= 1
         reportPage()

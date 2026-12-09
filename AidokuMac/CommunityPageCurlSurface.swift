@@ -3,7 +3,7 @@ import CoreGraphics
 import SwiftUI
 
 /// Draws the old face, the exposed new page, and the curved paper back in the fitted image area.
-struct CommunityMangaCurlSurface: View, Animatable {
+struct CommunityPageCurlSurface: View, Animatable {
     struct Pages {
         let outgoing: [NSImage]
         let incoming: [NSImage]
@@ -30,10 +30,19 @@ struct CommunityMangaCurlSurface: View, Animatable {
         }
     }
 
+    struct Palette {
+        static let paper = Self(back: Color(white: 0.94), highlightOpacity: 0.52)
+        static let darkPaper = Self(back: Color(white: 0.20), highlightOpacity: 0.12)
+
+        let back: Color
+        let highlightOpacity: Double
+    }
+
     let pages: Pages
     let curlsFromRight: Bool
     let grip: CommunityMangaCurlGeometry.Grip
     var progress: CGFloat
+    var palette: Palette = .paper
 
     var animatableData: CGFloat {
         get { progress }
@@ -119,7 +128,7 @@ struct CommunityMangaCurlSurface: View, Animatable {
         var paper = onSheet
         paper.clip(to: artwork)
         paper.clip(to: back)
-        paper.fill(sheet, with: .color(Color(white: 0.94)))
+        paper.fill(sheet, with: .color(palette.back))
         var ink = paper
         ink.opacity = 0.10
         ink.concatenate(reflection(for: fold))
@@ -128,7 +137,7 @@ struct CommunityMangaCurlSurface: View, Animatable {
             Gradient(stops: [
                 .init(color: .black.opacity(0.09), location: 0),
                 .init(color: .clear, location: 0.25),
-                .init(color: .white.opacity(0.52), location: 0.48),
+                .init(color: .white.opacity(palette.highlightOpacity), location: 0.48),
                 .init(color: .black.opacity(0.13), location: 1)
             ]),
             startPoint: fold.paperEdge.midpoint,

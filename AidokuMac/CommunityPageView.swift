@@ -591,7 +591,7 @@ struct CommunityPageView: View {
         case .slide: 0.22
         case .pageFlip: 0.42
         }
-        return CommunityMangaTurnPlayback(from: turn.startingProgress, to: 1, duration: duration) {
+        return CommunityPageTurnPlayback(from: turn.startingProgress, to: 1, duration: duration) {
             if activeTurn?.id == turn.id { activeTurn = nil }
         } surface: { fraction in
             turnSurface(turn.plan, from: turn.outgoing, to: incoming, progress: fraction,
@@ -605,7 +605,7 @@ struct CommunityPageView: View {
         progress: CGFloat, grip: CommunityMangaCurlGeometry.Grip, pairPages: Bool
     ) -> some View {
         let rightToLeft = readingMode == .rightToLeft
-        let curl: CommunityMangaCurlSurface.Pages? = if plan.style == .pageFlip,
+        let curl: CommunityPageCurlSurface.Pages? = if plan.style == .pageFlip,
                                                         let oldPages = outgoing.imagesInDisplayOrder(rightToLeft: rightToLeft),
                                                         let newPages = incoming.imagesInDisplayOrder(rightToLeft: rightToLeft) {
             .init(outgoing: oldPages, incoming: newPages)
