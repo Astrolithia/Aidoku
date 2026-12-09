@@ -17,10 +17,12 @@ struct CommunityGlobalSearchView: View {
         case failed(String)
     }
 
+    private typealias Pagination = CommunitySearchPagination<AidokuRunner.Manga>
+
     private nonisolated enum SourcePhase: Sendable {
-        case pending, empty, unsupported
+        case pending, unsupported
         case failed(String)
-        case matches(LoadedCommunitySource, [AidokuRunner.Manga])
+        case results(LoadedCommunitySource, Pagination)
     }
 
     private struct SourceGroup: Identifiable {
@@ -33,6 +35,7 @@ struct CommunityGlobalSearchView: View {
     @State private var request: Request?
     @State private var phase: SearchPhase = .idle
     @State private var groups: [SourceGroup] = []
+    @State private var pageTasks: [String: Task<Void, Never>] = [:]
     @State private var selection: Selection?
 
     var body: some View {
@@ -52,6 +55,7 @@ struct CommunityGlobalSearchView: View {
         .task(id: request?.id) { [active = request] in
             if let active { await performSearch(active) }
         }
+        .onDisappear(perform: cancelPageLoads)
     }
 
     private var searchPage: some View {
@@ -106,24 +110,48 @@ struct CommunityGlobalSearchView: View {
             switch group.phase {
             case .pending:
                 ProgressView("正在搜索或等待图源…").controlSize(.small)
-            case .empty:
-                Text("未找到结果").foregroundStyle(.secondary)
             case .unsupported:
                 Text("此图源不支持标题搜索").foregroundStyle(.secondary)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-            case .matches(let loaded, let entries):
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(entries, id: \.key) { manga in
-                            resultTile(manga, loaded: loaded)
+            case .results(let loaded, let pagination):
+                if pagination.entries.isEmpty {
+                    Text(pagination.nextPage == nil ? "未找到结果" : "当前页没有作品")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(pagination.entries, id: \.key) { manga in
+                                resultTile(manga, loaded: loaded)
+                            }
                         }
+                        .padding(.bottom, 5)
                     }
-                    .padding(.bottom, 5)
                 }
+                paginationControls(pagination, source: group.source)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func paginationControls(_ pagination: Pagination, source: InstalledCommunitySource) -> some View {
+        if pagination.loading != nil {
+            ProgressView("正在加载下一页…").controlSize(.small)
+        } else if pagination.nextPage != nil || pagination.lastPageHadNoNewResults && !pagination.entries.isEmpty {
+            HStack(spacing: 8) {
+                if pagination.nextPage != nil {
+                    let title = pagination.error == nil ? "加载更多" : "重试加载更多"
+                    Button(title) { loadMore(source.id) }
+                        .accessibilityLabel("\(source.name)：\(title)")
+                }
+                if let error = pagination.error {
+                    Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                } else if pagination.lastPageHadNoNewResults, !pagination.entries.isEmpty {
+                    Text("这一页没有新作品").foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private func resultTile(_ manga: AidokuRunner.Manga, loaded: LoadedCommunitySource) -> some View {
@@ -149,6 +177,7 @@ struct CommunityGlobalSearchView: View {
     private func submit() {
         guard let query = CommunitySearchBatch.keyword(searchText) else { return }
         if request?.query == query, groups.contains(where: { if case .pending = $0.phase { true } else { false } }) { return }
+        cancelPageLoads()
         groups = []
         phase = .preparing
         request = Request(query: query)
@@ -173,10 +202,46 @@ struct CommunityGlobalSearchView: View {
         await CommunitySearchBatch.run(installed, search: { source in
             await Self.searchSource(id: source.id, query: query)
         }) { source, result in
-            guard request?.id == active.id, !Task.isCancelled,
-                  let index = groups.firstIndex(where: { $0.id == source.id }) else { return }
+            guard let index = groupIndex(source.id, for: active) else { return }
             groups[index].phase = result
         }
+    }
+
+    private func loadMore(_ sourceID: String) {
+        guard let active = request, let index = groupIndex(sourceID, for: active),
+              case .results(let loaded, var pagination) = groups[index].phase,
+              let page = pagination.begin() else { return }
+        groups[index].phase = .results(loaded, pagination)
+        pageTasks[sourceID] = Task {
+            guard !Task.isCancelled else { return }
+            // Use the submitted query, not any unsubmitted edits in the search field.
+            let result = try? await loaded.source.getSearchMangaList(query: active.query, page: page.page, filters: [])
+            guard let current = groupIndex(sourceID, for: active),
+                  case .results(let source, var updated) = groups[current].phase, updated.loading == page else { return }
+            if let result {
+                updated.receive(result.entries, hasNextPage: result.hasNextPage, for: page, key: \.key)
+            } else {
+                updated.fail("下一页加载失败，已有结果已保留。", for: page)
+            }
+            groups[current].phase = .results(source, updated)
+            pageTasks[sourceID] = nil
+        }
+    }
+
+    private func groupIndex(_ sourceID: String, for active: Request) -> Int? {
+        guard request?.id == active.id, !Task.isCancelled else { return nil }
+        return groups.firstIndex { $0.id == sourceID }
+    }
+
+    private func cancelPageLoads() {
+        for task in pageTasks.values { task.cancel() }
+        for index in groups.indices where pageTasks[groups[index].id] != nil {
+            if case .results(let loaded, var pagination) = groups[index].phase {
+                pagination.cancel()
+                groups[index].phase = .results(loaded, pagination)
+            }
+        }
+        pageTasks.removeAll()
     }
 
     private static func searchSource(id: String, query: String) async -> SourcePhase {
@@ -186,8 +251,8 @@ struct CommunityGlobalSearchView: View {
             try Task.checkCancellation()
             let page = try await loaded.source.getSearchMangaList(query: query, page: 1, filters: [])
             try Task.checkCancellation()
-            let results = CommunitySearchBatch.uniqueResults(page.entries, key: \.key)
-            return results.isEmpty ? .empty : .matches(loaded, results)
+            let pagination = Pagination(firstPage: page.entries, hasNextPage: page.hasNextPage, key: \.key)
+            return .results(loaded, pagination)
         } catch is CancellationError {
             return .failed("此图源的搜索已中断。")
         } catch AidokuRunner.SourceError.unimplemented {

@@ -7,8 +7,10 @@ nonisolated enum CommunitySearchBatch {
         return query.isEmpty ? nil : query
     }
 
-    static func uniqueResults<Result>(_ entries: [Result], key: (Result) -> String) -> [Result] {
-        var keys = Set<String>()
+    static func uniqueResults<Result>(
+        _ entries: [Result], excluding seenKeys: Set<String> = [], key: (Result) -> String
+    ) -> [Result] {
+        var keys = seenKeys
         return entries.filter { entry in
             let id = key(entry)
             return !id.isEmpty && keys.insert(id).inserted

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Portable checks for streaming first-page search results without opening or running real extensions.
+/// Portable checks for grouped search and manual pagination without running real extensions.
 @main
 struct CommunitySearchBatchChecks {
     private enum Outcome: Equatable, Sendable {
@@ -77,7 +77,50 @@ struct CommunitySearchBatchChecks {
         await cancelled.value
         let abandoned = await old.startedIDs
         try expect(staleResults == 0 && abandoned == [10], "cancelled searches publish nothing and don't start pending sources")
-        print("Community first-page search checks passed")
+        try checkPagination()
+        print("Community search and pagination checks passed")
+    }
+
+    private static func checkPagination() throws {
+        var source = CommunitySearchPagination(firstPage: ["a", "a", ""], hasNextPage: true, key: { $0 })
+        var other = CommunitySearchPagination(firstPage: ["a"], hasNextPage: true, key: { $0 })
+        var finished = CommunitySearchPagination(firstPage: ["z"], hasNextPage: false, key: { $0 })
+        try expect(source.entries == ["a"] && finished.begin() == nil, "only sources with a next page are pageable")
+        guard let second = source.begin() else { throw Failure(reason: "page 2 should start") }
+        try expect(second.page == 2 && source.begin() == nil, "only one page per source may be in flight")
+        guard let otherSecond = other.begin() else { throw Failure(reason: "another source should be independently pageable") }
+
+        source.fail("offline", for: second)
+        try expect(source.entries == ["a"] && source.nextPage == 2 && source.loading == nil && source.error == "offline",
+                   "failure retains earlier results and retries the same page")
+        try expect(other.entries == ["a"] && other.loading == otherSecond && other.error == nil, "a failure does not affect another group")
+        guard let retry = source.begin() else { throw Failure(reason: "page 2 should be retryable") }
+        source.receive(["late"], hasNextPage: false, for: second, key: { $0 })
+        try expect(retry.page == 2 && retry != second && source.loading == retry && source.entries == ["a"] && source.error == nil,
+                   "stale replies cannot finish a retry")
+        source.receive(["a", "b", "", "b", "c"], hasNextPage: true, for: retry, key: { $0 })
+        try expect(source.entries == ["a", "b", "c"] && source.nextPage == 3, "append only new keys, in returned order")
+        other.receive(["b"], hasNextPage: false, for: otherSecond, key: { $0 })
+        try expect(other.entries == ["a", "b"] && other.begin() == nil, "do not deduplicate between different sources")
+
+        guard let third = source.begin() else { throw Failure(reason: "page 3 should start") }
+        source.receive(["a", "b"], hasNextPage: true, for: third, key: { $0 })
+        try expect(source.entries == ["a", "b", "c"] && source.nextPage == 4 && source.lastPageHadNoNewResults && source.loading == nil,
+                   "a duplicate-only page advances the cursor without automatically starting another page")
+        guard let fourth = source.begin() else { throw Failure(reason: "page 4 should start") }
+        source.cancel()
+        source.receive(["late"], hasNextPage: false, for: fourth, key: { $0 })
+        source.fail("late failure", for: fourth)
+        try expect(source.entries == ["a", "b", "c"] && source.nextPage == 4 && source.error == nil && source.loading == nil,
+                   "cancellation keeps the cursor and rejects late successes and failures")
+
+        var emptyFirstPage = CommunitySearchPagination<String>(firstPage: [], hasNextPage: true, key: { $0 })
+        guard let afterEmpty = emptyFirstPage.begin() else { throw Failure(reason: "an empty first page can still have a next page") }
+        emptyFirstPage.receive(["old query"], hasNextPage: false, for: second, key: { $0 })
+        try expect(emptyFirstPage.entries.isEmpty && emptyFirstPage.loading == afterEmpty,
+                   "a new query rejects the old query's reply even when both requested page 2")
+        emptyFirstPage.receive(["found"], hasNextPage: false, for: afterEmpty, key: { $0 })
+        try expect(emptyFirstPage.entries == ["found"] && emptyFirstPage.begin() == nil, "a later page can fill an empty group without inventing another page")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {
