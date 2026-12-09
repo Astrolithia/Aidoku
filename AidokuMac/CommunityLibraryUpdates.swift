@@ -6,6 +6,24 @@ import Foundation
 final class CommunityLibraryUpdates: ObservableObject {
     private typealias Snapshot = CommunityLibraryChapterSnapshot
 
+    private enum RefreshPurpose: Equatable {
+        case newChapters, missingCatalogues
+
+        var activityTitle: String {
+            switch self {
+            case .newChapters: "正在检查新章…"
+            case .missingCatalogues: "正在补齐章节目录…"
+            }
+        }
+
+        var saveFailureTitle: String {
+            switch self {
+            case .newChapters: "保存新章记录失败"
+            case .missingCatalogues: "保存章节目录失败"
+            }
+        }
+    }
+
     private enum RefreshError: LocalizedError {
         case sourceNotInstalled
         case noChapterList
@@ -19,7 +37,9 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     @Published private var snapshots: [CommunityLibraryEntry.ID: Snapshot] = [:]
-    @Published private(set) var isRefreshing = false
+    @Published private(set) var activityTitle: String?
+    var isRefreshing: Bool { activityTitle != nil }
+    var canRefresh: Bool { !loadFailed && !isRefreshing }
     @Published private(set) var summary: String?
     @Published private(set) var failures: [String] = []
     @Published private(set) var storageError: String?
@@ -45,6 +65,8 @@ final class CommunityLibraryUpdates: ObservableObject {
     func newChapterCount(for id: CommunityLibraryEntry.ID) -> Int {
         snapshots[id]?.new.count ?? 0
     }
+
+    func hasCatalogue(for id: CommunityLibraryEntry.ID) -> Bool { snapshots[id]?.hasCatalogue == true }
 
     func unreadState(for id: CommunityLibraryEntry.ID) -> CommunityLibraryChapterSnapshot.UnreadState {
         snapshots[id]?.unreadState { chapterKey in
@@ -82,12 +104,21 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     func refresh(_ entries: [CommunityLibraryEntry]) async {
-        guard !isRefreshing, !loadFailed, !entries.isEmpty else { return }
-        isRefreshing = true
+        await refresh(entries, purpose: .newChapters)
+    }
+
+    func fillMissingCatalogues(in entries: [CommunityLibraryEntry]) async {
+        // This is explicit and deliberately leaves new-chapter badge baselines alone.
+        await refresh(entries.filter { !hasCatalogue(for: $0.id) }, purpose: .missingCatalogues)
+    }
+
+    private func refresh(_ entries: [CommunityLibraryEntry], purpose: RefreshPurpose) async {
+        guard canRefresh, !entries.isEmpty else { return }
+        activityTitle = purpose.activityTitle
         summary = nil
         failures = []
         storageError = nil
-        defer { isRefreshing = false }
+        defer { activityTitle = nil }
 
         var sourceCache: [String: Result<LoadedCommunitySource, Error>] = [:]
         var observations: [(entry: CommunityLibraryEntry, keys: Set<String>, observedAt: ContinuousClock.Instant)] = []
@@ -128,7 +159,7 @@ final class CommunityLibraryUpdates: ObservableObject {
         guard !Task.isCancelled else { return }
         failures = errors
         guard !observations.isEmpty else {
-            summary = "没有成功检查的漫画。"
+            summary = purpose == .newChapters ? "没有成功检查的作品。" : "暂未获取到章节目录。"
             return
         }
 
@@ -140,14 +171,16 @@ final class CommunityLibraryUpdates: ObservableObject {
         for (entry, keys, observedAt) in observations {
             let id = entry.id
             var snapshot = updated[id] ?? Snapshot(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
-            switch snapshot.updateBadgeBaseline(with: keys) {
-            case .baseline:
-                baselines += 1
-            case .checked(let newCount) where newCount > 0:
-                titlesWithUpdates += 1
-                detected += newCount
-            case .checked:
-                break
+            if purpose == .newChapters {
+                switch snapshot.updateBadgeBaseline(with: keys) {
+                case .baseline:
+                    baselines += 1
+                case .checked(let newCount) where newCount > 0:
+                    titlesWithUpdates += 1
+                    detected += newCount
+                case .checked:
+                    break
+                }
             }
             // A detail opened during a long refresh might already have supplied a newer catalogue.
             if times[id].map({ $0 <= observedAt }) ?? true {
@@ -160,6 +193,10 @@ final class CommunityLibraryUpdates: ObservableObject {
         do {
             if updated != snapshots { try save(updated) }
             catalogueTimes = times
+            if purpose == .missingCatalogues {
+                summary = "已获取 \(observations.count) 本作品的章节目录。"
+                return
+            }
             var notes: [String] = []
             if detected > 0 {
                 notes.append("\(titlesWithUpdates) 本漫画有 \(detected) 话新章。")
@@ -171,7 +208,7 @@ final class CommunityLibraryUpdates: ObservableObject {
             }
             summary = notes.joined(separator: " ")
         } catch {
-            storageError = "保存新章记录失败：\(error.localizedDescription)"
+            storageError = "\(purpose.saveFailureTitle)：\(error.localizedDescription)"
         }
     }
 

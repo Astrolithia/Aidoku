@@ -41,9 +41,11 @@ nonisolated struct CommunityLibraryChapterSnapshot: Codable, Equatable, Sendable
 
     mutating func clearBadge() { new.removeAll() }
 
+    var hasCatalogue: Bool { readable != nil }
+
     func unreadState(isCompleted: (String) -> Bool) -> UnreadState {
         guard let readable else { return .unknown }
-        return readable.allSatisfy(isCompleted) ? .noUnread : .hasUnread
+        return readable.contains { !isCompleted($0) } ? .hasUnread : .noUnread
     }
 
     static func readableKeys(from chapters: [(key: String, locked: Bool)]) -> Set<String> {

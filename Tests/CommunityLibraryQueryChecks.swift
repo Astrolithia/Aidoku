@@ -56,6 +56,16 @@ struct CommunityLibraryQueryChecks {
         let unknown = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, unreadOnly: true)
             .matchingIndices(in: categorized, locale: locale) { unread[$0] }
         try expect(unknown.isEmpty, "unknown is excluded, not treated as a chapter to read")
+        var previouslyUnknown = CommunityLibraryChapterSnapshot(sourceID: "zh.second", mangaKey: "chapter-coverage")
+        let rediscovered = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, unreadOnly: true)
+        try expect(rediscovered.matchingIndices(in: categorized, locale: locale) { _ in
+            previouslyUnknown.unreadState { _ in false }
+        }.isEmpty, "an old title missing catalogue data is unknown before an explicit fetch")
+        previouslyUnknown.replaceCatalogue(with: ["read", "not-read"])
+        try expect(rediscovered.matchingIndices(in: categorized, locale: locale) { _ in
+            previouslyUnknown.unreadState { $0 == "read" }
+        } == [2] && previouslyUnknown.new.isEmpty && previouslyUnknown.known == nil,
+                   "filling the catalogue reveals a partially read work without manufacturing new-chapter badges")
         checked.removeAll()
         let all = Query(text: "", sourceID: nil, order: .libraryOrder)
             .matchingIndices(in: categorized, locale: locale) { index in

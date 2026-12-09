@@ -6,7 +6,7 @@ struct CommunityLibraryChapterSnapshotChecks {
         typealias Snapshot = CommunityLibraryChapterSnapshot
         let legacy = Data(#"{"sourceID":"zh.source","mangaKey":"story","known":["old","remaining"],"new":["remaining"]}"#.utf8)
         var decoded = try JSONDecoder().decode(Snapshot.self, from: legacy)
-        try expect(decoded.unreadState { _ in false } == .unknown && decoded.new == ["remaining"],
+        try expect(!decoded.hasCatalogue && decoded.unreadState { _ in false } == .unknown && decoded.new == ["remaining"],
                    "legacy badges survive, but historical known keys are not a current catalogue")
 
         let readable = Snapshot.readableKeys(from: [
@@ -14,7 +14,7 @@ struct CommunityLibraryChapterSnapshotChecks {
         ])
         try expect(readable == ["remaining", "next"], "exclude locked or keyless chapters and deduplicate")
         decoded.replaceCatalogue(with: readable)
-        try expect(decoded.unreadState { $0 == "remaining" } == .hasUnread, "a partially read catalogue includes a remaining chapter")
+        try expect(decoded.hasCatalogue && decoded.unreadState { $0 == "remaining" } == .hasUnread, "a partially read catalogue includes a remaining chapter")
         try expect(decoded.unreadState { _ in true } == .noUnread, "all known readable chapters were completed")
         try expect(decoded.new == ["remaining"] && decoded.known == ["old", "remaining"],
                    "recording a catalogue from details does not set or clear new-chapter badges")
@@ -35,7 +35,7 @@ struct CommunityLibraryChapterSnapshotChecks {
         try expect(fromDetails.updateBadgeBaseline(with: ["1", "2", "3"]) == .baseline && fromDetails.new.isEmpty,
                    "the first explicit check still establishes a quiet baseline")
         fromDetails.replaceCatalogue(with: [])
-        try expect(fromDetails.unreadState { _ in false } == .noUnread, "a known empty catalogue is not unknown or unread")
+        try expect(fromDetails.hasCatalogue && fromDetails.unreadState { _ in false } == .noUnread, "a known empty catalogue is not fetched repeatedly")
         print("Community library chapter snapshot checks passed")
     }
 

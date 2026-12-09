@@ -75,7 +75,7 @@ struct CommunityLibraryView: View {
                     } label: {
                         Label("检查新章", systemImage: "arrow.clockwise")
                     }
-                    .disabled(updates.isRefreshing || library.entries.isEmpty)
+                    .disabled(!updates.canRefresh || library.entries.isEmpty)
                     .help("检查书库中的漫画有没有新章节")
                 }
             }
@@ -175,27 +175,21 @@ struct CommunityLibraryView: View {
                 )
             } else {
                 updateStatus
-                if unreadOnly {
-                    HStack(spacing: 8) {
-                        Label("有未读章节", systemImage: "book.closed")
-                            .font(.subheadline.weight(.medium))
-                        Text("未获取章节目录的作品不参与筛选")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("清除未读筛选") { unreadOnly = false }
-                    }
-                }
+                let withoutCatalogue = unreadOnly ? library.entries.filter { !updates.hasCatalogue(for: $0.id) }.count : 0
+                if unreadOnly { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
 
                 let matches = visibleEntries
                 if matches.isEmpty && unreadOnly {
                     ContentUnavailableView {
-                        Label("没有符合条件的未读作品", systemImage: "book.closed")
+                        Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
                     } description: {
-                        Text("仅按已获取的章节判断。可打开作品详情或点「检查新章」更新目录。")
+                        Text(withoutCatalogue > 0
+                             ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
+                             : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
                     } actions: {
                         Button("清除搜索与筛选", action: clearFilters)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if matches.isEmpty {
                     let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
                     ContentUnavailableView {
@@ -220,6 +214,29 @@ struct CommunityLibraryView: View {
         }
     }
 
+    private func unreadFilterStatus(withoutCatalogue: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("有未读章节", systemImage: "book.closed")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Button("清除未读筛选") { unreadOnly = false }
+            }
+            if withoutCatalogue > 0 {
+                HStack {
+                    Text("书库有 \(withoutCatalogue) 本作品尚未获取章节目录，未读状态未知。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("补齐章节目录") {
+                        Task { await updates.fillMissingCatalogues(in: library.entries) }
+                    }
+                    .disabled(!updates.canRefresh)
+                }
+            }
+        }
+    }
+
     private func clearFilters() {
         searchText = ""
         sourceFilter = nil
@@ -229,8 +246,8 @@ struct CommunityLibraryView: View {
 
     @ViewBuilder
     private var updateStatus: some View {
-        if updates.isRefreshing {
-            ProgressView("正在检查新章…").controlSize(.small)
+        if let title = updates.activityTitle {
+            ProgressView(title).controlSize(.small)
         } else {
             if let summary = updates.summary {
                 Text(summary).foregroundStyle(.secondary)
@@ -239,7 +256,7 @@ struct CommunityLibraryView: View {
                 Text(error).foregroundStyle(.red)
             }
             if !updates.failures.isEmpty {
-                DisclosureGroup("\(updates.failures.count) 本漫画检查失败") {
+                DisclosureGroup("\(updates.failures.count) 本作品未能获取章节目录") {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(updates.failures.indices, id: \.self) { index in
