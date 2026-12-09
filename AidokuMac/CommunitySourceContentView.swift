@@ -25,6 +25,17 @@ struct CommunitySourceContentView: View {
         let id = UUID()
     }
 
+    private struct SearchReturnPoint {
+        let tab: Tab
+        let filterOverrides: [String: FilterValue]
+        let request: Request?
+        let results: [AidokuRunner.Manga]
+        let nextPage: Int?
+        let consecutiveEmptyPages: Int
+        let resultError: String?
+        let wasLoading: Bool
+    }
+
     let loaded: LoadedCommunitySource
     private let backTitle: String
     let onBack: () -> Void
@@ -43,7 +54,12 @@ struct CommunitySourceContentView: View {
     @State private var didLoadSearchFilters = false
     @State private var filterError: String?
     @State private var query = ""
-    @State private var isSearchPresented = false
+    @State private var openedSearchExplicitly = false
+    @State private var focusWhenSearchAppears = false
+    @State private var searchReturnPoint: SearchReturnPoint?
+    @State private var pendingTitle: String?
+    @State private var filterRetryCount = 0
+    @FocusState private var searchFieldFocused: Bool
     @State private var showsSettings = false
     @State private var showsSearchPreset = false
     @State private var lastSearch: String?
@@ -66,6 +82,10 @@ struct CommunitySourceContentView: View {
 
     private var acceptsTitleFilters: Bool {
         loaded.source.config?.hidesFiltersWhileSearching != true
+    }
+
+    private var searchMode: CommunitySourceSearchMode {
+        .init(hasFilters: !searchFilters.isEmpty, hidesFiltersWithTitle: !acceptsTitleFilters)
     }
 
     private var activeFilters: [FilterValue] {
@@ -101,6 +121,7 @@ struct CommunitySourceContentView: View {
         _searchPresetData = AppStorage(CommunitySourceSearchPreset.storageKey(for: loaded.source.key))
         if let searchSeed {
             _tab = State(initialValue: .search)
+            _openedSearchExplicitly = State(initialValue: true)
             _homeRequest = State(initialValue: nil)
             _query = State(initialValue: searchSeed.query)
             _lastSearch = State(initialValue: searchSeed.query)
@@ -127,6 +148,22 @@ struct CommunitySourceContentView: View {
             guard !Task.isCancelled else { return }
             await loadSearchFilters()
         }
+        .task(id: filterRetryCount) { [retry = filterRetryCount] in
+            if retry > 0 { await loadSearchFilters() }
+        }
+        .task(id: pendingTitle) { [draft = pendingTitle] in
+            guard let draft else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard !Task.isCancelled, pendingTitle == draft, tab == .search, selectedManga == nil else { return }
+            submitSearch()
+        }
+        .onChange(of: query) { _, draft in updateSearchDraft(draft) }
+        .onChange(of: selectedManga?.key) { _, key in
+            if key != nil {
+                pendingTitle = nil
+                searchFieldFocused = false
+            }
+        }
         .task(id: homeRequest) { [active = homeRequest] in
             if let active { await loadHome(active) }
         }
@@ -137,17 +174,28 @@ struct CommunitySourceContentView: View {
 
     private var sourceResults: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sourceHeader
-            if !browseTabs.isEmpty {
-                categoryBar
+            if tab == .search {
+                searchField
+                if let filterError, acceptsTitleFilters || CommunitySourceSearchMode.title(in: query) == nil {
+                    HStack(spacing: 8) {
+                        Label(filterError, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                        Button("重试筛选") { filterRetryCount &+= 1 }
+                            .buttonStyle(.link)
+                            .disabled(isLoadingFilters)
+                    }
+                    .font(.caption)
+                } else if isLoadingFilters, searchFilters.isEmpty, CommunitySourceSearchMode.title(in: query) == nil {
+                    ProgressView("正在读取筛选…").controlSize(.small)
+                }
+            } else {
+                sourceHeader
+                if !browseTabs.isEmpty { categoryBar }
+                if let listingError {
+                    Text(listingError).foregroundStyle(.secondary)
+                }
             }
-            if let listingError {
-                Text(listingError).foregroundStyle(.secondary)
-            }
-            if tab == .search, let filterError {
-                Text(filterError).foregroundStyle(.secondary)
-            }
-            if !searchFilters.isEmpty && (tab == .browse || (tab == .search && acceptsTitleFilters && lastSearch != nil)) {
+            if !searchFilters.isEmpty && (tab == .browse || (tab == .search && searchMode.showsFilters(in: query))) {
                 CommunitySourceFilterBar(
                     filters: searchFilters,
                     overrides: filterOverrides,
@@ -162,14 +210,17 @@ struct CommunitySourceContentView: View {
                 resultsContent
             }
         }
-        .searchable(
-            text: $query,
-            isPresented: $isSearchPresented,
-            placement: .toolbar,
-            prompt: "搜索标题"
-        )
-        .onSubmit(of: .search, submitSearch)
+        .onExitCommand(perform: tab == .search ? { closeSearch() } : nil)
         .toolbar {
+            if tab != .search {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: focusSearch) {
+                        Label("搜索此图源", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .help("搜索此图源")
+                }
+            }
             if tab != .home {
                 ToolbarItem(placement: .primaryAction) {
                     Picker("漫画布局", selection: $resultLayout) {
@@ -209,6 +260,36 @@ struct CommunitySourceContentView: View {
             CommunitySourceSettingsView(source: loaded.source, onSignIn: retryAfterSignIn, session: loaded.session)
         }
         .sheet(isPresented: $showsSearchPreset) { searchPresetSheet }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索标题", text: $query)
+                .textFieldStyle(.plain)
+                .focused($searchFieldFocused)
+                .onSubmit(submitSearch)
+            Button(action: closeSearch) {
+                Label("关闭搜索", systemImage: "xmark.circle.fill")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("关闭搜索")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(.quaternary, in: Capsule())
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
+        .onAppear {
+            if focusWhenSearchAppears {
+                focusWhenSearchAppears = false
+                searchFieldFocused = true
+            }
+        }
     }
 
     private var coverColumnMenu: some View {
@@ -278,7 +359,7 @@ struct CommunitySourceContentView: View {
             } else {
                 Text("无法检查已保存的筛选，请重新打开图源后重试。").foregroundStyle(.secondary)
             }
-        } else if preset.query == nil && !canBrowseByFilter {
+        } else if preset.query == nil && !searchMode.hasFilters {
             Text("此图源已不支持无关键词筛选浏览。").foregroundStyle(.secondary)
         } else {
             if !resolution.selections.isEmpty {
@@ -302,18 +383,18 @@ struct CommunitySourceContentView: View {
                 applySearchPreset(preset, resolution: resolution)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(waitingForFilters || (preset.query == nil && !canBrowseByFilter))
+            .disabled(waitingForFilters || (preset.query == nil && !searchMode.hasFilters))
             Spacer()
             Button("删除预设", role: .destructive) { searchPresetData = nil }
         }
     }
 
     private func applySearchPreset(_ preset: CommunitySourceSearchPreset, resolution: CommunitySourceSearchPreset.Resolution) {
+        beginSearch()
         filterOverrides = resolution.overrides
         query = preset.query ?? ""
-        lastSearch = preset.query
         showsSearchPreset = false
-        select(preset.query == nil ? .browse : .search)
+        submitSearch()
     }
 
     private func retryAfterSignIn() {
@@ -351,9 +432,6 @@ struct CommunitySourceContentView: View {
         tabs += listings.map(Tab.listing)
         if case .listing(let active) = tab, !listings.contains(where: { $0.id == active.id }) {
             tabs.append(tab)
-        }
-        if !tabs.isEmpty, tab == .search || lastSearch != nil {
-            tabs.append(.search)
         }
         return tabs
     }
@@ -420,9 +498,48 @@ struct CommunitySourceContentView: View {
         }
     }
 
+    private func beginSearch() {
+        openedSearchExplicitly = true
+        guard tab != .search else { return }
+        searchReturnPoint = SearchReturnPoint(
+            tab: tab, filterOverrides: filterOverrides, request: request, results: results, nextPage: nextPage,
+            consecutiveEmptyPages: consecutiveEmptyPages, resultError: resultError, wasLoading: isLoadingResults
+        )
+        tab = .search
+        pendingTitle = nil
+        query = ""
+        lastSearch = nil
+        resetResults()
+    }
+
     private func focusSearch() {
-        select(.search)
-        isSearchPresented = true
+        let wasVisible = tab == .search
+        beginSearch()
+        if request == nil { submitSearch() }
+        if wasVisible { searchFieldFocused = true } else { focusWhenSearchAppears = true }
+    }
+
+    private func closeSearch() {
+        guard tab == .search else { return }
+        pendingTitle = nil
+        focusWhenSearchAppears = false
+        searchFieldFocused = false
+        guard let point = searchReturnPoint else {
+            onBack()
+            return
+        }
+        searchReturnPoint = nil
+        tab = point.tab
+        filterOverrides = point.filterOverrides
+        results = point.results
+        nextPage = point.nextPage
+        consecutiveEmptyPages = point.consecutiveEmptyPages
+        resultError = point.resultError
+        isLoadingResults = point.wasLoading
+        // Only resume a request that was still in flight when search opened.
+        request = point.wasLoading ? point.request.map { Request(kind: $0.kind, page: $0.page) } : point.request
+        query = ""
+        lastSearch = nil
     }
 
     private func retryHome() {
@@ -514,7 +631,7 @@ struct CommunitySourceContentView: View {
             retryMessage(resultError)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-        } else if let request, let nextPage {
+        } else if pendingTitle == nil, let request, let nextPage {
             Color.clear
                 .frame(height: 32)
                 .onScrollVisibilityChange(threshold: 0.25) { isVisible in
@@ -620,6 +737,10 @@ struct CommunitySourceContentView: View {
     }
 
     private func select(_ newTab: Tab) {
+        if newTab == .search {
+            focusSearch()
+            return
+        }
         tab = newTab
         switch newTab {
         case .home:
@@ -630,11 +751,7 @@ struct CommunitySourceContentView: View {
         case .listing(let listing):
             start(.listing(listing))
         case .search:
-            if let lastSearch {
-                start(.search(query: lastSearch, filters: acceptsTitleFilters ? activeFilters : []))
-            } else {
-                resetResults()
-            }
+            break // Dedicated search is entered through focusSearch.
         }
     }
 
@@ -647,16 +764,37 @@ struct CommunitySourceContentView: View {
         isLoadingResults = false
     }
 
-    private func submitSearch() {
-        let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.isEmpty {
-            guard canBrowseByFilter else { return }
-            lastSearch = nil
-            select(.browse)
+    private func updateSearchDraft(_ draft: String) {
+        guard tab == .search, selectedManga == nil else { return }
+        let title = CommunitySourceSearchMode.title(in: draft)
+        guard title != lastSearch else {
+            pendingTitle = nil
             return
         }
-        lastSearch = title
-        select(.search)
+        if let title {
+            pendingTitle = title
+        } else {
+            submitSearch() // Clearing restores the unqualified filter results immediately.
+        }
+    }
+
+    private func submitSearch() {
+        guard tab == .search else { return }
+        pendingTitle = nil
+        let kind: Request.Kind
+        switch searchMode.intent(for: query) {
+        case .promptForTitle:
+            lastSearch = nil
+            resetResults()
+            return
+        case .browseByFilter:
+            lastSearch = nil
+            kind = .search(query: nil, filters: activeFilters)
+        case .title(let title, let includesFilters):
+            lastSearch = title
+            kind = .search(query: title, filters: includesFilters ? activeFilters : [])
+        }
+        if request?.kind != kind || resultError != nil { start(kind) }
     }
 
     private func setFilter(_ id: String, _ value: FilterValue?) {
@@ -672,8 +810,10 @@ struct CommunitySourceContentView: View {
     }
 
     private func reloadFilteredResults() {
-        if tab == .browse || (tab == .search && acceptsTitleFilters && lastSearch != nil) {
-            select(tab)
+        if tab == .browse {
+            select(.browse)
+        } else if tab == .search, searchMode.showsFilters(in: query) {
+            submitSearch()
         }
     }
 
@@ -691,7 +831,7 @@ struct CommunitySourceContentView: View {
     }
 
     private func loadMore(after completed: Request, page: Int) {
-        guard selectedManga == nil, !isLoadingResults, resultError == nil,
+        guard selectedManga == nil, pendingTitle == nil, !isLoadingResults, resultError == nil,
               request == completed, nextPage == page else { return }
         enqueue(completed.kind, page: page)
     }
@@ -715,7 +855,7 @@ struct CommunitySourceContentView: View {
             var ids: Set<String> = []
             listings = available.filter { ids.insert($0.id).inserted }
             if let first = listings.first, !source.features.providesHome,
-               request == nil, !isSearchPresented {
+               request == nil, !openedSearchExplicitly {
                 select(.listing(first))
             }
         } catch {
@@ -725,21 +865,36 @@ struct CommunitySourceContentView: View {
     }
 
     private func loadSearchFilters() async {
+        guard !isLoadingFilters else { return }
         isLoadingFilters = true
+        filterError = nil
         defer { isLoadingFilters = false }
+        let source = loaded.source
         do {
-            let declared = try await loaded.source.getSearchFilters()
+            let declared = try await source.getSearchFilters()
             guard !Task.isCancelled else { return }
-            var seen: Set<String> = []
-            searchFilters = declared.compactMap { CommunityBrowseFilter($0) }
-                .filter { seen.insert($0.id).inserted }
-            didLoadSearchFilters = true
-            if canBrowseByFilter, tab == .search, request == nil, !isSearchPresented {
-                select(.browse)
-            }
+            installSearchFilters(declared)
         } catch {
             guard !Task.isCancelled else { return }
-            filterError = "读取筛选失败，仍可搜索：\(sourceErrorDescription(error))"
+            // Dynamic genres can fail independently. Keep the plugin's bundled filter menus usable.
+            if searchFilters.isEmpty, let directory = source.url, directory.isFileURL,
+               let data = try? Data(contentsOf: directory.appendingPathComponent("filters.json")),
+               let filters = try? JSONDecoder().decode([AidokuRunner.Filter].self, from: data) {
+                installSearchFilters(filters)
+            }
+            filterError = "部分筛选未能加载：\(sourceErrorDescription(error))"
+        }
+    }
+
+    private func installSearchFilters(_ declared: [AidokuRunner.Filter]) {
+        var seen: Set<String> = []
+        searchFilters = declared.compactMap { CommunityBrowseFilter($0) }.filter { seen.insert($0.id).inserted }
+        didLoadSearchFilters = true
+        guard tab == .search, request == nil, CommunitySourceSearchMode.title(in: query) == nil else { return }
+        if canBrowseByFilter, !openedSearchExplicitly {
+            select(.browse)
+        } else if searchMode.hasFilters {
+            submitSearch()
         }
     }
 
