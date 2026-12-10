@@ -10,18 +10,35 @@ struct CommunityMangaTagsChecks {
 
         let sourceMatches = ["奇幻": "genre:fantasy"]
         let link = CommunityMangaTags.search(for: " 奇幻 ") { sourceMatches[$0] }
-        try expect(link?.title == "奇幻" && link?.filter == "genre:fantasy",
+        try expect(link?.title == "奇幻" && link?.query == nil && link?.filters == ["genre:fantasy"],
                    "keep the actual source filter instead of treating the tag name as a keyword")
         try expect(CommunityMangaTags.search(for: "未知") { sourceMatches[$0] } == nil
                    && CommunityMangaTags.search(for: " ") { _ in "should-not-link" } == nil,
                    "unsupported and blank tags never become browse links")
 
-        let author = CommunityMangaFilterSearch<String>.credit(" 作者甲 ", role: .author, supported: true) { "\($0)=\($1)" }
-        let artist = CommunityMangaFilterSearch<String>.credit("作者乙", role: .artist, supported: true) { "\($0)=\($1)" }
-        try expect(author?.filter == "author=作者甲" && author?.resultTitle == "作者：作者甲"
-                   && artist?.filter == "artist=作者乙", "each credited name opens the correct source-specific role filter")
-        try expect(CommunityMangaFilterSearch<String>.credit("作者乙", role: .artist, supported: false) { _, _ in "unexpected" } == nil,
-                   "without a declared author or artist capability there is no keyword fallback")
+        typealias Search = CommunityMangaDetailsSearch<String>
+        let makeFilter: (String, String) -> String = { "\($0)=\($1)" }
+        let author = Search.credit(" 作者甲 ", role: .author, sourceID: "zh.copymanga", supported: true, makeFilter: makeFilter)
+        let artist = Search.credit("作者乙", role: .artist, sourceID: "other", supported: true, makeFilter: makeFilter)
+        try expect(author?.query == nil && author?.filters == ["author=作者甲"] && author?.resultTitle == "作者：作者甲"
+                   && artist?.query == nil && artist?.filters == ["artist=作者乙"],
+                   "declared credits keep using real author or artist filters")
+
+        let zero = Search.credit("  猪ノ谷言葉 ", role: .author, sourceID: "zh.zerobyw", supported: false, makeFilter: makeFilter)
+        try expect(zero?.query == "猪ノ谷言葉" && zero?.filters == [] && zero?.resultTitle == "作者名关键词：猪ノ谷言葉",
+                   "only a Zero author uses the explicitly labelled keyword route")
+        let supportedZero = Search.credit("作者甲", role: .author, sourceID: "zh.zerobyw", supported: true, makeFilter: makeFilter)
+        try expect(supportedZero?.query == nil && supportedZero?.filters == ["author=作者甲"],
+                   "a real source filter takes precedence if Zero adds one later")
+        try expect(Search.credit("作者甲", role: .author, sourceID: "other", supported: false, makeFilter: makeFilter) == nil
+                   && Search.credit("作者甲", role: .artist, sourceID: "zh.zerobyw", supported: false, makeFilter: makeFilter) == nil
+                   && Search.credit(" ", role: .author, sourceID: "zh.zerobyw", supported: false, makeFilter: makeFilter) == nil,
+                   "other unsupported names, unsupported artists and blanks stay static")
+
+        let title = Search.titleKeyword("  学园偶像大师 GOLD RUSH [1-72话] ")
+        try expect(title?.query == "学园偶像大师 GOLD RUSH [1-72话]" && title?.filters == []
+                   && title?.resultTitle == "标题搜索：学园偶像大师 GOLD RUSH [1-72话]" && Search.titleKeyword(" ") == nil,
+                   "search the whole visible title as a keyword without carrying over any filters")
 
         let sizes = [CGSize(width: 40, height: 20), CGSize(width: 50, height: 22), CGSize(width: 70, height: 19)]
         let wrapped = CommunityMangaTagLayout(sizes: sizes, width: 96)

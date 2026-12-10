@@ -1,9 +1,11 @@
 import AidokuRunner
+import AppKit
 import SwiftUI
 
 struct CommunityMangaDetailsHeader: View {
     let manga: AidokuRunner.Manga
     let sourceName: String
+    var actionForTitle: (String) -> (() -> Void)? = { _ in nil }
     var actionForTag: (String) -> (() -> Void)? = { _ in nil }
     var actionForCredit: (CommunityMangaCreditRole, String) -> (() -> Void)? = { _, _ in nil }
 
@@ -17,10 +19,7 @@ struct CommunityMangaDetailsHeader: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(manga.title)
-                        .font(.title2.weight(.semibold))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    titleLabel
 
                     let authors = CommunityMangaTags.displayNames(manga.authors)
                     let artists = CommunityMangaTags.displayNames(manga.artists)
@@ -83,6 +82,37 @@ struct CommunityMangaDetailsHeader: View {
         .padding(.vertical, 8)
     }
 
+    @ViewBuilder
+    private var titleLabel: some View {
+        let title = Text(manga.title)
+            .font(.title2.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+        if let action = actionForTitle(manga.title) {
+            Button(action: action) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    title.multilineTextAlignment(.leading)
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("在此图源搜索标题")
+            .help("在\(sourceName)搜索此标题")
+            .contextMenu {
+                Button("复制标题", systemImage: "doc.on.doc") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(manga.title, forType: .string)
+                }
+            }
+        } else {
+            title.textSelection(.enabled)
+        }
+    }
+
     private func tagPill(_ tag: String, linksToSource: Bool) -> some View {
         HStack(spacing: 4) {
             Text(tag).lineLimit(2)
@@ -109,11 +139,12 @@ struct CommunityMangaDetailsHeader: View {
                     HStack(spacing: 0) {
                         if let action = actionForCredit(role, name) {
                             Button(action: action) {
-                                Text(name).foregroundStyle(.tint).lineLimit(1)
+                                Text(name).underline().foregroundStyle(.tint).lineLimit(1)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityHint("浏览此图源的\(role.title)作品")
-                            .help("在\(sourceName)浏览「\(name)」的作品")
+                            .accessibilityHint("在此图源搜索\(role.title)名")
+                            .help("在\(sourceName)搜索「\(name)」")
                         } else {
                             Text(name).foregroundStyle(.secondary).lineLimit(1)
                         }

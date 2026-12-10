@@ -24,19 +24,19 @@ struct CommunityChaptersView: View {
     @State private var continuation: Continuation?
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
-    @State private var filteredSearch: CommunityMangaFilterSearch<FilterValue>?
+    @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
 
     var body: some View {
         ZStack {
             chapterList
-                .opacity(filteredSearch == nil ? 1 : 0)
-                .allowsHitTesting(filteredSearch == nil)
-                .accessibilityHidden(filteredSearch != nil)
-                .disabled(filteredSearch != nil)
-            if let filteredSearch {
+                .opacity(detailsSearch == nil ? 1 : 0)
+                .allowsHitTesting(detailsSearch == nil)
+                .accessibilityHidden(detailsSearch != nil)
+                .disabled(detailsSearch != nil)
+            if let detailsSearch {
                 // Source results can themselves open a title's details; erase the recursive view type here.
-                AnyView(CommunitySourceContentView(loaded: loaded, filteredSearch: filteredSearch, backTitle: "返回作品详情") {
-                    self.filteredSearch = nil
+                AnyView(CommunitySourceContentView(loaded: loaded, detailsSearch: detailsSearch, backTitle: "返回作品详情") {
+                    self.detailsSearch = nil
                 })
             }
         }
@@ -94,7 +94,7 @@ struct CommunityChaptersView: View {
                 Section {
                     CommunityMangaDetailsHeader(
                         manga: details ?? manga, sourceName: loaded.source.name,
-                        actionForTag: tagAction, actionForCredit: creditAction
+                        actionForTitle: titleAction, actionForTag: tagAction, actionForCredit: creditAction
                     )
                     if !chapters.isEmpty {
                         continuationControl
@@ -130,17 +130,23 @@ struct CommunityChaptersView: View {
         }
     }
 
+    private func titleAction(_ title: String) -> (() -> Void)? {
+        guard let target = CommunityMangaDetailsSearch<FilterValue>.titleKeyword(title) else { return nil }
+        return { detailsSearch = target }
+    }
+
     private func tagAction(_ tag: String) -> (() -> Void)? {
         guard let target = CommunityMangaTags.search(for: tag, matching: loaded.source.matchingGenreFilter(for:)) else { return nil }
-        return { filteredSearch = target }
+        return { detailsSearch = target }
     }
 
     private func creditAction(_ role: CommunityMangaCreditRole, _ name: String) -> (() -> Void)? {
         let supported = role == .author ? loaded.source.supportsAuthorSearch : loaded.source.supportsArtistSearch
-        guard let target = CommunityMangaFilterSearch<FilterValue>.credit(name, role: role, supported: supported, makeFilter: {
-            .text(id: $0, value: $1)
-        }) else { return nil }
-        return { filteredSearch = target }
+        guard let target = CommunityMangaDetailsSearch<FilterValue>.credit(
+            name, role: role, sourceID: loaded.source.key, supported: supported,
+            makeFilter: { .text(id: $0, value: $1) }
+        ) else { return nil }
+        return { detailsSearch = target }
     }
 
     private func nextUnreadDownloads(_ eligible: [AidokuRunner.Chapter]) -> [AidokuRunner.Chapter] {

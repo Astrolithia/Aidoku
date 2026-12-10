@@ -9,42 +9,74 @@ nonisolated enum CommunityMangaCreditRole: String, Sendable {
     var title: String { self == .author ? "作者" : "作画" }
 }
 
-nonisolated struct CommunityMangaFilterSearch<Filter: Sendable>: Sendable {
+nonisolated struct CommunityMangaDetailsSearch<Filter: Sendable>: Sendable {
     enum Kind: Sendable {
-        case tag
-        case credit(CommunityMangaCreditRole)
+        case tag(Filter)
+        case credit(CommunityMangaCreditRole, Filter)
+        case keywordCredit(CommunityMangaCreditRole)
+        case keywordTitle
     }
 
     let title: String
-    let filter: Filter
     let kind: Kind
 
+    var query: String? {
+        switch kind {
+        case .tag, .credit: nil
+        case .keywordCredit, .keywordTitle: title
+        }
+    }
+
+    var filters: [Filter] {
+        switch kind {
+        case .tag(let filter), .credit(_, let filter): [filter]
+        case .keywordCredit, .keywordTitle: []
+        }
+    }
+
     var resultTitle: String {
-        if case .credit(let role) = kind { return "\(role.title)：\(title)" }
-        return title
+        switch kind {
+        case .tag: title
+        case .credit(let role, _): "\(role.title)：\(title)"
+        case .keywordCredit(let role): "\(role.title)名关键词：\(title)"
+        case .keywordTitle: "标题搜索：\(title)"
+        }
     }
 
     var emptyMessage: String {
         switch kind {
         case .tag: "没找到「\(title)」下的漫画。"
         case .credit: "没找到「\(title)」的作品。"
+        case .keywordCredit, .keywordTitle: "没有与「\(title)」匹配的关键词结果。"
         }
     }
 
+    static func titleKeyword(_ name: String) -> Self? {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        return .init(title: title, kind: .keywordTitle)
+    }
+
     static func credit(
-        _ name: String, role: CommunityMangaCreditRole, supported: Bool, makeFilter: (String, String) -> Filter
+        _ name: String, role: CommunityMangaCreditRole, sourceID: String, supported: Bool,
+        makeFilter: (String, String) -> Filter
     ) -> Self? {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard supported, !title.isEmpty else { return nil }
-        return .init(title: title, filter: makeFilter(role.rawValue, title), kind: .credit(role))
+        guard !title.isEmpty else { return nil }
+        if supported {
+            return .init(title: title, kind: .credit(role, makeFilter(role.rawValue, title)))
+        }
+        // Zero's ordinary site search also matches author names; it has no author filter.
+        guard role == .author, sourceID == "zh.zerobyw" else { return nil }
+        return .init(title: title, kind: .keywordCredit(role))
     }
 }
 
 nonisolated enum CommunityMangaTags {
-    static func search<Filter: Sendable>(for tag: String, matching: (String) -> Filter?) -> CommunityMangaFilterSearch<Filter>? {
+    static func search<Filter: Sendable>(for tag: String, matching: (String) -> Filter?) -> CommunityMangaDetailsSearch<Filter>? {
         let title = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let filter = matching(title) else { return nil }
-        return .init(title: title, filter: filter, kind: .tag)
+        return .init(title: title, kind: .tag(filter))
     }
 
     static func displayNames(_ tags: [String]?) -> [String] {
