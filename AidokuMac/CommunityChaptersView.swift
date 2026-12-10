@@ -24,9 +24,23 @@ struct CommunityChaptersView: View {
     @State private var continuation: Continuation?
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
+    @State private var tagSearch: CommunityMangaTagSearch<FilterValue>?
 
     var body: some View {
-        chapterList.task(id: libraryEntry.id) { await loadMangaDetails() }
+        ZStack {
+            chapterList
+                .opacity(tagSearch == nil ? 1 : 0)
+                .allowsHitTesting(tagSearch == nil)
+                .accessibilityHidden(tagSearch != nil)
+                .disabled(tagSearch != nil)
+            if let tagSearch {
+                // Source results can themselves open a title's details; erase the recursive view type here.
+                AnyView(CommunitySourceContentView(loaded: loaded, tagSearch: tagSearch, backTitle: "返回作品详情") {
+                    self.tagSearch = nil
+                })
+            }
+        }
+        .task(id: libraryEntry.id) { await loadMangaDetails() }
     }
 
     private var chapterList: some View {
@@ -78,7 +92,12 @@ struct CommunityChaptersView: View {
 
             List {
                 Section {
-                    CommunityMangaDetailsHeader(manga: details ?? manga, sourceName: loaded.source.name)
+                    CommunityMangaDetailsHeader(manga: details ?? manga, sourceName: loaded.source.name) { tag in
+                        guard let target = CommunityMangaTags.search(for: tag, matching: loaded.source.matchingGenreFilter(for:)) else {
+                            return nil
+                        }
+                        return { tagSearch = target }
+                    }
                     if !chapters.isEmpty {
                         continuationControl
                     }

@@ -3,7 +3,18 @@ import Foundation
 import CoreGraphics
 #endif
 
+nonisolated struct CommunityMangaTagSearch<Filter: Sendable>: Sendable {
+    let title: String
+    let filter: Filter
+}
+
 nonisolated enum CommunityMangaTags {
+    static func search<Filter: Sendable>(for tag: String, matching: (String) -> Filter?) -> CommunityMangaTagSearch<Filter>? {
+        let title = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let filter = matching(title) else { return nil }
+        return .init(title: title, filter: filter)
+    }
+
     static func displayNames(_ tags: [String]?) -> [String] {
         var seen = Set<String>()
         return (tags ?? []).compactMap { tag in

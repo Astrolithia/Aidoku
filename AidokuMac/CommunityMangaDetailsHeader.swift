@@ -4,6 +4,7 @@ import SwiftUI
 struct CommunityMangaDetailsHeader: View {
     let manga: AidokuRunner.Manga
     let sourceName: String
+    var actionForTag: (String) -> (() -> Void)? = { _ in nil }
 
     @State private var showsFullSynopsis = false
 
@@ -52,14 +53,14 @@ struct CommunityMangaDetailsHeader: View {
                     Text("标签").font(.headline).accessibilityAddTraits(.isHeader)
                     TagFlowLayout {
                         ForEach(tags, id: \.self) { tag in
-                            Text(tag)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tint)
-                                .lineLimit(2)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(.quaternary, in: Capsule())
-                                .help(tag)
+                            if let action = actionForTag(tag) {
+                                Button(action: action) { tagPill(tag, linksToSource: true) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityHint("浏览此图源的同类作品")
+                                    .help("在\(sourceName)浏览「\(tag)」")
+                            } else {
+                                tagPill(tag, linksToSource: false).help(tag)
+                            }
                         }
                     }
                 }
@@ -85,6 +86,23 @@ struct CommunityMangaDetailsHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
+    }
+
+    private func tagPill(_ tag: String, linksToSource: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(tag).lineLimit(2)
+            if linksToSource {
+                Image(systemName: "chevron.forward")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.tint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.quaternary, in: Capsule())
+        .contentShape(Capsule())
     }
 
     private var authorNames: String? { names(manga.authors) }

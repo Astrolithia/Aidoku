@@ -37,6 +37,7 @@ struct CommunitySourceContentView: View {
     }
 
     let loaded: LoadedCommunitySource
+    private let tagSearch: CommunityMangaTagSearch<FilterValue>?
     private let backTitle: String
     let onBack: () -> Void
 
@@ -112,14 +113,22 @@ struct CommunitySourceContentView: View {
     init(
         loaded: LoadedCommunitySource,
         searchSeed: CommunitySourceSearchSeed<AidokuRunner.Manga>? = nil,
+        tagSearch: CommunityMangaTagSearch<FilterValue>? = nil,
         backTitle: String = "返回扩展列表",
         onBack: @escaping () -> Void
     ) {
         self.loaded = loaded
+        self.tagSearch = tagSearch
         self.backTitle = backTitle
         self.onBack = onBack
         _searchPresetData = AppStorage(CommunitySourceSearchPreset.storageKey(for: loaded.source.key))
-        if let searchSeed {
+        if let tagSearch {
+            _tab = State(initialValue: .search)
+            _openedSearchExplicitly = State(initialValue: true)
+            _homeRequest = State(initialValue: nil)
+            _request = State(initialValue: Request(kind: .search(query: nil, filters: [tagSearch.filter]), page: 1))
+            _isLoadingResults = State(initialValue: true)
+        } else if let searchSeed {
             _tab = State(initialValue: .search)
             _openedSearchExplicitly = State(initialValue: true)
             _homeRequest = State(initialValue: nil)
@@ -144,6 +153,8 @@ struct CommunitySourceContentView: View {
             }
         }
         .task(id: loaded.source.key) {
+            // A tag already has its source-specific filter; don't fetch unrelated source UI metadata.
+            guard tagSearch == nil else { return }
             await loadListings()
             guard !Task.isCancelled else { return }
             await loadSearchFilters()
@@ -174,7 +185,9 @@ struct CommunitySourceContentView: View {
 
     private var sourceResults: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if tab == .search {
+            if tagSearch != nil {
+                sourceHeader
+            } else if tab == .search {
                 searchField
                 if let filterError, acceptsTitleFilters || CommunitySourceSearchMode.title(in: query) == nil {
                     HStack(spacing: 8) {
@@ -195,7 +208,7 @@ struct CommunitySourceContentView: View {
                     Text(listingError).foregroundStyle(.secondary)
                 }
             }
-            if !searchFilters.isEmpty && (tab == .browse || (tab == .search && searchMode.showsFilters(in: query))) {
+            if tagSearch == nil, !searchFilters.isEmpty && (tab == .browse || (tab == .search && searchMode.showsFilters(in: query))) {
                 CommunitySourceFilterBar(
                     filters: searchFilters,
                     overrides: filterOverrides,
@@ -210,7 +223,7 @@ struct CommunitySourceContentView: View {
                 resultsContent
             }
         }
-        .onExitCommand(perform: tab == .search ? { closeSearch() } : nil)
+        .onExitCommand(perform: tab == .search && tagSearch == nil ? { closeSearch() } : nil)
         .toolbar {
             if tab != .search {
                 ToolbarItem(placement: .primaryAction) {
@@ -239,13 +252,15 @@ struct CommunitySourceContentView: View {
                     ToolbarItem(placement: .primaryAction) { coverColumnMenu }
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showsSearchPreset = true
-                } label: {
-                    Label("搜索预设", systemImage: "bookmark").labelStyle(.iconOnly)
+            if tagSearch == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showsSearchPreset = true
+                    } label: {
+                        Label("搜索预设", systemImage: "bookmark").labelStyle(.iconOnly)
+                    }
+                    .help("搜索预设")
                 }
-                .help("搜索预设")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -418,12 +433,19 @@ struct CommunitySourceContentView: View {
         .help("\(backTitle)（Esc）")
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
-            Text(loaded.source.name)
-                .font(.headline)
-                .lineLimit(1)
-                .padding(.horizontal, 55)
-                .allowsHitTesting(false)
-                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 2) {
+                Text(tagSearch?.title ?? loaded.source.name)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if tagSearch != nil {
+                    Text(loaded.source.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 55)
+            .allowsHitTesting(false)
         }
     }
 
@@ -585,6 +607,8 @@ struct CommunitySourceContentView: View {
                 "正在读取图源筛选…"
             } else if request == nil {
                 "输入漫画标题开始搜索。"
+            } else if let tagSearch {
+                "没找到「\(tagSearch.title)」下的漫画。"
             } else if tab == .search || tab == .browse {
                 "没找到匹配的漫画。"
             } else {

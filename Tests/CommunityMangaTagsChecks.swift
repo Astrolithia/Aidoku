@@ -8,6 +8,14 @@ struct CommunityMangaTagsChecks {
         try expect(CommunityMangaTags.displayNames([" 奇幻\n", "冒险", "奇幻", "  Slice of Life "]) == ["奇幻", "冒险", "Slice of Life"],
                    "clean and deduplicate source tags without changing their order or internal wording")
 
+        let sourceMatches = ["奇幻": "genre:fantasy"]
+        let link = CommunityMangaTags.search(for: " 奇幻 ") { sourceMatches[$0] }
+        try expect(link?.title == "奇幻" && link?.filter == "genre:fantasy",
+                   "keep the actual source filter instead of treating the tag name as a keyword")
+        try expect(CommunityMangaTags.search(for: "未知") { sourceMatches[$0] } == nil
+                   && CommunityMangaTags.search(for: " ") { _ in "should-not-link" } == nil,
+                   "unsupported and blank tags never become browse links")
+
         let sizes = [CGSize(width: 40, height: 20), CGSize(width: 50, height: 22), CGSize(width: 70, height: 19)]
         let wrapped = CommunityMangaTagLayout(sizes: sizes, width: 96)
         try expect(wrapped.frames.map(\.origin) == [.zero, CGPoint(x: 46, y: 0), CGPoint(x: 0, y: 28)]
