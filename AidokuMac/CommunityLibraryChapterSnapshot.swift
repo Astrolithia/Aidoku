@@ -48,7 +48,34 @@ nonisolated struct CommunityLibraryChapterSnapshot: Codable, Equatable, Sendable
         return readable.contains { !isCompleted($0) } ? .hasUnread : .noUnread
     }
 
+    func unreadCount(completed: Set<String>) -> Int? {
+        guard let readable else { return nil }
+        let (smaller, larger) = completed.count <= readable.count ? (completed, readable) : (readable, completed)
+        let completedCount = smaller.reduce(into: 0) { count, key in
+            if larger.contains(key) { count += 1 }
+        }
+        return readable.count - completedCount
+    }
+
     static func readableKeys(from chapters: [(key: String, locked: Bool)]) -> Set<String> {
         Set(chapters.lazy.filter { !$0.locked && !$0.key.isEmpty }.map(\.key))
+    }
+}
+
+/// Adds counts from known catalogues without mistaking a missing catalogue for zero.
+nonisolated struct CommunityLibraryUnreadSummary: Equatable {
+    private(set) var chapterCount = 0
+    private(set) var knownWorks = 0
+    private(set) var unknownWorks = 0
+
+    init(_ counts: some Sequence<Int?>) {
+        for count in counts {
+            if let count {
+                chapterCount += count
+                knownWorks += 1
+            } else {
+                unknownWorks += 1
+            }
+        }
     }
 }

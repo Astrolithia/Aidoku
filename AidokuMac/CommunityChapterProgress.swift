@@ -75,6 +75,17 @@ nonisolated struct CommunityChapterProgress {
         }
     }
 
+    static func completedChapters(in defaults: UserDefaults = .standard) -> [CommunityBackupReconciliation.WorkID: Set<String>] {
+        // Take one snapshot instead of querying UserDefaults separately for every unread chapter.
+        var byWork: [CommunityBackupReconciliation.WorkID: Set<String>] = [:]
+        for (key, value) in defaults.dictionaryRepresentation()
+        where key.hasPrefix(storagePrefix) && key.hasSuffix(".completed") && value as? Bool == true {
+            guard let chapter = backupChapterID(for: key) else { continue }
+            byWork[chapter.work, default: []].insert(chapter.chapterKey)
+        }
+        return byWork
+    }
+
     private static func backupChapterID(for key: String) -> CommunityBackupReconciliation.ChapterID? {
         guard key.hasPrefix(storagePrefix) else { return nil }
         let parts = key.dropFirst(storagePrefix.count).split(separator: ".", omittingEmptySubsequences: false)

@@ -6,7 +6,8 @@ struct CommunityLibraryChapterSnapshotChecks {
         typealias Snapshot = CommunityLibraryChapterSnapshot
         let legacy = Data(#"{"sourceID":"zh.source","mangaKey":"story","known":["old","remaining"],"new":["remaining"]}"#.utf8)
         var decoded = try JSONDecoder().decode(Snapshot.self, from: legacy)
-        try expect(!decoded.hasCatalogue && decoded.unreadState { _ in false } == .unknown && decoded.new == ["remaining"],
+        try expect(!decoded.hasCatalogue && decoded.unreadCount(completed: []) == nil
+                   && decoded.unreadState { _ in false } == .unknown && decoded.new == ["remaining"],
                    "legacy badges survive, but historical known keys are not a current catalogue")
 
         let readable = Snapshot.readableKeys(from: [
@@ -16,6 +17,9 @@ struct CommunityLibraryChapterSnapshotChecks {
         decoded.replaceCatalogue(with: readable)
         try expect(decoded.hasCatalogue && decoded.unreadState { $0 == "remaining" } == .hasUnread, "a partially read catalogue includes a remaining chapter")
         try expect(decoded.unreadState { _ in true } == .noUnread, "all known readable chapters were completed")
+        try expect(decoded.unreadCount(completed: ["remaining", "removed", "locked"]) == 1
+                   && decoded.unreadCount(completed: ["remaining", "next"]) == 0,
+                   "only current readable chapters count; removed and locked chapters have no effect")
         try expect(decoded.new == ["remaining"] && decoded.known == ["old", "remaining"],
                    "recording a catalogue from details does not set or clear new-chapter badges")
 
@@ -35,8 +39,37 @@ struct CommunityLibraryChapterSnapshotChecks {
         try expect(fromDetails.updateBadgeBaseline(with: ["1", "2", "3"]) == .baseline && fromDetails.new.isEmpty,
                    "the first explicit check still establishes a quiet baseline")
         fromDetails.replaceCatalogue(with: [])
-        try expect(fromDetails.hasCatalogue && fromDetails.unreadState { _ in false } == .noUnread, "a known empty catalogue is not fetched repeatedly")
+        try expect(fromDetails.hasCatalogue && fromDetails.unreadCount(completed: []) == 0
+                   && fromDetails.unreadState { _ in false } == .noUnread, "a known empty catalogue is not fetched repeatedly")
+        let partial = CommunityLibraryUnreadSummary([nil, 3, 0, nil, 17])
+        try expect(partial.chapterCount == 20 && partial.knownWorks == 3 && partial.unknownWorks == 2,
+                   "the shelf totals known works and reports how many are still uncounted")
+        let unknown = CommunityLibraryUnreadSummary([nil, nil])
+        try expect(unknown.knownWorks == 0 && unknown.unknownWorks == 2, "all-unknown catalogues are not a zero-unread shelf")
+        try checkCompletionIndex()
         print("Community library chapter snapshot checks passed")
+    }
+
+    @MainActor
+    private static func checkCompletionIndex() throws {
+        let suite = "aidoku-unread-checks.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(reason: "could not open isolated suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let read = CommunityChapterProgress(sourceID: "zh.source", mangaKey: "m.漫", chapterKey: "第1话/甲")
+        let started = CommunityChapterProgress(sourceID: "zh.source", mangaKey: "m.漫", chapterKey: "第2话")
+        let otherSource = CommunityChapterProgress(sourceID: "zh.other", mangaKey: "m.漫", chapterKey: "第2话")
+        let first = CommunityBackupReconciliation.WorkID(sourceID: "zh.source", mangaKey: "m.漫")!
+        let other = CommunityBackupReconciliation.WorkID(sourceID: "zh.other", mangaKey: "m.漫")!
+        read.markRead(in: defaults)
+        started.recordDisplayedPage(1, pageCount: 8, in: defaults)
+        otherSource.markRead(in: defaults)
+        defaults.set(true, forKey: "reader.community.page.invalid.completed")
+        let index = CommunityChapterProgress.completedChapters(in: defaults)
+        try expect(index == [first: ["第1话/甲"], other: ["第2话"]],
+                   "only completion markers count, without mixing identical manga keys from different sources")
+        read.markUnread(in: defaults)
+        try expect(CommunityChapterProgress.completedChapters(in: defaults) == [other: ["第2话"]],
+                   "clearing a read marker updates the next unread count")
     }
 
     private static func expect(_ condition: Bool, _ reason: String) throws {

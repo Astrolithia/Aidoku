@@ -25,6 +25,13 @@ struct CommunityLibraryView: View {
         }
     }
 
+    private struct UnreadRequest: Equatable {
+        let ids: [CommunityLibraryEntry.ID]
+        let catalogueRevision: Int
+        let progressRevision: Int
+        let showingLibrary: Bool
+    }
+
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var history: CommunityReadingHistory
@@ -33,6 +40,7 @@ struct CommunityLibraryView: View {
     @State private var sourceFilter: String?
     @State private var unreadOnly = false
     @State private var unreadProgressRevision = 0
+    @State private var unreadCounts: [CommunityLibraryEntry.ID: Int] = [:]
     @State private var categoryFilter: UUID?
     @State private var categorySheet: CategorySheet?
     @State private var selection: Selection?
@@ -45,6 +53,10 @@ struct CommunityLibraryView: View {
 
     var body: some View {
         let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
+        let ids = library.entries.map(\.id)
+        let unread = CommunityLibraryUnreadSummary(ids.lazy.map { unreadCounts[$0] })
+        let request = UnreadRequest(ids: ids, catalogueRevision: updates.catalogueRevision,
+                                    progressRevision: unreadProgressRevision, showingLibrary: selection == nil)
         ZStack {
             // Keep the grid and its native scroll view mounted while details are open.
             libraryList
@@ -72,11 +84,15 @@ struct CommunityLibraryView: View {
         .navigationTitle(selection?.entry.title ?? "书库")
         .toolbar {
             if selection == nil {
+                if !ids.isEmpty {
+                    ToolbarItem(placement: .primaryAction) { unreadTotal(unread) }
+                        .sharedBackgroundVisibility(.hidden)
+                }
                 ToolbarItem(placement: .primaryAction) {
                     categoryOptions
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    libraryOptions(sources)
+                    libraryOptions(sources, hasMissingCatalogues: unread.unknownWorks > 0)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -95,9 +111,14 @@ struct CommunityLibraryView: View {
         .onChange(of: library.categoryIndex.categories.map(\.id)) { _, categoryIDs in
             if let categoryFilter, !categoryIDs.contains(categoryFilter) { self.categoryFilter = nil }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)) { _ in
-            // Returning from details also recomputes the query; this covers progress marked in another window.
-            if unreadOnly, selection == nil { unreadProgressRevision &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
+            .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in
+            if selection == nil { unreadProgressRevision &+= 1 }
+        }
+        .task(id: request) {
+            // Returning from details also refreshes counts if progress changed while the grid was hidden.
+            guard request.showingLibrary, !Task.isCancelled else { return }
+            unreadCounts = updates.unreadCounts(for: request.ids)
         }
         .sheet(item: $categorySheet) { sheet in
             switch sheet {
@@ -131,7 +152,28 @@ struct CommunityLibraryView: View {
         .help(activeCategory.map { "当前分类：\($0.name)" } ?? "筛选或管理书库分类")
     }
 
-    private func libraryOptions(_ sources: [CommunityLibraryQuery.SourceOption]) -> some View {
+    private func unreadTotal(_ unread: CommunityLibraryUnreadSummary) -> some View {
+        let title = if unread.knownWorks == 0 {
+            "未读章节待统计"
+        } else if unread.unknownWorks > 0 {
+            "已统计 \(unread.chapterCount.formatted()) 话未读"
+        } else {
+            "未读 \(unread.chapterCount.formatted()) 话"
+        }
+        let hint = if unread.unknownWorks > 0 {
+            "还有 \(unread.unknownWorks) 本作品未获取章节目录。可在书库筛选菜单补齐。"
+        } else {
+            "整个书库的未读章节数，不随当前筛选变化。"
+        }
+        return Text(title)
+            .font(.caption.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .help(hint)
+            .accessibilityHint(hint)
+    }
+
+    private func libraryOptions(_ sources: [CommunityLibraryQuery.SourceOption], hasMissingCatalogues: Bool) -> some View {
         Menu {
             Picker("排序", selection: $sortOrder) {
                 ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
@@ -146,6 +188,12 @@ struct CommunityLibraryView: View {
             }
             Divider()
             Toggle("有未读章节", isOn: $unreadOnly)
+            if hasMissingCatalogues {
+                Button("补齐章节目录", systemImage: "list.bullet") {
+                    Task { await updates.fillMissingCatalogues(in: library.entries) }
+                }
+                .disabled(!updates.canRefresh)
+            }
         } label: {
             Label("书库排序与筛选", systemImage: unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
@@ -161,10 +209,12 @@ struct CommunityLibraryView: View {
             CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id],
                                        categoryIDs: membership[entry.id] ?? [])
         }
-        _ = unreadProgressRevision
         let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder,
                                           categoryID: activeCategory?.id, unreadOnly: unreadOnly)
-        return query.matchingIndices(in: items) { updates.unreadState(for: entries[$0].id) }.map { entries[$0] }
+        return query.matchingIndices(in: items) { index in
+            guard let count = unreadCounts[entries[index].id] else { return .unknown }
+            return count > 0 ? .hasUnread : .noUnread
+        }.map { entries[$0] }
     }
 
     private var libraryList: some View {
@@ -284,6 +334,8 @@ struct CommunityLibraryView: View {
 
     private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
         let newCount = updates.newChapterCount(for: entry.id)
+        let unreadCount = unreadCounts[entry.id]
+        let unreadLabel = unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
         return Button {
             Task { await open(entry) }
         } label: {
@@ -298,7 +350,7 @@ struct CommunityLibraryView: View {
                         }
                     }
                     .accessibilityHidden(true)
-                    .overlay(alignment: .topTrailing) {
+                    .overlay(alignment: .topLeading) {
                         if newCount > 0 {
                             Text("\(newCount) 话新章")
                                 .font(.caption2.weight(.semibold))
@@ -306,6 +358,18 @@ struct CommunityLibraryView: View {
                                 .padding(.vertical, 4)
                                 .background(.regularMaterial, in: Capsule())
                                 .padding(5)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let unreadCount, unreadCount > 0 {
+                            Text(unreadCount.formatted())
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(.blue, in: Capsule())
+                                .padding(5)
+                                .accessibilityHidden(true)
                         }
                     }
 
@@ -323,7 +387,8 @@ struct CommunityLibraryView: View {
         }
         .buttonStyle(.plain)
         .disabled(openingID != nil)
-        .help(entry.title)
+        .help("\(entry.title) · \(unreadLabel)")
+        .accessibilityValue(unreadLabel)
         .contextMenu {
             Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
                 .disabled(openingID != nil)

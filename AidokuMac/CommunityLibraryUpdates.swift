@@ -37,6 +37,7 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     @Published private var snapshots: [CommunityLibraryEntry.ID: Snapshot] = [:]
+    @Published private(set) var catalogueRevision = 0
     @Published private(set) var activityTitle: String?
     var isRefreshing: Bool { activityTitle != nil }
     var canRefresh: Bool { !loadFailed && !isRefreshing }
@@ -68,10 +69,16 @@ final class CommunityLibraryUpdates: ObservableObject {
 
     func hasCatalogue(for id: CommunityLibraryEntry.ID) -> Bool { snapshots[id]?.hasCatalogue == true }
 
-    func unreadState(for id: CommunityLibraryEntry.ID) -> CommunityLibraryChapterSnapshot.UnreadState {
-        snapshots[id]?.unreadState { chapterKey in
-            CommunityChapterProgress(sourceID: id.sourceID, mangaKey: id.mangaKey, chapterKey: chapterKey).isCompleted
-        } ?? .unknown
+    func unreadCounts(for ids: [CommunityLibraryEntry.ID]) -> [CommunityLibraryEntry.ID: Int] {
+        let completed = CommunityChapterProgress.completedChapters()
+        var counts: [CommunityLibraryEntry.ID: Int] = [:]
+        for id in ids {
+            guard let catalogue = snapshots[id], let work = CommunityBackupReconciliation.WorkID(
+                sourceID: id.sourceID, mangaKey: id.mangaKey
+            ) else { continue }
+            counts[id] = catalogue.unreadCount(completed: completed[work] ?? [])
+        }
+        return counts
     }
 
     /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
@@ -224,7 +231,9 @@ final class CommunityLibraryUpdates: ObservableObject {
         )
         let data = try JSONEncoder().encode(Array(updated.values))
         try data.write(to: file, options: .atomic)
+        let changedCatalogue = updated.contains { id, snapshot in snapshots[id]?.readable != snapshot.readable }
         snapshots = updated
+        if changedCatalogue { catalogueRevision &+= 1 }
         storageError = nil
     }
 
