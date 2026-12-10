@@ -77,6 +77,10 @@ struct CommunitySourceContentView: View {
     // Some sources advertise a next page even when they are repeating results.
     private static let emptyPageLimit = 3
 
+    private var canDismissResults: Bool {
+        selectedManga == nil && !showsSettings && !showsSearchPreset
+    }
+
     private var canBrowseByFilter: Bool {
         !searchFilters.isEmpty && listings.isEmpty && !loaded.source.features.providesHome
     }
@@ -230,7 +234,7 @@ struct CommunitySourceContentView: View {
                 resultsContent
             }
         }
-        .onExitCommand(perform: selectedManga == nil && tab == .search && detailsSearch == nil ? { closeSearch() } : nil)
+        .onExitCommand(perform: canDismissResults && tab == .search && detailsSearch == nil ? { closeSearch() } : nil)
         .toolbar {
             if selectedManga == nil {
                 if tab != .search {
@@ -438,7 +442,7 @@ struct CommunitySourceContentView: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .keyboardShortcut(.cancelAction)
+        .keyboardShortcut(canDismissResults ? .cancelAction : nil)
         .help("\(backTitle)（Esc）")
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {

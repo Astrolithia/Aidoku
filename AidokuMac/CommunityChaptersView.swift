@@ -44,6 +44,12 @@ struct CommunityChaptersView: View {
         .task(id: libraryEntry.id) { await loadMangaDetails() }
     }
 
+    private var backShortcut: KeyboardShortcut? {
+        // Only the frontmost detail can go back; a sheet, reader or nested result owns Esc instead.
+        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment, reader.session == nil else { return nil }
+        return .cancelAction
+    }
+
     private var chapterList: some View {
         let mangaID = libraryEntry.id
         let isSaved = library.contains(mangaID)
@@ -56,6 +62,8 @@ struct CommunityChaptersView: View {
             HStack {
                 Button(backTitle, action: onBack)
                     .buttonStyle(.glass)
+                    .keyboardShortcut(backShortcut)
+                    .help("\(backTitle)（Esc）")
                 Spacer()
                 Menu {
                     Button("选择章节…") { showsDownloadSelection = true }
