@@ -44,6 +44,8 @@ final class CommunityLibraryUpdates: ObservableObject {
     var isRefreshing: Bool { activityTitle != nil }
     var canRefresh: Bool { !loadFailed && !isRefreshing }
     @Published private(set) var summary: String?
+    // Not restored from the cumulative badge store. An empty successful check is different from a failed check.
+    @Published private(set) var latestChapterCheck: CommunityLibraryUpdateReport<CommunityLibraryEntry.ID>?
     @Published private(set) var failures: [String] = []
     @Published private(set) var storageError: String?
     private var loadFailed = false
@@ -132,6 +134,7 @@ final class CommunityLibraryUpdates: ObservableObject {
     private func refresh(_ entries: [CommunityLibraryEntry], library: CommunityLibrary, purpose: RefreshPurpose) async {
         guard canRefresh, !entries.isEmpty else { return }
         activityTitle = purpose.activityTitle
+        if purpose == .newChapters { latestChapterCheck = nil }
         summary = nil
         failures = []
         storageError = nil
@@ -195,23 +198,13 @@ final class CommunityLibraryUpdates: ObservableObject {
         }
 
         var updated = snapshots
-        var baselines = 0
-        var titlesWithUpdates = 0
-        var detected = 0
+        var report = CommunityLibraryUpdateReport<CommunityLibraryEntry.ID>()
         var times = catalogueTimes
         for (entry, keys, observedAt) in observations {
             let id = entry.id
             var snapshot = updated[id] ?? Snapshot(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
             if purpose == .newChapters {
-                switch snapshot.updateBadgeBaseline(with: keys) {
-                case .baseline:
-                    baselines += 1
-                case .checked(let newCount) where newCount > 0:
-                    titlesWithUpdates += 1
-                    detected += newCount
-                case .checked:
-                    break
-                }
+                report.record(snapshot.updateBadgeBaseline(with: keys), for: id)
             }
             // A detail opened during a long refresh might already have supplied a newer catalogue.
             if times[id].map({ $0 <= observedAt }) ?? true {
@@ -228,14 +221,15 @@ final class CommunityLibraryUpdates: ObservableObject {
                 summary = ["已获取 \(observations.count) 本作品的章节目录。", coverNote].compactMap { $0 }.joined(separator: " ")
                 return
             }
+            latestChapterCheck = report
             var notes: [String] = []
-            if detected > 0 {
-                notes.append("\(titlesWithUpdates) 本漫画有 \(detected) 话新章。")
-            } else if observations.count > baselines {
-                notes.append("没有发现新章节。")
+            if report.chapterCount > 0 {
+                notes.append("本次发现 \(report.newByWork.count) 本作品有 \(report.chapterCount) 话新章。")
+            } else if report.comparedExisting {
+                notes.append("本次没有发现新章节。")
             }
-            if baselines > 0 {
-                notes.append("已记录 \(baselines) 本漫画的现有章节，供下次比较。")
+            if report.baselineCount > 0 {
+                notes.append("已记录 \(report.baselineCount) 本作品的现有章节，供下次比较。")
             }
             if let coverNote { notes.append(coverNote) }
             summary = notes.joined(separator: " ")

@@ -46,18 +46,18 @@ struct CommunityLibraryQueryChecks {
 
         let unread: [CommunityLibraryChapterSnapshot.UnreadState] = [.hasUnread, .noUnread, .unknown, .hasUnread, .unknown]
         var checked: [Int] = []
-        let matchingUnread = Query(text: "漫畫", sourceID: "zh.first", order: .title, categoryID: later, unreadOnly: true)
+        let matchingUnread = Query(text: "漫畫", sourceID: "zh.first", order: .title, categoryID: later, chapterFilter: .unread)
             .matchingIndices(in: categorized, locale: locale) { index in
                 checked.append(index)
                 return unread[index]
             }
         try expect(matchingUnread == [0] && checked == [0, 1],
                    "unread matching intersects title, source and category, and only looks up eligible works")
-        let unknown = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, unreadOnly: true)
+        let unknown = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, chapterFilter: .unread)
             .matchingIndices(in: categorized, locale: locale) { unread[$0] }
         try expect(unknown.isEmpty, "unknown is excluded, not treated as a chapter to read")
         var previouslyUnknown = CommunityLibraryChapterSnapshot(sourceID: "zh.second", mangaKey: "chapter-coverage")
-        let rediscovered = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, unreadOnly: true)
+        let rediscovered = Query(text: "漫畫", sourceID: "zh.second", order: .libraryOrder, chapterFilter: .unread)
         try expect(rediscovered.matchingIndices(in: categorized, locale: locale) { _ in
             previouslyUnknown.unreadState { _ in false }
         }.isEmpty, "an old title missing catalogue data is unknown before an explicit fetch")
@@ -73,6 +73,24 @@ struct CommunityLibraryQueryChecks {
                 return unread[index]
             }
         try expect(all == [0, 1, 2, 3, 4] && checked.isEmpty, "turning the toggle off restores all titles without checking progress")
+
+        var latest = categorized
+        latest[1].updatedInLatestCheck = true
+        latest[3].updatedInLatestCheck = true
+        checked.removeAll()
+        let updated = Query(text: "", sourceID: nil, order: .recentRead, chapterFilter: .latestUpdates)
+            .matchingIndices(in: latest, locale: locale) { index in
+                checked.append(index)
+                return unread[index]
+            }
+        try expect(updated == [3, 1] && checked.isEmpty,
+                   "the latest check lists updated works even without unread chapters; no progress lookup occurs")
+        try expect(Query(text: "漫畫", sourceID: "zh.first", order: .title, categoryID: later, chapterFilter: .latestUpdates)
+            .matchingIndices(in: latest, locale: locale) == [1],
+                   "new-chapter membership composes with search, category and source scope")
+        try expect(Query(text: "", sourceID: nil, order: .libraryOrder, chapterFilter: .latestUpdates)
+            .matchingIndices(in: categorized, locale: locale).isEmpty,
+                   "without an update receipt old unread works are not implicitly selected")
 
         let sources = Query.sourceOptions(from: [
             ("zh.first", " Shared "), ("zh.first", "Older display name"), ("zh.second", "Shared"), ("zh.other", " ")

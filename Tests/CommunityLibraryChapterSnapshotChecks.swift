@@ -47,7 +47,38 @@ struct CommunityLibraryChapterSnapshotChecks {
         let unknown = CommunityLibraryUnreadSummary([nil, nil])
         try expect(unknown.knownWorks == 0 && unknown.unknownWorks == 2, "all-unknown catalogues are not a zero-unread shelf")
         try checkCompletionIndex()
+        try checkUpdateReports()
         print("Community library chapter snapshot checks passed")
+    }
+
+    private static func checkUpdateReports() throws {
+        let a = "source-one:A"
+        let b = "source-two:A"
+        var original = CommunityLibraryChapterSnapshot(sourceID: "source-one", mangaKey: "A")
+        var second = CommunityLibraryChapterSnapshot(sourceID: "source-two", mangaKey: "A")
+        var firstCheck = CommunityLibraryUpdateReport<String>()
+        firstCheck.record(original.updateBadgeBaseline(with: ["old"]), for: a)
+        firstCheck.record(second.updateBadgeBaseline(with: ["old"]), for: b)
+        try expect(firstCheck.baselineCount == 2 && firstCheck.newByWork.isEmpty && !firstCheck.comparedExisting,
+                   "the first check only establishes baselines, even for works with unread chapters")
+
+        var check = CommunityLibraryUpdateReport<String>()
+        check.record(original.updateBadgeBaseline(with: ["old", "new1"]), for: a)
+        check.record(second.updateBadgeBaseline(with: ["old", "new1", "new2"]), for: b)
+        check.record(.checked(newCount: 4), for: b)
+        try expect(check.newByWork == [a: 1, b: 2] && check.chapterCount == 3 && check.comparedExisting,
+                   "show just detected additions, without merging different sources or counting a duplicated observation")
+        var repeated = CommunityLibraryUpdateReport<String>()
+        repeated.record(original.updateBadgeBaseline(with: ["old", "new1"]), for: a)
+        repeated.record(second.updateBadgeBaseline(with: ["old", "new1", "new2"]), for: b)
+        try expect(repeated.comparedExisting && repeated.newByWork.isEmpty && repeated.chapterCount == 0
+                   && original.new.count == 1 && second.new.count == 2,
+                   "a second unchanged refresh has no results even if cumulative badges are still visible")
+
+        second.replaceCatalogue(with: ["old", "new1", "new2"])
+        second.clearBadge()
+        try expect(check.newByWork[b] == 2 && second.unreadCount(completed: ["old"]) == 2,
+                   "clearing the cumulative badge changes neither the prior check receipt nor reading progress")
     }
 
     @MainActor

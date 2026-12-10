@@ -38,7 +38,7 @@ struct CommunityLibraryView: View {
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
     @State private var sourceFilter: String?
-    @State private var unreadOnly = false
+    @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var unreadProgressRevision = 0
     @State private var unreadCounts: [CommunityLibraryEntry.ID: Int] = [:]
     @State private var categoryFilter: UUID?
@@ -95,9 +95,7 @@ struct CommunityLibraryView: View {
                     libraryOptions(sources, hasMissingCatalogues: unread.unknownWorks > 0)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task { await updates.refresh(library) }
-                    } label: {
+                    Button(action: checkNewChapters) {
                         Label("检查新章", systemImage: "arrow.clockwise")
                     }
                     .disabled(!updates.canRefresh || library.entries.isEmpty)
@@ -187,7 +185,11 @@ struct CommunityLibraryView: View {
                 }
             }
             Divider()
-            Toggle("有未读章节", isOn: $unreadOnly)
+            Picker("章节筛选", selection: $chapterFilter) {
+                ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
+                    Text(filter.title).tag(filter)
+                }
+            }
             if hasMissingCatalogues {
                 Button("补齐章节目录", systemImage: "list.bullet") {
                     Task { await updates.fillMissingCatalogues(in: library) }
@@ -195,22 +197,23 @@ struct CommunityLibraryView: View {
                 .disabled(!updates.canRefresh)
             }
         } label: {
-            Label("书库排序与筛选", systemImage: unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            Label("书库排序与筛选", systemImage: chapterFilter != .all ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .disabled(sources.isEmpty || library.loadError != nil)
-        .help("排序、图源和未读筛选")
+        .help("排序、图源和章节筛选")
     }
 
     private var visibleEntries: [CommunityLibraryEntry] {
         let entries = library.entries
         let lastRead = Dictionary(history.entries.map { ($0.manga.id, $0.lastReadAt) }, uniquingKeysWith: max)
         let membership = library.categoryIndex.membershipByWork
+        let latest = updates.latestChapterCheck?.newByWork ?? [:]
         let items = entries.map { entry in
             CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id],
-                                       categoryIDs: membership[entry.id] ?? [])
+                                       categoryIDs: membership[entry.id] ?? [], updatedInLatestCheck: latest[entry.id] != nil)
         }
         let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder,
-                                          categoryID: activeCategory?.id, unreadOnly: unreadOnly)
+                                          categoryID: activeCategory?.id, chapterFilter: chapterFilter)
         return query.matchingIndices(in: items) { index in
             guard let count = unreadCounts[entries[index].id] else { return .unknown }
             return count > 0 ? .hasUnread : .noUnread
@@ -234,13 +237,16 @@ struct CommunityLibraryView: View {
                 )
             } else {
                 updateStatus
-                let withoutCatalogue = unreadOnly ? library.entries.filter {
+                let withoutCatalogue = chapterFilter == .unread ? library.entries.filter {
                     !updates.hasCatalogue(for: $0.id) || updates.unavailableWorks.contains($0.id)
                 }.count : 0
-                if unreadOnly { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
+                if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
+                if chapterFilter == .latestUpdates { latestUpdateFilterStatus }
 
                 let matches = visibleEntries
-                if matches.isEmpty && unreadOnly {
+                if matches.isEmpty && chapterFilter == .latestUpdates {
+                    latestUpdateEmpty
+                } else if matches.isEmpty && chapterFilter == .unread {
                     ContentUnavailableView {
                         Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
                     } description: {
@@ -281,7 +287,7 @@ struct CommunityLibraryView: View {
                 Label("有未读章节", systemImage: "book.closed")
                     .font(.subheadline.weight(.medium))
                 Spacer()
-                Button("清除未读筛选") { unreadOnly = false }
+                Button("清除未读筛选") { chapterFilter = .all }
             }
             if withoutCatalogue > 0 {
                 HStack {
@@ -298,11 +304,63 @@ struct CommunityLibraryView: View {
         }
     }
 
-    private func clearFilters() {
+    private var latestUpdateFilterStatus: some View {
+        HStack(spacing: 8) {
+            Label("本次有新章", systemImage: "sparkle")
+                .font(.subheadline.weight(.medium))
+            Spacer()
+            Button("清除新章筛选") { chapterFilter = .all }
+        }
+    }
+
+    private var latestUpdateEmpty: some View {
+        let report = updates.latestChapterCheck
+        let title: String
+        let message: String
+        if report == nil, updates.isRefreshing {
+            title = "正在检查书库"
+            message = "检查完成后会显示本次发现的新章。"
+        } else if let report, report.newByWork.isEmpty {
+            title = report.comparedExisting ? "本次未发现新章" : "已记录现有章节"
+            message = report.comparedExisting
+                ? "仍可在书架查看未读作品，或等图源更新后再次检查。"
+                : "首次检查只记录基准，下一次检查才会发现新增章节。"
+        } else if report != nil {
+            title = "当前筛选没有符合的更新"
+            message = "可清除书库搜索、图源或分类筛选，查看本次发现的新章。"
+        } else {
+            title = "暂没有新章检查结果"
+            message = "点「检查新章」，查看这次从图源发现的更新。"
+        }
+        return ContentUnavailableView {
+            Label(title, systemImage: "book.closed")
+        } description: {
+            Text(message)
+        } actions: {
+            if report == nil, !updates.isRefreshing {
+                Button("检查新章", action: checkNewChapters)
+                    .disabled(!updates.canRefresh)
+            }
+            if report?.newByWork.isEmpty == false && (activeCategory != nil || sourceFilter != nil || !searchText.isEmpty) {
+                Button("清除其他筛选", action: clearScopeFilters)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func checkNewChapters() {
+        Task { await updates.refresh(library) }
+    }
+
+    private func clearScopeFilters() {
         searchText = ""
         sourceFilter = nil
         categoryFilter = nil
-        unreadOnly = false
+    }
+
+    private func clearFilters() {
+        clearScopeFilters()
+        chapterFilter = .all
     }
 
     @ViewBuilder
@@ -311,7 +369,13 @@ struct CommunityLibraryView: View {
             ProgressView(title).controlSize(.small)
         } else {
             if let summary = updates.summary {
-                Text(summary).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text(summary).foregroundStyle(.secondary)
+                    if chapterFilter != .latestUpdates, updates.latestChapterCheck?.newByWork.isEmpty == false {
+                        Button("只看本次更新") { chapterFilter = .latestUpdates }
+                            .buttonStyle(.link)
+                    }
+                }
             }
             if let error = updates.storageError {
                 Text(error).foregroundStyle(.red)
@@ -336,6 +400,7 @@ struct CommunityLibraryView: View {
 
     private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
         let newCount = updates.newChapterCount(for: entry.id)
+        let badgeCount = chapterFilter == .latestUpdates ? updates.latestChapterCheck?.newByWork[entry.id] ?? 0 : newCount
         let unreadCount = unreadCounts[entry.id]
         let unavailable = updates.unavailableWorks.contains(entry.id)
         let unreadLabel = unavailable ? "原版本不可用" : unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
@@ -354,8 +419,8 @@ struct CommunityLibraryView: View {
                     }
                     .accessibilityHidden(true)
                     .overlay(alignment: .topLeading) {
-                        if newCount > 0 && !unavailable {
-                            Text("\(newCount) 话新章")
+                        if badgeCount > 0 && !unavailable {
+                            Text("\(badgeCount) 话新章")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 4)
@@ -397,7 +462,7 @@ struct CommunityLibraryView: View {
             Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
                 .disabled(openingID != nil)
             if newCount > 0 {
-                Button("清除新章提示", systemImage: "checkmark.circle") {
+                Button("清除累计新章提示", systemImage: "checkmark.circle") {
                     updates.clearBadge(for: entry.id)
                 }
             }

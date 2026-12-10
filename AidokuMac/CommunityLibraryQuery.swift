@@ -14,11 +14,24 @@ nonisolated struct CommunityLibraryQuery: Sendable {
         }
     }
 
+    enum ChapterFilter: String, CaseIterable, Sendable {
+        case all, unread, latestUpdates
+
+        var title: String {
+            switch self {
+            case .all: "全部作品"
+            case .unread: "有未读章节"
+            case .latestUpdates: "本次有新章"
+            }
+        }
+    }
+
     struct Item: Sendable {
         let title: String
         let sourceID: String
         let lastReadAt: Date?
         var categoryIDs: Set<UUID> = []
+        var updatedInLatestCheck = false
     }
 
     struct SourceOption: Identifiable, Sendable {
@@ -30,7 +43,7 @@ nonisolated struct CommunityLibraryQuery: Sendable {
     let sourceID: String?
     let order: Order
     var categoryID: UUID? = nil
-    var unreadOnly = false
+    var chapterFilter: ChapterFilter = .all
 
     func matchingIndices(
         in items: [Item], locale: Locale = .current,
@@ -44,7 +57,11 @@ nonisolated struct CommunityLibraryQuery: Sendable {
             guard terms.allSatisfy({ term in
                 item.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale) != nil
             }) else { return false }
-            return !unreadOnly || unreadState(index) == .hasUnread
+            switch chapterFilter {
+            case .all: return true
+            case .unread: return unreadState(index) == .hasUnread
+            case .latestUpdates: return item.updatedInLatestCheck
+            }
         }
 
         switch order {

@@ -79,3 +79,25 @@ nonisolated struct CommunityLibraryUnreadSummary: Equatable {
         }
     }
 }
+
+/// A receipt for one manual check, separate from unread progress and cumulative badges.
+nonisolated struct CommunityLibraryUpdateReport<Work: Hashable & Sendable>: Sendable {
+    private var observations: [Work: CommunityLibraryChapterSnapshot.BadgeCheck] = [:]
+    private(set) var newByWork: [Work: Int] = [:]
+    private(set) var baselineCount = 0
+    private(set) var chapterCount = 0
+
+    var comparedExisting: Bool { observations.count > baselineCount }
+
+    mutating func record(_ observation: CommunityLibraryChapterSnapshot.BadgeCheck, for work: Work) {
+        guard observations[work] == nil else { return }
+        observations[work] = observation
+        switch observation {
+        case .baseline: baselineCount += 1
+        case .checked(let newCount) where newCount > 0:
+            newByWork[work] = newCount
+            chapterCount += newCount
+        case .checked: break
+        }
+    }
+}
