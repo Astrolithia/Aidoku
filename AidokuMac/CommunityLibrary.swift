@@ -30,17 +30,30 @@ struct CommunityLibraryEntry: Codable, Identifiable {
         sourceID = source.key
         sourceName = source.name
         mangaKey = manga.key
-        title = manga.title
+        title = CommunityMangaTitle.cleaned(manga.title, sourceID: sourceID)
         url = manga.url
         cover = manga.cover
         viewer = manga.viewer
+    }
+
+    // Read existing entries with the same rule. This does not rewrite the library on launch;
+    // the next normal save/export uses the cleaned title and the original identity and metadata.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        sourceID = try values.decode(String.self, forKey: .sourceID)
+        sourceName = try values.decode(String.self, forKey: .sourceName)
+        mangaKey = try values.decode(String.self, forKey: .mangaKey)
+        title = CommunityMangaTitle.cleaned(try values.decode(String.self, forKey: .title), sourceID: sourceID)
+        url = try values.decodeIfPresent(URL.self, forKey: .url)
+        cover = try values.decodeIfPresent(String.self, forKey: .cover)
+        viewer = try values.decode(AidokuMacRunner.Viewer.self, forKey: .viewer)
     }
 
     init(backupBook: CommunityBackupLibraryMerge.Book, sourceName: String) {
         sourceID = backupBook.id.sourceID
         self.sourceName = sourceName
         mangaKey = backupBook.id.mangaKey
-        title = backupBook.title
+        title = CommunityMangaTitle.cleaned(backupBook.title, sourceID: sourceID)
         url = backupBook.url
         cover = backupBook.cover?.absoluteString
         viewer = switch backupBook.viewer {

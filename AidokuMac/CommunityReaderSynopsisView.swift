@@ -34,7 +34,7 @@ struct CommunityReaderSynopsisView: View {
                     .keyboardShortcut(.cancelAction)
             }
             ScrollView {
-                CommunityMangaDetailsHeader(manga: manga, sourceName: synopsis.sourceName)
+                CommunityMangaDetailsHeader(manga: manga, sourceID: synopsis.origin.sourceID, sourceName: synopsis.sourceName)
                 if isLoading {
                     ProgressView("正在载入简介…")
                 } else if !hasSynopsis {

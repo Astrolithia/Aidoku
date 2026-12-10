@@ -4,6 +4,7 @@ import SwiftUI
 
 struct CommunityMangaDetailsHeader: View {
     let manga: AidokuMacRunner.Manga
+    let sourceID: String
     let sourceName: String
     var actionForTitle: (String) -> (() -> Void)? = { _ in nil }
     var actionForTag: (String) -> (() -> Void)? = { _ in nil }
@@ -85,10 +86,11 @@ struct CommunityMangaDetailsHeader: View {
 
     @ViewBuilder
     private var titleLabel: some View {
-        let title = Text(manga.title)
+        let displayTitle = CommunityMangaTitle.cleaned(manga.title, sourceID: sourceID)
+        let title = Text(displayTitle)
             .font(.title2.weight(.semibold))
             .fixedSize(horizontal: false, vertical: true)
-        if let action = actionForTitle(manga.title) {
+        if let action = actionForTitle(displayTitle) {
             Button(action: action) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     title.multilineTextAlignment(.leading)
@@ -106,7 +108,7 @@ struct CommunityMangaDetailsHeader: View {
                 Button("复制标题", systemImage: "doc.on.doc") {
                     let pasteboard = NSPasteboard.general
                     pasteboard.clearContents()
-                    pasteboard.setString(manga.title, forType: .string)
+                    pasteboard.setString(displayTitle, forType: .string)
                 }
             }
         } else {

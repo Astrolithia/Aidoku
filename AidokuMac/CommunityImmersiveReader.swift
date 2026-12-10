@@ -102,7 +102,7 @@ struct CommunityImmersiveReader: View {
         .id(current.chapter.key)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
-        .navigationTitle(session.manga.title)
+        .navigationTitle(CommunityMangaTitle.cleaned(session.manga.title, sourceID: session.origin.sourceID))
         .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
         .onExitCommand(perform: onClose)
     }

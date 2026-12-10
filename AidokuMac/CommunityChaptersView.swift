@@ -103,7 +103,7 @@ struct CommunityChaptersView: View {
             List {
                 Section {
                     CommunityMangaDetailsHeader(
-                        manga: details ?? manga, sourceName: loaded.source.name,
+                        manga: details ?? manga, sourceID: loaded.source.key, sourceName: loaded.source.name,
                         actionForTitle: globalSearchAction, actionForTag: tagAction, actionForCredit: creditAction,
                         actionForAuthorInSource: { sourceCreditAction(.author, $0) }
                     )
