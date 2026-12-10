@@ -1,5 +1,18 @@
 import AidokuRunner
+import AppKit
 import SwiftUI
+
+struct CommunityMangaChapterTurn {
+    let image: NSImage
+    let style: CommunityMangaTurn.Style
+    let rightToLeft: Bool
+    let grip: CommunityMangaCurlGeometry.Grip
+}
+
+enum CommunityReaderChapterHandoff {
+    case webtoon(CommunityWebtoonHandoff)
+    case manga(CommunityMangaChapterTurn)
+}
 
 @MainActor
 @Observable
@@ -49,7 +62,7 @@ struct CommunityImmersiveReader: View {
     private struct ChapterRoute {
         let chapter: AidokuRunner.Chapter
         let entry: CommunityReaderChapterEntry
-        var webtoonHandoff: CommunityWebtoonHandoff?
+        var handoff: CommunityReaderChapterHandoff?
     }
 
     @State private var route: ChapterRoute
@@ -76,12 +89,12 @@ struct CommunityImmersiveReader: View {
             preloader: session.preloader,
             showsTools: showsTools,
             chapterEntry: current.entry,
-            webtoonHandoff: current.webtoonHandoff,
+            chapterHandoff: current.handoff,
             onToggleTools: toggleTools,
             onSelectChapter: { next, entry, handoff in
                 guard route.chapter.key == current.chapter.key else { return }
                 session.preloader.enterChapter(next.key)
-                route = ChapterRoute(chapter: next, entry: entry, webtoonHandoff: handoff)
+                route = ChapterRoute(chapter: next, entry: entry, handoff: handoff)
             },
             onBack: onClose,
             onShowSynopsis: onShowSynopsis

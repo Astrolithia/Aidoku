@@ -98,9 +98,10 @@ struct CommunityPageView: View {
     let chapterEntry: CommunityReaderChapterEntry
     private let loadedFromBridge: Bool
     @State private var pendingWebtoonHandoff: CommunityWebtoonHandoff?
+    @State private var pendingChapterTurn: CommunityMangaChapterTurn?
     @State private var isAutoScrolling: Bool
     let onToggleTools: () -> Void
-    let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityWebtoonHandoff?) -> Void
+    let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void
     let onBack: () -> Void
     let onShowSynopsis: () -> Void
 
@@ -141,9 +142,9 @@ struct CommunityPageView: View {
         preloader: CommunityReaderPreloader,
         showsTools: Bool,
         chapterEntry: CommunityReaderChapterEntry,
-        webtoonHandoff: CommunityWebtoonHandoff?,
+        chapterHandoff: CommunityReaderChapterHandoff?,
         onToggleTools: @escaping () -> Void,
-        onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityWebtoonHandoff?) -> Void,
+        onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void,
         onBack: @escaping () -> Void,
         onShowSynopsis: @escaping () -> Void
     ) {
@@ -154,7 +155,8 @@ struct CommunityPageView: View {
         self.preloader = preloader
         self.showsTools = showsTools
         self.chapterEntry = chapterEntry
-        if let webtoonHandoff, webtoonHandoff.opening.chapterKey == chapter.key,
+        if case .manga(let turn) = chapterHandoff { _pendingChapterTurn = State(initialValue: turn) }
+        if case .webtoon(let webtoonHandoff) = chapterHandoff, webtoonHandoff.opening.chapterKey == chapter.key,
            !webtoonHandoff.opening.pages.isEmpty, case .online(let loaded) = origin {
             loadedFromBridge = true
             _pendingWebtoonHandoff = State(initialValue: webtoonHandoff)
@@ -192,6 +194,12 @@ struct CommunityPageView: View {
         defaults.turnAnimationStyle.effective(
             enabled: defaults.turnAnimationEnabled, isPaged: readingMode != .webtoon, reduceMotion: reduceMotion
         )
+    }
+
+    private var chapterTurn: CommunityMangaChapterTurn? {
+        guard let turn = pendingChapterTurn, let turnStyle, turn.style == turnStyle,
+              needsReadingModeDetection || turn.rightToLeft == (readingMode == .rightToLeft) else { return nil }
+        return turn
     }
 
     private var leadingPageOffset: Int {
@@ -289,7 +297,10 @@ struct CommunityPageView: View {
                 }
             }
         }
-        .onChange(of: turnStyle) { _, _ in clearTurns() }
+        .onChange(of: turnStyle) { _, _ in
+            clearTurns()
+            pendingChapterTurn = nil
+        }
         .onChange(of: pagedLayout) { _, _ in clearTurns() }
         .onChange(of: firstPageAlone) { _, _ in clearTurns() }
         .onChange(of: readingMode) { _, mode in
@@ -316,8 +327,7 @@ struct CommunityPageView: View {
                 onAdvanceChapter: { selectNextChapter() }
             )
         } else if needsReadingModeDetection {
-            ProgressView("正在识别阅读方式…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            chapterLoading { ProgressView("正在识别阅读方式…") }
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onToggleTools)
         } else if readingMode == .webtoon, let pageIndex {
@@ -330,7 +340,7 @@ struct CommunityPageView: View {
                 isAutoScrolling: $isAutoScrolling,
                 loadPage: loadPage(at:),
                 onDisplay: recordWebtoonPage,
-                onAdvanceChapter: { entry, handoff in selectNextChapter(entry, handoff: handoff) },
+                onAdvanceChapter: { entry, handoff in selectNextChapter(entry, handoff: handoff.map(CommunityReaderChapterHandoff.webtoon)) },
                 onContentClick: onToggleTools,
                 preloadsOnline: isOnline,
                 onPreloadRange: { webtoonVisibleRange = $0 }
@@ -339,12 +349,25 @@ struct CommunityPageView: View {
         } else if let visibleSpread {
             pagedContent(visibleSpread, pairPages: pairPages)
         } else {
-            Text(status)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            chapterLoading { Text(status).foregroundStyle(.secondary) }
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onToggleTools)
         }
+    }
+
+    private func chapterLoading<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        ZStack {
+            if let chapterTurn {
+                Image(nsImage: chapterTurn.image)
+                    .resizable()
+                    .scaledToFit()
+                    .accessibilityHidden(true)
+                label().padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                label()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var readerControls: some View {
@@ -539,15 +562,28 @@ struct CommunityPageView: View {
         }
     }
 
-    private func selectNextChapter(_ entry: CommunityReaderChapterEntry = .resume, handoff: CommunityWebtoonHandoff? = nil) {
+    private func selectNextChapter(_ entry: CommunityReaderChapterEntry = .resume, handoff: CommunityReaderChapterHandoff? = nil) {
         if let nextChapter { selectChapter(nextChapter, entry: entry, handoff: handoff) }
     }
 
     private func selectChapter(
-        _ item: AidokuRunner.Chapter, entry: CommunityReaderChapterEntry = .resume, handoff: CommunityWebtoonHandoff? = nil
+        _ item: AidokuRunner.Chapter, entry: CommunityReaderChapterEntry = .resume, handoff: CommunityReaderChapterHandoff? = nil
     ) {
         guard !item.locked, item.key != chapter.key else { return }
         onSelectChapter(item, entry, handoff)
+    }
+
+    @discardableResult
+    private func advanceSinglePageChapter(grip: CommunityMangaCurlGeometry.Grip = .centered) -> Bool {
+        guard pages.count == 1, let nextChapter, let displayedSpread, displayedSpread.indices == 0...0,
+              case .success(.image(let image))? = displayedSpread.content[0] else { return false }
+        let handoff: CommunityReaderChapterHandoff? = if let turnStyle, imageZooms.isEmpty, activeTurn == nil {
+            .manga(.init(image: image, style: turnStyle, rightToLeft: readingMode == .rightToLeft, grip: grip))
+        } else {
+            nil
+        }
+        selectChapter(nextChapter, handoff: handoff)
+        return true
     }
 
     private func usesDoublePages(in size: CGSize) -> Bool {
@@ -591,7 +627,11 @@ struct CommunityPageView: View {
 
     private func turnPage(from visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) {
         let index = destination(from: visibleSpread, by: offset)
-        guard pages.indices.contains(index) else { return }
+        guard pages.indices.contains(index) else {
+            if offset > 0, visibleSpread == 0...0 { advanceSinglePageChapter() }
+            return
+        }
+        pendingChapterTurn = nil
         let target = spread(containing: index, pairPages: pairPages)
         clearTurns()
         if imageZooms.isEmpty, let turnStyle, let displayedSpread, displayedSpread.indices == visibleSpread,
@@ -614,6 +654,7 @@ struct CommunityPageView: View {
         guard pages.indices.contains(index) else { return }
         clearTurns()
         if pageIndex != index {
+            pendingChapterTurn = nil
             pageIndex = index
             // Seeking within the displayed spread doesn't restart its load task.
             if let displayedSpread, displayedSpread.indices == spread(containing: index, pairPages: pairPages) {
@@ -648,7 +689,7 @@ struct CommunityPageView: View {
                             .padding(10)
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     } else {
-                        ProgressView("正在加载 \(pageLabel(for: indices))…")
+                        chapterLoading { ProgressView("正在加载 \(pageLabel(for: indices))…") }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -680,6 +721,7 @@ struct CommunityPageView: View {
         if event.isARepeat { return true }
 
         if motion == .screenDown, indices.upperBound == pages.count - 1 {
+            if advanceSinglePageChapter() { return true }
             if let displayedSpread, displayedSpread.indices == indices,
                indices.allSatisfy({ if case .success? = displayedSpread.content[$0] { true } else { false } }) {
                 selectNextChapter()
@@ -810,7 +852,7 @@ struct CommunityPageView: View {
                 updateDrag(value, from: outgoing, pairPages: pairPages, viewport: viewport)
             }
             .onEnded { value in
-                endDrag(value, from: outgoing, pairPages: pairPages)
+                endDrag(value, from: outgoing, pairPages: pairPages, viewport: viewport)
             }
     }
 
@@ -851,8 +893,23 @@ struct CommunityPageView: View {
         pageDrag?.incoming = DisplayedSpread(indices: drag.plan.to, content: content)
     }
 
-    private func endDrag(_ value: DragGesture.Value, from outgoing: DisplayedSpread, pairPages: Bool) {
-        guard let drag = pageDrag, drag.plan.from == outgoing.indices, !drag.returning else { return }
+    private func endDrag(_ value: DragGesture.Value, from outgoing: DisplayedSpread, pairPages: Bool, viewport: CGSize) {
+        guard let drag = pageDrag else {
+            if pages.count == 1, outgoing.indices == 0...0, imageZooms.isEmpty, activeTurn == nil,
+               let side = CommunityMangaTurnInput.dragSide(horizontal: value.translation.width, vertical: value.translation.height),
+               side.pageOffset(rightToLeft: readingMode == .rightToLeft) > 0 {
+                let artwork = readingBounds(for: outgoing, viewport: viewport)
+                let width = turnStyle == .slide ? viewport.width : artwork.width
+                if CommunityMangaTurnInput.commitsDrag(horizontal: value.translation.width,
+                    predicted: value.predictedEndTranslation.width, width: width, from: side) {
+                    let grip = CommunityMangaCurlGeometry.Grip(startY: value.startLocation.y,
+                                                               translationY: value.translation.height, in: artwork)
+                    advanceSinglePageChapter(grip: grip)
+                }
+            }
+            return
+        }
+        guard drag.plan.from == outgoing.indices, !drag.returning else { return }
         guard CommunityMangaTurnInput.commitsDrag(horizontal: value.translation.width, predicted: value.predictedEndTranslation.width,
                                                   width: drag.width, from: drag.side) else {
             returnDrag(drag.id)
@@ -961,12 +1018,14 @@ struct CommunityPageView: View {
             pages = list
             hasImagePageList = !list.isEmpty && list.allSatisfy(\.isImagePage)
             guard !list.isEmpty else {
+                pendingChapterTurn = nil
                 isAutoScrolling = false
                 status = "图源没有返回页面。"
                 return
             }
 
             if list.allSatisfy(\.isText) {
+                pendingChapterTurn = nil
                 isAutoScrolling = false
                 try loadNovel(list)
                 return
@@ -978,6 +1037,7 @@ struct CommunityPageView: View {
             ) : 0
         } catch {
             guard !Task.isCancelled else { return }
+            pendingChapterTurn = nil
             isAutoScrolling = false
             status = "加载章节失败：\(error.localizedDescription)"
         }
@@ -1084,9 +1144,16 @@ struct CommunityPageView: View {
            let outgoing = displayedSpread, outgoing.indices == pendingTurn.from,
            outgoing.hasAllImages, displayed.hasAllImages {
             activeTurn = ActiveTurn(plan: pendingTurn, outgoing: outgoing)
+        } else if let chapterTurn, displayed.hasAllImages,
+                  let plan = CommunityMangaTurn.afterSinglePageChapter(
+                    to: indices, entryIndex: pageIndex, rightToLeft: chapterTurn.rightToLeft, style: chapterTurn.style
+                  ) {
+            let outgoing = DisplayedSpread(indices: 0...0, content: [0: .success(.image(chapterTurn.image))])
+            activeTurn = ActiveTurn(plan: plan, outgoing: outgoing, grip: chapterTurn.grip)
         } else {
             activeTurn = nil
         }
+        pendingChapterTurn = nil
         pendingTurn = nil
         displayedSpread = displayed
         recordDisplayedSpread(displayed, at: pageIndex)

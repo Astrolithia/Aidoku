@@ -32,6 +32,18 @@ struct CommunityMangaTurnChecks {
                    "reflowing a spread is not a turn")
         try expect(CommunityMangaTurn(from: spread, to: spread, rightToLeft: false, style: .pageFlip) == nil,
                    "retrying the same spread is not a turn")
+        for style in CommunityMangaTurn.Style.allCases {
+            let nextChapter = CommunityMangaTurn.afterSinglePageChapter(to: cover, entryIndex: 0, rightToLeft: false, style: style)
+            try expect(nextChapter?.from == cover && nextChapter?.to == cover && nextChapter?.travelsLeft == true
+                       && nextChapter?.style == style, "chapter handoff animates even when both pages are numbered zero")
+            let openingSpread = 0...1
+            let rtlChapter = CommunityMangaTurn.afterSinglePageChapter(to: openingSpread, entryIndex: 0, rightToLeft: true, style: style)
+            try expect(rtlChapter?.to == openingSpread && rtlChapter?.travelsLeft == false,
+                       "RTL uses the opposite direction into an opening spread")
+            try expect(CommunityMangaTurn.afterSinglePageChapter(to: openingSpread, entryIndex: 1, rightToLeft: false, style: style) == nil
+                       && CommunityMangaTurn.afterSinglePageChapter(to: spread, entryIndex: 1, rightToLeft: false, style: style) == nil,
+                       "resuming partway into the next chapter is not a consecutive turn, even within its opening spread")
+        }
         try checkCurl()
         try checkInput()
         try checkSpreadLayout()
