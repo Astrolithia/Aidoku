@@ -12,6 +12,15 @@ struct CommunityChaptersView: View {
         let title: String
     }
 
+    private enum ChapterStatus {
+        case loading, ready, noReadableChapters, retry(String), unavailable
+    }
+
+    private struct LoadRequest: Equatable {
+        let work: CommunityLibraryEntry.ID
+        let revision: Int
+    }
+
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
@@ -21,7 +30,10 @@ struct CommunityChaptersView: View {
     @State private var details: AidokuMacRunner.Manga?
     @State private var chapters: [AidokuMacRunner.Chapter] = []
     @State private var hasLoadedCatalogue = false
-    @State private var status = "正在加载章节…"
+    @State private var status: ChapterStatus = .loading
+    @State private var retryRevision = 0
+    @State private var showsVersionSearch = false
+    @State private var versionKeyword = ""
     @State private var continuation: Continuation?
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
@@ -41,12 +53,21 @@ struct CommunityChaptersView: View {
                 })
             }
         }
-        .task(id: libraryEntry.id) { await loadMangaDetails() }
+        .task(id: LoadRequest(work: libraryEntry.id, revision: retryRevision)) { await loadMangaDetails() }
+        .alert("查找当前版本", isPresented: $showsVersionSearch) {
+            TextField("搜索关键词", text: $versionKeyword)
+            Button("搜索") { globalSearchNavigation.open(versionKeyword) }
+                .disabled(CommunitySearchBatch.keyword(versionKeyword) == nil)
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("在所有已安装图源中查找。旧收藏和阅读进度会保留，搜索不会替换它们。")
+        }
     }
 
     private var backShortcut: KeyboardShortcut? {
         // Only the frontmost detail can go back; a sheet, reader or nested result owns Esc instead.
-        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment, reader.session == nil else { return nil }
+        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment,
+              !showsVersionSearch, reader.session == nil else { return nil }
         return .cancelAction
     }
 
@@ -113,9 +134,7 @@ struct CommunityChaptersView: View {
                 }
 
                 Section {
-                    if !status.isEmpty {
-                        Text(status).foregroundStyle(.secondary)
-                    }
+                    chapterStatus
                     ForEach(chapters) { chapter in
                         chapterRow(
                             chapter,
@@ -140,6 +159,42 @@ struct CommunityChaptersView: View {
         .sheet(isPresented: $showsCategoryAssignment) {
             CommunityLibraryCategoryAssignment(entry: libraryEntry, selected: library.categoryIndex.categoryIDs(for: mangaID))
         }
+    }
+
+    @ViewBuilder
+    private var chapterStatus: some View {
+        switch status {
+        case .loading:
+            ProgressView("正在加载章节…").controlSize(.small)
+        case .ready:
+            EmptyView()
+        case .noReadableChapters:
+            Text("图源没有返回可显示的章节。").foregroundStyle(.secondary)
+        case .retry(let message):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(message).foregroundStyle(.secondary)
+                retryButton
+            }
+        case .unavailable:
+            VStack(alignment: .leading, spacing: 8) {
+                Label("原作品已不可用", systemImage: "exclamationmark.circle").font(.headline)
+                Text("图源已找不到这个作品 ID。收藏和原有阅读进度没有改动。")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("查找当前版本", systemImage: "magnifyingglass") {
+                        versionKeyword = CommunityWorkRecovery.suggestedSearch(manga.title, from: loaded.source.key)
+                        showsVersionSearch = true
+                    }
+                    .buttonStyle(.glassProminent)
+                    retryButton
+                }
+            }
+        }
+    }
+
+    private var retryButton: some View {
+        Button("重新检查", systemImage: "arrow.clockwise") { retryRevision &+= 1 }
+            .buttonStyle(.glass)
     }
 
     private func globalSearchAction(_ text: String) -> (() -> Void)? {
@@ -283,8 +338,10 @@ struct CommunityChaptersView: View {
         do {
             if library.contains(entry.id) {
                 try library.remove(entry.id)
+                updates.setOriginalUnavailable(false, for: entry.id)
             } else {
-                try library.add(entry)
+                try library.add(CommunityLibraryEntry(source: loaded.source, manga: details ?? manga))
+                if case .unavailable = status { updates.setOriginalUnavailable(true, for: entry.id) }
                 if hasLoadedCatalogue { updates.recordCatalogue(chapters, for: entry.id) }
             }
         } catch {
@@ -293,41 +350,44 @@ struct CommunityChaptersView: View {
     }
 
     private func loadMangaDetails() async {
-        let updated = try? await loaded.source.getMangaUpdate(
-            manga: manga,
-            needsDetails: true,
-            needsChapters: true
-        )
-        guard !Task.isCancelled else { return }
-        if let updated {
-            details = manga.copy(from: updated)
-        }
-
+        status = .loading
+        libraryError = nil
+        hasLoadedCatalogue = false
+        chapters = []
+        continuation = nil
+        let id = libraryEntry.id
         do {
-            let available: [AidokuMacRunner.Chapter]?
-            if let returned = updated?.chapters {
-                available = returned
-            } else {
-                // A source without details can still support the existing chapter flow.
-                let chaptersOnly = try await loaded.source.getMangaUpdate(
-                    manga: manga,
-                    needsDetails: false,
-                    needsChapters: true
-                )
-                available = chaptersOnly.chapters
+            let result = try await CommunitySavedWorkLookup.load(manga, from: loaded, includeDetails: true)
+            guard !Task.isCancelled else { return }
+            if let resolved = result.details { details = manga.copy(from: resolved) }
+            if library.contains(id) {
+                updates.setOriginalUnavailable(false, for: id)
+                if let cover = result.coverCandidate {
+                    do {
+                        try library.repairMissingCovers([id: cover])
+                    } catch {
+                        libraryError = "未能保存封面，原收藏没有改动。"
+                    }
+                }
             }
 
-            guard !Task.isCancelled else { return }
-            chapters = available ?? []
-            hasLoadedCatalogue = available != nil
-            if let available, library.contains(libraryEntry.id) {
-                updates.recordCatalogue(available, for: libraryEntry.id)
+            guard let available = result.chapters else {
+                status = .retry("作品仍在，但暂时无法获取章节目录。")
+                return
             }
+            chapters = available
+            hasLoadedCatalogue = true
+            if library.contains(id) { updates.recordCatalogue(available, for: id) }
             refreshContinuation()
-            status = chapters.isEmpty ? "图源没有返回可显示的章节。" : ""
+            status = chapters.isEmpty ? .noReadableChapters : .ready
+        } catch CommunitySavedWorkLookup.Failure.missingOriginal {
+            guard !Task.isCancelled else { return }
+            if library.contains(id) { updates.setOriginalUnavailable(true, for: id) }
+            status = .unavailable
         } catch {
             guard !Task.isCancelled else { return }
-            status = "加载章节失败：\(error.localizedDescription)"
+            let failure = error as? CommunitySavedWorkLookup.Failure ?? .temporary
+            status = .retry(failure.localizedDescription)
         }
     }
 }

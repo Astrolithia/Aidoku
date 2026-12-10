@@ -10,7 +10,7 @@ struct CommunityLibraryEntry: Codable, Identifiable {
     let mangaKey: String
     let title: String
     let url: URL?
-    let cover: String?
+    fileprivate(set) var cover: String?
     let viewer: AidokuMacRunner.Viewer
 
     var id: ID { ID(sourceID: sourceID, mangaKey: mangaKey) }
@@ -130,6 +130,24 @@ final class CommunityLibrary: ObservableObject {
     func remove(_ id: CommunityLibraryEntry.ID) throws {
         guard contains(id) else { return }
         try save(entries.filter { $0.id != id })
+    }
+
+    /// Fill only missing cover fields. Recheck live entries in case of removal or changes during the fetch.
+    @discardableResult
+    func repairMissingCovers(_ candidates: [CommunityLibraryEntry.ID: CommunityWorkRecovery.CoverCandidate]) throws -> Int {
+        guard !candidates.isEmpty else { return 0 }
+        var updated = entries
+        var repaired = 0
+        for index in updated.indices {
+            let entry = updated[index]
+            guard let cover = CommunityWorkRecovery.missingCover(
+                current: entry.cover, expected: entry.id, candidate: candidates[entry.id]
+            ) else { continue }
+            updated[index].cover = cover
+            repaired += 1
+        }
+        if repaired > 0 { try save(updated) }
+        return repaired
     }
 
     func backupBooks() throws -> [CommunityBackupLibraryMerge.Book] {

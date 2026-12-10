@@ -23,12 +23,7 @@ struct CommunityMangaCover: View {
             .clipShape(shape)
     }
 
-    private var coverURL: URL? {
-        guard let cover, let url = URL(string: cover),
-              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              url.host != nil, url.user == nil, url.password == nil else { return nil }
-        return CommunityImageURL.upgradeKnownHTTPHost(url)
-    }
+    private var coverURL: URL? { CommunityImageURL.coverAddress(cover) }
 }
 
 private struct CommunityCachedCover: View {

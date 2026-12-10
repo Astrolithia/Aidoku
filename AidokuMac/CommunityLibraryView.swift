@@ -96,12 +96,12 @@ struct CommunityLibraryView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        Task { await updates.refresh(library.entries) }
+                        Task { await updates.refresh(library) }
                     } label: {
                         Label("检查新章", systemImage: "arrow.clockwise")
                     }
                     .disabled(!updates.canRefresh || library.entries.isEmpty)
-                    .help("检查书库中的漫画有没有新章节")
+                    .help("检查书库中的新章节，并尝试补齐缺失封面")
                 }
             }
         }
@@ -161,7 +161,7 @@ struct CommunityLibraryView: View {
             "未读 \(unread.chapterCount.formatted()) 话"
         }
         let hint = if unread.unknownWorks > 0 {
-            "还有 \(unread.unknownWorks) 本作品未获取章节目录。可在书库筛选菜单补齐。"
+            "还有 \(unread.unknownWorks) 本作品的目录缺失或原版本不可用。可在书库筛选菜单重新检查。"
         } else {
             "整个书库的未读章节数，不随当前筛选变化。"
         }
@@ -190,7 +190,7 @@ struct CommunityLibraryView: View {
             Toggle("有未读章节", isOn: $unreadOnly)
             if hasMissingCatalogues {
                 Button("补齐章节目录", systemImage: "list.bullet") {
-                    Task { await updates.fillMissingCatalogues(in: library.entries) }
+                    Task { await updates.fillMissingCatalogues(in: library) }
                 }
                 .disabled(!updates.canRefresh)
             }
@@ -234,7 +234,9 @@ struct CommunityLibraryView: View {
                 )
             } else {
                 updateStatus
-                let withoutCatalogue = unreadOnly ? library.entries.filter { !updates.hasCatalogue(for: $0.id) }.count : 0
+                let withoutCatalogue = unreadOnly ? library.entries.filter {
+                    !updates.hasCatalogue(for: $0.id) || updates.unavailableWorks.contains($0.id)
+                }.count : 0
                 if unreadOnly { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
 
                 let matches = visibleEntries
@@ -283,12 +285,12 @@ struct CommunityLibraryView: View {
             }
             if withoutCatalogue > 0 {
                 HStack {
-                    Text("书库有 \(withoutCatalogue) 本作品尚未获取章节目录，未读状态未知。")
+                    Text("书库有 \(withoutCatalogue) 本作品的目录缺失或原版本不可用，未读状态未知。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("补齐章节目录") {
-                        Task { await updates.fillMissingCatalogues(in: library.entries) }
+                        Task { await updates.fillMissingCatalogues(in: library) }
                     }
                     .disabled(!updates.canRefresh)
                 }
@@ -335,7 +337,8 @@ struct CommunityLibraryView: View {
     private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
         let newCount = updates.newChapterCount(for: entry.id)
         let unreadCount = unreadCounts[entry.id]
-        let unreadLabel = unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
+        let unavailable = updates.unavailableWorks.contains(entry.id)
+        let unreadLabel = unavailable ? "原版本不可用" : unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
         return Button {
             Task { await open(entry) }
         } label: {
@@ -351,7 +354,7 @@ struct CommunityLibraryView: View {
                     }
                     .accessibilityHidden(true)
                     .overlay(alignment: .topLeading) {
-                        if newCount > 0 {
+                        if newCount > 0 && !unavailable {
                             Text("\(newCount) 话新章")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
@@ -361,7 +364,7 @@ struct CommunityLibraryView: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if let unreadCount, unreadCount > 0 {
+                        if let unreadCount, unreadCount > 0, !unavailable {
                             Text(unreadCount.formatted())
                                 .font(.caption2.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.white)
@@ -376,10 +379,11 @@ struct CommunityLibraryView: View {
                 Text(entry.title)
                     .font(.callout.weight(.medium))
                     .lineLimit(2, reservesSpace: true)
-                Text(entry.sourceName)
+                Text(unavailable ? "\(entry.sourceName) · 原版本不可用" : entry.sourceName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help(unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName)
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -429,6 +433,7 @@ struct CommunityLibraryView: View {
         errorMessage = nil
         do {
             try library.remove(entry.id)
+            updates.setOriginalUnavailable(false, for: entry.id)
         } catch {
             errorMessage = "移出书库失败：\(error.localizedDescription)"
         }

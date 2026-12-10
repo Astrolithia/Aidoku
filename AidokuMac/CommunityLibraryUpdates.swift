@@ -38,6 +38,8 @@ final class CommunityLibraryUpdates: ObservableObject {
 
     @Published private var snapshots: [CommunityLibraryEntry.ID: Snapshot] = [:]
     @Published private(set) var catalogueRevision = 0
+    // Session-only evidence; recheck after relaunch instead of treating removal as permanent.
+    @Published private(set) var unavailableWorks: Set<CommunityLibraryEntry.ID> = []
     @Published private(set) var activityTitle: String?
     var isRefreshing: Bool { activityTitle != nil }
     var canRefresh: Bool { !loadFailed && !isRefreshing }
@@ -73,12 +75,19 @@ final class CommunityLibraryUpdates: ObservableObject {
         let completed = CommunityChapterProgress.completedChapters()
         var counts: [CommunityLibraryEntry.ID: Int] = [:]
         for id in ids {
-            guard let catalogue = snapshots[id], let work = CommunityBackupReconciliation.WorkID(
+            guard !unavailableWorks.contains(id), let catalogue = snapshots[id], let work = CommunityBackupReconciliation.WorkID(
                 sourceID: id.sourceID, mangaKey: id.mangaKey
             ) else { continue }
             counts[id] = catalogue.unreadCount(completed: completed[work] ?? [])
         }
         return counts
+    }
+
+    func setOriginalUnavailable(_ unavailable: Bool, for id: CommunityLibraryEntry.ID) {
+        guard unavailable != unavailableWorks.contains(id) else { return }
+        if unavailable { unavailableWorks.insert(id) } else { unavailableWorks.remove(id) }
+        // The hidden catalogue is still persisted, with all of its progress intact.
+        catalogueRevision &+= 1
     }
 
     /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
@@ -110,16 +119,17 @@ final class CommunityLibraryUpdates: ObservableObject {
         }
     }
 
-    func refresh(_ entries: [CommunityLibraryEntry]) async {
-        await refresh(entries, purpose: .newChapters)
+    func refresh(_ library: CommunityLibrary) async {
+        await refresh(library.entries, library: library, purpose: .newChapters)
     }
 
-    func fillMissingCatalogues(in entries: [CommunityLibraryEntry]) async {
+    func fillMissingCatalogues(in library: CommunityLibrary) async {
         // This is explicit and deliberately leaves new-chapter badge baselines alone.
-        await refresh(entries.filter { !hasCatalogue(for: $0.id) }, purpose: .missingCatalogues)
+        await refresh(library.entries.filter { !hasCatalogue(for: $0.id) || unavailableWorks.contains($0.id) },
+                      library: library, purpose: .missingCatalogues)
     }
 
-    private func refresh(_ entries: [CommunityLibraryEntry], purpose: RefreshPurpose) async {
+    private func refresh(_ entries: [CommunityLibraryEntry], library: CommunityLibrary, purpose: RefreshPurpose) async {
         guard canRefresh, !entries.isEmpty else { return }
         activityTitle = purpose.activityTitle
         summary = nil
@@ -129,6 +139,7 @@ final class CommunityLibraryUpdates: ObservableObject {
 
         var sourceCache: [String: Result<LoadedCommunitySource, Error>] = [:]
         var observations: [(entry: CommunityLibraryEntry, keys: Set<String>, observedAt: ContinuousClock.Instant)] = []
+        var covers: [CommunityLibraryEntry.ID: CommunityWorkRecovery.CoverCandidate] = [:]
         var errors: [String] = []
 
         // Request chapters sequentially and reuse each source for this refresh.
@@ -151,22 +162,35 @@ final class CommunityLibraryUpdates: ObservableObject {
                     }
                 }
 
-                let result = try await loaded.source.getMangaUpdate(
-                    manga: entry.manga,
-                    needsDetails: false,
-                    needsChapters: true
+                let result = try await CommunitySavedWorkLookup.load(
+                    entry.manga, from: loaded, includeDetails: CommunityImageURL.coverAddress(entry.cover) == nil
                 )
+                guard !Task.isCancelled else { return }
+                setOriginalUnavailable(false, for: entry.id)
+                if let cover = result.coverCandidate { covers[entry.id] = cover }
                 guard let chapters = result.chapters else { throw RefreshError.noChapterList }
                 observations.append((entry, Self.readableKeys(chapters), .now))
             } catch {
+                guard !Task.isCancelled else { return }
+                if (error as? CommunitySavedWorkLookup.Failure) == .missingOriginal {
+                    setOriginalUnavailable(true, for: entry.id)
+                }
                 errors.append("\(entry.title)（\(entry.sourceName)）：\(error.localizedDescription)")
             }
         }
 
         guard !Task.isCancelled else { return }
+        var coverNote: String?
+        do {
+            let repaired = try library.repairMissingCovers(covers)
+            if repaired > 0 { coverNote = "已补齐 \(repaired) 本作品的封面。" }
+        } catch {
+            errors.append("未能保存补齐的封面，原收藏没有改动。")
+        }
         failures = errors
         guard !observations.isEmpty else {
-            summary = purpose == .newChapters ? "没有成功检查的作品。" : "暂未获取到章节目录。"
+            let message = purpose == .newChapters ? "没有成功检查的章节目录。" : "暂未获取到章节目录。"
+            summary = [message, coverNote].compactMap { $0 }.joined(separator: " ")
             return
         }
 
@@ -201,7 +225,7 @@ final class CommunityLibraryUpdates: ObservableObject {
             if updated != snapshots { try save(updated) }
             catalogueTimes = times
             if purpose == .missingCatalogues {
-                summary = "已获取 \(observations.count) 本作品的章节目录。"
+                summary = ["已获取 \(observations.count) 本作品的章节目录。", coverNote].compactMap { $0 }.joined(separator: " ")
                 return
             }
             var notes: [String] = []
@@ -213,6 +237,7 @@ final class CommunityLibraryUpdates: ObservableObject {
             if baselines > 0 {
                 notes.append("已记录 \(baselines) 本漫画的现有章节，供下次比较。")
             }
+            if let coverNote { notes.append(coverNote) }
             summary = notes.joined(separator: " ")
         } catch {
             storageError = "\(purpose.saveFailureTitle)：\(error.localizedDescription)"
