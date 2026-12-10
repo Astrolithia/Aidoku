@@ -144,13 +144,19 @@ struct CommunitySourceContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack {
+            // Preserve the same home shelves, grid, or compact list while details are displayed.
+            sourceResults
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(selectedManga == nil ? 1 : 0)
+                .allowsHitTesting(selectedManga == nil)
+                .accessibilityHidden(selectedManga != nil)
+                .disabled(selectedManga != nil)
+
             if let selectedManga {
                 CommunityChaptersView(loaded: loaded, manga: selectedManga) {
                     self.selectedManga = nil
                 }
-            } else {
-                sourceResults
             }
         }
         .task(id: loaded.source.key) {
@@ -224,52 +230,54 @@ struct CommunitySourceContentView: View {
                 resultsContent
             }
         }
-        .onExitCommand(perform: tab == .search && detailsSearch == nil ? { closeSearch() } : nil)
+        .onExitCommand(perform: selectedManga == nil && tab == .search && detailsSearch == nil ? { closeSearch() } : nil)
         .toolbar {
-            if tab != .search {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: focusSearch) {
-                        Label("搜索此图源", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+            if selectedManga == nil {
+                if tab != .search {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(action: focusSearch) {
+                            Label("搜索此图源", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                        }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .help("搜索此图源")
                     }
-                    .keyboardShortcut("f", modifiers: .command)
-                    .help("搜索此图源")
                 }
-            }
-            if tab != .home {
-                ToolbarItem(placement: .primaryAction) {
-                    Picker("漫画布局", selection: $resultLayout) {
-                        Label("封面卡片", systemImage: "square.grid.2x2")
-                            .labelStyle(.iconOnly)
-                            .tag(ResultLayout.coverCards)
-                        Label("紧凑列表", systemImage: "list.bullet")
-                            .labelStyle(.iconOnly)
-                            .tag(ResultLayout.compactList)
+                if tab != .home {
+                    ToolbarItem(placement: .primaryAction) {
+                        Picker("漫画布局", selection: $resultLayout) {
+                            Label("封面卡片", systemImage: "square.grid.2x2")
+                                .labelStyle(.iconOnly)
+                                .tag(ResultLayout.coverCards)
+                            Label("紧凑列表", systemImage: "list.bullet")
+                                .labelStyle(.iconOnly)
+                                .tag(ResultLayout.compactList)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .help("在封面卡片和紧凑列表之间切换")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .help("在封面卡片和紧凑列表之间切换")
+                    if resultLayout == .coverCards {
+                        ToolbarItem(placement: .primaryAction) { coverColumnMenu }
+                    }
                 }
-                if resultLayout == .coverCards {
-                    ToolbarItem(placement: .primaryAction) { coverColumnMenu }
+                if detailsSearch == nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showsSearchPreset = true
+                        } label: {
+                            Label("搜索预设", systemImage: "bookmark").labelStyle(.iconOnly)
+                        }
+                        .help("搜索预设")
+                    }
                 }
-            }
-            if detailsSearch == nil {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        showsSearchPreset = true
+                        showsSettings = true
                     } label: {
-                        Label("搜索预设", systemImage: "bookmark").labelStyle(.iconOnly)
+                        Label("图源配置", systemImage: "gearshape").labelStyle(.iconOnly)
                     }
-                    .help("搜索预设")
+                    .help("图源配置")
                 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showsSettings = true
-                } label: {
-                    Label("图源配置", systemImage: "gearshape").labelStyle(.iconOnly)
-                }
-                .help("图源配置")
             }
         }
         .sheet(isPresented: $showsSettings) {
@@ -660,8 +668,13 @@ struct CommunitySourceContentView: View {
         } else if pendingTitle == nil, let request, let nextPage {
             Color.clear
                 .frame(height: 32)
-                .onScrollVisibilityChange(threshold: 0.25) { isVisible in
-                    if isVisible { loadMore(after: request, page: nextPage) }
+                .overlay {
+                    // Restore the observer on return without replacing the scroll view or changing its height.
+                    if selectedManga == nil {
+                        Color.clear.onScrollVisibilityChange(threshold: 0.25) { isVisible in
+                            if isVisible { loadMore(after: request, page: nextPage) }
+                        }
+                    }
                 }
                 .id(request.id)
                 .accessibilityHidden(true)

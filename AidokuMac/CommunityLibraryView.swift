@@ -45,7 +45,15 @@ struct CommunityLibraryView: View {
 
     var body: some View {
         let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
-        VStack(alignment: .leading, spacing: 12) {
+        ZStack {
+            // Keep the grid and its native scroll view mounted while details are open.
+            libraryList
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(selection == nil ? 1 : 0)
+                .allowsHitTesting(selection == nil)
+                .accessibilityHidden(selection != nil)
+                .disabled(selection != nil)
+
             if let selection {
                 CommunityChaptersView(
                     loaded: selection.loaded,
@@ -55,7 +63,8 @@ struct CommunityLibraryView: View {
                     self.selection = nil
                 }
             } else {
-                libraryList
+                Color.clear
+                    .frame(width: 0, height: 0)
                     .searchable(text: $searchText, placement: .toolbar, prompt: "搜索书库标题")
             }
         }
