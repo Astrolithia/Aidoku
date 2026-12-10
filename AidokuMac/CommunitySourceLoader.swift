@@ -41,6 +41,9 @@ enum CommunitySourceLoader {
         .appendingPathComponent("index.min.json")
 
     static func isInstalled(_ sourceID: String) -> Bool {
+#if DEBUG
+        if CommunityShelfFixture.isActive { return CommunityShelfFixture.Source(rawValue: sourceID) != nil }
+#endif
         guard let folder = try? installedFolder(for: sourceID) else {
             return false
         }
@@ -50,6 +53,9 @@ enum CommunitySourceLoader {
     }
 
     static func installedSources() throws -> [InstalledCommunitySource] {
+#if DEBUG
+        if CommunityShelfFixture.isActive { return CommunityShelfAcceptance.sources }
+#endif
         let manager = FileManager.default
         let root = try installedSourcesRoot()
         guard manager.fileExists(atPath: root.path) else { return [] }
@@ -85,6 +91,9 @@ enum CommunitySourceLoader {
     }
 
     static func openInstalled(_ sourceID: String) async throws -> LoadedCommunitySource {
+#if DEBUG
+        if CommunityShelfFixture.isActive { return try CommunityShelfAcceptance.open(sourceID) }
+#endif
         let folder = try installedFolder(for: sourceID)
         let session = CommunitySourceSession.forSource(sourceID)
         let source = try await AidokuMacRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
@@ -92,6 +101,9 @@ enum CommunitySourceLoader {
     }
 
     static func uninstall(_ sourceID: String) throws {
+#if DEBUG
+        if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
+#endif
         let folder = try installedFolder(for: sourceID)
         let manager = FileManager.default
         if manager.fileExists(atPath: folder.path) {
@@ -152,6 +164,9 @@ enum CommunitySourceLoader {
     }
 
     private static func stageSource(downloadPath: String, sourceID: String) async throws -> StagedSource {
+#if DEBUG
+        if CommunityShelfFixture.isActive { throw URLError(.notConnectedToInternet) }
+#endif
         guard let url = URL(string: downloadPath, relativeTo: catalogURL)?.absoluteURL,
               url.scheme == "https", url.host == catalogURL.host,
               url.path.hasPrefix("/sources/sources/"), url.pathExtension == "aix" else {
@@ -234,14 +249,6 @@ enum CommunitySourceLoader {
     }
 
     private static func installedSourcesRoot() throws -> URL {
-        let support = try FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        return support
-            .appendingPathComponent("AidokuMac", isDirectory: true)
-            .appendingPathComponent("CommunitySources", isDirectory: true)
+        try CommunityMacStorage.root().appendingPathComponent("CommunitySources", isDirectory: true)
     }
 }

@@ -9,20 +9,59 @@ import SwiftUI
 
 @main
 struct AidokuMacApp: App {
-    @StateObject private var library = CommunityLibrary()
-    @StateObject private var history = CommunityReadingHistory()
-    @StateObject private var libraryUpdates = CommunityLibraryUpdates()
-    @StateObject private var downloads = CommunityDownloads()
+    @StateObject private var library: CommunityLibrary
+    @StateObject private var history: CommunityReadingHistory
+    @StateObject private var libraryUpdates: CommunityLibraryUpdates
+    @StateObject private var downloads: CommunityDownloads
+#if DEBUG
+    private var acceptanceError: String?
+#endif
+
+    init() {
+#if DEBUG
+        if CommunityShelfFixture.isActive {
+            do {
+                try CommunityShelfAcceptance.seed()
+            } catch {
+                acceptanceError = "无法准备离线验收样例：\(error.localizedDescription)"
+            }
+        }
+#endif
+        _library = StateObject(wrappedValue: CommunityLibrary())
+        _history = StateObject(wrappedValue: CommunityReadingHistory())
+        _libraryUpdates = StateObject(wrappedValue: CommunityLibraryUpdates())
+        _downloads = StateObject(wrappedValue: CommunityDownloads())
+    }
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .environmentObject(library)
-                .environmentObject(history)
-                .environmentObject(libraryUpdates)
-                .environmentObject(downloads)
+        WindowGroup { windowContent }
+            .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
+            .commands {
+                CommunityReaderCommands()
+#if DEBUG
+                if CommunityShelfFixture.isActive { CommunityShelfAcceptanceCommands() }
+#endif
+            }
+    }
+
+    @ViewBuilder
+    private var windowContent: some View {
+#if DEBUG
+        if let acceptanceError {
+            ContentUnavailableView("验收版未就绪", systemImage: "exclamationmark.triangle", description: Text(acceptanceError))
+        } else {
+            mainContent
         }
-        .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
-        .commands { CommunityReaderCommands() }
+#else
+        mainContent
+#endif
+    }
+
+    private var mainContent: some View {
+        ContentView()
+            .environmentObject(library)
+            .environmentObject(history)
+            .environmentObject(libraryUpdates)
+            .environmentObject(downloads)
     }
 }

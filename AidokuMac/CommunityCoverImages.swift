@@ -24,7 +24,7 @@ enum CommunityCoverImages {
     @concurrent
     private static func fetch(_ url: URL, using session: URLSession) async -> CommunityCoverLoading<CGImage>.Loaded? {
         let request = URLRequest(url: url)
-        guard let (data, response) = try? await session.data(for: request), let response = response as? HTTPURLResponse,
+        guard let (data, response) = try? await response(for: request, using: session), let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -39,5 +39,13 @@ enum CommunityCoverImages {
         }
         return .init(value: image, byteCount: image.bytesPerRow * image.height,
                      cacheControl: response.value(forHTTPHeaderField: "Cache-Control"))
+    }
+
+    @concurrent
+    private static func response(for request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
+#if DEBUG
+        if CommunityShelfFixture.isActive { return try CommunityShelfFixture.response(for: request) }
+#endif
+        return try await session.data(for: request)
     }
 }

@@ -46,6 +46,11 @@ The script builds the `AidokuMac` Release scheme for macOS 27.0 or later and sav
 
 The DMG contains the app and an Applications link. The app is ad-hoc signed for personal use, not notarized. The script verifies the disk image and the mounted app's signature and entitlements; it does not run the app or install anything. Xcode build output is cached in `~/Library/Caches/AidokuMac-dmg`.
 
+### Offline Mac acceptance fixture
+
+For a separate, sandboxed Debug app with a repeatable synthetic shelf, see
+[the shelf acceptance guide](docs/shelf-acceptance.md). It never launches the normal app.
+
 ## Contributing
 
 Aidoku is still in a beta phase, and there are a lot of planned features and fixes. If you're interested in contributing, I'd first recommend checking with me on [Discord](https://discord.gg/kh2PYT8V8d) in the app development channel.

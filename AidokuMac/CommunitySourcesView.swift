@@ -66,6 +66,9 @@ struct CommunitySourcesView: View {
         }
         .task {
             refreshInstalled()
+#if DEBUG
+            if CommunityShelfFixture.isActive { return }
+#endif
             // Check for updates without mixing the catalog into the installed list.
             await loadCatalog()
         }

@@ -218,13 +218,7 @@ final class CommunityLibrary: ObservableObject {
     }
 
     private static func fileURL(_ kind: StoreFile = .library) throws -> URL {
-        try FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        .appendingPathComponent("AidokuMac", isDirectory: true)
+        try CommunityMacStorage.root()
         .appendingPathComponent(kind.rawValue, isDirectory: false)
     }
 }
