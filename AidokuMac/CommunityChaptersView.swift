@@ -77,10 +77,12 @@ struct CommunityChaptersView: View {
     private var chapterList: some View {
         let mangaID = libraryEntry.id
         let isSaved = library.contains(mangaID)
-        let completed = Set(downloads.entries.lazy.filter { $0.manga.id == mangaID }.map { $0.chapter.key })
-        let scheduled = Set(downloads.scheduledIDs.lazy.filter { $0.manga == mangaID }.map(\.chapterKey))
-        let eligible = chapters.filter { !$0.locked && !completed.contains($0.key) && !scheduled.contains($0.key) }
+        let downloaded = downloadedKeys(for: mangaID)
+        let scheduled = scheduledKeys(for: mangaID)
+        let unavailable = downloaded.union(scheduled)
+        let eligible = chapters.filter { !$0.locked && !unavailable.contains($0.key) }
         let nextUnread = nextUnreadDownloads(eligible)
+        let latestDownloadCount = latestUpdateDownloads(excluding: unavailable).count
         let canOpenDownloads = !eligible.isEmpty && downloads.canSchedule
         let oldestReadableKey = chapters.last { !$0.locked && !$0.key.isEmpty }?.key
         return VStack(alignment: .leading, spacing: 8) {
@@ -95,6 +97,10 @@ struct CommunityChaptersView: View {
                         .disabled(eligible.isEmpty)
                     Button("下载接下来 5 话未读") { enqueue(nextUnread) }
                         .disabled(nextUnread.isEmpty)
+                    if !latestUpdatePlan.markedKeys.isEmpty {
+                        Button("下载本次未读新章（\(latestDownloadCount.formatted())）", action: enqueueLatestUpdateDownloads)
+                            .disabled(latestDownloadCount == 0)
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Label("下载", systemImage: "arrow.down.circle")
@@ -142,7 +148,7 @@ struct CommunityChaptersView: View {
                     ForEach(chapters) { chapter in
                         chapterRow(
                             chapter,
-                            isDownloaded: completed.contains(chapter.key),
+                            isDownloaded: downloaded.contains(chapter.key),
                             isScheduled: scheduled.contains(chapter.key),
                             isLatestUpdate: !chapter.locked && latestUpdatePlan.markedKeys.contains(chapter.key),
                             hasPreviousChapters: !chapter.locked && !chapter.key.isEmpty && chapter.key != oldestReadableKey
@@ -232,6 +238,25 @@ struct CommunityChaptersView: View {
         return Array(ordered.dropFirst(start).lazy.filter { chapter in
             eligibleKeys.contains(chapter.key) && !progress(for: chapter).isCompleted
         }.prefix(5))
+    }
+
+    private func downloadedKeys(for id: CommunityLibraryEntry.ID) -> Set<String> {
+        Set(downloads.entries.lazy.filter { $0.manga.id == id }.map { $0.chapter.key })
+    }
+
+    private func scheduledKeys(for id: CommunityLibraryEntry.ID) -> Set<String> {
+        Set(downloads.scheduledIDs.lazy.filter { $0.manga == id }.map(\.chapterKey))
+    }
+
+    private func latestUpdateDownloads(excluding unavailable: Set<String>) -> [AidokuMacRunner.Chapter] {
+        latestUpdatePlan.downloadCandidates(in: chapters, excluding: unavailable, key: \.key, isLocked: \.locked)
+    }
+
+    private func enqueueLatestUpdateDownloads() {
+        // The current check, reading progress or queue can change while the menu is displayed.
+        refreshLatestUpdatePlan()
+        let id = libraryEntry.id
+        enqueue(latestUpdateDownloads(excluding: downloadedKeys(for: id).union(scheduledKeys(for: id))))
     }
 
     private func enqueue(_ chapters: [AidokuMacRunner.Chapter]) {

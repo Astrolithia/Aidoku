@@ -29,6 +29,14 @@ struct CommunityShelfFixtureChecks {
             key: { $0 }, isLocked: { _ in false }, isCompleted: { _ in false }
         )
         try expect(readingPlan.firstUnreadKey == "2" && readingPlan.markedKeys == ["2", "3"], "the scripted first new chapter is 2, not ongoing chapter 1")
+        let downloadPlan = CommunityLatestChapterPlan.make(
+            latestKeys: batch.report.newChaptersByWork[Book.stable.id] ?? [], newestFirst: ["3", "2", "1"],
+            key: { $0 }, isLocked: { _ in false }, isCompleted: { $0 == "2" }
+        )
+        let queued = downloadPlan.downloadCandidates(in: ["3", "2", "1"], excluding: [], key: { $0 }, isLocked: { _ in false })
+        try expect(queued == ["3"] && downloadPlan.downloadCandidates(in: ["3", "2", "1"], excluding: Set(queued),
+                                                                     key: { $0 }, isLocked: { _ in false }).isEmpty,
+                   "after marking chapter 2 read, only 3 is queued and clicking again is harmless")
         check(retry, restored: true, snapshots: &snapshots, batch: &batch)
         try expect(batch.report.newChaptersByWork == [Book.stable.id: ["2", "3"], Book.intermittent.id: ["2"]]
                    && batch.report.chapterCount == 3 && batch.failures.map(\.id) == [Book.missingOriginal.id],

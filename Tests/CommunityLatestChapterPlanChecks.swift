@@ -28,6 +28,15 @@ struct CommunityLatestChapterPlanChecks {
             fatalError("an empty check must not consult reading progress")
         }
         try expect(empty.markedKeys.isEmpty && empty.firstUnreadKey == nil, "subsequent checks with no additions remove the previous highlight")
+        let downloadable = first.downloadCandidates(in: chapters, excluding: [], key: \.key, isLocked: \.locked)
+        try expect(downloadable.map(\.key) == ["fresh-1", "fresh-2"],
+                   "queue only unread current arrivals in reading order, with duplicate keys collapsed")
+        let blocked = first.downloadCandidates(in: chapters, excluding: ["fresh-1"], key: \.key, isLocked: \.locked)
+        try expect(blocked.map(\.key) == ["fresh-2"], "a downloaded or scheduled chapter is not queued again")
+        let changed = [Chapter(key: "fresh-2", locked: true), Chapter(key: "recent-but-not-in-check"), Chapter(key: "older-not-new")]
+        try expect(first.downloadCandidates(in: changed, excluding: [], key: \.key, isLocked: \.locked).isEmpty
+                   && empty.downloadCandidates(in: chapters, excluding: [], key: \.key, isLocked: \.locked).isEmpty,
+                   "removed and newly locked chapters cannot be queued, and an empty check never falls back to all unread")
         print("Community latest chapter selection checks passed")
     }
 
