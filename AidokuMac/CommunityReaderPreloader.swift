@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import AppKit
 
 /// Session-scoped: the visible chapter and its preloaded successor share the same requests and cache.
@@ -12,10 +12,10 @@ final class CommunityReaderPreloader {
     private struct Plan {
         let revision: Int
         let chapterKey: String
-        let source: AidokuRunner.Source
-        let manga: AidokuRunner.Manga
+        let source: AidokuMacRunner.Source
+        let manga: AidokuMacRunner.Manga
         let window: Window
-        let next: AidokuRunner.Chapter?
+        let next: AidokuMacRunner.Chapter?
     }
 
     nonisolated private struct PageKey: Hashable, Sendable {
@@ -28,9 +28,9 @@ final class CommunityReaderPreloader {
     private var foregroundLoads = 0
     private var pendingPlan: Plan?
     private var worker: Task<Void, Never>?
-    private let listsInFlight = SharedLoads<String, [AidokuRunner.Page]>()
+    private let listsInFlight = SharedLoads<String, [AidokuMacRunner.Page]>()
     private let pagesInFlight = SharedLoads<PageKey, CommunityReaderPage>()
-    private var lists: [String: [AidokuRunner.Page]] = [:]
+    private var lists: [String: [AidokuMacRunner.Page]] = [:]
     private var cache = CommunityReaderImageCache<PageKey, CommunityReaderPage>(byteLimit: CommunityReaderCacheLimit.mib512.bytes)
 
     init(chapterKey: String) { activeChapter = chapterKey }
@@ -57,8 +57,8 @@ final class CommunityReaderPreloader {
     }
 
     func chapterPages(
-        source: AidokuRunner.Source, manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter
-    ) async throws -> [AidokuRunner.Page] {
+        source: AidokuMacRunner.Source, manga: AidokuMacRunner.Manga, chapter: AidokuMacRunner.Chapter
+    ) async throws -> [AidokuMacRunner.Page] {
         try Task.checkCancellation()
         guard activeChapter == chapter.key else { throw CancellationError() }
         foregroundLoads += 1
@@ -67,7 +67,7 @@ final class CommunityReaderPreloader {
     }
 
     func page(
-        _ page: AidokuRunner.Page, at index: Int, chapterKey: String, source: AidokuRunner.Source
+        _ page: AidokuMacRunner.Page, at index: Int, chapterKey: String, source: AidokuMacRunner.Source
     ) async throws -> CommunityReaderPage {
         try Task.checkCancellation()
         guard activeChapter == chapterKey else { throw CancellationError() }
@@ -77,7 +77,7 @@ final class CommunityReaderPreloader {
     }
 
     func webtoonPreview(
-        after currentKey: String, source: AidokuRunner.Source, manga: AidokuRunner.Manga, next: AidokuRunner.Chapter
+        after currentKey: String, source: AidokuMacRunner.Source, manga: AidokuMacRunner.Manga, next: AidokuMacRunner.Chapter
     ) async throws -> CommunityWebtoonPreview {
         try Task.checkCancellation()
         guard activeChapter == currentKey, next.key != currentKey, !next.locked else { throw CancellationError() }
@@ -101,8 +101,8 @@ final class CommunityReaderPreloader {
     }
 
     func updateWindow(
-        _ window: Window?, source: AidokuRunner.Source, manga: AidokuRunner.Manga,
-        chapterKey: String, next: AidokuRunner.Chapter?
+        _ window: Window?, source: AidokuMacRunner.Source, manga: AidokuMacRunner.Manga,
+        chapterKey: String, next: AidokuMacRunner.Chapter?
     ) {
         guard activeChapter == chapterKey else { return }
         revision &+= 1
@@ -172,8 +172,8 @@ final class CommunityReaderPreloader {
     }
 
     private func loadList(
-        source: AidokuRunner.Source, manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter, priority: TaskPriority
-    ) async throws -> [AidokuRunner.Page] {
+        source: AidokuMacRunner.Source, manga: AidokuMacRunner.Manga, chapter: AidokuMacRunner.Chapter, priority: TaskPriority
+    ) async throws -> [AidokuMacRunner.Page] {
         if let cached = lists[chapter.key] { return cached }
         return try await listsInFlight.value(for: chapter.key, priority: priority) {
             try await source.getPageList(manga: manga, chapter: chapter)
@@ -182,13 +182,13 @@ final class CommunityReaderPreloader {
         }
     }
 
-    private func warmPage(_ page: AidokuRunner.Page, at index: Int, chapterKey: String, source: AidokuRunner.Source) async {
+    private func warmPage(_ page: AidokuMacRunner.Page, at index: Int, chapterKey: String, source: AidokuMacRunner.Source) async {
         guard case .url = page.content else { return }
         _ = try? await loadPage(page, key: PageKey(chapter: chapterKey, index: index), source: source, priority: .utility)
     }
 
     private func loadPage(
-        _ page: AidokuRunner.Page, key: PageKey, source: AidokuRunner.Source, priority: TaskPriority
+        _ page: AidokuMacRunner.Page, key: PageKey, source: AidokuMacRunner.Source, priority: TaskPriority
     ) async throws -> CommunityReaderPage {
         if let cached = cache[key] { return cached }
         return try await pagesInFlight.value(for: key, priority: priority) {

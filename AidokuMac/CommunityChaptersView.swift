@@ -1,14 +1,14 @@
 import SwiftUI
-import AidokuRunner
+import AidokuMacRunner
 
 struct CommunityChaptersView: View {
     let loaded: LoadedCommunitySource
-    let manga: AidokuRunner.Manga
+    let manga: AidokuMacRunner.Manga
     var backTitle = "返回搜索结果"
     let onBack: () -> Void
 
     private struct Continuation {
-        let chapter: AidokuRunner.Chapter
+        let chapter: AidokuMacRunner.Chapter
         let title: String
     }
 
@@ -18,8 +18,8 @@ struct CommunityChaptersView: View {
     @Environment(CommunityReaderPresentation.self) private var reader
     @Environment(CommunityGlobalSearchNavigation.self) private var globalSearchNavigation
     @State private var libraryError: String?
-    @State private var details: AidokuRunner.Manga?
-    @State private var chapters: [AidokuRunner.Chapter] = []
+    @State private var details: AidokuMacRunner.Manga?
+    @State private var chapters: [AidokuMacRunner.Chapter] = []
     @State private var hasLoadedCatalogue = false
     @State private var status = "正在加载章节…"
     @State private var continuation: Continuation?
@@ -163,7 +163,7 @@ struct CommunityChaptersView: View {
         return { detailsSearch = target }
     }
 
-    private func nextUnreadDownloads(_ eligible: [AidokuRunner.Chapter]) -> [AidokuRunner.Chapter] {
+    private func nextUnreadDownloads(_ eligible: [AidokuMacRunner.Chapter]) -> [AidokuMacRunner.Chapter] {
         let ordered = Array(chapters.reversed())
         let start = ordered.firstIndex { $0.key == continuation?.chapter.key } ?? 0
         let eligibleKeys = Set(eligible.map(\.key))
@@ -172,12 +172,12 @@ struct CommunityChaptersView: View {
         }.prefix(5))
     }
 
-    private func enqueue(_ chapters: [AidokuRunner.Chapter]) {
+    private func enqueue(_ chapters: [AidokuMacRunner.Chapter]) {
         downloads.enqueue(from: loaded.source, manga: manga, chapters: chapters)
     }
 
     private func chapterRow(
-        _ chapter: AidokuRunner.Chapter,
+        _ chapter: AidokuMacRunner.Chapter,
         isDownloaded: Bool,
         isScheduled: Bool
     ) -> some View {
@@ -215,14 +215,14 @@ struct CommunityChaptersView: View {
         }
     }
 
-    private func openChapter(_ chapter: AidokuRunner.Chapter) {
+    private func openChapter(_ chapter: AidokuMacRunner.Chapter) {
         reader.open(
             .online(loaded), manga: manga, chapter: chapter, chapters: chapters,
             openedFromDetails: true, onClose: refreshContinuation
         )
     }
 
-    private func progress(for chapter: AidokuRunner.Chapter) -> CommunityChapterProgress {
+    private func progress(for chapter: AidokuMacRunner.Chapter) -> CommunityChapterProgress {
         CommunityChapterProgress(
             sourceID: loaded.source.key,
             mangaKey: manga.key,
@@ -231,8 +231,8 @@ struct CommunityChaptersView: View {
     }
 
     private func refreshContinuation() {
-        var firstUnread: AidokuRunner.Chapter?
-        var mostRecentUnfinished: (chapter: AidokuRunner.Chapter, date: Date)?
+        var firstUnread: AidokuMacRunner.Chapter?
+        var mostRecentUnfinished: (chapter: AidokuMacRunner.Chapter, date: Date)?
         var hasCompleted = false
 
         // Aidoku's source order is newest first; walk it backwards for reading order.
@@ -291,7 +291,7 @@ struct CommunityChaptersView: View {
         }
 
         do {
-            let available: [AidokuRunner.Chapter]?
+            let available: [AidokuMacRunner.Chapter]?
             if let returned = updated?.chapters {
                 available = returned
             } else {
@@ -319,7 +319,7 @@ struct CommunityChaptersView: View {
     }
 }
 
-extension AidokuRunner.Chapter {
+extension AidokuMacRunner.Chapter {
     var communityDisplayTitle: String {
         let name = title ?? ""
         if let chapterNumber {
@@ -331,7 +331,7 @@ extension AidokuRunner.Chapter {
 }
 
 private struct CommunityChapterRow: View {
-    let chapter: AidokuRunner.Chapter
+    let chapter: AidokuMacRunner.Chapter
     let isDownloaded: Bool
     let isDownloading: Bool
     let isScheduled: Bool
@@ -346,7 +346,7 @@ private struct CommunityChapterRow: View {
     @AppStorage private var isCompleted: Bool
 
     init(
-        chapter: AidokuRunner.Chapter,
+        chapter: AidokuMacRunner.Chapter,
         isDownloaded: Bool,
         isDownloading: Bool,
         isScheduled: Bool,

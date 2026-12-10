@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunitySourceFilterBar: View {

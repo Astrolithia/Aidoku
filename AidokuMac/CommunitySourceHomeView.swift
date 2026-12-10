@@ -1,17 +1,17 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunitySourceHomeView: View {
-    private typealias HomeLink = AidokuRunner.HomeComponent.Value.Link
+    private typealias HomeLink = AidokuMacRunner.HomeComponent.Value.Link
 
     private struct Shelf {
         let title: String?
         let subtitle: String?
         let links: [HomeLink]
-        let listing: AidokuRunner.Listing?
+        let listing: AidokuMacRunner.Listing?
         let bannerAspect: CGFloat?
 
-        init?(_ component: AidokuRunner.HomeComponent) {
+        init?(_ component: AidokuMacRunner.HomeComponent) {
             title = component.title
             subtitle = component.subtitle
             switch component.value {
@@ -50,9 +50,9 @@ struct CommunitySourceHomeView: View {
         }
     }
 
-    let home: AidokuRunner.Home
-    let onManga: (AidokuRunner.Manga) -> Void
-    let onListing: (AidokuRunner.Listing) -> Void
+    let home: AidokuMacRunner.Home
+    let onManga: (AidokuMacRunner.Manga) -> Void
+    let onListing: (AidokuMacRunner.Listing) -> Void
 
     var body: some View {
         let shelves = home.components.compactMap { Shelf($0) }

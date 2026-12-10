@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import Foundation
 
 /// A single local snapshot of a source's submitted search. Unchanged defaults stay implicit.

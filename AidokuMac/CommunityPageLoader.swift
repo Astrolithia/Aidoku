@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import AppKit
 import Foundation
 
@@ -14,7 +14,7 @@ enum CommunityPageLoader {
         var errorDescription: String? { "这一版还不支持图源返回的压缩包页面。" }
     }
 
-    static func load(_ page: AidokuRunner.Page, source: AidokuRunner.Source) async throws -> CommunityReaderPage {
+    static func load(_ page: AidokuMacRunner.Page, source: AidokuMacRunner.Source) async throws -> CommunityReaderPage {
         switch page.content {
         case .url(let url, let context):
             return .image(try await downloadImage(source: source, url: url, context: context))
@@ -28,7 +28,7 @@ enum CommunityPageLoader {
     }
 
     private static func downloadImage(
-        source: AidokuRunner.Source,
+        source: AidokuMacRunner.Source,
         url: URL,
         context: PageContext?
     ) async throws -> NSImage {
@@ -54,7 +54,7 @@ enum CommunityPageLoader {
             throw URLError(.badServerResponse)
         }
 
-        let original = AidokuRunner.PlatformImage(data: data)
+        let original = AidokuMacRunner.PlatformImage(data: data)
         if source.features.processesPages {
             let ref: Int32
             if let original {
@@ -70,7 +70,7 @@ enum CommunityPageLoader {
                 }
             }
 
-            let imageResponse = AidokuRunner.Response(
+            let imageResponse = AidokuMacRunner.Response(
                 code: http.statusCode,
                 headers: headers,
                 request: .init(

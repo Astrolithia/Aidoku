@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import Combine
 import Foundation
 
@@ -75,7 +75,7 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
-    func recordCatalogue(_ chapters: [AidokuRunner.Chapter], for id: CommunityLibraryEntry.ID) {
+    func recordCatalogue(_ chapters: [AidokuMacRunner.Chapter], for id: CommunityLibraryEntry.ID) {
         guard !loadFailed else { return }
         var snapshot = snapshots[id] ?? Snapshot(sourceID: id.sourceID, mangaKey: id.mangaKey)
         snapshot.replaceCatalogue(with: Self.readableKeys(chapters))
@@ -212,7 +212,7 @@ final class CommunityLibraryUpdates: ObservableObject {
         }
     }
 
-    private static func readableKeys(_ chapters: [AidokuRunner.Chapter]) -> Set<String> {
+    private static func readableKeys(_ chapters: [AidokuMacRunner.Chapter]) -> Set<String> {
         Snapshot.readableKeys(from: chapters.map { (key: $0.key, locked: $0.locked) })
     }
 

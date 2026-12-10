@@ -1,11 +1,11 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunityGlobalSearchView: View {
     private typealias Request = CommunityGlobalSearchRequest
 
     private enum Destination {
-        case manga(LoadedCommunitySource, AidokuRunner.Manga)
+        case manga(LoadedCommunitySource, AidokuMacRunner.Manga)
         case source(LoadedCommunitySource, SearchSeed)
 
         var title: String {
@@ -21,7 +21,7 @@ struct CommunityGlobalSearchView: View {
         case failed(String)
     }
 
-    private typealias SearchSeed = CommunitySourceSearchSeed<AidokuRunner.Manga>
+    private typealias SearchSeed = CommunitySourceSearchSeed<AidokuMacRunner.Manga>
 
     private nonisolated enum SourcePhase: Sendable {
         case pending, unsupported
@@ -176,7 +176,7 @@ struct CommunityGlobalSearchView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func resultTile(_ manga: AidokuRunner.Manga, loaded: LoadedCommunitySource) -> some View {
+    private func resultTile(_ manga: AidokuMacRunner.Manga, loaded: LoadedCommunitySource) -> some View {
         Button {
             open(.manga(loaded, manga))
         } label: {
@@ -253,9 +253,9 @@ struct CommunityGlobalSearchView: View {
             return .results(loaded, seed)
         } catch is CancellationError {
             return .failed("此图源的搜索已中断。")
-        } catch AidokuRunner.SourceError.unimplemented {
+        } catch AidokuMacRunner.SourceError.unimplemented {
             return .unsupported
-        } catch AidokuRunner.SourceError.networkError {
+        } catch AidokuMacRunner.SourceError.networkError {
             return .failed("无法连接图源。")
         } catch {
             // The plugin can put request details in errors; never show them on the results page.

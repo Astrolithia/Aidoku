@@ -1,6 +1,14 @@
 {
-  "originHash" : "2a03085cc27e6126636f23e5314c8863e452ac74984aadf2747627a82b4f8612",
+  "originHash" : "552b296643cd39217b844a597bcdd6770a8791f5a5ea1859256d8e4425b739a6",
   "pins" : [
+    {
+      "identity" : "aidokumacrunner",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Astrolithia/AidokuMacRunner",
+      "state" : {
+        "revision" : "da3d92d79d6c5769553d595c79b82dd0609272a6"
+      }
+    },
     {
       "identity" : "aidokurunner",
       "kind" : "remoteSourceControl",

@@ -1,10 +1,10 @@
-import AidokuRunner
+import AidokuMacRunner
 import AppKit
 import SwiftUI
 
 struct CommunityWebtoonOpening {
     let chapterKey: String
-    let pages: [AidokuRunner.Page]
+    let pages: [AidokuMacRunner.Page]
     let image: NSImage
 
     var ratio: CGFloat { image.size.height / image.size.width }

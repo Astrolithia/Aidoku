@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import CoreFoundation
 import Foundation
 
@@ -7,6 +7,7 @@ nonisolated struct CommunitySourcePreferences: Sendable {
     struct Scope: Sendable {
         let sourceID: String
         let installedIDs: Set<String>
+        var activeLoginKey: String? = nil
 
         func key(_ setting: String) -> String? {
             let reserved = ["reader", "browse", "com.apple", "com.astrolithia"]
@@ -75,7 +76,7 @@ nonisolated struct CommunitySourcePreferences: Sendable {
                 guard parts.count <= 2, let name = parts.first, Scope.isPath(name) else { return nil }
                 if name == "true" { continue }
                 guard let key = scope.key(name) else { return nil }
-                let value = defaults.string(forKey: key)
+                let value = name == scope.activeLoginKey ? "1" : defaults.string(forKey: key)
                 let matches = parts.count == 2 ? value == parts[1] : value != nil && value != "0"
                 result = result && matches
             }
@@ -180,7 +181,7 @@ nonisolated struct CommunitySourcePreferences: Sendable {
     private static func isOrdinaryKey(_ key: String) -> Bool {
         let reserved: Set<String> = [
             "true", "login", "logout", "password", "passwd", "username", "token", "cookie", "cookies", "auth", "secret",
-            "session", "credential", "credentials", "apikey", "api_key", "accesstoken", "refreshtoken"
+            "session", "credential", "credentials", "apikey", "api_key", "accesstoken", "refreshtoken", "auth_token", "profile"
         ]
         return !key.lowercased().split(separator: ".").contains { reserved.contains(String($0)) }
     }

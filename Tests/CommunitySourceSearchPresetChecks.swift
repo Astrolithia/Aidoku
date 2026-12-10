@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import Foundation
 
 @main
@@ -52,7 +52,7 @@ struct CommunitySourceSearchPresetChecks {
     }
 
     private static func sort(
-        _ options: [String], canAscend: Bool = true, defaultValue: AidokuRunner.Filter.SortDefault? = nil
+        _ options: [String], canAscend: Bool = true, defaultValue: AidokuMacRunner.Filter.SortDefault? = nil
     ) -> CommunityBrowseFilter {
         CommunityBrowseFilter(.init(id: "order", title: "排序", value: .sort(
             canAscend: canAscend, options: options, defaultValue: defaultValue

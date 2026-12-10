@@ -1,9 +1,9 @@
-import AidokuRunner
+import AidokuMacRunner
 import AppKit
 import SwiftUI
 
 struct CommunityMangaDetailsHeader: View {
-    let manga: AidokuRunner.Manga
+    let manga: AidokuMacRunner.Manga
     let sourceName: String
     var actionForTitle: (String) -> (() -> Void)? = { _ in nil }
     var actionForTag: (String) -> (() -> Void)? = { _ in nil }

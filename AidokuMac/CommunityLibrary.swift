@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import Combine
 import Foundation
 
@@ -11,11 +11,11 @@ struct CommunityLibraryEntry: Codable, Identifiable {
     let title: String
     let url: URL?
     let cover: String?
-    let viewer: AidokuRunner.Viewer
+    let viewer: AidokuMacRunner.Viewer
 
     var id: ID { ID(sourceID: sourceID, mangaKey: mangaKey) }
 
-    var manga: AidokuRunner.Manga {
+    var manga: AidokuMacRunner.Manga {
         .init(
             sourceKey: sourceID,
             key: mangaKey,
@@ -26,7 +26,7 @@ struct CommunityLibraryEntry: Codable, Identifiable {
         )
     }
 
-    init(source: AidokuRunner.Source, manga: AidokuRunner.Manga) {
+    init(source: AidokuMacRunner.Source, manga: AidokuMacRunner.Manga) {
         sourceID = source.key
         sourceName = source.name
         mangaKey = manga.key

@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import Foundation
 
 /// Portable checks using the pinned Runner's actual Setting model, without opening or running an extension.
@@ -21,6 +21,8 @@ struct CommunitySourcePreferencesChecks {
           ]},
           {"type":"login","key":"login","title":"登入","method":"basic"},
           {"type":"switch","key":"login.password","title":"Protected key"},
+          {"type":"switch","key":"auth_token","title":"Protected token"},
+          {"type":"switch","key":"profile","title":"Protected profile"},
           {"type":"login","key":"conflict","title":"登入","method":"basic"},
           {"type":"switch","key":"conflict","title":"Duplicate login key"},
           {"type":"switch","key":"protectedToggle","title":"Protected switch","authToDisable":true},
@@ -62,6 +64,13 @@ struct CommunitySourcePreferencesChecks {
 
         try require(!preferences.isEnabled(checkin, in: defaults) && !preferences.store(.toggle(true), for: checkin.id, in: defaults),
                     "inherit the parent page's requirements and enforce them on write")
+        var signedInScope = scope
+        signedInScope.activeLoginKey = "login"
+        let signedIn = CommunitySourcePreferences(settings: settings, scope: signedInScope)
+        try require(signedIn.isEnabled(checkin, in: defaults) && signedIn.store(.toggle(true), for: checkin.id, in: defaults),
+                    "an in-memory login enables dependent settings without storing a login flag")
+        try require(defaults.object(forKey: "zh.example.login") == nil && !preferences.isEnabled(checkin, in: defaults),
+                    "dropping the session disables dependent settings but preserves the ordinary choice")
         defaults.set(true, forKey: "zh.example.login")
         try require(preferences.isEnabled(checkin, in: defaults), "account for Runner truth values and child conjunctions")
         defaults.set("yes", forKey: "zh.example.locked")

@@ -1,9 +1,9 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunityReaderSynopsis: Identifiable {
     let id = UUID()
-    let manga: AidokuRunner.Manga
+    let manga: AidokuMacRunner.Manga
     let origin: CommunityPageView.Origin
 
     var sourceName: String {
@@ -19,10 +19,10 @@ struct CommunityReaderSynopsisView: View {
     let synopsis: CommunityReaderSynopsis
 
     @Environment(\.dismiss) private var dismiss
-    @State private var updatedManga: AidokuRunner.Manga?
+    @State private var updatedManga: AidokuMacRunner.Manga?
     @State private var isLoading = false
 
-    private var manga: AidokuRunner.Manga { updatedManga ?? synopsis.manga }
+    private var manga: AidokuMacRunner.Manga { updatedManga ?? synopsis.manga }
     private var hasSynopsis: Bool { manga.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
 
     var body: some View {

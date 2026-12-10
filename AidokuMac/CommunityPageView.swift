@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import AidokuRunner
+import AidokuMacRunner
 
 struct CommunityPageView: View {
     private struct SpreadRequest: Equatable {
@@ -63,7 +63,7 @@ struct CommunityPageView: View {
     }
 
     private enum PageLocation {
-        case online(AidokuRunner.Page, AidokuRunner.Source)
+        case online(AidokuMacRunner.Page, AidokuMacRunner.Source)
         case downloaded(URL, CommunityChapterDownload.PageKind)
 
         var isText: Bool {
@@ -90,9 +90,9 @@ struct CommunityPageView: View {
     }
 
     let origin: Origin
-    let manga: AidokuRunner.Manga
-    let chapter: AidokuRunner.Chapter
-    let chapters: [AidokuRunner.Chapter]
+    let manga: AidokuMacRunner.Manga
+    let chapter: AidokuMacRunner.Chapter
+    let chapters: [AidokuMacRunner.Chapter]
     let preloader: CommunityReaderPreloader
     let showsTools: Bool
     let chapterEntry: CommunityReaderChapterEntry
@@ -101,7 +101,7 @@ struct CommunityPageView: View {
     @State private var pendingChapterTurn: CommunityMangaChapterTurn?
     @State private var isAutoScrolling: Bool
     let onToggleTools: () -> Void
-    let onSelectChapter: (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void
+    let onSelectChapter: (AidokuMacRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void
     let onBack: () -> Void
     let onShowSynopsis: () -> Void
 
@@ -136,15 +136,15 @@ struct CommunityPageView: View {
 
     init(
         origin: Origin,
-        manga: AidokuRunner.Manga,
-        chapter: AidokuRunner.Chapter,
-        chapters: [AidokuRunner.Chapter],
+        manga: AidokuMacRunner.Manga,
+        chapter: AidokuMacRunner.Chapter,
+        chapters: [AidokuMacRunner.Chapter],
         preloader: CommunityReaderPreloader,
         showsTools: Bool,
         chapterEntry: CommunityReaderChapterEntry,
         chapterHandoff: CommunityReaderChapterHandoff?,
         onToggleTools: @escaping () -> Void,
-        onSelectChapter: @escaping (AidokuRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void,
+        onSelectChapter: @escaping (AidokuMacRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void,
         onBack: @escaping () -> Void,
         onShowSynopsis: @escaping () -> Void
     ) {
@@ -549,7 +549,7 @@ struct CommunityPageView: View {
         return .init(visible: visible, count: min(max(defaults.pagesToPreload, 1), 10))
     }
 
-    private var nextChapter: AidokuRunner.Chapter? {
+    private var nextChapter: AidokuMacRunner.Chapter? {
         guard let index = chapters.firstIndex(where: { $0.key == chapter.key }) else { return nil }
         // Source order is newest first, and forward reading walks it in reverse.
         return chapters.prefix(index).reversed().first { !$0.locked }
@@ -567,7 +567,7 @@ struct CommunityPageView: View {
     }
 
     private func selectChapter(
-        _ item: AidokuRunner.Chapter, entry: CommunityReaderChapterEntry = .resume, handoff: CommunityReaderChapterHandoff? = nil
+        _ item: AidokuMacRunner.Chapter, entry: CommunityReaderChapterEntry = .resume, handoff: CommunityReaderChapterHandoff? = nil
     ) {
         guard !item.locked, item.key != chapter.key else { return }
         onSelectChapter(item, entry, handoff)

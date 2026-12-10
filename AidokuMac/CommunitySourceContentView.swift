@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunitySourceContentView: View {
@@ -11,13 +11,13 @@ struct CommunitySourceContentView: View {
         case home
         case browse
         case search
-        case listing(AidokuRunner.Listing)
+        case listing(AidokuMacRunner.Listing)
     }
 
     private struct Request: Equatable {
         enum Kind: Equatable {
             case search(query: String?, filters: [FilterValue])
-            case listing(AidokuRunner.Listing)
+            case listing(AidokuMacRunner.Listing)
         }
 
         let kind: Kind
@@ -29,7 +29,7 @@ struct CommunitySourceContentView: View {
         let tab: Tab
         let filterOverrides: [String: FilterValue]
         let request: Request?
-        let results: [AidokuRunner.Manga]
+        let results: [AidokuMacRunner.Manga]
         let nextPage: Int?
         let consecutiveEmptyPages: Int
         let resultError: String?
@@ -45,10 +45,10 @@ struct CommunitySourceContentView: View {
     @AppStorage("browse.community.coverColumns") private var coverColumnSelection = CommunitySourceCoverColumns.defaultValue
     @AppStorage private var searchPresetData: Data?
     @State private var tab: Tab
-    @State private var home: AidokuRunner.Home?
+    @State private var home: AidokuMacRunner.Home?
     @State private var homeError: String?
     @State private var homeRequest: UUID? = UUID()
-    @State private var listings: [AidokuRunner.Listing] = []
+    @State private var listings: [AidokuMacRunner.Listing] = []
     @State private var searchFilters: [CommunityBrowseFilter] = []
     @State private var filterOverrides: [String: FilterValue] = [:]
     @State private var isLoadingFilters = false
@@ -65,14 +65,14 @@ struct CommunitySourceContentView: View {
     @State private var showsSearchPreset = false
     @State private var lastSearch: String?
     @State private var request: Request?
-    @State private var results: [AidokuRunner.Manga] = []
+    @State private var results: [AidokuMacRunner.Manga] = []
     @State private var nextPage: Int?
     @State private var consecutiveEmptyPages = 0
     @State private var isLoadingListings = false
     @State private var isLoadingResults = false
     @State private var listingError: String?
     @State private var resultError: String?
-    @State private var selectedManga: AidokuRunner.Manga?
+    @State private var selectedManga: AidokuMacRunner.Manga?
 
     // Some sources advertise a next page even when they are repeating results.
     private static let emptyPageLimit = 3
@@ -116,7 +116,7 @@ struct CommunitySourceContentView: View {
 
     init(
         loaded: LoadedCommunitySource,
-        searchSeed: CommunitySourceSearchSeed<AidokuRunner.Manga>? = nil,
+        searchSeed: CommunitySourceSearchSeed<AidokuMacRunner.Manga>? = nil,
         detailsSearch: CommunityMangaDetailsSearch<FilterValue>? = nil,
         backTitle: String = "返回扩展列表",
         onBack: @escaping () -> Void
@@ -285,7 +285,7 @@ struct CommunitySourceContentView: View {
             }
         }
         .sheet(isPresented: $showsSettings) {
-            CommunitySourceSettingsView(source: loaded.source, onSignIn: retryAfterSignIn, session: loaded.session)
+            CommunitySourceSettingsView(source: loaded.source, onSessionChange: refreshAfterSessionChange, session: loaded.session)
         }
         .sheet(isPresented: $showsSearchPreset) { searchPresetSheet }
     }
@@ -425,10 +425,14 @@ struct CommunitySourceContentView: View {
         submitSearch()
     }
 
-    private func retryAfterSignIn() {
-        // Keep the current tab and already loaded pages. If it failed, try that
-        // same request once more with the newly authenticated session.
-        if tab == .home, homeError != nil {
+    private func refreshAfterSessionChange() {
+        if loaded.source.key == CommunityZaimanhuaLogin.sourceID,
+           case .listing(let listing) = tab, listing.id == "subscribe" {
+            // A guest's subscription list can come back empty rather than as an error.
+            start(.listing(listing))
+        } else if !loaded.session.isSignedIn {
+            return
+        } else if tab == .home, homeError != nil {
             retryHome()
         } else if resultError != nil {
             retryResults()
@@ -700,7 +704,7 @@ struct CommunitySourceContentView: View {
     }
 
     private func sourceErrorDescription(_ error: Error) -> String {
-        switch error as? AidokuRunner.SourceError {
+        switch error as? AidokuMacRunner.SourceError {
         case .networkError:
             return "无法连接到图源网站。网站可能暂时不可用、拒绝访问，或要求登录。"
         case .message(let message):
@@ -710,7 +714,7 @@ struct CommunitySourceContentView: View {
         }
     }
 
-    private func resultCard(_ manga: AidokuRunner.Manga) -> some View {
+    private func resultCard(_ manga: AidokuMacRunner.Manga) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8)
         return Button {
             selectedManga = manga
@@ -747,7 +751,7 @@ struct CommunitySourceContentView: View {
         .help(manga.title)
     }
 
-    private func resultRow(_ manga: AidokuRunner.Manga) -> some View {
+    private func resultRow(_ manga: AidokuMacRunner.Manga) -> some View {
         Button {
             selectedManga = manga
         } label: {
@@ -771,7 +775,7 @@ struct CommunitySourceContentView: View {
         .buttonStyle(.plain)
     }
 
-    private func listingTitle(_ listing: AidokuRunner.Listing) -> String {
+    private func listingTitle(_ listing: AidokuMacRunner.Listing) -> String {
         switch listing.name {
         case "Updates": "更新"
         case "Ranking": "排行"
@@ -922,14 +926,14 @@ struct CommunitySourceContentView: View {
             // Dynamic genres can fail independently. Keep the plugin's bundled filter menus usable.
             if searchFilters.isEmpty, let directory = source.url, directory.isFileURL,
                let data = try? Data(contentsOf: directory.appendingPathComponent("filters.json")),
-               let filters = try? JSONDecoder().decode([AidokuRunner.Filter].self, from: data) {
+               let filters = try? JSONDecoder().decode([AidokuMacRunner.Filter].self, from: data) {
                 installSearchFilters(filters)
             }
             filterError = "部分筛选未能加载：\(sourceErrorDescription(error))"
         }
     }
 
-    private func installSearchFilters(_ declared: [AidokuRunner.Filter]) {
+    private func installSearchFilters(_ declared: [AidokuMacRunner.Filter]) {
         var seen: Set<String> = []
         searchFilters = declared.compactMap { CommunityBrowseFilter($0) }.filter { seen.insert($0.id).inserted }
         didLoadSearchFilters = true
@@ -945,7 +949,7 @@ struct CommunitySourceContentView: View {
         // A search handed off from the overview already has a completed first page.
         guard isLoadingResults, !Task.isCancelled, request == active else { return }
         do {
-            let page: AidokuRunner.MangaPageResult
+            let page: AidokuMacRunner.MangaPageResult
             switch active.kind {
             case .search(let query, let filters):
                 page = try await loaded.source.getSearchMangaList(query: query, page: active.page, filters: filters)

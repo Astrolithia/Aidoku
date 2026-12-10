@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import AppKit
 import Combine
 import Foundation
@@ -27,7 +27,7 @@ struct CommunityChapterDownload: Codable, Identifiable {
 
     let folderID: UUID
     let manga: CommunityLibraryEntry
-    let chapter: AidokuRunner.Chapter
+    let chapter: AidokuMacRunner.Chapter
     let pageKinds: [PageKind]
     let downloadedAt: Date
 
@@ -61,7 +61,7 @@ final class CommunityDownloads: ObservableObject {
     fileprivate struct Job: Codable {
         let folderID: UUID
         let entry: CommunityLibraryEntry
-        let chapter: AidokuRunner.Chapter
+        let chapter: AidokuMacRunner.Chapter
 
         var id: CommunityHistoryEntry.ID { .init(manga: entry.id, chapterKey: chapter.key) }
         var item: QueueItem {
@@ -106,9 +106,9 @@ final class CommunityDownloads: ObservableObject {
     }
 
     func enqueue(
-        from source: AidokuRunner.Source,
-        manga: AidokuRunner.Manga,
-        chapters: [AidokuRunner.Chapter]
+        from source: AidokuMacRunner.Source,
+        manga: AidokuMacRunner.Manga,
+        chapters: [AidokuMacRunner.Chapter]
     ) {
         guard canSchedule else { return }
         let entry = CommunityLibraryEntry(source: source, manga: manga)

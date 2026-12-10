@@ -1,13 +1,13 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunitySourceSettingsView: View {
-    let source: AidokuRunner.Source
-    let onSignIn: () -> Void
+    let source: AidokuMacRunner.Source
+    let onSessionChange: () -> Void
 
     @ObservedObject var session: CommunitySourceSession
     @Environment(\.dismiss) private var dismiss
-    @State private var options: [AidokuRunner.Setting] = []
+    @State private var options: [AidokuMacRunner.Setting] = []
     @State private var selectedKey = ""
     @State private var username = ""
     @State private var password = ""
@@ -58,7 +58,7 @@ struct CommunitySourceSettingsView: View {
         .padding(20)
         .frame(width: 430, alignment: .leading)
         .interactiveDismissDisabled(session.isSigningIn)
-        .task { await loadOptions() }
+        .task(id: session.signedInSettingKey) { await loadOptions() }
         .onDisappear {
             username = ""
             password = ""
@@ -151,11 +151,14 @@ struct CommunitySourceSettingsView: View {
                         password = ""
                         feedback = nil
                         showsForm = false
+                        onSessionChange()
                     }
                     .disabled(session.isSigningIn)
                 }
             }
-            Text("只在你信任的扩展中登录。会话仅在本次运行期间保留，不保存账号或密码。")
+            Text(source.key == CommunityZaimanhuaLogin.sourceID
+                 ? "会话仅在本次运行期间保留。账号、密码和令牌不会写入磁盘。"
+                 : "只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -191,7 +194,7 @@ struct CommunitySourceSettingsView: View {
 
     private func currentScope() -> CommunitySourcePreferences.Scope? {
         guard let installed = try? CommunitySourceLoader.installedSources() else { return nil }
-        return .init(sourceID: source.key, installedIDs: Set(installed.map(\.id)))
+        return .init(sourceID: source.key, installedIDs: Set(installed.map(\.id)), activeLoginKey: session.signedInSettingKey)
     }
 
     private func updatePreference(_ control: CommunitySourcePreferences.Control, to value: CommunitySourcePreferences.Value) {
@@ -227,8 +230,8 @@ struct CommunitySourceSettingsView: View {
         }
     }
 
-    private static func basicLogins(in settings: [AidokuRunner.Setting]) -> [AidokuRunner.Setting] {
-        settings.flatMap { setting -> [AidokuRunner.Setting] in
+    private static func basicLogins(in settings: [AidokuMacRunner.Setting]) -> [AidokuMacRunner.Setting] {
+        settings.flatMap { setting -> [AidokuMacRunner.Setting] in
             switch setting.value {
             case .group(let group): return basicLogins(in: group.items)
             case .page(let page): return basicLogins(in: page.items)
@@ -251,7 +254,7 @@ struct CommunitySourceSettingsView: View {
                 try await session.signIn(source: source, setting: setting, username: enteredName, password: enteredPassword)
                 username = ""
                 showsForm = false
-                onSignIn()
+                onSessionChange()
             } catch is CancellationError {
                 return
             } catch let error as CommunitySourceSession.SignInError {

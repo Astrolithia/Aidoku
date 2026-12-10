@@ -1,9 +1,9 @@
-import AidokuRunner
+import AidokuMacRunner
 import SwiftUI
 
 struct CommunityDownloadSelectionView: View {
-    let chapters: [AidokuRunner.Chapter]
-    let onDownload: ([AidokuRunner.Chapter]) -> Void
+    let chapters: [AidokuMacRunner.Chapter]
+    let onDownload: ([AidokuMacRunner.Chapter]) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var selectedKeys: Set<String> = []

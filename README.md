@@ -57,3 +57,11 @@ This repo (excluding translations) is licensed under [GPLv3](https://github.com/
 Interested in translating Aidoku? We use [Weblate](https://hosted.weblate.org/engage/aidoku/) to crowdsource translations, so anyone can create an account and contribute!
 
 Translations are licensed separately from the app code, under [Apache 2.0](https://spdx.org/licenses/Apache-2.0.html).
+
+### macOS community source authentication
+
+`AidokuMac` uses the pinned [AidokuMacRunner](https://github.com/Astrolithia/AidokuMacRunner)
+product for its optional per-source Wasm settings store. The iOS target still uses
+upstream AidokuRunner. For 再漫画, a successful login uses a bearer token kept in
+memory; quitting, signing out, or an expired token requires signing in again.
+The app does not retain the password for automatic renewal.

@@ -1,10 +1,10 @@
 import Foundation
 import Darwin
-import AidokuRunner
+import AidokuMacRunner
 import ZIPFoundation
 
 nonisolated struct LoadedCommunitySource: Sendable {
-    let source: AidokuRunner.Source
+    let source: AidokuMacRunner.Source
     let session: CommunitySourceSession
 }
 
@@ -70,7 +70,7 @@ enum CommunitySourceLoader {
 
             let manifest = folder.appendingPathComponent("source.json")
             guard let data = try? Data(contentsOf: manifest),
-                  let source = try? decoder.decode(AidokuRunner.SourceInfo.self, from: data),
+                  let source = try? decoder.decode(AidokuMacRunner.SourceInfo.self, from: data),
                   source.info.id == folder.lastPathComponent else { return nil }
 
             return InstalledCommunitySource(
@@ -87,7 +87,7 @@ enum CommunitySourceLoader {
     static func openInstalled(_ sourceID: String) async throws -> LoadedCommunitySource {
         let folder = try installedFolder(for: sourceID)
         let session = CommunitySourceSession.forSource(sourceID)
-        let source = try await AidokuRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
+        let source = try await AidokuMacRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
         return LoadedCommunitySource(source: source, session: session)
     }
 
@@ -136,7 +136,7 @@ enum CommunitySourceLoader {
         // After a successful swap, the staging path contains the old plugin.
         defer { try? FileManager.default.removeItem(at: staged.folder) }
         guard staged.version == expectedVersion else { throw UpdateError.versionMismatch }
-        _ = try await AidokuRunner.Source(url: staged.folder)
+        _ = try await AidokuMacRunner.Source(url: staged.folder)
         try Task.checkCancellation()
 
         // The installed version may have changed while downloading in another window.
@@ -193,10 +193,10 @@ enum CommunitySourceLoader {
         }
     }
 
-    private static func sourceInfo(in folder: URL, matching sourceID: String) throws -> AidokuRunner.SourceInfo {
+    private static func sourceInfo(in folder: URL, matching sourceID: String) throws -> AidokuMacRunner.SourceInfo {
         let manifest = folder.appendingPathComponent("source.json")
         let info = try JSONDecoder().decode(
-            AidokuRunner.SourceInfo.self,
+            AidokuMacRunner.SourceInfo.self,
             from: Data(contentsOf: manifest)
         )
         guard info.info.id == sourceID else { throw CocoaError(.fileReadCorruptFile) }

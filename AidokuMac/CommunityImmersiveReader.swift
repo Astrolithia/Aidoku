@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import AppKit
 import SwiftUI
 
@@ -20,9 +20,9 @@ final class CommunityReaderPresentation {
     struct Session: Identifiable {
         let id = UUID()
         let origin: CommunityPageView.Origin
-        let manga: AidokuRunner.Manga
-        let chapter: AidokuRunner.Chapter
-        let chapters: [AidokuRunner.Chapter]
+        let manga: AidokuMacRunner.Manga
+        let chapter: AidokuMacRunner.Chapter
+        let chapters: [AidokuMacRunner.Chapter]
         let openedFromDetails: Bool
         let preloader: CommunityReaderPreloader
         let onClose: () -> Void
@@ -32,9 +32,9 @@ final class CommunityReaderPresentation {
 
     func open(
         _ origin: CommunityPageView.Origin,
-        manga: AidokuRunner.Manga,
-        chapter: AidokuRunner.Chapter,
-        chapters: [AidokuRunner.Chapter],
+        manga: AidokuMacRunner.Manga,
+        chapter: AidokuMacRunner.Chapter,
+        chapters: [AidokuMacRunner.Chapter],
         openedFromDetails: Bool = false,
         onClose: @escaping () -> Void = {}
     ) {
@@ -60,7 +60,7 @@ struct CommunityImmersiveReader: View {
     let onShowSynopsis: () -> Void
 
     private struct ChapterRoute {
-        let chapter: AidokuRunner.Chapter
+        let chapter: AidokuMacRunner.Chapter
         let entry: CommunityReaderChapterEntry
         var handoff: CommunityReaderChapterHandoff?
     }

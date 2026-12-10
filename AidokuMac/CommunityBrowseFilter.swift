@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 
 struct CommunityBrowseFilter: Identifiable {
     struct Option {
@@ -15,7 +15,7 @@ struct CommunityBrowseFilter: Identifiable {
     let title: String
     let kind: Kind
 
-    init?(_ filter: AidokuRunner.Filter) {
+    init?(_ filter: AidokuMacRunner.Filter) {
         guard filter.hideFromHeader != true else { return nil }
         id = filter.id
         title = filter.title ?? filter.id

@@ -1,4 +1,4 @@
-import AidokuRunner
+import AidokuMacRunner
 import Combine
 import Foundation
 
@@ -51,7 +51,7 @@ final class CommunityReadingHistory: ObservableObject {
 
     func record(
         manga: CommunityLibraryEntry,
-        chapter: AidokuRunner.Chapter
+        chapter: AidokuMacRunner.Chapter
     ) {
         let entry = CommunityHistoryEntry(
             manga: manga,

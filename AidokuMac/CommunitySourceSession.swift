@@ -1,19 +1,28 @@
-import AidokuRunner
+import AidokuMacRunner
 import Combine
 import Foundation
 
 @MainActor
 final class CommunitySourceSession: ObservableObject {
-    @Published private(set) var isSignedIn = false
+    @Published private(set) var signedInSettingKey: String?
     @Published private(set) var isSigningIn = false
+    var isSignedIn: Bool { signedInSettingKey != nil }
 
     private static var sessions: [String: CommunitySourceSession] = [:]
-    private var session = URLSession(configuration: CommunitySourceSession.makeConfiguration())
+    private let zaimanhuaDefaults: CommunityZaimanhuaDefaults?
+    private var session: URLSession
+    private var pendingSignIn: URLSession?
     private var generation = 0
+
+    private init(sourceID: String) {
+        let usesToken = sourceID == CommunityZaimanhuaLogin.sourceID
+        zaimanhuaDefaults = usesToken ? .init(preferences: .standard) : nil
+        session = URLSession(configuration: Self.makeConfiguration(usesToken: usesToken))
+    }
 
     static func forSource(_ id: String) -> CommunitySourceSession {
         if let existing = sessions[id] { return existing }
-        let session = CommunitySourceSession()
+        let session = CommunitySourceSession(sourceID: id)
         sessions[id] = session
         return session
     }
@@ -22,19 +31,31 @@ final class CommunitySourceSession: ObservableObject {
         sessions.removeValue(forKey: id)?.signOut()
     }
 
-    var interpreterConfiguration: AidokuRunner.InterpreterConfiguration {
+    var interpreterConfiguration: AidokuMacRunner.InterpreterConfiguration {
         .init(printHandler: { _ in }, requestHandler: { [self] request in
             try await data(for: request)
-        })
+        }, defaultsStore: zaimanhuaDefaults)
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        guard let zaimanhuaDefaults, request.value(forHTTPHeaderField: "Authorization") != nil else {
+            return try await session.data(for: request)
+        }
+        guard CommunityZaimanhuaLogin.permitsSessionRequest(request, token: zaimanhuaDefaults.token) else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        let active = generation
+        let (data, response) = try await session.data(for: request, delegate: NoLoginRedirects.shared)
+        if generation == active, let response = response as? HTTPURLResponse,
+           CommunityZaimanhuaLogin.isExpired(status: response.statusCode, data: data) {
+            signOut()
+        }
+        return (data, response)
     }
 
     func signIn(
-        source: AidokuRunner.Source,
-        setting: AidokuRunner.Setting,
+        source: AidokuMacRunner.Source,
+        setting: AidokuMacRunner.Setting,
         username: String,
         password: String
     ) async throws {
@@ -42,26 +63,35 @@ final class CommunitySourceSession: ObservableObject {
               case .login(let login) = setting.value, login.method == .basic,
               let folder = source.url else { throw SignInError.unavailable }
 
-        let policy = HTTPSLoginPolicy(urls: source.urls)
-        guard !policy.hosts.isEmpty else { throw SignInError.noSecureHost }
-        let config = Self.makeConfiguration()
-        guard let cookies = config.httpCookieStorage else { throw SignInError.noSession }
-        let authSession = URLSession(configuration: config, delegate: policy, delegateQueue: nil)
+        let stage = zaimanhuaDefaults.map { _ in CommunityZaimanhuaDefaults() }
+        let websitePolicy = HTTPSLoginPolicy(urls: source.urls)
+        guard stage != nil || !websitePolicy.hosts.isEmpty else { throw SignInError.noSecureHost }
+        let config = Self.makeConfiguration(usesToken: stage != nil)
+        let cookies = config.httpCookieStorage
+        let delegate: any URLSessionTaskDelegate = stage != nil ? NoLoginRedirects.shared : websitePolicy
+        let authSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         let attempt = generation
+        pendingSignIn = authSession
         isSigningIn = true
         defer {
             authSession.invalidateAndCancel()
+            stage?.clear()
+            pendingSignIn = nil
             isSigningIn = false
         }
 
-        // Use a fresh runtime and cookie jar so a failed attempt does not replace
-        // the working session or give unrelated source requests the login cookies.
-        let authSource = try await AidokuRunner.Source(
+        // Use a fresh interpreter so a rejected attempt cannot overwrite an existing session.
+        let authSource = try await AidokuMacRunner.Source(
             url: folder,
             interpreterConfig: .init(printHandler: { _ in }, requestHandler: { request in
-                guard policy.permits(request.url) else { throw URLError(.unsupportedURL) }
+                let permitted = if let stage {
+                    CommunityZaimanhuaLogin.permitsSignIn(request, token: stage.token)
+                } else {
+                    websitePolicy.permits(request.url)
+                }
+                guard permitted else { throw URLError(.unsupportedURL) }
                 return try await authSession.data(for: request)
-            })
+            }, defaultsStore: stage)
         )
         guard authSource.key == source.key, authSource.features.handlesBasicLogin else {
             throw SignInError.unavailable
@@ -70,31 +100,43 @@ final class CommunitySourceSession: ObservableObject {
         try Task.checkCancellation()
         guard generation == attempt else { throw CancellationError() }
         guard accepted else { throw SignInError.rejected }
-        let received = cookies.cookies ?? []
-        guard !received.isEmpty else { throw SignInError.noSession }
 
-        replaceSession(with: received)
-        isSignedIn = true
+        if let stage, let zaimanhuaDefaults {
+            guard zaimanhuaDefaults.adopt(stage, username: username) else { throw SignInError.noSession }
+            replaceSession(with: [])
+        } else {
+            let received = cookies?.cookies ?? []
+            guard !received.isEmpty else { throw SignInError.noSession }
+            replaceSession(with: received)
+        }
+        generation &+= 1
+        signedInSettingKey = setting.key
     }
 
     func signOut() {
         generation &+= 1
+        pendingSignIn?.invalidateAndCancel()
+        zaimanhuaDefaults?.clear()
         replaceSession(with: [])
-        isSignedIn = false
+        signedInSettingKey = nil
     }
 
     private func replaceSession(with cookies: [HTTPCookie]) {
-        let config = Self.makeConfiguration()
+        let config = Self.makeConfiguration(usesToken: zaimanhuaDefaults != nil)
         for cookie in cookies { config.httpCookieStorage?.setCookie(cookie) }
         let old = session
         session = URLSession(configuration: config)
         old.invalidateAndCancel()
     }
 
-    private static func makeConfiguration() -> URLSessionConfiguration {
-        // Ephemeral configurations have a private in-memory cookie store.
+    private static func makeConfiguration(usesToken: Bool) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.urlCredentialStorage = nil
+        if usesToken {
+            config.urlCache = nil
+            config.httpShouldSetCookies = false
+            config.httpCookieStorage = nil
+        }
         return config
     }
 
@@ -109,6 +151,22 @@ final class CommunitySourceSession: ObservableObject {
             case .noSession: "网站没有返回可供 App 使用的登录会话。"
             }
         }
+    }
+}
+
+extension CommunityZaimanhuaDefaults: SourceDefaultsStore {}
+
+private final class NoLoginRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = NoLoginRedirects()
+
+    nonisolated func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 
