@@ -5,20 +5,24 @@ import Foundation
 @MainActor
 final class CommunityLibraryUpdates: ObservableObject {
     private typealias Snapshot = CommunityLibraryChapterSnapshot
+    typealias ChapterCheck = CommunityLibraryChapterCheck<CommunityLibraryEntry.ID>
 
     private enum RefreshPurpose: Equatable {
-        case newChapters, missingCatalogues
+        case newChapters, retryNewChapters, missingCatalogues
+
+        var checksNewChapters: Bool { self != .missingCatalogues }
 
         var activityTitle: String {
             switch self {
             case .newChapters: "正在检查新章…"
+            case .retryNewChapters: "正在重试检查失败的作品…"
             case .missingCatalogues: "正在补齐章节目录…"
             }
         }
 
         var saveFailureTitle: String {
             switch self {
-            case .newChapters: "保存新章记录失败"
+            case .newChapters, .retryNewChapters: "保存新章记录失败"
             case .missingCatalogues: "保存章节目录失败"
             }
         }
@@ -44,9 +48,14 @@ final class CommunityLibraryUpdates: ObservableObject {
     var isRefreshing: Bool { activityTitle != nil }
     var canRefresh: Bool { !loadFailed && !isRefreshing }
     @Published private(set) var summary: String?
-    // Not restored from the cumulative badge store. An empty successful check is different from a failed check.
-    @Published private(set) var latestChapterCheck: CommunityLibraryUpdateReport<CommunityLibraryEntry.ID>?
-    @Published private(set) var failures: [String] = []
+    // The batch is session-only, independent of catalogue repair and cumulative badges.
+    @Published private var chapterCheck = ChapterCheck()
+    var latestChapterCheck: CommunityLibraryUpdateReport<CommunityLibraryEntry.ID>? {
+        chapterCheck.report.hasObservations ? chapterCheck.report : nil
+    }
+    var chapterCheckFailures: [ChapterCheck.Failure] { chapterCheck.failures }
+    @Published private(set) var catalogueFailures: [ChapterCheck.Failure] = []
+    @Published private(set) var coverSaveError: String?
     @Published private(set) var storageError: String?
     private var loadFailed = false
     private var catalogueTimes: [CommunityLibraryEntry.ID: ContinuousClock.Instant] = [:]
@@ -125,6 +134,10 @@ final class CommunityLibraryUpdates: ObservableObject {
         await refresh(library.entries, library: library, purpose: .newChapters)
     }
 
+    func retryFailedChapterChecks(in library: CommunityLibrary) async {
+        await refresh(chapterCheck.retryTargets(in: library.entries, id: \.id), library: library, purpose: .retryNewChapters)
+    }
+
     func fillMissingCatalogues(in library: CommunityLibrary) async {
         // This is explicit and deliberately leaves new-chapter badge baselines alone.
         await refresh(library.entries.filter { !hasCatalogue(for: $0.id) || unavailableWorks.contains($0.id) },
@@ -134,19 +147,21 @@ final class CommunityLibraryUpdates: ObservableObject {
     private func refresh(_ entries: [CommunityLibraryEntry], library: CommunityLibrary, purpose: RefreshPurpose) async {
         guard canRefresh, !entries.isEmpty else { return }
         activityTitle = purpose.activityTitle
-        if purpose == .newChapters { latestChapterCheck = nil }
+        if purpose == .newChapters { chapterCheck = ChapterCheck() }
+        if purpose == .missingCatalogues { catalogueFailures = [] }
         summary = nil
-        failures = []
+        coverSaveError = nil
         storageError = nil
         defer { activityTitle = nil }
 
         var sourceCache: [String: Result<LoadedCommunitySource, Error>] = [:]
         var observations: [(entry: CommunityLibraryEntry, keys: Set<String>, observedAt: ContinuousClock.Instant)] = []
         var covers: [CommunityLibraryEntry.ID: CommunityWorkRecovery.CoverCandidate] = [:]
-        var errors: [String] = []
+        var failures: [ChapterCheck.Failure] = []
 
         // Request chapters sequentially and reuse each source for this refresh.
-        for entry in entries {
+        var visited = Set<CommunityLibraryEntry.ID>()
+        for entry in entries where visited.insert(entry.id).inserted {
             guard !Task.isCancelled else { return }
             do {
                 let loaded: LoadedCommunitySource
@@ -178,33 +193,34 @@ final class CommunityLibraryUpdates: ObservableObject {
                 if (error as? CommunitySavedWorkLookup.Failure) == .missingOriginal {
                     setOriginalUnavailable(true, for: entry.id)
                 }
-                errors.append("\(entry.title)（\(entry.sourceName)）：\(error.localizedDescription)")
+                failures.append(failure(for: entry, message: error.localizedDescription))
             }
         }
 
         guard !Task.isCancelled else { return }
+        let savedIDs = Set(library.entries.map(\.id))
+        observations.removeAll { !savedIDs.contains($0.entry.id) }
+        failures.removeAll { !savedIDs.contains($0.id) }
         var coverNote: String?
         do {
             let repaired = try library.repairMissingCovers(covers)
             if repaired > 0 { coverNote = "已补齐 \(repaired) 本作品的封面。" }
         } catch {
-            errors.append("未能保存补齐的封面，原收藏没有改动。")
+            coverSaveError = "未能保存补齐的封面，原收藏没有改动。"
         }
-        failures = errors
         guard !observations.isEmpty else {
-            let message = purpose == .newChapters ? "没有成功检查的章节目录。" : "暂未获取到章节目录。"
-            summary = [message, coverNote].compactMap { $0 }.joined(separator: " ")
+            finishAttempt([], failures: failures, purpose: purpose, coverNote: coverNote)
             return
         }
 
         var updated = snapshots
-        var report = CommunityLibraryUpdateReport<CommunityLibraryEntry.ID>()
+        var checked: [ChapterCheck.Observation] = []
         var times = catalogueTimes
         for (entry, keys, observedAt) in observations {
             let id = entry.id
             var snapshot = updated[id] ?? Snapshot(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
-            if purpose == .newChapters {
-                report.record(snapshot.updateBadgeBaseline(with: keys), for: id)
+            if purpose.checksNewChapters {
+                checked.append(.init(work: id, change: snapshot.updateBadgeBaseline(with: keys)))
             }
             // A detail opened during a long refresh might already have supplied a newer catalogue.
             if times[id].map({ $0 <= observedAt }) ?? true {
@@ -217,25 +233,51 @@ final class CommunityLibraryUpdates: ObservableObject {
         do {
             if updated != snapshots { try save(updated) }
             catalogueTimes = times
-            if purpose == .missingCatalogues {
+            if purpose.checksNewChapters {
+                finishAttempt(checked, failures: failures, purpose: purpose, coverNote: coverNote)
+            } else {
+                catalogueFailures = failures
                 summary = ["已获取 \(observations.count) 本作品的章节目录。", coverNote].compactMap { $0 }.joined(separator: " ")
-                return
             }
-            latestChapterCheck = report
-            var notes: [String] = []
-            if report.chapterCount > 0 {
-                notes.append("本次发现 \(report.newChaptersByWork.count) 本作品有 \(report.chapterCount) 话新章。")
-            } else if report.comparedExisting {
-                notes.append("本次没有发现新章节。")
-            }
-            if report.baselineCount > 0 {
-                notes.append("已记录 \(report.baselineCount) 本作品的现有章节，供下次比较。")
-            }
-            if let coverNote { notes.append(coverNote) }
-            summary = notes.joined(separator: " ")
         } catch {
             storageError = "\(purpose.saveFailureTitle)：\(error.localizedDescription)"
+            // Treat a good response that could not be committed as pending as well.
+            failures += observations.map { failure(for: $0.entry, message: "无法保存检查结果，可重试。") }
+            finishAttempt([], failures: failures, purpose: purpose, coverNote: coverNote)
         }
+    }
+
+    private func finishAttempt(
+        _ checked: [ChapterCheck.Observation], failures: [ChapterCheck.Failure], purpose: RefreshPurpose, coverNote: String?
+    ) {
+        guard purpose.checksNewChapters else {
+            catalogueFailures = failures
+            summary = ["暂未获取到章节目录。", coverNote].compactMap { $0 }.joined(separator: " ")
+            return
+        }
+
+        var merged = chapterCheck
+        merged.finishAttempt(checked, failures: failures)
+        chapterCheck = merged
+        let report = merged.report
+        var notes: [String] = []
+        if report.chapterCount > 0 {
+            notes.append("本次发现 \(report.newChaptersByWork.count) 本作品有 \(report.chapterCount) 话新章。")
+        } else if report.comparedExisting {
+            notes.append("已成功检查的作品没有发现新章节。")
+        }
+        if report.baselineCount > 0 {
+            notes.append("已记录 \(report.baselineCount) 本作品的现有章节，供下次比较。")
+        }
+        if checked.isEmpty {
+            notes.append(purpose == .retryNewChapters ? "这次重试没有成功检查的作品。" : "没有成功检查的章节目录。")
+        }
+        if let coverNote { notes.append(coverNote) }
+        summary = notes.joined(separator: " ")
+    }
+
+    private func failure(for entry: CommunityLibraryEntry, message: String) -> ChapterCheck.Failure {
+        .init(id: entry.id, message: "\(entry.title)（\(entry.sourceName)）：\(message)")
     }
 
     private static func readableKeys(_ chapters: [AidokuMacRunner.Chapter]) -> Set<String> {

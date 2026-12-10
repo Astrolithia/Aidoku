@@ -317,29 +317,36 @@ struct CommunityLibraryView: View {
 
     private var latestUpdateEmpty: some View {
         let report = updates.latestChapterCheck
+        let hasFailures = !liveChapterCheckFailures.isEmpty
         let title: String
         let message: String
         if report == nil, updates.isRefreshing {
             title = "正在检查书库"
             message = "检查完成后会显示本次发现的新章。"
         } else if let report, report.newChaptersByWork.isEmpty {
-            title = report.comparedExisting ? "本次未发现新章" : "已记录现有章节"
-            message = report.comparedExisting
-                ? "仍可在书架查看未读作品，或等图源更新后再次检查。"
-                : "首次检查只记录基准，下一次检查才会发现新增章节。"
+            title = report.comparedExisting ? "已检查的作品暂无新章" : "已记录现有章节"
+            if hasFailures {
+                message = "还有作品未检查成功，可用「重试失败项」继续本次检查。"
+            } else {
+                message = report.comparedExisting
+                    ? "仍可在书架查看未读作品，或等图源更新后再次检查。"
+                    : "首次检查只记录基准，下一次检查才会发现新增章节。"
+            }
         } else if report != nil {
             title = "当前筛选没有符合的更新"
             message = "可清除书库搜索、图源或分类筛选，查看本次发现的新章。"
         } else {
-            title = "暂没有新章检查结果"
-            message = "点「检查新章」，查看这次从图源发现的更新。"
+            title = hasFailures ? "本次检查未完成" : "暂没有新章检查结果"
+            message = hasFailures
+                ? "可用「重试失败项」继续本次检查。"
+                : "点「检查新章」，查看这次从图源发现的更新。"
         }
         return ContentUnavailableView {
             Label(title, systemImage: "book.closed")
         } description: {
             Text(message)
         } actions: {
-            if report == nil, !updates.isRefreshing {
+            if report == nil, !updates.isRefreshing, !hasFailures {
                 Button("检查新章", action: checkNewChapters)
                     .disabled(!updates.canRefresh)
             }
@@ -365,6 +372,11 @@ struct CommunityLibraryView: View {
         chapterFilter = .all
     }
 
+    private var liveChapterCheckFailures: [CommunityLibraryUpdates.ChapterCheck.Failure] {
+        let live = Set(library.entries.map(\.id))
+        return updates.chapterCheckFailures.filter { live.contains($0.id) }
+    }
+
     @ViewBuilder
     private var updateStatus: some View {
         if let title = updates.activityTitle {
@@ -382,21 +394,41 @@ struct CommunityLibraryView: View {
             if let error = updates.storageError {
                 Text(error).foregroundStyle(.red)
             }
-            if !updates.failures.isEmpty {
-                DisclosureGroup("\(updates.failures.count) 本作品未能获取章节目录") {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(updates.failures.indices, id: \.self) { index in
-                                Text(updates.failures[index])
-                            }
-                        }
+            if let error = updates.coverSaveError {
+                Text(error).foregroundStyle(.red)
+            }
+            let failedChecks = liveChapterCheckFailures
+            if !failedChecks.isEmpty {
+                HStack(alignment: .top, spacing: 10) {
+                    failureDetails("\(failedChecks.count) 本作品检查新章失败", failures: failedChecks)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("重试失败项", systemImage: "arrow.clockwise") {
+                        Task { await updates.retryFailedChapterChecks(in: library) }
                     }
-                    .frame(maxHeight: 100)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.glass)
+                    .disabled(!updates.canRefresh)
+                    .help("只重查仍在书架中的失败作品，保留本次已找到的新章")
                 }
             }
+            if !updates.catalogueFailures.isEmpty {
+                failureDetails("\(updates.catalogueFailures.count) 本作品未能补齐章节目录", failures: updates.catalogueFailures)
+            }
+        }
+    }
+
+    private func failureDetails(_ title: String, failures: [CommunityLibraryUpdates.ChapterCheck.Failure]) -> some View {
+        DisclosureGroup(title) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(failures) { failure in
+                        Text(failure.message)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 100)
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
     }
 

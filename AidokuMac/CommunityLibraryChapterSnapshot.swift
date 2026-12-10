@@ -87,7 +87,10 @@ nonisolated struct CommunityLibraryUpdateReport<Work: Hashable & Sendable>: Send
     private(set) var baselineCount = 0
     private(set) var chapterCount = 0
 
+    var hasObservations: Bool { !observations.isEmpty }
     var comparedExisting: Bool { observations.count > baselineCount }
+
+    func didCheck(_ work: Work) -> Bool { observations[work] != nil }
 
     mutating func record(_ observation: CommunityLibraryChapterSnapshot.BadgeCheck, for work: Work) {
         guard observations[work] == nil else { return }
