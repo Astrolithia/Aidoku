@@ -16,6 +16,7 @@ struct CommunityChaptersView: View {
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(CommunityReaderPresentation.self) private var reader
+    @Environment(CommunityGlobalSearchNavigation.self) private var globalSearchNavigation
     @State private var libraryError: String?
     @State private var details: AidokuRunner.Manga?
     @State private var chapters: [AidokuRunner.Chapter] = []
@@ -94,7 +95,8 @@ struct CommunityChaptersView: View {
                 Section {
                     CommunityMangaDetailsHeader(
                         manga: details ?? manga, sourceName: loaded.source.name,
-                        actionForTitle: titleAction, actionForTag: tagAction, actionForCredit: creditAction
+                        actionForTitle: globalSearchAction, actionForTag: tagAction, actionForCredit: creditAction,
+                        actionForAuthorInSource: { sourceCreditAction(.author, $0) }
                     )
                     if !chapters.isEmpty {
                         continuationControl
@@ -130,9 +132,9 @@ struct CommunityChaptersView: View {
         }
     }
 
-    private func titleAction(_ title: String) -> (() -> Void)? {
-        guard let target = CommunityMangaDetailsSearch<FilterValue>.titleKeyword(title) else { return nil }
-        return { detailsSearch = target }
+    private func globalSearchAction(_ text: String) -> (() -> Void)? {
+        guard let keyword = CommunitySearchBatch.keyword(text) else { return nil }
+        return { globalSearchNavigation.open(keyword) }
     }
 
     private func tagAction(_ tag: String) -> (() -> Void)? {
@@ -141,9 +143,13 @@ struct CommunityChaptersView: View {
     }
 
     private func creditAction(_ role: CommunityMangaCreditRole, _ name: String) -> (() -> Void)? {
+        role == .author ? globalSearchAction(name) : sourceCreditAction(role, name)
+    }
+
+    private func sourceCreditAction(_ role: CommunityMangaCreditRole, _ name: String) -> (() -> Void)? {
         let supported = role == .author ? loaded.source.supportsAuthorSearch : loaded.source.supportsArtistSearch
         guard let target = CommunityMangaDetailsSearch<FilterValue>.credit(
-            name, role: role, sourceID: loaded.source.key, supported: supported,
+            name, role: role, supported: supported,
             makeFilter: { .text(id: $0, value: $1) }
         ) else { return nil }
         return { detailsSearch = target }

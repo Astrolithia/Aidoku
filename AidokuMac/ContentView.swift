@@ -38,6 +38,7 @@ struct ContentView: View {
     @State private var selection: Destination? = .library
     @State private var localSession = LocalReaderView.Session()
     @State private var reader = CommunityReaderPresentation()
+    @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
     @State private var synopsis: CommunityReaderSynopsis?
 
     var body: some View {
@@ -63,6 +64,10 @@ struct ContentView: View {
         // Hide the navigation's toolbar items, not the title bar with the native window buttons.
         .toolbarVisibility(isReading ? .hidden : .automatic, for: .automatic)
         .environment(reader)
+        .environment(globalSearchNavigation)
+        .onChange(of: globalSearchNavigation.pending?.id) { _, id in
+            if id != nil { selection = .search }
+        }
         .frame(minWidth: 660, minHeight: 440)
         .onDisappear { reader.close() }
         .sheet(item: $synopsis) { CommunityReaderSynopsisView(synopsis: $0) }

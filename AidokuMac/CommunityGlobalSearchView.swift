@@ -2,10 +2,7 @@ import AidokuRunner
 import SwiftUI
 
 struct CommunityGlobalSearchView: View {
-    private struct Request: Identifiable {
-        let id = UUID()
-        let query: String
-    }
+    private typealias Request = CommunityGlobalSearchRequest
 
     private enum Destination {
         case manga(LoadedCommunitySource, AidokuRunner.Manga)
@@ -40,6 +37,7 @@ struct CommunityGlobalSearchView: View {
 
     private let contentInset: CGFloat = 24
 
+    @Environment(CommunityGlobalSearchNavigation.self) private var navigation
     @State private var searchText = ""
     @State private var isSearchPresented = false
     @State private var request: Request?
@@ -68,6 +66,13 @@ struct CommunityGlobalSearchView: View {
             }
         }
         .navigationTitle(destination?.title ?? "搜索")
+        .onChange(of: navigation.pending, initial: true) { _, pending in
+            guard let pending, navigation.take(pending) else { return }
+            destination = nil
+            isSearchPresented = false
+            searchText = pending.query
+            start(pending)
+        }
         .task(id: request?.id) { [active = request] in
             if let active { await performSearch(active) }
         }
@@ -197,11 +202,15 @@ struct CommunityGlobalSearchView: View {
     }
 
     private func submit() {
-        guard let query = CommunitySearchBatch.keyword(searchText) else { return }
-        if request?.query == query, groups.contains(where: { if case .pending = $0.phase { true } else { false } }) { return }
+        guard let submitted = Request(searchText) else { return }
+        if request?.query == submitted.query, groups.contains(where: { if case .pending = $0.phase { true } else { false } }) { return }
+        start(submitted)
+    }
+
+    private func start(_ submitted: Request) {
         groups = []
         phase = .preparing
-        request = Request(query: query)
+        request = submitted
     }
 
     private func performSearch(_ active: Request) async {

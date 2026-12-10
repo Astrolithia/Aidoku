@@ -8,6 +8,7 @@ struct CommunityMangaDetailsHeader: View {
     var actionForTitle: (String) -> (() -> Void)? = { _ in nil }
     var actionForTag: (String) -> (() -> Void)? = { _ in nil }
     var actionForCredit: (CommunityMangaCreditRole, String) -> (() -> Void)? = { _, _ in nil }
+    var actionForAuthorInSource: (String) -> (() -> Void)? = { _ in nil }
 
     @State private var showsFullSynopsis = false
 
@@ -99,8 +100,8 @@ struct CommunityMangaDetailsHeader: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("在此图源搜索标题")
-            .help("在\(sourceName)搜索此标题")
+            .accessibilityHint("跨图源搜索标题")
+            .help("在所有已安装图源中搜索此标题")
             .contextMenu {
                 Button("复制标题", systemImage: "doc.on.doc") {
                     let pasteboard = NSPasteboard.general
@@ -138,13 +139,7 @@ struct CommunityMangaDetailsHeader: View {
                     let name = names[index]
                     HStack(spacing: 0) {
                         if let action = actionForCredit(role, name) {
-                            Button(action: action) {
-                                Text(name).underline().foregroundStyle(.tint).lineLimit(1)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("在此图源搜索\(role.title)名")
-                            .help("在\(sourceName)搜索「\(name)」")
+                            creditLink(name, role: role, action: action)
                         } else {
                             Text(name).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -156,6 +151,26 @@ struct CommunityMangaDetailsHeader: View {
             }
         }
         .font(.subheadline)
+    }
+
+    @ViewBuilder
+    private func creditLink(_ name: String, role: CommunityMangaCreditRole, action: @escaping () -> Void) -> some View {
+        let scope = role == .author ? "所有已安装图源" : sourceName
+        let link = Button(action: action) {
+            Text(name).underline().foregroundStyle(.tint).lineLimit(1)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(role == .author ? "跨图源搜索作者名" : "在此图源搜索作画名")
+        .help("在\(scope)搜索「\(name)」")
+
+        if role == .author, let sameSource = actionForAuthorInSource(name) {
+            link.contextMenu {
+                Button("只看此图源的作者作品", action: sameSource)
+            }
+        } else {
+            link
+        }
     }
 
     private var synopsis: String? {

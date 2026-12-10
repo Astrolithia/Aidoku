@@ -78,7 +78,28 @@ struct CommunitySearchBatchChecks {
         let abandoned = await old.startedIDs
         try expect(staleResults == 0 && abandoned == [10], "cancelled searches publish nothing and don't start pending sources")
         try checkSearchHandoff()
+        try checkDetailNavigation()
         print("Community search and handoff checks passed")
+    }
+
+    @MainActor
+    private static func checkDetailNavigation() throws {
+        let navigation = CommunityGlobalSearchNavigation()
+        let otherWindow = CommunityGlobalSearchNavigation()
+        navigation.open(" \n ")
+        try expect(navigation.pending == nil, "blank detail labels never select the search sidebar")
+        navigation.open("  学园偶像大师 GOLD RUSH [1-72话] ")
+        guard let title = navigation.pending else { throw Failure(reason: "title must launch search") }
+        try expect(title.query == "学园偶像大师 GOLD RUSH [1-72话]" && otherWindow.pending == nil,
+                   "pass the whole title only to the current window")
+        navigation.open("猪ノ谷言葉")
+        guard let author = navigation.pending else { throw Failure(reason: "author must launch search") }
+        try expect(!navigation.take(title) && author.query == "猪ノ谷言葉" && navigation.take(author),
+                   "consume only the latest launch and do not let an older view discard it")
+        try expect(navigation.pending == nil && !navigation.take(author), "returning to the sidebar cannot replay a consumed search")
+        navigation.open("猪ノ谷言葉")
+        try expect(navigation.pending?.query == author.query && navigation.pending?.id != author.id,
+                   "explicitly clicking the same keyword again starts a fresh search")
     }
 
     private static func checkSearchHandoff() throws {

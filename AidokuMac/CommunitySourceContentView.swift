@@ -126,7 +126,7 @@ struct CommunitySourceContentView: View {
             _tab = State(initialValue: .search)
             _openedSearchExplicitly = State(initialValue: true)
             _homeRequest = State(initialValue: nil)
-            let kind = Request.Kind.search(query: detailsSearch.query, filters: detailsSearch.filters)
+            let kind = Request.Kind.search(query: nil, filters: detailsSearch.filters)
             _request = State(initialValue: Request(kind: kind, page: 1))
             _isLoadingResults = State(initialValue: true)
         } else if let searchSeed {
