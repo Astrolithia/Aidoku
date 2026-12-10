@@ -132,6 +132,7 @@ struct CommunityReaderCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .option])
                 .disabled(actions == nil)
             Button("退出阅读") { actions?.close() }
+                .keyboardShortcut(actions == nil ? nil : KeyboardShortcut("q", modifiers: []))
                 .disabled(actions == nil)
         }
     }
