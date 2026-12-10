@@ -5,6 +5,7 @@ struct CommunityChaptersView: View {
     let loaded: LoadedCommunitySource
     let manga: AidokuMacRunner.Manga
     var backTitle = "返回搜索结果"
+    var showsLatestUpdates = false
     let onBack: () -> Void
 
     private struct Continuation {
@@ -35,6 +36,7 @@ struct CommunityChaptersView: View {
     @State private var showsVersionSearch = false
     @State private var versionKeyword = ""
     @State private var continuation: Continuation?
+    @State private var latestUpdatePlan = CommunityLatestChapterPlan()
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
     @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
@@ -54,6 +56,7 @@ struct CommunityChaptersView: View {
             }
         }
         .task(id: LoadRequest(work: libraryEntry.id, revision: retryRevision)) { await loadMangaDetails() }
+        .onChange(of: latestNewKeys) { _, _ in refreshLatestUpdatePlan() }
         .alert("查找当前版本", isPresented: $showsVersionSearch) {
             TextField("搜索关键词", text: $versionKeyword)
             Button("搜索") { globalSearchNavigation.open(versionKeyword) }
@@ -130,6 +133,7 @@ struct CommunityChaptersView: View {
                     )
                     if !chapters.isEmpty {
                         continuationControl
+                        latestUpdatesControl
                     }
                 }
 
@@ -140,6 +144,7 @@ struct CommunityChaptersView: View {
                             chapter,
                             isDownloaded: completed.contains(chapter.key),
                             isScheduled: scheduled.contains(chapter.key),
+                            isLatestUpdate: !chapter.locked && latestUpdatePlan.markedKeys.contains(chapter.key),
                             hasPreviousChapters: !chapter.locked && !chapter.key.isEmpty && chapter.key != oldestReadableKey
                         )
                         .listRowSeparator(.visible, edges: .bottom)
@@ -237,6 +242,7 @@ struct CommunityChaptersView: View {
         _ chapter: AidokuMacRunner.Chapter,
         isDownloaded: Bool,
         isScheduled: Bool,
+        isLatestUpdate: Bool,
         hasPreviousChapters: Bool
     ) -> some View {
         let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
@@ -246,6 +252,7 @@ struct CommunityChaptersView: View {
             isDownloading: downloads.active?.item.id == id,
             isScheduled: isScheduled,
             canDownload: downloads.canSchedule,
+            isLatestUpdate: isLatestUpdate,
             progress: progress(for: chapter),
             onProgressChange: refreshContinuation,
             onMarkPreviousRead: hasPreviousChapters ? { markPreviousRead(before: chapter.key) } : nil,
@@ -274,6 +281,47 @@ struct CommunityChaptersView: View {
         }
     }
 
+    private var latestNewKeys: Set<String> {
+        guard showsLatestUpdates else { return [] }
+        return updates.latestChapterCheck?.newChaptersByWork[libraryEntry.id] ?? []
+    }
+
+    @ViewBuilder
+    private var latestUpdatesControl: some View {
+        if !latestUpdatePlan.markedKeys.isEmpty {
+            if let chapter = earliestUnreadUpdate {
+                HStack {
+                    Button("读最早未读新章", systemImage: "sparkle", action: openEarliestUnreadUpdate)
+                        .buttonStyle(.glass)
+                    Text(chapter.communityDisplayTitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Label("当前可读的新章都已读完", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var earliestUnreadUpdate: AidokuMacRunner.Chapter? {
+        guard let key = latestUpdatePlan.firstUnreadKey else { return nil }
+        return chapters.first { !$0.locked && $0.key == key }
+    }
+
+    private func openEarliestUnreadUpdate() {
+        // Recheck in case a chapter was completed elsewhere since the button was drawn.
+        refreshLatestUpdatePlan()
+        if let chapter = earliestUnreadUpdate { openChapter(chapter) }
+    }
+
+    private func refreshLatestUpdatePlan() {
+        latestUpdatePlan = CommunityLatestChapterPlan.make(
+            latestKeys: latestNewKeys, newestFirst: chapters, key: \.key, isLocked: \.locked,
+            isCompleted: { progress(forKey: $0).isCompleted }
+        )
+    }
+
     private func openChapter(_ chapter: AidokuMacRunner.Chapter) {
         reader.open(
             .online(loaded), manga: manga, chapter: chapter, chapters: chapters,
@@ -299,6 +347,7 @@ struct CommunityChaptersView: View {
     }
 
     private func refreshContinuation() {
+        refreshLatestUpdatePlan()
         var firstUnread: AidokuMacRunner.Chapter?
         var mostRecentUnfinished: (chapter: AidokuMacRunner.Chapter, date: Date)?
         var hasCompleted = false
@@ -355,6 +404,7 @@ struct CommunityChaptersView: View {
         hasLoadedCatalogue = false
         chapters = []
         continuation = nil
+        latestUpdatePlan = CommunityLatestChapterPlan()
         let id = libraryEntry.id
         do {
             let result = try await CommunitySavedWorkLookup.load(manga, from: loaded, includeDetails: true)
@@ -404,6 +454,7 @@ private struct CommunityChapterRow: View {
     let isDownloading: Bool
     let isScheduled: Bool
     let canDownload: Bool
+    let isLatestUpdate: Bool
     let progress: CommunityChapterProgress
     let onProgressChange: () -> Void
     let onMarkPreviousRead: (() -> Void)?
@@ -420,6 +471,7 @@ private struct CommunityChapterRow: View {
         isDownloading: Bool,
         isScheduled: Bool,
         canDownload: Bool,
+        isLatestUpdate: Bool,
         progress: CommunityChapterProgress,
         onProgressChange: @escaping () -> Void,
         onMarkPreviousRead: (() -> Void)?,
@@ -431,6 +483,7 @@ private struct CommunityChapterRow: View {
         self.isDownloading = isDownloading
         self.isScheduled = isScheduled
         self.canDownload = canDownload
+        self.isLatestUpdate = isLatestUpdate
         self.progress = progress
         self.onProgressChange = onProgressChange
         self.onMarkPreviousRead = onMarkPreviousRead
@@ -510,6 +563,12 @@ private struct CommunityChapterRow: View {
 
     private var chapterStatus: some View {
         HStack(spacing: 8) {
+            if isLatestUpdate {
+                Text("本次新章")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.tint)
+                    .help("最近一次手动检查发现的新增章节")
+            }
             if chapter.locked {
                 Label("锁定", systemImage: "lock")
             }

@@ -6,6 +6,7 @@ struct CommunityLibraryView: View {
     private struct Selection {
         let entry: CommunityLibraryEntry
         let loaded: LoadedCommunitySource
+        let showsLatestUpdates: Bool
     }
 
     private enum CategorySheet: Identifiable {
@@ -70,7 +71,8 @@ struct CommunityLibraryView: View {
                 CommunityChaptersView(
                     loaded: selection.loaded,
                     manga: selection.entry.manga,
-                    backTitle: "返回书库"
+                    backTitle: "返回书库",
+                    showsLatestUpdates: selection.showsLatestUpdates
                 ) {
                     self.selection = nil
                 }
@@ -207,7 +209,7 @@ struct CommunityLibraryView: View {
         let entries = library.entries
         let lastRead = Dictionary(history.entries.map { ($0.manga.id, $0.lastReadAt) }, uniquingKeysWith: max)
         let membership = library.categoryIndex.membershipByWork
-        let latest = updates.latestChapterCheck?.newByWork ?? [:]
+        let latest = updates.latestChapterCheck?.newChaptersByWork ?? [:]
         let items = entries.map { entry in
             CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id],
                                        categoryIDs: membership[entry.id] ?? [], updatedInLatestCheck: latest[entry.id] != nil)
@@ -320,7 +322,7 @@ struct CommunityLibraryView: View {
         if report == nil, updates.isRefreshing {
             title = "正在检查书库"
             message = "检查完成后会显示本次发现的新章。"
-        } else if let report, report.newByWork.isEmpty {
+        } else if let report, report.newChaptersByWork.isEmpty {
             title = report.comparedExisting ? "本次未发现新章" : "已记录现有章节"
             message = report.comparedExisting
                 ? "仍可在书架查看未读作品，或等图源更新后再次检查。"
@@ -341,7 +343,7 @@ struct CommunityLibraryView: View {
                 Button("检查新章", action: checkNewChapters)
                     .disabled(!updates.canRefresh)
             }
-            if report?.newByWork.isEmpty == false && (activeCategory != nil || sourceFilter != nil || !searchText.isEmpty) {
+            if report?.newChaptersByWork.isEmpty == false && (activeCategory != nil || sourceFilter != nil || !searchText.isEmpty) {
                 Button("清除其他筛选", action: clearScopeFilters)
             }
         }
@@ -371,7 +373,7 @@ struct CommunityLibraryView: View {
             if let summary = updates.summary {
                 HStack(spacing: 10) {
                     Text(summary).foregroundStyle(.secondary)
-                    if chapterFilter != .latestUpdates, updates.latestChapterCheck?.newByWork.isEmpty == false {
+                    if chapterFilter != .latestUpdates, updates.latestChapterCheck?.newChaptersByWork.isEmpty == false {
                         Button("只看本次更新") { chapterFilter = .latestUpdates }
                             .buttonStyle(.link)
                     }
@@ -400,7 +402,7 @@ struct CommunityLibraryView: View {
 
     private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
         let newCount = updates.newChapterCount(for: entry.id)
-        let badgeCount = chapterFilter == .latestUpdates ? updates.latestChapterCheck?.newByWork[entry.id] ?? 0 : newCount
+        let badgeCount = chapterFilter == .latestUpdates ? updates.latestChapterCheck?.newChaptersByWork[entry.id]?.count ?? 0 : newCount
         let unreadCount = unreadCounts[entry.id]
         let unavailable = updates.unavailableWorks.contains(entry.id)
         let unreadLabel = unavailable ? "原版本不可用" : unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
@@ -484,11 +486,12 @@ struct CommunityLibraryView: View {
             return
         }
 
+        let showsLatestUpdates = chapterFilter == .latestUpdates
         openingID = entry.id
         defer { openingID = nil }
         do {
             let loaded = try await CommunitySourceLoader.openInstalled(entry.sourceID)
-            selection = Selection(entry: entry, loaded: loaded)
+            selection = Selection(entry: entry, loaded: loaded, showsLatestUpdates: showsLatestUpdates)
         } catch {
             errorMessage = "打开漫画失败：\(error.localizedDescription)"
         }

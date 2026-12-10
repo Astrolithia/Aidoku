@@ -8,7 +8,7 @@ nonisolated struct CommunityLibraryChapterSnapshot: Codable, Equatable, Sendable
 
     enum BadgeCheck: Equatable, Sendable {
         case baseline
-        case checked(newCount: Int)
+        case checked(newKeys: Set<String>)
     }
 
     let sourceID: String
@@ -33,7 +33,7 @@ nonisolated struct CommunityLibraryChapterSnapshot: Codable, Equatable, Sendable
             self.known = known
             new.formIntersection(keys)
             new.formUnion(additions)
-            return .checked(newCount: additions.count)
+            return .checked(newKeys: additions)
         }
         known = keys
         return .baseline
@@ -83,7 +83,7 @@ nonisolated struct CommunityLibraryUnreadSummary: Equatable {
 /// A receipt for one manual check, separate from unread progress and cumulative badges.
 nonisolated struct CommunityLibraryUpdateReport<Work: Hashable & Sendable>: Sendable {
     private var observations: [Work: CommunityLibraryChapterSnapshot.BadgeCheck] = [:]
-    private(set) var newByWork: [Work: Int] = [:]
+    private(set) var newChaptersByWork: [Work: Set<String>] = [:]
     private(set) var baselineCount = 0
     private(set) var chapterCount = 0
 
@@ -94,9 +94,9 @@ nonisolated struct CommunityLibraryUpdateReport<Work: Hashable & Sendable>: Send
         observations[work] = observation
         switch observation {
         case .baseline: baselineCount += 1
-        case .checked(let newCount) where newCount > 0:
-            newByWork[work] = newCount
-            chapterCount += newCount
+        case .checked(let keys) where !keys.isEmpty:
+            newChaptersByWork[work] = keys
+            chapterCount += keys.count
         case .checked: break
         }
     }

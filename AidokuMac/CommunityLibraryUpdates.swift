@@ -224,7 +224,7 @@ final class CommunityLibraryUpdates: ObservableObject {
             latestChapterCheck = report
             var notes: [String] = []
             if report.chapterCount > 0 {
-                notes.append("本次发现 \(report.newByWork.count) 本作品有 \(report.chapterCount) 话新章。")
+                notes.append("本次发现 \(report.newChaptersByWork.count) 本作品有 \(report.chapterCount) 话新章。")
             } else if report.comparedExisting {
                 notes.append("本次没有发现新章节。")
             }
