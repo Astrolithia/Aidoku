@@ -334,12 +334,7 @@ struct CommunityChaptersView: View {
 
 extension AidokuMacRunner.Chapter {
     var communityDisplayTitle: String {
-        let name = title ?? ""
-        if let chapterNumber {
-            let prefix = "第 \(chapterNumber.formatted()) 话"
-            return name.isEmpty ? prefix : "\(prefix) · \(name)"
-        }
-        return name.isEmpty ? "未命名章节" : name
+        CommunityChapterTitle.display(name: title, chapterNumber: chapterNumber, volumeNumber: volumeNumber)
     }
 }
 
