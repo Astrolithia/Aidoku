@@ -1,3 +1,4 @@
+import CoreGraphics
 import SwiftUI
 
 struct CommunityMangaCover: View {
@@ -13,23 +14,10 @@ struct CommunityMangaCover: View {
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
                 if let coverURL {
-                    AsyncImage(url: coverURL) { phase in
-                        switch phase {
-                        case .empty:
-                            ProgressView().controlSize(.small)
-                        case .success(let image):
-                            GeometryReader { proxy in
-                                image.resizable().scaledToFill()
-                                    .frame(width: proxy.size.width, height: proxy.size.height)
-                            }
-                        case .failure:
-                            placeholder
-                        @unknown default:
-                            placeholder
-                        }
-                    }
+                    CommunityCachedCover(url: coverURL, placeholderFont: placeholderFont)
+                        .id(coverURL)
                 } else {
-                    placeholder
+                    CommunityCoverPlaceholder(font: placeholderFont)
                 }
             }
             .clipShape(shape)
@@ -38,13 +26,49 @@ struct CommunityMangaCover: View {
     private var coverURL: URL? {
         guard let cover, let url = URL(string: cover),
               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              url.host != nil else { return nil }
+              url.host != nil, url.user == nil, url.password == nil else { return nil }
         return CommunityImageURL.upgradeKnownHTTPHost(url)
     }
+}
 
-    private var placeholder: some View {
+private struct CommunityCachedCover: View {
+    let url: URL
+    let placeholderFont: Font
+
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        let loader = CommunityCoverImages.shared
+        Group {
+            // Read the shared cache synchronously when a list recreates this view.
+            if let image = image ?? loader.cached(url) {
+                GeometryReader { proxy in
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                }
+            } else if failed {
+                CommunityCoverPlaceholder(font: placeholderFont)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task {
+            guard image == nil else { return }
+            let loaded = await loader.load(url)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            failed = loaded == nil
+        }
+    }
+}
+
+private struct CommunityCoverPlaceholder: View {
+    let font: Font
+
+    var body: some View {
         Image(systemName: "book.closed")
-            .font(placeholderFont)
+            .font(font)
             .foregroundStyle(.secondary)
     }
 }
