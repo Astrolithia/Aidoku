@@ -5,6 +5,7 @@ struct CommunityMangaDetailsHeader: View {
     let manga: AidokuRunner.Manga
     let sourceName: String
     var actionForTag: (String) -> (() -> Void)? = { _ in nil }
+    var actionForCredit: (CommunityMangaCreditRole, String) -> (() -> Void)? = { _, _ in nil }
 
     @State private var showsFullSynopsis = false
 
@@ -21,16 +22,10 @@ struct CommunityMangaDetailsHeader: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if let authorNames {
-                        Text("作者：\(authorNames)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let artistNames, artistNames != authorNames {
-                        Text("作画：\(artistNames)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                    let authors = CommunityMangaTags.displayNames(manga.authors)
+                    let artists = CommunityMangaTags.displayNames(manga.artists)
+                    if !authors.isEmpty { credits(authors, role: .author) }
+                    if !artists.isEmpty, artists != authors { credits(artists, role: .artist) }
 
                     HStack(spacing: 10) {
                         Label(sourceName, systemImage: "globe")
@@ -105,16 +100,31 @@ struct CommunityMangaDetailsHeader: View {
         .contentShape(Capsule())
     }
 
-    private var authorNames: String? { names(manga.authors) }
-    private var artistNames: String? { names(manga.artists) }
-
-    private func names(_ values: [String]?) -> String? {
-        let result = values?
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "、")
-        guard let result, !result.isEmpty else { return nil }
-        return result
+    private func credits(_ names: [String], role: CommunityMangaCreditRole) -> some View {
+        HStack(alignment: .top, spacing: 2) {
+            Text("\(role.title)：").foregroundStyle(.secondary)
+            TagFlowLayout {
+                ForEach(names.indices, id: \.self) { index in
+                    let name = names[index]
+                    HStack(spacing: 0) {
+                        if let action = actionForCredit(role, name) {
+                            Button(action: action) {
+                                Text(name).foregroundStyle(.tint).lineLimit(1)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("浏览此图源的\(role.title)作品")
+                            .help("在\(sourceName)浏览「\(name)」的作品")
+                        } else {
+                            Text(name).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        if index < names.count - 1 {
+                            Text("、").foregroundStyle(.secondary).accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+        }
+        .font(.subheadline)
     }
 
     private var synopsis: String? {

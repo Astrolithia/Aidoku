@@ -16,6 +16,13 @@ struct CommunityMangaTagsChecks {
                    && CommunityMangaTags.search(for: " ") { _ in "should-not-link" } == nil,
                    "unsupported and blank tags never become browse links")
 
+        let author = CommunityMangaFilterSearch<String>.credit(" 作者甲 ", role: .author, supported: true) { "\($0)=\($1)" }
+        let artist = CommunityMangaFilterSearch<String>.credit("作者乙", role: .artist, supported: true) { "\($0)=\($1)" }
+        try expect(author?.filter == "author=作者甲" && author?.resultTitle == "作者：作者甲"
+                   && artist?.filter == "artist=作者乙", "each credited name opens the correct source-specific role filter")
+        try expect(CommunityMangaFilterSearch<String>.credit("作者乙", role: .artist, supported: false) { _, _ in "unexpected" } == nil,
+                   "without a declared author or artist capability there is no keyword fallback")
+
         let sizes = [CGSize(width: 40, height: 20), CGSize(width: 50, height: 22), CGSize(width: 70, height: 19)]
         let wrapped = CommunityMangaTagLayout(sizes: sizes, width: 96)
         try expect(wrapped.frames.map(\.origin) == [.zero, CGPoint(x: 46, y: 0), CGPoint(x: 0, y: 28)]

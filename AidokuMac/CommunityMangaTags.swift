@@ -3,16 +3,48 @@ import Foundation
 import CoreGraphics
 #endif
 
-nonisolated struct CommunityMangaTagSearch<Filter: Sendable>: Sendable {
+nonisolated enum CommunityMangaCreditRole: String, Sendable {
+    case author, artist
+
+    var title: String { self == .author ? "作者" : "作画" }
+}
+
+nonisolated struct CommunityMangaFilterSearch<Filter: Sendable>: Sendable {
+    enum Kind: Sendable {
+        case tag
+        case credit(CommunityMangaCreditRole)
+    }
+
     let title: String
     let filter: Filter
+    let kind: Kind
+
+    var resultTitle: String {
+        if case .credit(let role) = kind { return "\(role.title)：\(title)" }
+        return title
+    }
+
+    var emptyMessage: String {
+        switch kind {
+        case .tag: "没找到「\(title)」下的漫画。"
+        case .credit: "没找到「\(title)」的作品。"
+        }
+    }
+
+    static func credit(
+        _ name: String, role: CommunityMangaCreditRole, supported: Bool, makeFilter: (String, String) -> Filter
+    ) -> Self? {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard supported, !title.isEmpty else { return nil }
+        return .init(title: title, filter: makeFilter(role.rawValue, title), kind: .credit(role))
+    }
 }
 
 nonisolated enum CommunityMangaTags {
-    static func search<Filter: Sendable>(for tag: String, matching: (String) -> Filter?) -> CommunityMangaTagSearch<Filter>? {
+    static func search<Filter: Sendable>(for tag: String, matching: (String) -> Filter?) -> CommunityMangaFilterSearch<Filter>? {
         let title = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let filter = matching(title) else { return nil }
-        return .init(title: title, filter: filter)
+        return .init(title: title, filter: filter, kind: .tag)
     }
 
     static func displayNames(_ tags: [String]?) -> [String] {
