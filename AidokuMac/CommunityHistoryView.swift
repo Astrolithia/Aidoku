@@ -15,12 +15,13 @@ struct CommunityHistoryView: View {
     }
 
     private var historyList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let latestWorks = history.latestWorks
+        return VStack(alignment: .leading, spacing: 8) {
             if let error = openError ?? history.storageError {
                 Text(error).foregroundStyle(.red)
             }
 
-            if history.entries.isEmpty {
+            if latestWorks.isEmpty {
                 if history.storageError == nil {
                     ContentUnavailableView(
                         "没有阅读历史",
@@ -29,7 +30,7 @@ struct CommunityHistoryView: View {
                     )
                 }
             } else {
-                List(history.entries) { entry in
+                List(latestWorks, id: \.manga.id) { entry in
                     historyRow(entry)
                 }
                 .listStyle(.inset)
@@ -70,9 +71,9 @@ struct CommunityHistoryView: View {
         .contextMenu {
             Button(role: .destructive) {
                 openError = nil
-                history.remove(entry.id)
+                history.removeWork(entry.manga.id)
             } label: {
-                Label("删除这条历史", systemImage: "trash")
+                Label("从历史移除此作品", systemImage: "trash")
             }
             .disabled(openingID == entry.id)
         }

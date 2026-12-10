@@ -36,6 +36,10 @@ final class CommunityReadingHistory: ObservableObject {
         }
     }
 
+    var latestWorks: [CommunityHistoryEntry] {
+        CommunityHistoryList.latestPerWork(entries, work: { $0.manga.id }, lastReadAt: { $0.lastReadAt })
+    }
+
     var backupChapterIDs: Set<CommunityBackupReconciliation.ChapterID>? {
         guard storageError == nil else { return nil }
         return Set(entries.compactMap { entry in
@@ -59,8 +63,8 @@ final class CommunityReadingHistory: ObservableObject {
         save([entry] + Array(others.prefix(Self.maximumEntries - 1)))
     }
 
-    func remove(_ id: CommunityHistoryEntry.ID) {
-        save(entries.filter { $0.id != id })
+    func removeWork(_ id: CommunityLibraryEntry.ID) {
+        save(entries.filter { $0.manga.id != id })
     }
 
     private func save(_ updated: [CommunityHistoryEntry]) {
