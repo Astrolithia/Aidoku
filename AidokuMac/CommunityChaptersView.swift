@@ -58,6 +58,7 @@ struct CommunityChaptersView: View {
         let eligible = chapters.filter { !$0.locked && !completed.contains($0.key) && !scheduled.contains($0.key) }
         let nextUnread = nextUnreadDownloads(eligible)
         let canOpenDownloads = !eligible.isEmpty && downloads.canSchedule
+        let oldestReadableKey = chapters.last { !$0.locked && !$0.key.isEmpty }?.key
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button(backTitle, action: onBack)
@@ -119,7 +120,8 @@ struct CommunityChaptersView: View {
                         chapterRow(
                             chapter,
                             isDownloaded: completed.contains(chapter.key),
-                            isScheduled: scheduled.contains(chapter.key)
+                            isScheduled: scheduled.contains(chapter.key),
+                            hasPreviousChapters: !chapter.locked && !chapter.key.isEmpty && chapter.key != oldestReadableKey
                         )
                         .listRowSeparator(.visible, edges: .bottom)
                     }
@@ -179,7 +181,8 @@ struct CommunityChaptersView: View {
     private func chapterRow(
         _ chapter: AidokuMacRunner.Chapter,
         isDownloaded: Bool,
-        isScheduled: Bool
+        isScheduled: Bool,
+        hasPreviousChapters: Bool
     ) -> some View {
         let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
         return CommunityChapterRow(
@@ -190,6 +193,7 @@ struct CommunityChaptersView: View {
             canDownload: downloads.canSchedule,
             progress: progress(for: chapter),
             onProgressChange: refreshContinuation,
+            onMarkPreviousRead: hasPreviousChapters ? { markPreviousRead(before: chapter.key) } : nil,
             onDownload: { enqueue([chapter]) }
         ) {
             openChapter(chapter)
@@ -223,11 +227,20 @@ struct CommunityChaptersView: View {
     }
 
     private func progress(for chapter: AidokuMacRunner.Chapter) -> CommunityChapterProgress {
-        CommunityChapterProgress(
-            sourceID: loaded.source.key,
-            mangaKey: manga.key,
-            chapterKey: chapter.key
+        progress(forKey: chapter.key)
+    }
+
+    private func progress(forKey chapterKey: String) -> CommunityChapterProgress {
+        CommunityChapterProgress(sourceID: loaded.source.key, mangaKey: manga.key, chapterKey: chapterKey)
+    }
+
+    private func markPreviousRead(before key: String) {
+        let affected = CommunityChapterReadBatch.unreadKeysBefore(
+            key, in: chapters, key: \.key, isLocked: \.locked, isRead: { progress(forKey: $0).isCompleted }
         )
+        guard !affected.isEmpty else { return }
+        for key in affected { progress(forKey: key).markRead() }
+        refreshContinuation()
     }
 
     private func refreshContinuation() {
@@ -338,6 +351,7 @@ private struct CommunityChapterRow: View {
     let canDownload: Bool
     let progress: CommunityChapterProgress
     let onProgressChange: () -> Void
+    let onMarkPreviousRead: (() -> Void)?
     let onDownload: () -> Void
     let onOpen: () -> Void
 
@@ -353,6 +367,7 @@ private struct CommunityChapterRow: View {
         canDownload: Bool,
         progress: CommunityChapterProgress,
         onProgressChange: @escaping () -> Void,
+        onMarkPreviousRead: (() -> Void)?,
         onDownload: @escaping () -> Void,
         onOpen: @escaping () -> Void
     ) {
@@ -363,6 +378,7 @@ private struct CommunityChapterRow: View {
         self.canDownload = canDownload
         self.progress = progress
         self.onProgressChange = onProgressChange
+        self.onMarkPreviousRead = onMarkPreviousRead
         self.onDownload = onDownload
         self.onOpen = onOpen
         _savedPageIndex = AppStorage(progress.pageKey)
@@ -410,6 +426,12 @@ private struct CommunityChapterRow: View {
                 onProgressChange()
             }
             .disabled(!isCompleted && savedPageIndex == nil && importedResume.isEmpty)
+
+            if let onMarkPreviousRead {
+                Menu("此前章节") {
+                    Button("标为已读", systemImage: "checkmark.circle", action: onMarkPreviousRead)
+                }
+            }
         }
     }
 
