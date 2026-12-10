@@ -46,17 +46,24 @@ struct CommunityShelfFixtureChecks {
         var repeatCheck = Check()
         check(shelf, restored: true, snapshots: &snapshots, batch: &repeatCheck)
         try expect(repeatCheck.report.newChaptersByWork.isEmpty, "rechecking unchanged synthetic sources does not report new chapters again")
+        var offlineCheck = Check()
+        let stableSnapshot = snapshots[Book.stable.id]
+        check([.stable], restored: true, stableOffline: true, snapshots: &snapshots, batch: &offlineCheck)
+        try expect(offlineCheck.failures.map(\.id) == [Book.stable.id] && stableSnapshot == snapshots[Book.stable.id],
+                   "A's simulated disconnect fails the live catalogue without changing the last known catalogue")
+        try expect(Book.stable.catalogue(restored: true) == .available([3, 2, 1]), "reconnecting A restores its ordered catalogue")
         try checkRecovery()
         print("Offline shelf acceptance fixture checks passed")
     }
 
     private static func check(
-        _ books: [Book], restored: Bool, snapshots: inout [CommunityWorkRecovery.ID: CommunityLibraryChapterSnapshot], batch: inout Check
+        _ books: [Book], restored: Bool, stableOffline: Bool = false,
+        snapshots: inout [CommunityWorkRecovery.ID: CommunityLibraryChapterSnapshot], batch: inout Check
     ) {
         var observations: [Check.Observation] = []
         var failures: [Check.Failure] = []
         for book in books {
-            if case .available(let chapters) = book.catalogue(restored: restored), var snapshot = snapshots[book.id] {
+            if case .available(let chapters) = book.catalogue(restored: restored, stableOffline: stableOffline), var snapshot = snapshots[book.id] {
                 let keys = Set(chapters.map { String($0) })
                 observations.append(.init(work: book.id, change: snapshot.updateBadgeBaseline(with: keys)))
                 snapshot.replaceCatalogue(with: keys)

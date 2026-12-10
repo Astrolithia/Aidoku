@@ -2,10 +2,11 @@ import SwiftUI
 import AidokuMacRunner
 
 struct CommunityChaptersView: View {
-    let loaded: LoadedCommunitySource
+    private let suppliedSource: LoadedCommunitySource?
+    private let libraryEntry: CommunityLibraryEntry
     let manga: AidokuMacRunner.Manga
-    var backTitle = "返回搜索结果"
-    var showsLatestUpdates = false
+    let backTitle: String
+    let showsLatestUpdates: Bool
     let onBack: () -> Void
 
     private struct Continuation {
@@ -25,12 +26,14 @@ struct CommunityChaptersView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
+    @EnvironmentObject private var history: CommunityReadingHistory
     @Environment(CommunityReaderPresentation.self) private var reader
     @Environment(CommunityGlobalSearchNavigation.self) private var globalSearchNavigation
     @State private var libraryError: String?
     @State private var details: AidokuMacRunner.Manga?
     @State private var chapters: [AidokuMacRunner.Chapter] = []
     @State private var hasLoadedCatalogue = false
+    @State private var resolvedSource: LoadedCommunitySource?
     @State private var status: ChapterStatus = .loading
     @State private var retryRevision = 0
     @State private var showsVersionSearch = false
@@ -41,6 +44,26 @@ struct CommunityChaptersView: View {
     @State private var showsCategoryAssignment = false
     @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
 
+    init(loaded: LoadedCommunitySource, manga: AidokuMacRunner.Manga, onBack: @escaping () -> Void) {
+        suppliedSource = loaded
+        libraryEntry = CommunityLibraryEntry(source: loaded.source, manga: manga)
+        self.manga = manga
+        backTitle = "返回搜索结果"
+        showsLatestUpdates = false
+        self.onBack = onBack
+    }
+
+    init(saved: CommunityLibraryEntry, backTitle: String, showsLatestUpdates: Bool, onBack: @escaping () -> Void) {
+        suppliedSource = nil
+        libraryEntry = saved
+        manga = saved.manga
+        self.backTitle = backTitle
+        self.showsLatestUpdates = showsLatestUpdates
+        self.onBack = onBack
+    }
+
+    private var loaded: LoadedCommunitySource? { suppliedSource ?? resolvedSource }
+
     var body: some View {
         ZStack {
             chapterList
@@ -48,7 +71,7 @@ struct CommunityChaptersView: View {
                 .allowsHitTesting(detailsSearch == nil)
                 .accessibilityHidden(detailsSearch != nil)
                 .disabled(detailsSearch != nil)
-            if let detailsSearch {
+            if let detailsSearch, let loaded {
                 // Source results can themselves open a title's details; erase the recursive view type here.
                 AnyView(CommunitySourceContentView(loaded: loaded, detailsSearch: detailsSearch, backTitle: "返回作品详情") {
                     self.detailsSearch = nil
@@ -77,13 +100,15 @@ struct CommunityChaptersView: View {
     private var chapterList: some View {
         let mangaID = libraryEntry.id
         let isSaved = library.contains(mangaID)
-        let downloaded = downloadedKeys(for: mangaID)
+        let local = downloads.completed(for: mangaID)
+        let downloaded = Set(local.map { $0.chapter.key })
+        let showsOfflineList = !local.isEmpty && !hasOnlineReadableChapters
         let scheduled = scheduledKeys(for: mangaID)
         let unavailable = downloaded.union(scheduled)
         let eligible = chapters.filter { !$0.locked && !unavailable.contains($0.key) }
         let nextUnread = nextUnreadDownloads(eligible)
         let latestDownloadCount = latestUpdateDownloads(excluding: unavailable).count
-        let canOpenDownloads = !eligible.isEmpty && downloads.canSchedule
+        let canOpenDownloads = !showsOfflineList && !eligible.isEmpty && loaded != nil && downloads.canSchedule
         let oldestReadableKey = chapters.last { !$0.locked && !$0.key.isEmpty }?.key
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -133,11 +158,13 @@ struct CommunityChaptersView: View {
             List {
                 Section {
                     CommunityMangaDetailsHeader(
-                        manga: details ?? manga, sourceID: loaded.source.key, sourceName: loaded.source.name,
+                        manga: details ?? manga, sourceID: mangaID.sourceID, sourceName: libraryEntry.sourceName,
                         actionForTitle: globalSearchAction, actionForTag: tagAction, actionForCredit: creditAction,
                         actionForAuthorInSource: { sourceCreditAction(.author, $0) }
                     )
-                    if !chapters.isEmpty {
+                    if showsOfflineList {
+                        offlineContinuation(local)
+                    } else if !chapters.isEmpty {
                         continuationControl
                         latestUpdatesControl
                     }
@@ -145,7 +172,7 @@ struct CommunityChaptersView: View {
 
                 Section {
                     chapterStatus
-                    ForEach(chapters) { chapter in
+                    ForEach(showsOfflineList ? [] : chapters) { chapter in
                         chapterRow(
                             chapter,
                             isDownloaded: downloaded.contains(chapter.key),
@@ -156,10 +183,19 @@ struct CommunityChaptersView: View {
                         .listRowSeparator(.visible, edges: .bottom)
                     }
                 } header: {
-                    Text(chapters.isEmpty ? "章节" : "\(chapters.count.formatted()) 话")
+                    Text(showsOfflineList || chapters.isEmpty ? "章节" : "\(chapters.count.formatted()) 话")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .accessibilityAddTraits(.isHeader)
+                }
+
+                if showsOfflineList {
+                    Section("已下载 · 可离线阅读") {
+                        ForEach(local) { copy in
+                            chapterRow(copy.chapter, isDownloaded: true, isScheduled: false, isLatestUpdate: false,
+                                       hasPreviousChapters: false) { openOffline(copy.chapter) }
+                        }
+                    }
                 }
             }
             .listStyle(.inset)
@@ -172,6 +208,8 @@ struct CommunityChaptersView: View {
         }
     }
 
+    private var hasOnlineReadableChapters: Bool { chapters.contains { !$0.locked && !$0.key.isEmpty } }
+
     @ViewBuilder
     private var chapterStatus: some View {
         switch status {
@@ -180,7 +218,7 @@ struct CommunityChaptersView: View {
         case .ready:
             EmptyView()
         case .noReadableChapters:
-            Text("图源没有返回可显示的章节。").foregroundStyle(.secondary)
+            Text("图源当前没有返回可在线打开的章节。").foregroundStyle(.secondary)
         case .retry(let message):
             VStack(alignment: .leading, spacing: 8) {
                 Text(message).foregroundStyle(.secondary)
@@ -193,7 +231,7 @@ struct CommunityChaptersView: View {
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("查找当前版本", systemImage: "magnifyingglass") {
-                        versionKeyword = CommunityWorkRecovery.suggestedSearch(manga.title, from: loaded.source.key)
+                        versionKeyword = CommunityWorkRecovery.suggestedSearch(manga.title, from: libraryEntry.sourceID)
                         showsVersionSearch = true
                     }
                     .buttonStyle(.glassProminent)
@@ -214,7 +252,9 @@ struct CommunityChaptersView: View {
     }
 
     private func tagAction(_ tag: String) -> (() -> Void)? {
-        guard let target = CommunityMangaTags.search(for: tag, matching: loaded.source.matchingGenreFilter(for:)) else { return nil }
+        guard let loaded, let target = CommunityMangaTags.search(for: tag, matching: loaded.source.matchingGenreFilter(for:)) else {
+            return nil
+        }
         return { detailsSearch = target }
     }
 
@@ -223,6 +263,7 @@ struct CommunityChaptersView: View {
     }
 
     private func sourceCreditAction(_ role: CommunityMangaCreditRole, _ name: String) -> (() -> Void)? {
+        guard let loaded else { return nil }
         let supported = role == .author ? loaded.source.supportsAuthorSearch : loaded.source.supportsArtistSearch
         guard let target = CommunityMangaDetailsSearch<FilterValue>.credit(
             name, role: role, supported: supported,
@@ -260,6 +301,7 @@ struct CommunityChaptersView: View {
     }
 
     private func enqueue(_ chapters: [AidokuMacRunner.Chapter]) {
+        guard let loaded else { return }
         downloads.enqueue(from: loaded.source, manga: manga, chapters: chapters)
     }
 
@@ -268,7 +310,8 @@ struct CommunityChaptersView: View {
         isDownloaded: Bool,
         isScheduled: Bool,
         isLatestUpdate: Bool,
-        hasPreviousChapters: Bool
+        hasPreviousChapters: Bool,
+        onOpen: (() -> Void)? = nil
     ) -> some View {
         let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
         return CommunityChapterRow(
@@ -281,10 +324,9 @@ struct CommunityChaptersView: View {
             progress: progress(for: chapter),
             onProgressChange: refreshContinuation,
             onMarkPreviousRead: hasPreviousChapters ? { markPreviousRead(before: chapter.key) } : nil,
-            onDownload: { enqueue([chapter]) }
-        ) {
-            openChapter(chapter)
-        }
+            onDownload: { enqueue([chapter]) },
+            onOpen: onOpen ?? { openChapter(chapter) }
+        )
     }
 
     @ViewBuilder
@@ -347,11 +389,46 @@ struct CommunityChaptersView: View {
         )
     }
 
-    private func openChapter(_ chapter: AidokuMacRunner.Chapter) {
-        reader.open(
-            .online(loaded), manga: manga, chapter: chapter, chapters: chapters,
-            openedFromDetails: true, onClose: refreshContinuation
+    @ViewBuilder
+    private func offlineContinuation(_ copies: [CommunityChapterDownload]) -> some View {
+        let id = libraryEntry.id
+        let knownKeys = updates.readableChapterKeys(for: id).union(history.entries.lazy.filter { $0.manga.id == id }.map(\.chapterKey))
+        let key = CommunityOfflineChapters.resumeKey(
+            knownKeys: knownKeys, downloadedKeys: Set(copies.map { $0.chapter.key }),
+            lastReadAt: { progress(forKey: $0).lastReadAt }, isCompleted: { progress(forKey: $0).isCompleted }
         )
+        if let copy = copies.first(where: { $0.chapter.key == key }) {
+            HStack {
+                Button("离线续读", systemImage: "book") { openOffline(copy.chapter) }
+                    .buttonStyle(.glassProminent)
+                Text(copy.chapter.communityDisplayTitle)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func openChapter(_ chapter: AidokuMacRunner.Chapter) {
+        guard let loaded else { return }
+        let id = libraryEntry.id
+        let originForChapter: (AidokuMacRunner.Chapter) -> CommunityPageView.Origin = { chapter in
+            if let copy = downloads.completed(for: id, chapterKey: chapter.key) { return .downloaded(copy) }
+            return .online(loaded)
+        }
+        reader.open(
+            originForChapter(chapter), manga: manga, chapter: chapter, chapters: chapters,
+            openedFromDetails: true, originForChapter: originForChapter, onClose: refreshContinuation
+        )
+    }
+
+    private func openOffline(_ chapter: AidokuMacRunner.Chapter) {
+        guard let copy = downloads.completed(for: libraryEntry.id, chapterKey: chapter.key) else {
+            libraryError = "本话已没有完整下载。"
+            return
+        }
+        // A subset of saved chapters does not establish which chapter comes next.
+        reader.open(.downloaded(copy), manga: manga, chapter: copy.chapter, chapters: [copy.chapter], openedFromDetails: true,
+                    onClose: refreshContinuation)
     }
 
     private func progress(for chapter: AidokuMacRunner.Chapter) -> CommunityChapterProgress {
@@ -359,7 +436,7 @@ struct CommunityChaptersView: View {
     }
 
     private func progress(forKey chapterKey: String) -> CommunityChapterProgress {
-        CommunityChapterProgress(sourceID: loaded.source.key, mangaKey: manga.key, chapterKey: chapterKey)
+        CommunityChapterProgress(sourceID: libraryEntry.sourceID, mangaKey: libraryEntry.mangaKey, chapterKey: chapterKey)
     }
 
     private func markPreviousRead(before key: String) {
@@ -402,10 +479,6 @@ struct CommunityChaptersView: View {
         }
     }
 
-    private var libraryEntry: CommunityLibraryEntry {
-        CommunityLibraryEntry(source: loaded.source, manga: manga)
-    }
-
     private func toggleFavorite() {
         let entry = libraryEntry
         libraryError = nil
@@ -414,7 +487,8 @@ struct CommunityChaptersView: View {
                 try library.remove(entry.id)
                 updates.setOriginalUnavailable(false, for: entry.id)
             } else {
-                try library.add(CommunityLibraryEntry(source: loaded.source, manga: details ?? manga))
+                let entryToSave = loaded.map { CommunityLibraryEntry(source: $0.source, manga: details ?? manga) } ?? entry
+                try library.add(entryToSave)
                 if case .unavailable = status { updates.setOriginalUnavailable(true, for: entry.id) }
                 if hasLoadedCatalogue { updates.recordCatalogue(chapters, for: entry.id) }
             }
@@ -432,6 +506,19 @@ struct CommunityChaptersView: View {
         latestUpdatePlan = CommunityLatestChapterPlan()
         let id = libraryEntry.id
         do {
+            let loaded: LoadedCommunitySource
+            if let suppliedSource {
+                loaded = suppliedSource
+            } else {
+                resolvedSource = nil
+                guard CommunitySourceLoader.isInstalled(id.sourceID) else {
+                    status = .retry("图源「\(libraryEntry.sourceName)」未安装。")
+                    return
+                }
+                loaded = try await CommunitySourceLoader.openInstalled(id.sourceID)
+                try Task.checkCancellation()
+                resolvedSource = loaded
+            }
             let result = try await CommunitySavedWorkLookup.load(manga, from: loaded, includeDetails: true)
             guard !Task.isCancelled else { return }
             if let resolved = result.details { details = manga.copy(from: resolved) }
@@ -454,7 +541,7 @@ struct CommunityChaptersView: View {
             hasLoadedCatalogue = true
             if library.contains(id) { updates.recordCatalogue(available, for: id) }
             refreshContinuation()
-            status = chapters.isEmpty ? .noReadableChapters : .ready
+            status = hasOnlineReadableChapters ? .ready : .noReadableChapters
         } catch CommunitySavedWorkLookup.Failure.missingOriginal {
             guard !Task.isCancelled else { return }
             if library.contains(id) { updates.setOriginalUnavailable(true, for: id) }

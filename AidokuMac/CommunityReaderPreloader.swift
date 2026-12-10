@@ -94,7 +94,7 @@ final class CommunityReaderPreloader {
             guard case .image(let image) = page, image.size.width > 0, image.size.height > 0 else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            return .opening(CommunityWebtoonOpening(chapterKey: next.key, pages: pages, image: image))
+            return .opening(CommunityWebtoonOpening(chapterKey: next.key, location: .online(pages), image: image))
         case .text, .zipFile:
             return .openSeparately
         }

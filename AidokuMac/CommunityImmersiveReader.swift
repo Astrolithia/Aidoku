@@ -24,6 +24,7 @@ final class CommunityReaderPresentation {
         let chapter: AidokuMacRunner.Chapter
         let chapters: [AidokuMacRunner.Chapter]
         let openedFromDetails: Bool
+        let originForChapter: (AidokuMacRunner.Chapter) -> CommunityPageView.Origin
         let preloader: CommunityReaderPreloader
         let onClose: () -> Void
     }
@@ -36,12 +37,13 @@ final class CommunityReaderPresentation {
         chapter: AidokuMacRunner.Chapter,
         chapters: [AidokuMacRunner.Chapter],
         openedFromDetails: Bool = false,
+        originForChapter: ((AidokuMacRunner.Chapter) -> CommunityPageView.Origin)? = nil,
         onClose: @escaping () -> Void = {}
     ) {
         guard session == nil else { return }
         session = Session(
             origin: origin, manga: manga, chapter: chapter, chapters: chapters,
-            openedFromDetails: openedFromDetails,
+            openedFromDetails: openedFromDetails, originForChapter: originForChapter ?? { _ in origin },
             preloader: CommunityReaderPreloader(chapterKey: chapter.key), onClose: onClose
         )
     }
@@ -60,6 +62,7 @@ struct CommunityImmersiveReader: View {
     let onShowSynopsis: () -> Void
 
     private struct ChapterRoute {
+        let origin: CommunityPageView.Origin
         let chapter: AidokuMacRunner.Chapter
         let entry: CommunityReaderChapterEntry
         var handoff: CommunityReaderChapterHandoff?
@@ -76,13 +79,14 @@ struct CommunityImmersiveReader: View {
         self.session = session
         self.onClose = onClose
         self.onShowSynopsis = onShowSynopsis
-        _route = State(initialValue: ChapterRoute(chapter: session.chapter, entry: .resume))
+        _route = State(initialValue: ChapterRoute(origin: session.origin, chapter: session.chapter, entry: .resume))
     }
 
     var body: some View {
         let current = route
         CommunityPageView(
-            origin: session.origin,
+            origin: current.origin,
+            originForChapter: session.originForChapter,
             manga: session.manga,
             chapter: current.chapter,
             chapters: session.chapters,
@@ -94,7 +98,7 @@ struct CommunityImmersiveReader: View {
             onSelectChapter: { next, entry, handoff in
                 guard route.chapter.key == current.chapter.key else { return }
                 session.preloader.enterChapter(next.key)
-                route = ChapterRoute(chapter: next, entry: entry, handoff: handoff)
+                route = ChapterRoute(origin: session.originForChapter(next), chapter: next, entry: entry, handoff: handoff)
             },
             onBack: onClose,
             onShowSynopsis: onShowSynopsis

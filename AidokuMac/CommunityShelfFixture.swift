@@ -40,9 +40,9 @@ nonisolated enum CommunityShelfFixture {
         var savedCover: URL? { self == .missingCover ? nil : coverURL }
         var id: CommunityWorkRecovery.ID { .init(sourceID: source.rawValue, mangaKey: rawValue) }
 
-        func catalogue(restored: Bool) -> Catalogue {
+        func catalogue(restored: Bool, stableOffline: Bool = false) -> Catalogue {
             switch self {
-            case .stable: .available([3, 2, 1])
+            case .stable: stableOffline ? .offline : .available([3, 2, 1])
             case .intermittent: restored ? .available([2, 1]) : .offline
             case .missingCover: .available([1])
             case .missingOriginal: .missing

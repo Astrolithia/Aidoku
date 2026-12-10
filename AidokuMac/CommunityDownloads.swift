@@ -32,6 +32,10 @@ struct CommunityChapterDownload: Codable, Identifiable {
     let downloadedAt: Date
 
     var id: CommunityHistoryEntry.ID { .init(manga: manga.id, chapterKey: chapter.key) }
+
+    func pageFiles(in folder: URL) -> [URL] {
+        pageKinds.enumerated().map { $0.element.file(in: folder, at: $0.offset) }
+    }
 }
 
 @MainActor
@@ -103,6 +107,15 @@ final class CommunityDownloads: ObservableObject {
             storageError = "读取下载列表失败：\(error.localizedDescription)"
         }
         restoreQueue()
+    }
+
+    func completed(for work: CommunityLibraryEntry.ID) -> [CommunityChapterDownload] {
+        entries.filter { $0.manga.id == work && !$0.chapter.key.isEmpty && !$0.chapter.locked }
+    }
+
+    func completed(for work: CommunityLibraryEntry.ID, chapterKey: String) -> CommunityChapterDownload? {
+        guard !chapterKey.isEmpty else { return nil }
+        return entries.first { $0.manga.id == work && $0.chapter.key == chapterKey && !$0.chapter.locked }
     }
 
     func enqueue(
@@ -362,7 +375,7 @@ final class CommunityDownloads: ObservableObject {
             guard let id = UUID(uuidString: directory.lastPathComponent),
                   let data = try? Data(contentsOf: directory.appendingPathComponent("chapter.json")),
                   let entry = try? decoder.decode(CommunityChapterDownload.self, from: data),
-                  id == entry.folderID, !entry.pageKinds.isEmpty else { return nil }
+                  id == entry.folderID, CommunityOfflineChapters.containsEveryPage(entry.pageFiles(in: directory)) else { return nil }
             return entry
         }
         var ids: Set<CommunityHistoryEntry.ID> = []

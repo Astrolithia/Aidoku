@@ -90,6 +90,7 @@ struct CommunityPageView: View {
     }
 
     let origin: Origin
+    let originForChapter: (AidokuMacRunner.Chapter) -> Origin
     let manga: AidokuMacRunner.Manga
     let chapter: AidokuMacRunner.Chapter
     let chapters: [AidokuMacRunner.Chapter]
@@ -136,6 +137,7 @@ struct CommunityPageView: View {
 
     init(
         origin: Origin,
+        originForChapter: @escaping (AidokuMacRunner.Chapter) -> Origin,
         manga: AidokuMacRunner.Manga,
         chapter: AidokuMacRunner.Chapter,
         chapters: [AidokuMacRunner.Chapter],
@@ -149,6 +151,7 @@ struct CommunityPageView: View {
         onShowSynopsis: @escaping () -> Void
     ) {
         self.origin = origin
+        self.originForChapter = originForChapter
         self.manga = manga
         self.chapter = chapter
         self.chapters = chapters
@@ -157,10 +160,9 @@ struct CommunityPageView: View {
         self.chapterEntry = chapterEntry
         if case .manga(let turn) = chapterHandoff { _pendingChapterTurn = State(initialValue: turn) }
         if case .webtoon(let webtoonHandoff) = chapterHandoff, webtoonHandoff.opening.chapterKey == chapter.key,
-           !webtoonHandoff.opening.pages.isEmpty, case .online(let loaded) = origin {
+           let locations = Self.bridgeLocations(webtoonHandoff.opening, from: origin), !locations.isEmpty {
             loadedFromBridge = true
             _pendingWebtoonHandoff = State(initialValue: webtoonHandoff)
-            let locations = webtoonHandoff.opening.pages.map { PageLocation.online($0, loaded.source) }
             // The opening is already on screen. Enter with the same decoded pixels rather than a loading view.
             _pages = State(initialValue: locations)
             _hasImagePageList = State(initialValue: locations.allSatisfy(\.isImagePage))
@@ -177,6 +179,21 @@ struct CommunityPageView: View {
         self.onBack = onBack
         self.onShowSynopsis = onShowSynopsis
         overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
+    }
+
+    private static func downloadLocations(_ download: CommunityChapterDownload, in folder: URL) -> [PageLocation] {
+        zip(download.pageFiles(in: folder), download.pageKinds).map { .downloaded($0, $1) }
+    }
+
+    private static func bridgeLocations(_ opening: CommunityWebtoonOpening, from origin: Origin) -> [PageLocation]? {
+        switch (opening.location, origin) {
+        case (.online(let pages), .online(let loaded)):
+            pages.map { .online($0, loaded.source) }
+        case (.downloaded(let folderID, let folder), .downloaded(let download)) where folderID == download.folderID:
+            downloadLocations(download, in: folder)
+        default:
+            nil
+        }
     }
 
     private var preferredReadingMode: CommunityMangaPreferences.ReadingMode { overrides.mode ?? defaults.mode }
@@ -271,7 +288,11 @@ struct CommunityPageView: View {
                 .onChange(of: visibleSpread) { _, _ in imageZooms.removeAll() }
                 .onChange(of: preloadWindow(for: visibleSpread), initial: true) { _, window in
                     guard case .online(let loaded) = origin else { return }
-                    preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: nextChapter)
+                    let onlineNext = nextChapter.flatMap { next -> AidokuMacRunner.Chapter? in
+                        if case .online = originForChapter(next) { return next }
+                        return nil
+                    }
+                    preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: onlineNext)
                 }
         }
         .background(novel == nil ? mangaPaperColor : .clear)
@@ -556,9 +577,21 @@ struct CommunityPageView: View {
     }
 
     private var webtoonSuccessor: CommunityWebtoonView.Successor? {
-        guard case .online(let loaded) = origin, let nextChapter else { return nil }
+        guard let nextChapter else { return nil }
         return CommunityWebtoonView.Successor(title: nextChapter.communityDisplayTitle) {
-            try await preloader.webtoonPreview(after: chapter.key, source: loaded.source, manga: manga, next: nextChapter)
+            switch originForChapter(nextChapter) {
+            case .online(let loaded):
+                return try await preloader.webtoonPreview(after: chapter.key, source: loaded.source, manga: manga, next: nextChapter)
+            case .downloaded(let copy):
+                try Task.checkCancellation()
+                guard let first = copy.pageKinds.first else { throw CocoaError(.fileReadCorruptFile) }
+                guard first == .png else { return .openSeparately }
+                let folder = try CommunityDownloads.folder(for: copy.folderID)
+                guard CommunityOfflineChapters.containsEveryPage(copy.pageFiles(in: folder)),
+                      case .image(let image) = try first.read(from: first.file(in: folder, at: 0)),
+                      image.size.width > 0, image.size.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                return .opening(.init(chapterKey: nextChapter.key, location: .downloaded(folderID: copy.folderID, folder: folder), image: image))
+            }
         }
     }
 
@@ -1007,9 +1040,13 @@ struct CommunityPageView: View {
                 list = online.map { .online($0, loaded.source) }
             case .downloaded(let download):
                 let folder = try CommunityDownloads.folder(for: download.folderID)
-                list = download.pageKinds.enumerated().map { index, kind in
-                    .downloaded(kind.file(in: folder, at: index), kind)
+                guard CommunityOfflineChapters.containsEveryPage(download.pageFiles(in: folder)) else {
+                    pendingChapterTurn = nil
+                    isAutoScrolling = false
+                    status = "本话下载不完整，请删除后重新下载。"
+                    return
                 }
+                list = Self.downloadLocations(download, in: folder)
             }
             guard !Task.isCancelled else { return }
 

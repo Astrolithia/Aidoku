@@ -101,6 +101,10 @@ final class CommunityLibraryUpdates: ObservableObject {
         catalogueRevision &+= 1
     }
 
+    func readableChapterKeys(for id: CommunityLibraryEntry.ID) -> Set<String> {
+        snapshots[id]?.readable ?? []
+    }
+
     /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
     func recordCatalogue(_ chapters: [AidokuMacRunner.Chapter], for id: CommunityLibraryEntry.ID) {
         guard !loadFailed else { return }

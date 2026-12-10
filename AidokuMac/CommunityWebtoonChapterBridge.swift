@@ -3,8 +3,13 @@ import AppKit
 import SwiftUI
 
 struct CommunityWebtoonOpening {
+    enum Location {
+        case online([AidokuMacRunner.Page])
+        case downloaded(folderID: UUID, folder: URL)
+    }
+
     let chapterKey: String
-    let pages: [AidokuMacRunner.Page]
+    let location: Location
     let image: NSImage
 
     var ratio: CGFloat { image.size.height / image.size.width }

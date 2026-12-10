@@ -6,8 +6,15 @@ import SwiftUI
 @MainActor
 enum CommunityShelfAcceptance {
     private(set) static var restored = false
+    private(set) static var stableOffline = false
 
     static func restoreSource() { restored = true }
+    static func disconnectStableBook() { stableOffline = true }
+    static func reconnectStableBook() { stableOffline = false }
+
+    static func catalogue(for book: CommunityShelfFixture.Book) -> CommunityShelfFixture.Catalogue {
+        book.catalogue(restored: restored, stableOffline: stableOffline)
+    }
 
     private static var icon: URL { CommunityShelfFixture.root.appendingPathComponent("test-chart.png") }
 
@@ -74,9 +81,8 @@ private nonisolated struct FixtureRunner: AidokuMacRunner.Runner {
 
     func getMangaUpdate(manga: Manga, needsDetails: Bool, needsChapters: Bool) async throws -> Manga {
         guard let book = CommunityShelfFixture.Book(rawValue: manga.key), book.source == source else { throw SourceError.unimplemented }
-        let restored = await CommunityShelfAcceptance.restored
         var updated = manga
-        switch book.catalogue(restored: restored) {
+        switch await CommunityShelfAcceptance.catalogue(for: book) {
         case .offline: throw SourceError.networkError
         case .missing:
             if needsDetails { throw SourceError.message("Synthetic missing original") }
@@ -98,6 +104,9 @@ private nonisolated struct FixtureRunner: AidokuMacRunner.Runner {
     }
 
     func getPageList(manga: Manga, chapter: Chapter) async throws -> [AidokuMacRunner.Page] {
+        guard let book = CommunityShelfFixture.Book(rawValue: manga.key), book.source == source,
+              case .available(let chapters) = await CommunityShelfAcceptance.catalogue(for: book),
+              chapters.contains(where: { String($0) == chapter.key }) else { throw SourceError.networkError }
         guard let image = PlatformImage(data: CommunityShelfFixture.image) else { throw URLError(.cannotDecodeContentData) }
         return Array(repeating: AidokuMacRunner.Page(content: .image(image)), count: 3)
     }
@@ -107,6 +116,9 @@ struct CommunityShelfAcceptanceCommands: Commands {
     var body: some Commands {
         CommandMenu("验收") {
             Button("恢复模拟图源 B", action: CommunityShelfAcceptance.restoreSource)
+            Divider()
+            Button("模拟 A 断线", action: CommunityShelfAcceptance.disconnectStableBook)
+            Button("恢复 A 连线", action: CommunityShelfAcceptance.reconnectStableBook)
         }
     }
 }

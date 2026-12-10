@@ -5,7 +5,6 @@ import SwiftUI
 struct CommunityLibraryView: View {
     private struct Selection {
         let entry: CommunityLibraryEntry
-        let loaded: LoadedCommunitySource
         let showsLatestUpdates: Bool
     }
 
@@ -45,7 +44,6 @@ struct CommunityLibraryView: View {
     @State private var categoryFilter: UUID?
     @State private var categorySheet: CategorySheet?
     @State private var selection: Selection?
-    @State private var openingID: CommunityLibraryEntry.ID?
     @State private var errorMessage: String?
 
     private let coverColumns = [
@@ -69,8 +67,7 @@ struct CommunityLibraryView: View {
 
             if let selection {
                 CommunityChaptersView(
-                    loaded: selection.loaded,
-                    manga: selection.entry.manga,
+                    saved: selection.entry,
                     backTitle: "返回书库",
                     showsLatestUpdates: selection.showsLatestUpdates
                 ) {
@@ -439,18 +436,11 @@ struct CommunityLibraryView: View {
         let unavailable = updates.unavailableWorks.contains(entry.id)
         let unreadLabel = unavailable ? "原版本不可用" : unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
         return Button {
-            Task { await open(entry) }
+            errorMessage = nil
+            selection = Selection(entry: entry, showsLatestUpdates: chapterFilter == .latestUpdates)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 CommunityMangaCover(cover: entry.cover)
-                    .overlay {
-                        if openingID == entry.id {
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(10)
-                                .background(.regularMaterial, in: Circle())
-                        }
-                    }
                     .accessibilityHidden(true)
                     .overlay(alignment: .topLeading) {
                         if badgeCount > 0 && !unavailable {
@@ -489,12 +479,10 @@ struct CommunityLibraryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(openingID != nil)
         .help("\(entry.title) · \(unreadLabel)")
         .accessibilityValue(unreadLabel)
         .contextMenu {
             Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
-                .disabled(openingID != nil)
             if newCount > 0 {
                 Button("清除累计新章提示", systemImage: "checkmark.circle") {
                     updates.clearBadge(for: entry.id)
@@ -505,27 +493,6 @@ struct CommunityLibraryView: View {
             } label: {
                 Label("移出书库", systemImage: "bookmark.slash")
             }
-            .disabled(openingID != nil)
-        }
-    }
-
-    private func open(_ entry: CommunityLibraryEntry) async {
-        guard openingID == nil else { return }
-        errorMessage = nil
-
-        guard CommunitySourceLoader.isInstalled(entry.sourceID) else {
-            errorMessage = "图源「\(entry.sourceName)」未安装，请先到社区图源安装。"
-            return
-        }
-
-        let showsLatestUpdates = chapterFilter == .latestUpdates
-        openingID = entry.id
-        defer { openingID = nil }
-        do {
-            let loaded = try await CommunitySourceLoader.openInstalled(entry.sourceID)
-            selection = Selection(entry: entry, loaded: loaded, showsLatestUpdates: showsLatestUpdates)
-        } catch {
-            errorMessage = "打开漫画失败：\(error.localizedDescription)"
         }
     }
 
