@@ -2,39 +2,25 @@ import CoreGraphics
 import SwiftUI
 
 struct OPDSView: View {
+    @Bindable var session: OPDSWindowSession
     let onShowLocalShelf: () -> Void
-
-    private struct Page: Identifiable {
-        let id = UUID()
-        let feed: OPDSCatalogue
-    }
 
     private let columns = [GridItem(.adaptive(minimum: 122, maximum: 172), spacing: 16, alignment: .top)]
 
     @EnvironmentObject private var shelf: LocalComicShelf
-    @State private var address = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var client: OPDSClient?
-    @State private var route: [Page] = []
-    @State private var work: Task<Void, Never>?
-    @State private var status: String?
-    @State private var downloadingCard: Int?
-    @State private var notice: String?
-    @State private var failure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let status, downloadingCard == nil {
+            if let status = session.status, session.downloadingCard == nil {
                 HStack {
                     ProgressView(status).controlSize(.small)
-                    Button("取消", action: cancelWork)
+                    Button("取消", action: session.cancelWork)
                 }
             }
-            if let failure {
+            if let failure = session.failure {
                 Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
-            if let page = route.last, let client {
+            if let page = session.route.last, let client = session.client {
                 catalogue(page.feed, client: client).id(page.id)
             } else {
                 connectionForm
@@ -42,39 +28,35 @@ struct OPDSView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle(route.last?.feed.title ?? "OPDS")
-        .onDisappear(perform: disconnect)
+        .navigationTitle(session.route.last?.feed.title ?? "OPDS")
     }
 
     private var connectionForm: some View {
         Form {
-            TextField("目录地址", text: $address, prompt: Text("https://example.org/opds/index.xml"))
-            TextField("账号", text: $username)
-            SecureField("密码", text: $password)
+            TextField("目录地址", text: $session.address, prompt: Text("https://example.org/opds/index.xml"))
+            TextField("账号", text: $session.username)
+            SecureField("密码", text: $session.password)
             Text("支持 OPDS 1.x 和 HTTP Basic 登录。账号密码仅在本次连接中使用。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Button("连接", systemImage: "link", action: connect)
+            Button("连接", systemImage: "link", action: session.connect)
                 .buttonStyle(.glassProminent)
-                .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .frame(maxWidth: 480)
-        .disabled(work != nil)
+        .disabled(session.isWorking)
     }
 
     private func catalogue(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                if route.count > 1 {
-                    Button("返回", systemImage: "chevron.left") {
-                        _ = route.popLast()
-                        failure = nil
-                    }
+                if session.route.count > 1 {
+                    Button("返回", systemImage: "chevron.left", action: session.goBack)
                     .buttonStyle(.glass)
                     .keyboardShortcut(.cancelAction)
-                    .disabled(work != nil)
+                    .disabled(session.isWorking)
                 }
-                if let notice {
+                if let notice = session.notice {
                     Label(notice, systemImage: "checkmark.circle")
                         .font(.callout)
                         .lineLimit(1)
@@ -83,7 +65,7 @@ struct OPDSView: View {
                         .buttonStyle(.glass)
                 }
                 Spacer()
-                Button("断开连接", action: disconnect)
+                Button("断开连接", action: session.disconnect)
                     .buttonStyle(.glass)
             }
             ScrollView {
@@ -98,9 +80,9 @@ struct OPDSView: View {
                     }
                 }
                 if let next = feed.next {
-                    Button("下一页", systemImage: "chevron.right") { browse(next) }
+                    Button("下一页", systemImage: "chevron.right") { session.browse(next) }
                         .buttonStyle(.glass)
-                        .disabled(work != nil)
+                        .disabled(session.isWorking)
                         .padding(.top, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -111,12 +93,12 @@ struct OPDSView: View {
     private func card(_ entry: OPDSCatalogue.Entry, index: Int, client: OPDSClient) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let directory = entry.directory {
-                Button { browse(directory) } label: {
+                Button { session.browse(directory) } label: {
                     cardFace(entry, client: client)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(work != nil)
+                .disabled(session.isWorking)
                 .help("打开目录：\(entry.title)")
             } else {
                 cardFace(entry, client: client)
@@ -134,7 +116,7 @@ struct OPDSView: View {
 
     private func downloadControl(_ archive: URL, title: String, index: Int) -> some View {
         Group {
-            if downloadingCard == index {
+            if session.downloadingCard == index {
                 HStack(spacing: 5) {
                     ProgressView()
                         .controlSize(.small)
@@ -142,16 +124,16 @@ struct OPDSView: View {
                     Text("下载中")
                         .font(.caption)
                         .lineLimit(1)
-                    Button("取消下载", systemImage: "xmark", action: cancelWork)
+                    Button("取消下载", systemImage: "xmark", action: session.cancelWork)
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                         .controlSize(.mini)
                 }
             } else {
-                Button("下载 CBZ", systemImage: "arrow.down.circle") { download(archive, title: title, index: index) }
+                Button("下载 CBZ", systemImage: "arrow.down.circle") { session.download(archive, title: title, index: index, into: shelf) }
                     .buttonStyle(.glass)
                     .controlSize(.small)
-                    .disabled(work != nil)
+                    .disabled(session.isWorking)
                     .help("下载《\(title)》到本地书库")
             }
         }
@@ -167,85 +149,6 @@ struct OPDSView: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-    }
-
-    private func connect() {
-        guard work == nil else { return }
-        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let candidate = OPDSClient(url: url, username: username, password: password) else {
-            failure = OPDSClient.Failure.address.localizedDescription
-            return
-        }
-        start("正在连接…") {
-            do {
-                let feed = try await candidate.catalogue(at: url)
-                try Task.checkCancellation()
-                client = candidate
-                route = [Page(feed: feed)]
-                password = ""
-            } catch {
-                candidate.disconnect()
-                throw error
-            }
-        }
-    }
-
-    private func browse(_ url: URL) {
-        guard let client else { return }
-        start("正在读取目录…") {
-            let feed = try await client.catalogue(at: url)
-            try Task.checkCancellation()
-            route.append(Page(feed: feed))
-        }
-    }
-
-    private func download(_ url: URL, title: String, index: Int) {
-        guard let client, work == nil else { return }
-        downloadingCard = index
-        start("正在下载 CBZ…") {
-            let file = try await client.download(url)
-            defer { try? FileManager.default.removeItem(at: file) }
-            try Task.checkCancellation()
-            try shelf.importOPDSArchive(file, title: title)
-            notice = "《\(title)》已加入本地书库。"
-        }
-    }
-
-    private func start(_ message: String, action: @escaping @MainActor () async throws -> Void) {
-        guard work == nil else { return }
-        failure = nil
-        notice = nil
-        status = message
-        work = Task { @MainActor in
-            defer {
-                status = nil
-                downloadingCard = nil
-                work = nil
-            }
-            do { try await action() }
-            catch {
-                if !Task.isCancelled {
-                    // Foundation transport errors may embed the original URL, so do not display those verbatim.
-                    if let error = error as? OPDSClient.Failure { failure = error.localizedDescription }
-                    else if let error = error as? OPDSCatalogue.Failure { failure = error.localizedDescription }
-                    else if let error = error as? OPDSDownloadRoute.Failure { failure = error.localizedDescription }
-                    else { failure = "操作失败。请检查网络、目录地址或本地存储后重试。" }
-                }
-            }
-        }
-    }
-
-    private func cancelWork() { work?.cancel() }
-
-    private func disconnect() {
-        cancelWork()
-        client?.disconnect()
-        client = nil
-        route = []
-        username = ""
-        password = ""
-        notice = nil
-        failure = nil
     }
 }
 

@@ -41,6 +41,7 @@ struct ContentView: View {
     @State private var selection: Destination? = .library
     @State private var shelfScope = CommunityLibraryView.ShelfScope.community
     @State private var reader = CommunityReaderPresentation()
+    @State private var opdsSession = OPDSWindowSession()
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
     @State private var synopsis: CommunityReaderSynopsis?
 
@@ -72,7 +73,10 @@ struct ContentView: View {
             if id != nil { selection = .search }
         }
         .frame(minWidth: 660, minHeight: 440)
-        .onDisappear { reader.close() }
+        .onDisappear {
+            reader.close()
+            opdsSession.disconnect()
+        }
         .sheet(item: $synopsis) { CommunityReaderSynopsisView(synopsis: $0) }
     }
 
@@ -113,7 +117,7 @@ struct ContentView: View {
             case .localReader:
                 LocalReaderView()
             case .opds:
-                OPDSView {
+                OPDSView(session: opdsSession) {
                     shelfScope = .local
                     selection = .library
                 }
