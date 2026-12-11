@@ -7,6 +7,7 @@ on:
 
 jobs:
   update-source:
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'aidokumac-v')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

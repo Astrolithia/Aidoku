@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['aidokumac-v*']
     paths:
       - '.github/workflows/build-mac-dmg.yml'
       - 'AidokuMac/**'
@@ -17,19 +18,37 @@ permissions:
 
 concurrency:
   group: mac-dmg-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 jobs:
   dmg:
     runs-on: xcode-27
     timeout-minutes: 30
+    outputs:
+      artifact_name: ${{ steps.package.outputs.name }}
+      commit: ${{ steps.package.outputs.commit }}
     env:
       AIDOKU_CI_PACKAGING: '1'
     steps:
       - name: Check out the build revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Validate the release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^aidokumac-v[0-9]+[.][0-9]+([.][0-9]+)?(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo '::error::Use a tag such as aidokumac-v1.0 or aidokumac-v1.0.0-rc.1.'
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo '::error::The release tag must point to a commit on main.'
+            exit 1
+          fi
 
       - name: Select Xcode 27
         shell: bash
@@ -62,8 +81,19 @@ jobs:
             echo '::error::Expected one AidokuMac DMG.'
             exit 1
           fi
+          revision=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            app_version=${images[0]#AidokuMac-}
+            app_version=${app_version%-${revision:0:8}-arm64.dmg}
+            release_version=${GITHUB_REF_NAME#aidokumac-v}
+            release_version=${release_version%%-*}
+            if [[ "$app_version" != "$release_version" && "$app_version.0" != "$release_version" && "$app_version" != "$release_version.0" ]]; then
+              echo '::error::The Mac release tag must match the packaged app version (ignoring a trailing .0).'
+              exit 1
+            fi
+          fi
           /usr/bin/shasum -a 256 "${images[0]}" > SHA256SUMS.txt
-          printf 'name=%s\n' "${images[0]%.dmg}" >> "$GITHUB_OUTPUT"
+          printf 'name=%s\ncommit=%s\n' "${images[0]%.dmg}" "$revision" >> "$GITHUB_OUTPUT"
           printf '### Verified macOS build\n\n`%s`\n\nAd-hoc signed, not notarized.\n' "${images[0]}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload DMG and checksum
@@ -76,3 +106,69 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  draft-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/aidokumac-v')
+    needs: dmg
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified DMG
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.dmg.outputs.artifact_name }}
+          path: dmg
+
+      - name: Create a draft Mac release
+        shell: bash
+        working-directory: dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_COMMIT: ${{ needs.dmg.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          shopt -s nullglob
+          images=(AidokuMac-*-arm64.dmg)
+          if [[ ${#images[@]} -ne 1 || ! -f SHA256SUMS.txt ]]; then
+            echo '::error::Expected one DMG and its checksum from the build job.'
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS.txt
+
+          # GitHub may return a tag object for annotated tags; verify the commit before attaching files.
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object | [.type, .sha] | @tsv')
+          read -r type object_sha <<< "$object"
+          for ((depth = 0; depth < 4; depth++)); do
+            [[ "$type" == tag ]] || break
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha" --jq '.object | [.type, .sha] | @tsv')
+            read -r type object_sha <<< "$object"
+          done
+          if [[ "$type" != commit || "$object_sha" != "$BUILT_COMMIT" ]]; then
+            echo '::error::The release tag no longer points to the verified commit.'
+            exit 1
+          fi
+
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -ces --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          count=$(jq 'length' <<< "$existing")
+          if [[ "$count" -ne 0 ]]; then
+            if [[ "$count" -eq 1 ]] && jq -e --arg dmg "${images[0]}" '
+              .[0].assets | map(select(.state == "uploaded") | .name) | contains([$dmg, "SHA256SUMS.txt"])
+            ' <<< "$existing" > /dev/null; then
+              echo "The release already has these files; no changes made."
+              jq -r '.[0].html_url' <<< "$existing" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo '::error::A release already exists but its assets do not match. Inspect it manually; nothing will be replaced.'
+            exit 1
+          fi
+
+          release_version=${tag#aidokumac-}
+          release_options=(--draft --verify-tag --latest=false --title "AidokuMac $release_version")
+          if [[ "$release_version" == *-* ]]; then release_options+=(--prerelease); fi
+          release_url=$(gh release create "$tag" "${images[0]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            "${release_options[@]}" --notes 'AidokuMac for Apple silicon, macOS 27 or later. Ad-hoc signed, not notarized. Verify the DMG with SHA256SUMS.txt before installing.')
+          printf '### Draft macOS release\n\n%s\n\nNothing has been published.\n' "$release_url" >> "$GITHUB_STEP_SUMMARY"
