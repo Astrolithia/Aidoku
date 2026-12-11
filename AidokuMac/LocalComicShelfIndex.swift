@@ -5,6 +5,7 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         let id: UUID
         let title: String
         var bookmark: Data
+        let managedArchive: Bool?
     }
 
     private(set) var entries: [Entry] = []
@@ -15,8 +16,8 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         return entries.first { resolve($0.bookmark)?.standardizedFileURL.path == path }
     }
 
-    mutating func insert(title: String, bookmark: Data) -> Entry {
-        let entry = Entry(id: UUID(), title: title, bookmark: bookmark)
+    mutating func insert(title: String, bookmark: Data, managedArchive: Bool? = nil) -> Entry {
+        let entry = Entry(id: UUID(), title: title, bookmark: bookmark, managedArchive: managedArchive)
         entries.insert(entry, at: 0)
         return entry
     }

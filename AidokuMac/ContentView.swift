@@ -8,6 +8,7 @@ struct ContentView: View {
         case history
         case downloads
         case localReader
+        case opds
         case settings
 
         var title: String {
@@ -18,6 +19,7 @@ struct ContentView: View {
             case .history: "历史"
             case .downloads: "下载"
             case .localReader: "本地阅读"
+            case .opds: "OPDS"
             case .settings: "设置"
             }
         }
@@ -30,6 +32,7 @@ struct ContentView: View {
             case .history: "clock"
             case .downloads: "arrow.down.circle"
             case .localReader: "folder"
+            case .opds: "externaldrive.connected.to.line.below"
             case .settings: "gearshape"
             }
         }
@@ -86,6 +89,7 @@ struct ContentView: View {
                     sidebarRow(.browse)
                     sidebarRow(.search)
                     sidebarRow(.localReader)
+                    sidebarRow(.opds)
                 }
                 Section("应用") {
                     sidebarRow(.settings)
@@ -109,6 +113,11 @@ struct ContentView: View {
                 CommunityDownloadsView()
             case .localReader:
                 LocalReaderView(session: $localSession)
+            case .opds:
+                OPDSView {
+                    shelfScope = .local
+                    selection = .library
+                }
             case .settings:
                 CommunityReadingSettingsView()
             }

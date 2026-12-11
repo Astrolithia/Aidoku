@@ -77,11 +77,11 @@ struct LocalComicShelfView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            Button("移出书库", systemImage: "bookmark.slash", role: .destructive) {
+                            Button(entry.managedArchive == true ? "移除下载" : "移出书库", systemImage: "bookmark.slash", role: .destructive) {
                                 do { try shelf.remove(entry.id) }
                                 catch { errorMessage = "未能移出书库：\(error.localizedDescription)" }
                             }
-                            .help("只会移除书库条目，不会删除本地文件")
+                            .help(entry.managedArchive == true ? "从书库移除并删除 App 内的下载副本" : "只会移除书库条目，不会删除本地文件")
                         }
                     }
                     .listStyle(.inset)

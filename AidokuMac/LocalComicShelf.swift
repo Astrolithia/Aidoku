@@ -1,9 +1,11 @@
 import Combine
 import Foundation
+import ZIPFoundation
 
 @MainActor
 final class LocalComicShelf: ObservableObject {
     typealias Entry = LocalComicShelfIndex.Entry
+    static let maxManagedPageBytes = 32 * 1024 * 1024
 
     @Published private(set) var index = LocalComicShelfIndex()
     private(set) var loadError: Error?
@@ -34,6 +36,45 @@ final class LocalComicShelf: ObservableObject {
         return entry
     }
 
+    func importOPDSArchive(_ file: URL, title: String) throws {
+        if let loadError { throw loadError }
+        guard let archive = try? Archive(url: file, accessMode: .read, pathEncoding: nil) else { throw OPDSClient.Failure.unreadableArchive }
+        var pageCount = 0
+        var entryCount = 0
+        for item in archive {
+            entryCount += 1
+            guard entryCount <= 10_000 else { throw OPDSClient.Failure.unreadableArchive }
+            if item.type == .file && LocalReaderView.isReadableImagePath(item.path) {
+                guard item.uncompressedSize > 0, item.uncompressedSize <= Self.maxManagedPageBytes else {
+                    throw OPDSClient.Failure.unreadableArchive
+                }
+                pageCount += 1
+            }
+        }
+        guard pageCount > 0 else { throw OPDSClient.Failure.unreadableArchive }
+        var next = index
+        let entry = next.insert(title: title, bookmark: Data(), managedArchive: true)
+        let destination = try Self.managedURL(for: entry.id)
+        let files = FileManager.default
+        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.moveItem(at: file, to: destination)
+        do { try save(next) }
+        catch {
+            try? files.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    func resolve(_ entry: Entry) throws -> (url: URL, isStale: Bool) {
+        if entry.managedArchive == true { return (try Self.managedURL(for: entry.id), false) }
+        return try Self.resolve(entry.bookmark)
+    }
+
+    private static func managedURL(for id: UUID) throws -> URL {
+        try CommunityMacStorage.root().appendingPathComponent("OPDSArchives", isDirectory: true)
+            .appendingPathComponent(id.uuidString).appendingPathExtension("cbz")
+    }
+
     func refreshBookmark(_ bookmark: Data, for id: Entry.ID) throws {
         var next = index
         next.refresh(bookmark, for: id)
@@ -41,10 +82,12 @@ final class LocalComicShelf: ObservableObject {
     }
 
     func remove(_ id: Entry.ID) throws {
+        let wasManaged = entries.first { $0.id == id }?.managedArchive == true
         var next = index
         next.remove(id)
         try save(next)
         LocalComicReadingPosition.forgetShelfPosition(id)
+        if wasManaged, let file = try? Self.managedURL(for: id) { try? FileManager.default.removeItem(at: file) }
     }
 
     static func bookmark(for url: URL) throws -> Data {

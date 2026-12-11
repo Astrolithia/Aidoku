@@ -150,15 +150,13 @@ struct LocalReaderView: View {
         let pages: [Page]
         if isDirectory {
             let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-            pages = files.filter { isImage($0.lastPathComponent) }
+            pages = files.filter { Self.isReadableImagePath($0.lastPathComponent) }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
                 .map { .file($0) }
         } else {
             let archive = try Archive(url: url, accessMode: .read)
             pages = archive.filter { entry in
-                entry.type == .file && isImage(entry.path) && !entry.path.split(separator: "/").contains {
-                    $0 == "__MACOSX" || $0.hasPrefix(".")
-                }
+                entry.type == .file && Self.isReadableImagePath(entry.path)
             }
             .map(\.path)
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -173,7 +171,7 @@ struct LocalReaderView: View {
         }
         showPage(at: LocalComicReadingPosition.resume(url: url, shelfID: saved?.id, pageCount: pages.count))
         guard session.image != nil else { return }
-        if let bookmark = try? LocalComicShelf.bookmark(for: url) {
+        if saved?.managedArchive != true, let bookmark = try? LocalComicShelf.bookmark(for: url) {
             lastComicBookmark = bookmark
             if let saved, refreshBookmark || (try? LocalComicShelf.resolve(saved.bookmark).isStale) == true {
                 // A failed renewal leaves the original reference intact.
@@ -204,7 +202,12 @@ struct LocalReaderView: View {
                 }
 
                 var bytes = Data()
-                _ = try archive.extract(entry) { chunk in bytes.append(chunk) }
+                _ = try archive.extract(entry) { chunk in
+                    if shelfEntry?.managedArchive == true, chunk.count > LocalComicShelf.maxManagedPageBytes - bytes.count {
+                        throw OPDSClient.Failure.unreadableArchive
+                    }
+                    bytes.append(chunk)
+                }
                 data = bytes
             }
 
@@ -222,8 +225,9 @@ struct LocalReaderView: View {
         }
     }
 
-    private func isImage(_ path: String) -> Bool {
+    static func isReadableImagePath(_ path: String) -> Bool {
         ["png", "jpg", "jpeg"].contains((path as NSString).pathExtension.lowercased())
+            && !path.split(separator: "/").contains { $0 == "__MACOSX" || $0.hasPrefix(".") }
     }
 
     private func addToShelf() {
@@ -239,11 +243,17 @@ struct LocalReaderView: View {
 
     private func reopen(_ bookmark: Data, entry: LocalComicShelf.Entry? = nil) {
         do {
-            let resolved = try LocalComicShelf.resolve(bookmark)
+            let resolved = try entry.map(shelf.resolve) ?? LocalComicShelf.resolve(bookmark)
             try openComic(at: resolved.url, entry: entry, refreshBookmark: resolved.isStale)
         } catch {
-            let message = entry == nil ? "打不开上次的漫画，请用「打开漫画…」重新选择。"
-                : "无法读取原文件。请确认文件仍在原位置，或重新连接存放漫画的磁盘。书库条目与进度仍会保留。"
+            let message: String
+            if entry?.managedArchive == true {
+                message = "找不到已下载的 CBZ。请从 OPDS 目录重新下载。"
+            } else if entry != nil {
+                message = "无法读取原文件。请确认文件仍在原位置，或重新连接存放漫画的磁盘。书库条目与进度仍会保留。"
+            } else {
+                message = "打不开上次的漫画，请用「打开漫画…」重新选择。"
+            }
             session = Session(errorMessage: message)
         }
     }
