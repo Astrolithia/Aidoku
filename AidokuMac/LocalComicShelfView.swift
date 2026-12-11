@@ -11,10 +11,32 @@ struct LocalComicShelfView: View {
     @State private var search = ""
     @State private var errorMessage: String?
     @State private var opening: LocalComicShelf.Entry?
+    @State private var groupID: LocalComicShelfIndex.Group.ID?
+    @State private var assigning: LocalComicShelf.Entry?
+    @State private var dissolving: LocalComicShelfIndex.Group?
+
+    private var group: LocalComicShelfIndex.Group? { shelf.index.groups.first { $0.id == groupID } }
 
     var body: some View {
-        shelfContent
+        ZStack {
+            shelfContent
+                .opacity(group == nil ? 1 : 0)
+                .allowsHitTesting(group == nil)
+                .accessibilityHidden(group != nil)
+                .disabled(group != nil)
+            if let group { volumeList(group) }
+        }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .sheet(item: $assigning) { LocalComicGroupingSheet(anchor: $0) }
+            .confirmationDialog("解散多卷作品？", isPresented: Binding(get: { dissolving != nil }, set: { if !$0 { dissolving = nil } }), presenting: dissolving) { group in
+                Button("解散归组", role: .destructive) { update { try shelf.dissolveGroup(group.id) } }
+                Button("取消", role: .cancel) { }
+            } message: { group in
+                Text(group.opdsDirectoryKey == nil ? "各卷会回到本地书库，不会删除文件或清除页码。" : "各卷会回到本地书库，文件和页码保留；此目录后续下载将不再自动归组。")
+            }
+            .onChange(of: shelf.index.groups.map(\.id)) { _, ids in
+                if let groupID, !ids.contains(groupID) { self.groupID = nil }
+            }
             .toolbar {
                 if !shelf.entries.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
@@ -45,21 +67,30 @@ struct LocalComicShelfView: View {
                 Button("前往本地阅读", action: onOpenLocalReader)
             }
         } else {
-            let keyword = search.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matches = shelf.entries.filter { keyword.isEmpty || $0.title.localizedCaseInsensitiveContains(keyword) }
+            let matches = shelf.index.tiles(matching: search)
             Group {
                 if matches.isEmpty {
                     ContentUnavailableView("没有符合条件的本地漫画", systemImage: "magnifyingglass")
                 } else {
                     ScrollView {
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
-                            ForEach(matches, content: tile)
+                            ForEach(matches) { item in
+                                switch item {
+                                case .single(let entry): tile(entry)
+                                case .group(let group, let volumes): groupTile(group, volumes: volumes)
+                                }
+                            }
                         }
                         .padding(.vertical, 6)
                     }
                 }
             }
-            .searchable(text: $search, placement: .toolbar, prompt: "搜索本地漫画")
+            .background {
+                if group == nil {
+                    Color.clear.frame(width: 0, height: 0)
+                        .searchable(text: $search, placement: .toolbar, prompt: "搜索本地漫画")
+                }
+            }
         }
     }
 
@@ -91,12 +122,83 @@ struct LocalComicShelfView: View {
         .disabled(opening != nil)
         .help(entry.title)
         .contextMenu {
+            Button("归入多卷作品…", systemImage: "books.vertical") { assigning = entry }
+            if entry.groupID != nil {
+                Button("从多卷作品移出", systemImage: "rectangle.portrait.and.arrow.right") {
+                    update { try shelf.separateVolume(entry.id) }
+                }
+            }
+            Divider()
             Button(entry.managedArchive == true ? "移除下载" : "移出书库", systemImage: "bookmark.slash", role: .destructive) {
                 do { try shelf.remove(entry.id) }
                 catch { errorMessage = "未能移出书库：\(error.localizedDescription)" }
             }
             .help(entry.managedArchive == true ? "从书库移除并删除 App 内的下载副本" : "只会移除书库条目，不会删除本地文件")
         }
+    }
+
+    private func groupTile(_ group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {
+        Button { groupID = group.id } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                if let front = volumes.first {
+                    LocalVolumeStack(front: front, count: volumes.count)
+                        .accessibilityHidden(true)
+                }
+                Text(group.title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2, reservesSpace: true)
+                Text("\(volumes.count.formatted()) 册 · \(group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(opening != nil)
+        .help("打开《\(group.title)》的全部卷")
+        .contextMenu {
+            Button("解散归组…", systemImage: "rectangle.portrait.on.rectangle.portrait.slash") { dissolving = group }
+        }
+    }
+
+    private func volumeList(_ group: LocalComicShelfIndex.Group) -> some View {
+        let volumes = shelf.index.volumes(in: group.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button("返回本地书库", systemImage: "chevron.left") { groupID = nil }
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(reader.session == nil ? .cancelAction : nil)
+                    .disabled(opening != nil)
+                Text(group.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(volumes.count.formatted()) 册")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("解散归组…") { dissolving = group }
+                    .buttonStyle(.glass)
+            }
+            if volumes.isEmpty {
+                ContentUnavailableView("这组还没有下载卷", systemImage: "books.vertical")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                        ForEach(volumes, content: tile)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+        }
+    }
+
+    private func update(_ action: () throws -> Void) {
+        do { try action() }
+        catch { errorMessage = error.localizedDescription }
     }
 
     private func open(_ entry: LocalComicShelf.Entry) async {
@@ -134,6 +236,43 @@ private struct LocalShelfCover: View {
         .task(id: entry.id) {
             let image = await shelf.cover(for: entry)
             if !Task.isCancelled { self.image = image }
+        }
+    }
+}
+
+private struct LocalVolumeStack: View {
+    let front: LocalComicShelf.Entry
+    let count: Int
+    private let step: CGFloat = 5
+    private let shape = RoundedRectangle(cornerRadius: 8)
+
+    var body: some View {
+        if count < 2 {
+            LocalShelfCover(entry: front)
+        } else {
+            Color.clear.aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .overlay {
+                    GeometryReader { geometry in
+                        let inset = step * 2
+                        let width = max(0, geometry.size.width - inset)
+                        let height = width * 1.5
+                        ZStack(alignment: .topLeading) {
+                            ForEach([2, 1], id: \.self) { layer in
+                                if layer < count {
+                                    shape.fill(.background)
+                                        .overlay { shape.fill(.secondary.opacity(layer == 1 ? 0.19 : 0.11)) }
+                                        .overlay { shape.strokeBorder(.secondary.opacity(0.38), lineWidth: 1) }
+                                        .frame(width: width, height: height)
+                                        .offset(x: step * CGFloat(layer), y: inset - step * CGFloat(layer))
+                                }
+                            }
+                            LocalShelfCover(entry: front)
+                                .frame(width: width, height: height)
+                                .offset(y: inset)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                }
         }
     }
 }

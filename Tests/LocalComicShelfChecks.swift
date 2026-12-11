@@ -5,6 +5,7 @@ struct LocalComicShelfChecks {
     static func main() throws {
         try checkIndex()
         try checkPositions()
+        try checkGroups()
         print("Local comic shelf checks passed")
     }
 
@@ -34,6 +35,27 @@ struct LocalComicShelfChecks {
                    "a stale bookmark is refreshed without making a new entry")
         index.remove(first.id)
         try expect(index.entries == [second], "removal only affects the exact selected record")
+    }
+
+    private static func checkGroups() throws {
+        var index = LocalComicShelfIndex()
+        let ten = index.insert(title: "卷 10", bookmark: Data([1]), managedArchive: true, opdsDirectoryKey: "exact-directory")
+        let unrelated = index.insert(title: "卷 2", bookmark: Data([2]), managedArchive: true, opdsDirectoryKey: "other-directory")
+        let legacy = index.insert(title: "卷 2", bookmark: Data([3]))
+        index.enableGroup(forDirectory: "exact-directory", title: "一部作品")
+        guard let group = index.group(forDirectory: "exact-directory") else { throw Failure(description: "missing OPDS group") }
+        let two = index.insert(title: "卷 2", bookmark: Data([4]), managedArchive: true, opdsDirectoryKey: "exact-directory")
+        try expect(index.volumes(in: group.id).map(\.id) == [two.id, ten.id], "future downloads use the exact directory and volumes sort naturally")
+        try expect(index.entries.filter { $0.groupID == nil }.map(\.id) == [legacy.id, unrelated.id], "legacy entries and other directories do not merge by title")
+        try expect(index.tiles(matching: "卷 10").map(\.id) == [.group(group.id)], "matching one volume surfaces its complete group")
+        let reloaded = try JSONDecoder().decode(LocalComicShelfIndex.self, from: JSONEncoder().encode(index))
+        try expect(reloaded == index, "group identity and membership survive saving and reopening")
+        try index.createGroup(title: "手动作品", entries: [legacy.id, unrelated.id])
+        let manual = index.groups.first { $0.opdsDirectoryKey == nil }!
+        try expect(index.volumes(in: manual.id).count == 2, "explicitly selected volumes can be manually grouped")
+        index.dissolve(group.id)
+        try expect(index.group(forDirectory: "exact-directory") == nil && index.entries.contains(where: { $0.id == ten.id && $0.groupID == nil }),
+                   "dissolving stops future auto-grouping without removing a download or changing its ID")
     }
 
     private static func checkPositions() throws {

@@ -7,6 +7,7 @@ final class OPDSWindowSession {
     struct Page: Identifiable {
         let id = UUID()
         let feed: OPDSCatalogue
+        let directory: OPDSDirectoryIdentity?
     }
 
     var address = ""
@@ -35,6 +36,7 @@ final class OPDSWindowSession {
             failure = OPDSClient.Failure.address.localizedDescription
             return
         }
+        let account = username
         start("正在连接…") { [weak self] in
             do {
                 let feed = try await candidate.catalogue(at: url)
@@ -44,7 +46,8 @@ final class OPDSWindowSession {
                     return
                 }
                 self.client = candidate
-                self.route = [Page(feed: feed)]
+                let directory = OPDSDirectoryIdentity(url: url, account: account, title: feed.title)
+                self.route = [Page(feed: feed, directory: directory)]
                 self.password = ""
             } catch {
                 candidate.disconnect()
@@ -53,24 +56,44 @@ final class OPDSWindowSession {
         }
     }
 
-    func browse(_ url: URL) {
+    func browseDirectory(_ url: URL, title: String) {
+        browse(url, directory: OPDSDirectoryIdentity(url: url, account: username, title: title))
+    }
+
+    func browseNext(_ url: URL) {
+        // The OPDS `next` link is a page of the current directory, not a new grouping identity.
+        browse(url, directory: route.last?.directory)
+    }
+
+    private func browse(_ url: URL, directory: OPDSDirectoryIdentity?) {
         guard let client else { return }
         start("正在读取目录…") { [weak self] in
             let feed = try await client.catalogue(at: url)
             try Task.checkCancellation()
-            self?.route.append(Page(feed: feed))
+            self?.route.append(Page(feed: feed, directory: directory))
         }
+    }
+
+    func group(_ directory: OPDSDirectoryIdentity, into shelf: LocalComicShelf) {
+        do { try shelf.groupOPDSDirectory(directory) }
+        catch { failure = "未能归组：\(error.localizedDescription)" }
+    }
+
+    func dissolve(_ group: LocalComicShelfIndex.Group, in shelf: LocalComicShelf) {
+        do { try shelf.dissolveGroup(group.id) }
+        catch { failure = "未能解散归组：\(error.localizedDescription)" }
     }
 
     func download(_ url: URL, title: String, index: Int, into shelf: LocalComicShelf) {
         guard let client, work == nil else { return }
         downloadingCard = index
+        let directoryKey = route.last?.directory?.key
         start("正在下载 CBZ…") { [weak self] in
             let file = try await client.download(url)
             defer { try? FileManager.default.removeItem(at: file) }
             try Task.checkCancellation()
             guard let self else { return }
-            try shelf.importOPDSArchive(file, title: title)
+            try shelf.importOPDSArchive(file, title: title, directoryKey: directoryKey)
             self.notice = "《\(title)》已加入本地书库。"
         }
     }

@@ -1,0 +1,20 @@
+import CryptoKit
+import Foundation
+
+/// Store a directory/account fingerprint, never a catalogue address, token-bearing query or account name.
+nonisolated struct OPDSDirectoryIdentity: Equatable, Sendable {
+    let key: String
+    let title: String
+
+    init?(url: URL, account: String, title: String) {
+        guard let origin = OPDSOrigin(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        parts.scheme = "https"
+        parts.host = origin.host
+        parts.port = origin.port == 443 ? nil : origin.port
+        if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+        guard let address = parts.string else { return nil }
+        let identity = "opds-directory-v1\n\(account.utf8.count):\(account)\n\(address)"
+        key = Data(SHA256.hash(data: Data(identity.utf8))).base64EncodedString()
+        self.title = title
+    }
+}

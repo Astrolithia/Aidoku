@@ -6,20 +6,101 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         let title: String
         var bookmark: Data
         let managedArchive: Bool?
+        let opdsDirectoryKey: String?
+        var groupID: Group.ID?
+    }
+
+    struct Group: Codable, Equatable, Identifiable {
+        let id: UUID
+        let title: String
+        let opdsDirectoryKey: String?
+    }
+
+    enum Tile: Identifiable {
+        enum ID: Hashable { case single(UUID), group(UUID) }
+        case single(Entry)
+        case group(Group, [Entry])
+
+        var id: ID {
+            switch self {
+            case .single(let entry): .single(entry.id)
+            case .group(let group, _): .group(group.id)
+            }
+        }
     }
 
     private(set) var entries: [Entry] = []
+    // The original index had no group field. Older files remain readable without a rewrite.
+    private var savedGroups: [Group]?
+    var groups: [Group] { savedGroups ?? [] }
 
     /// Compare resolved file locations, not display names or opaque bookmark bytes.
     func entry(for url: URL, resolving resolve: (Data) -> URL?) -> Entry? {
         let path = url.standardizedFileURL.path
-        return entries.first { resolve($0.bookmark)?.standardizedFileURL.path == path }
+        return entries.first { $0.managedArchive != true && resolve($0.bookmark)?.standardizedFileURL.path == path }
     }
 
-    mutating func insert(title: String, bookmark: Data, managedArchive: Bool? = nil) -> Entry {
-        let entry = Entry(id: UUID(), title: title, bookmark: bookmark, managedArchive: managedArchive)
+    func group(forDirectory key: String) -> Group? { groups.first { $0.opdsDirectoryKey == key } }
+
+    func volumes(in id: Group.ID) -> [Entry] { Self.inVolumeOrder(entries.filter { $0.groupID == id }) }
+
+    func tiles(matching query: String = "") -> [Tile] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let byID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byGroup = Dictionary(grouping: entries.compactMap { entry in entry.groupID.map { ($0, entry) } }, by: \.0)
+        var seen: Set<Group.ID> = []
+        return entries.compactMap { entry in
+            guard let id = entry.groupID, let group = byID[id] else {
+                return text.isEmpty || entry.title.localizedCaseInsensitiveContains(text) ? .single(entry) : nil
+            }
+            guard seen.insert(id).inserted, let items = byGroup[id] else { return nil }
+            let members = items.map(\.1)
+            guard text.isEmpty || group.title.localizedCaseInsensitiveContains(text)
+                || members.contains(where: { $0.title.localizedCaseInsensitiveContains(text) }) else { return nil }
+            return .group(group, Self.inVolumeOrder(members))
+        }
+    }
+
+    static func inVolumeOrder(_ entries: [Entry]) -> [Entry] {
+        entries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    mutating func insert(title: String, bookmark: Data, managedArchive: Bool? = nil, opdsDirectoryKey: String? = nil) -> Entry {
+        let directory = managedArchive == true ? opdsDirectoryKey : nil
+        let groupID = directory.flatMap { group(forDirectory: $0)?.id }
+        let entry = Entry(id: UUID(), title: title, bookmark: bookmark, managedArchive: managedArchive,
+                          opdsDirectoryKey: directory, groupID: groupID)
         entries.insert(entry, at: 0)
         return entry
+    }
+
+    mutating func createGroup(title rawTitle: String, entries ids: Set<Entry.ID>) throws {
+        let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, entries.filter({ ids.contains($0.id) }).count >= 2 else { throw GroupError.missingNameOrVolumes }
+        let new = Group(id: UUID(), title: title, opdsDirectoryKey: nil)
+        savedGroups = groups + [new]
+        try move(ids, into: new.id)
+    }
+
+    mutating func move(_ ids: Set<Entry.ID>, into groupID: Group.ID?) throws {
+        if let groupID, !groups.contains(where: { $0.id == groupID }) { throw GroupError.missingGroup }
+        for index in entries.indices where ids.contains(entries[index].id) { entries[index].groupID = groupID }
+        removeEmptyManualGroups()
+    }
+
+    mutating func enableGroup(forDirectory key: String, title: String) {
+        guard group(forDirectory: key) == nil else { return }
+        let group = Group(id: UUID(), title: title, opdsDirectoryKey: key)
+        savedGroups = groups + [group]
+        // Do not move an item previously arranged by the user in a different group.
+        for index in entries.indices where entries[index].opdsDirectoryKey == key && entries[index].groupID == nil {
+            entries[index].groupID = group.id
+        }
+    }
+
+    mutating func dissolve(_ id: Group.ID) {
+        savedGroups = groups.filter { $0.id != id }
+        for index in entries.indices where entries[index].groupID == id { entries[index].groupID = nil }
     }
 
     mutating func refresh(_ bookmark: Data, for id: Entry.ID) {
@@ -29,6 +110,23 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
 
     mutating func remove(_ id: Entry.ID) {
         entries.removeAll { $0.id == id }
+        removeEmptyManualGroups()
+    }
+
+    private mutating func removeEmptyManualGroups() {
+        let occupied = Set(entries.compactMap(\.groupID))
+        savedGroups = savedGroups?.filter { $0.opdsDirectoryKey != nil || occupied.contains($0.id) }
+    }
+
+    enum GroupError: LocalizedError {
+        case missingNameOrVolumes, missingGroup
+
+        var errorDescription: String? {
+            switch self {
+            case .missingNameOrVolumes: "请输入作品名称并选择至少两卷。"
+            case .missingGroup: "这组作品已不存在，请重新选择。"
+            }
+        }
     }
 }
 

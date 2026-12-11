@@ -70,7 +70,32 @@ final class LocalComicShelf: ObservableObject {
         return entry
     }
 
-    func importOPDSArchive(_ file: URL, title: String) throws {
+    func groupVolumes(_ ids: Set<Entry.ID>, title: String, into group: LocalComicShelfIndex.Group.ID?) throws {
+        var next = index
+        if let group { try next.move(ids, into: group) }
+        else { try next.createGroup(title: title, entries: ids) }
+        try save(next)
+    }
+
+    func separateVolume(_ id: Entry.ID) throws {
+        var next = index
+        try next.move([id], into: nil)
+        try save(next)
+    }
+
+    func dissolveGroup(_ id: LocalComicShelfIndex.Group.ID) throws {
+        var next = index
+        next.dissolve(id)
+        try save(next)
+    }
+
+    func groupOPDSDirectory(_ directory: OPDSDirectoryIdentity) throws {
+        var next = index
+        next.enableGroup(forDirectory: directory.key, title: directory.title)
+        try save(next)
+    }
+
+    func importOPDSArchive(_ file: URL, title: String, directoryKey: String?) throws {
         if let loadError { throw loadError }
         guard let archive = try? Archive(url: file, accessMode: .read, pathEncoding: nil) else { throw OPDSClient.Failure.unreadableArchive }
         var pageCount = 0
@@ -87,7 +112,7 @@ final class LocalComicShelf: ObservableObject {
         }
         guard pageCount > 0 else { throw OPDSClient.Failure.unreadableArchive }
         var next = index
-        let entry = next.insert(title: title, bookmark: Data(), managedArchive: true)
+        let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, opdsDirectoryKey: directoryKey)
         let destination = try Self.managedURL(for: entry.id)
         let files = FileManager.default
         try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)

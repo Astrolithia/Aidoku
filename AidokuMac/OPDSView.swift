@@ -8,6 +8,8 @@ struct OPDSView: View {
     private let columns = [GridItem(.adaptive(minimum: 122, maximum: 172), spacing: 16, alignment: .top)]
 
     @EnvironmentObject private var shelf: LocalComicShelf
+    @State private var grouping: OPDSDirectoryIdentity?
+    @State private var dissolving: LocalComicShelfIndex.Group?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,6 +31,18 @@ struct OPDSView: View {
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .navigationTitle(session.route.last?.feed.title ?? "OPDS")
+        .alert("按 OPDS 目录归组？", isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }), presenting: grouping) { directory in
+            Button("归为一组") { session.group(directory, into: shelf) }
+            Button("取消", role: .cancel) { }
+        } message: { directory in
+            Text("「\(directory.title)」中已记录来源且未分组的卷，以及后续从此目录下载的卷，会在本地书库合为一张卡片。已手动归组的卷不变。")
+        }
+        .confirmationDialog("解散 OPDS 归组？", isPresented: Binding(get: { dissolving != nil }, set: { if !$0 { dissolving = nil } }), presenting: dissolving) { group in
+            Button("解散归组", role: .destructive) { session.dissolve(group, in: shelf) }
+            Button("取消", role: .cancel) { }
+        } message: { _ in
+            Text("此目录后续下载将不再自动归组。已下载的各卷会回到本地书库，文件和页码不变。")
+        }
     }
 
     private var connectionForm: some View {
@@ -65,6 +79,19 @@ struct OPDSView: View {
                         .buttonStyle(.glass)
                 }
                 Spacer()
+                if let directory = session.route.last?.directory,
+                   feed.entries.contains(where: { $0.archive != nil }) {
+                    if let group = shelf.index.group(forDirectory: directory.key) {
+                        Button("已按目录归组", systemImage: "books.vertical") { dissolving = group }
+                            .buttonStyle(.glass)
+                            .disabled(session.isWorking)
+                            .help("此目录下载的卷会进入同一个本地作品；点击可解散归组")
+                    } else {
+                        Button("按目录归组…", systemImage: "books.vertical") { grouping = directory }
+                            .buttonStyle(.glass)
+                            .disabled(session.isWorking)
+                    }
+                }
                 Button("断开连接", action: session.disconnect)
                     .buttonStyle(.glass)
             }
@@ -80,7 +107,7 @@ struct OPDSView: View {
                     }
                 }
                 if let next = feed.next {
-                    Button("下一页", systemImage: "chevron.right") { session.browse(next) }
+                    Button("下一页", systemImage: "chevron.right") { session.browseNext(next) }
                         .buttonStyle(.glass)
                         .disabled(session.isWorking)
                         .padding(.top, 10)
@@ -93,7 +120,7 @@ struct OPDSView: View {
     private func card(_ entry: OPDSCatalogue.Entry, index: Int, client: OPDSClient) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let directory = entry.directory {
-                Button { session.browse(directory) } label: {
+                Button { session.browseDirectory(directory, title: entry.title) } label: {
                     cardFace(entry, client: client)
                         .contentShape(Rectangle())
                 }
