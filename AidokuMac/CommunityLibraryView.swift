@@ -42,7 +42,6 @@ struct CommunityLibraryView: View {
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var history: CommunityReadingHistory
     @Binding var scope: ShelfScope
-    @State private var localSelection: LocalComicShelf.Entry?
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
     @State private var sourceFilter: String?
@@ -70,18 +69,18 @@ struct CommunityLibraryView: View {
         let request = UnreadRequest(ids: ids, catalogueRevision: updates.catalogueRevision,
                                     progressRevision: unreadProgressRevision, showingLibrary: scope == .community && selection == nil)
         VStack(spacing: 8) {
-            if selection == nil && localSelection == nil {
+            if selection == nil {
                 shelfScopeBar
             }
 
             if scope == .local {
-                LocalComicShelfView(selection: $localSelection, onOpenLocalReader: onOpenLocalReader)
+                LocalComicShelfView(columns: coverColumns, onOpenLocalReader: onOpenLocalReader)
             } else {
                 communityContent
             }
         }
         .padding()
-        .navigationTitle(localSelection?.title ?? selection?.entry.title ?? "书库")
+        .navigationTitle(selection?.entry.title ?? "书库")
         .toolbar {
             if scope == .community && selection == nil {
                 if !ids.isEmpty {

@@ -6,24 +6,32 @@ struct CommunityMangaCover: View {
     var cornerRadius: CGFloat = 8
     var placeholderFont: Font = .largeTitle
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: cornerRadius) }
-
     var body: some View {
-        shape
-            .fill(.quaternary)
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay {
-                if let coverURL {
-                    CommunityCachedCover(url: coverURL, placeholderFont: placeholderFont)
-                        .id(coverURL)
-                } else {
-                    CommunityCoverPlaceholder(font: placeholderFont)
-                }
+        CommunityCoverFrame(cornerRadius: cornerRadius) {
+            if let coverURL {
+                CommunityCachedCover(url: coverURL, placeholderFont: placeholderFont)
+                    .id(coverURL)
+            } else {
+                CommunityCoverPlaceholder(font: placeholderFont)
             }
-            .clipShape(shape)
+        }
     }
 
     private var coverURL: URL? { CommunityImageURL.coverAddress(cover) }
+}
+
+struct CommunityCoverFrame<Artwork: View>: View {
+    var cornerRadius: CGFloat = 8
+    @ViewBuilder let artwork: () -> Artwork
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        shape
+            .fill(.quaternary)
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay { artwork() }
+            .clipShape(shape)
+    }
 }
 
 private struct CommunityCachedCover: View {
@@ -58,7 +66,7 @@ private struct CommunityCachedCover: View {
     }
 }
 
-private struct CommunityCoverPlaceholder: View {
+struct CommunityCoverPlaceholder: View {
     let font: Font
 
     var body: some View {

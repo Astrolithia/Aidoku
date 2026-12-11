@@ -23,15 +23,27 @@ nonisolated struct OPDSOrigin: Equatable, Sendable {
 }
 
 nonisolated struct OPDSCatalogue: Sendable {
-    struct Entry: Sendable {
+    struct Entry: Hashable, Sendable {
         let title: String
         let directory: URL?
         let archive: URL?
+        let publication: URL?
+        let artwork: OPDSArtwork
     }
 
     let title: String
     let entries: [Entry]
     let next: URL?
+    let artwork: OPDSArtwork
+
+    /// A folder preview describes only this page, without traversing nested folders or pagination.
+    var directoryPreview: OPDSDirectoryPreview {
+        let publications = Set(entries.compactMap(\.publication))
+        let representative = entries.first { $0.publication != nil && !$0.artwork.urls.isEmpty }
+            ?? entries.first { $0.directory == nil && !$0.artwork.urls.isEmpty }
+        let preview = artwork.urls.isEmpty ? representative?.artwork ?? OPDSArtwork() : artwork
+        return .init(artwork: preview, publicationsOnPage: publications.count, hasMore: next != nil)
+    }
 
     static let maxFeedBytes = 2 * 1024 * 1024
 
@@ -48,7 +60,8 @@ nonisolated struct OPDSCatalogue: Sendable {
 #endif
         parser.delegate = delegate
         guard parser.parse(), delegate.isAtomFeed else { throw Failure.invalidFeed }
-        return .init(title: delegate.title.isEmpty ? "OPDS" : delegate.title, entries: delegate.entries, next: delegate.next)
+        return .init(title: delegate.title.isEmpty ? "OPDS" : delegate.title, entries: delegate.entries,
+                     next: delegate.next, artwork: delegate.artwork)
     }
 
     enum Failure: LocalizedError {
@@ -63,6 +76,40 @@ nonisolated struct OPDSCatalogue: Sendable {
     }
 }
 
+nonisolated struct OPDSDirectoryPreview: Equatable, Sendable {
+    let artwork: OPDSArtwork
+    let publicationsOnPage: Int
+    let hasMore: Bool
+
+    var backgroundBooks: Int { min(max(publicationsOnPage - 1, 0), 2) }
+
+    var stackLabel: String? {
+        guard backgroundBooks > 0 else { return nil }
+        return "\(publicationsOnPage.formatted())\(hasMore ? "+" : "") 册"
+    }
+}
+
+nonisolated struct OPDSArtwork: Hashable, Sendable {
+    private(set) var thumbnail: URL?
+    private(set) var cover: URL?
+
+    var urls: [URL] { [thumbnail, cover == thumbnail ? nil : cover].compactMap { $0 } }
+
+    @discardableResult
+    mutating func add(_ url: URL, relation: String, mime: String?) -> Bool {
+        let prefixes = ["http://opds-spec.org/", "https://opds-spec.org/"]
+        let standard = prefixes.first(where: relation.hasPrefix).map { String(relation.dropFirst($0.count)) } ?? relation
+        let isThumbnail = ["image/thumbnail", "thumbnail", "http://stanza.cloudapp.net/thumbnail"].contains(standard)
+        let isCover = ["image", "cover", "http://stanza.cloudapp.net/cover"].contains(standard)
+        guard isThumbnail || isCover else { return false }
+        if mime == nil || mime?.hasPrefix("image/") == true || mime == "application/octet-stream" {
+            if isThumbnail, thumbnail == nil { thumbnail = url }
+            if isCover, cover == nil { cover = url }
+        }
+        return true
+    }
+}
+
 private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
     private static let atom = "http://www.w3.org/2005/Atom"
     private static let acquisition = "http://opds-spec.org/acquisition"
@@ -74,12 +121,15 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
     private(set) var isAtomFeed = false
     private(set) var title = ""
     private(set) var next: URL?
+    private(set) var artwork = OPDSArtwork()
     private(set) var entries: [OPDSCatalogue.Entry] = []
 
     private struct Draft {
         var title = ""
         var directory: URL?
         var archive: URL?
+        var publication: URL?
+        var artwork = OPDSArtwork()
     }
 
     init(base: URL, origin: OPDSOrigin) {
@@ -106,15 +156,19 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
                   let link = URL(string: raw, relativeTo: base)?.absoluteURL, OPDSOrigin(link) == origin {
             let rel = attributes["rel"] ?? "alternate"
             let type = attributes["type"]?.lowercased() ?? ""
-            if depth == 2, rel == "next", next == nil {
-                next = link
+            let mime = type.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
+            if depth == 2 {
+                if rel == "next", next == nil { next = link }
+                artwork.add(link, relation: rel, mime: mime)
             } else if depth == 3, entry != nil {
-                let mime = type.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
+                if entry?.artwork.add(link, relation: rel, mime: mime) == true { return }
                 let cbz = ["application/vnd.comicbook+zip", "application/x-cbz"].contains(mime)
                     || (link.pathExtension.lowercased() == "cbz" && (type.isEmpty || mime == "application/zip" || mime == "application/octet-stream"))
-                // A sample/preview is not a complete comic, even if offered as CBZ.
-                if cbz, [Self.acquisition, Self.acquisition + "/open-access"].contains(rel), entry?.archive == nil {
-                    entry?.archive = link
+                let fullPublication = [Self.acquisition, Self.acquisition + "/open-access"].contains(rel)
+                if fullPublication, mime != "application/atom+xml", mime != "text/html" {
+                    // Other complete publications count toward the pile, but still cannot be downloaded as CBZ.
+                    if entry?.publication == nil { entry?.publication = link }
+                    if cbz, entry?.archive == nil { entry?.archive = link }
                 } else if mime == "application/atom+xml", !rel.hasPrefix(Self.acquisition), entry?.directory == nil {
                     entry?.directory = link
                 }
@@ -137,7 +191,7 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
         } else if name == "entry", depth == 2, let entry {
             if entries.count >= 2_000 { parser.abortParsing(); return }
             entries.append(.init(title: entry.title.isEmpty ? "未命名条目" : entry.title,
-                                 directory: entry.directory, archive: entry.archive))
+                                 directory: entry.directory, archive: entry.archive, publication: entry.publication, artwork: entry.artwork))
             self.entry = nil
         }
     }

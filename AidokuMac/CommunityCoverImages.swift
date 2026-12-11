@@ -26,19 +26,23 @@ enum CommunityCoverImages {
         let request = URLRequest(url: url)
         guard let (data, response) = try? await response(for: request, using: session), let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { return nil }
+        guard let image = thumbnail(from: data) else {
+            session.configuration.urlCache?.removeCachedResponse(for: request)
+            return nil
+        }
+        return .init(value: image, byteCount: image.bytesPerRow * image.height,
+                     cacheControl: response.value(forHTTPHeaderField: "Cache-Control"))
+    }
+
+    nonisolated static func thumbnail(from data: Data) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: 720
         ]
-        guard data.count <= 16 * 1024 * 1024, let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            session.configuration.urlCache?.removeCachedResponse(for: request)
-            return nil
-        }
-        return .init(value: image, byteCount: image.bytesPerRow * image.height,
-                     cacheControl: response.value(forHTTPHeaderField: "Cache-Control"))
+        guard data.count <= 16 * 1024 * 1024, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     @concurrent

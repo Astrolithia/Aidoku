@@ -48,6 +48,13 @@ final class CommunityReaderPresentation {
         )
     }
 
+    func openLocal(_ document: LocalComicDocument, shelfID: LocalComicShelf.Entry.ID?) {
+        let manga = AidokuMacRunner.Manga(sourceKey: LocalComicDocument.sourceID, key: document.readingKey, title: document.title)
+        let chapter = AidokuMacRunner.Chapter(key: "local-pages", title: document.title)
+        let playback = LocalComicPlayback(document: document, shelfID: shelfID)
+        open(.local(playback), manga: manga, chapter: chapter, chapters: [chapter], openedFromDetails: true)
+    }
+
     func close() {
         let closing = session
         session = nil

@@ -12,24 +12,63 @@ enum OPDSAcceptance {
         case "/opds/index.xml":
             entries = """
                 <entry><title>漫画目录</title><link href="comics.xml" type="application/atom+xml;profile=opds-catalog"/></entry>
+                <entry><title>有独立封面的单册目录</title><link href="single.xml" type="application/atom+xml"/>
+                    <link rel="http://opds-spec.org/image" href="cover.png" type="image/png"/></entry>
+                <entry><title>没有封面的目录</title><link href="empty.xml" type="application/atom+xml"/></entry>
                 """
         case "/opds/comics.xml":
-            entries = """
-                <entry><title>OPDS 三页样例</title><link href="sample.cbz" type="application/vnd.comicbook+zip"
-                    rel="http://opds-spec.org/acquisition/open-access"/></entry>
-                """
+            entries = ["sample.cbz", "sample-2.cbz", "sample-3.cbz"].enumerated().map { index, file in
+                volume(index == 0 ? "OPDS 三页样例" : "第 \(index + 1) 册", file: file)
+            }.joined()
+        case "/opds/single.xml": entries = volume("单册样例", file: "sample.cbz")
+        case "/opds/empty.xml": entries = ""
         default: throw OPDSClient.Failure.status(404)
         }
         let body = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>OPDS 离线验收</title>\(entries)</feed>"
         return try OPDSCatalogue.parse(Data(body.utf8), from: url)
     }
 
-    static func download(at url: URL, signedIn: Bool) throws -> URL {
+    private static func volume(_ title: String, file: String) -> String {
+        """
+        <entry><title>\(title)</title><link href="\(file)" type="application/vnd.comicbook+zip"
+            rel="http://opds-spec.org/acquisition/open-access"/>
+            <link rel="http://opds-spec.org/image/thumbnail" href="missing-preview.png" type="image/png"/>
+            <link rel="http://opds-spec.org/image" href="cover.png" type="image/png"/></entry>
+        """
+    }
+
+    static func cover(at url: URL, signedIn: Bool) throws -> Data {
         try validate(url, signedIn: signedIn)
-        guard url.path == "/opds/sample.cbz", let bytes = Data(base64Encoded: archive) else { throw OPDSClient.Failure.status(404) }
+        guard url.path == "/opds/cover.png" else { throw OPDSClient.Failure.status(404) }
+        return CommunityShelfFixture.image
+    }
+
+    static func downloadStep(at url: URL, signedIn: Bool) throws -> (URL?, HTTPURLResponse) {
+        let storage = "opds-storage.invalid"
+        let location: String?
+        if url.host == storage {
+            // Simulate signed storage rejecting an authenticated request or a modified signature.
+            guard !signedIn, url.path == "/archive/sample.cbz",
+                  url.absoluteString.hasSuffix("?signature=fixture%2Fonly") else { throw OPDSClient.Failure.status(403) }
+            location = nil
+        } else {
+            try validate(url, signedIn: signedIn)
+            switch url.path {
+            case "/opds/sample.cbz": location = "delivery/sample.cbz"
+            case "/opds/delivery/sample.cbz": location = "https://\(storage)/archive/sample.cbz?signature=fixture%2Fonly"
+            case "/opds/sample-2.cbz", "/opds/sample-3.cbz": location = nil
+            default: throw OPDSClient.Failure.status(404)
+            }
+        }
+        let headers = location.map { ["Location": $0] }
+        guard let response = HTTPURLResponse(url: url, statusCode: location == nil ? 200 : 302, httpVersion: nil, headerFields: headers) else {
+            throw OPDSClient.Failure.address
+        }
+        if location != nil { return (nil, response) }
+        guard let bytes = Data(base64Encoded: archive) else { throw OPDSClient.Failure.unreadableArchive }
         let file = CommunityShelfFixture.root.appendingPathComponent(UUID().uuidString).appendingPathExtension("cbz")
         try bytes.write(to: file, options: .atomic)
-        return file
+        return (file, response)
     }
 
     private static func validate(_ url: URL, signedIn: Bool) throws {

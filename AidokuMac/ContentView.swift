@@ -40,7 +40,6 @@ struct ContentView: View {
 
     @State private var selection: Destination? = .library
     @State private var shelfScope = CommunityLibraryView.ShelfScope.community
-    @State private var localSession = LocalReaderView.Session()
     @State private var reader = CommunityReaderPresentation()
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
     @State private var synopsis: CommunityReaderSynopsis?
@@ -112,7 +111,7 @@ struct ContentView: View {
             case .downloads:
                 CommunityDownloadsView()
             case .localReader:
-                LocalReaderView(session: $localSession)
+                LocalReaderView()
             case .opds:
                 OPDSView {
                     shelfScope = .local

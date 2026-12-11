@@ -10,6 +10,7 @@ struct CommunityReaderSynopsis: Identifiable {
         switch origin {
         case .online(let loaded): loaded.source.name
         case .downloaded(let download): download.manga.sourceName
+        case .local: "本地漫画"
         }
     }
 }

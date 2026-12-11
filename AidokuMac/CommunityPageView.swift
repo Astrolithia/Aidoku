@@ -53,11 +53,13 @@ struct CommunityPageView: View {
     enum Origin {
         case online(LoadedCommunitySource)
         case downloaded(CommunityChapterDownload)
+        case local(LocalComicPlayback)
 
         var sourceID: String {
             switch self {
             case .online(let loaded): loaded.source.key
             case .downloaded(let download): download.manga.sourceID
+            case .local: LocalComicDocument.sourceID
             }
         }
     }
@@ -65,6 +67,7 @@ struct CommunityPageView: View {
     private enum PageLocation {
         case online(AidokuMacRunner.Page, AidokuMacRunner.Source)
         case downloaded(URL, CommunityChapterDownload.PageKind)
+        case local(Int)
 
         var isText: Bool {
             switch self {
@@ -73,6 +76,7 @@ struct CommunityPageView: View {
                 return false
             case .downloaded(_, let kind):
                 return kind == .txt
+            case .local: return false
             }
         }
 
@@ -85,6 +89,7 @@ struct CommunityPageView: View {
                 }
             case .downloaded(_, let kind):
                 kind == .png
+            case .local: true
             }
         }
     }
@@ -110,6 +115,8 @@ struct CommunityPageView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var systemColorScheme
     @EnvironmentObject private var history: CommunityReadingHistory
+    @EnvironmentObject private var localShelf: LocalComicShelf
+    @State private var localShelfError: String?
     @State private var pagedFocusRequest = 0
     @State private var imageZooms: [Int: CommunityImageZoom] = [:]
     private var defaults = CommunityMangaPreferences()
@@ -223,16 +230,17 @@ struct CommunityPageView: View {
         readingMode == .rightToLeft ? 1 : -1
     }
 
-    private var mangaEntry: CommunityLibraryEntry {
+    private var mangaEntry: CommunityLibraryEntry? {
         switch origin {
         case .online(let loaded): CommunityLibraryEntry(source: loaded.source, manga: manga)
         case .downloaded(let download): download.manga
+        case .local: nil
         }
     }
 
     private var progress: CommunityChapterProgress {
         CommunityChapterProgress(
-            sourceID: mangaEntry.sourceID,
+            sourceID: origin.sourceID,
             mangaKey: manga.key,
             chapterKey: chapter.key
         )
@@ -298,6 +306,11 @@ struct CommunityPageView: View {
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
         .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
+        .alert("本地书库", isPresented: Binding(get: { localShelfError != nil }, set: { if !$0 { localShelfError = nil } })) {
+            Button("好") { localShelfError = nil }
+        } message: {
+            Text(localShelfError ?? "")
+        }
         .onChange(of: defaults.cacheLimit) { _, limit in preloader.setCacheLimit(limit) }
         .task(id: chapter.key) {
             preloader.setCacheLimit(defaults.cacheLimit)
@@ -395,7 +408,7 @@ struct CommunityPageView: View {
         HStack(spacing: 12) {
             HStack(spacing: 6) {
                 readerButton("退出阅读", systemImage: "xmark", action: onBack)
-                chapterMenu
+                if !isLocal { chapterMenu }
             }
             .frame(width: 80, alignment: .leading)
 
@@ -406,7 +419,16 @@ struct CommunityPageView: View {
 
             HStack(spacing: 6) {
                 if novel == nil { imageReaderSettings } else { novelReaderSettings }
-                readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
+                if case .local(let local) = origin {
+                    if !local.document.managed, local.shelfID.map(localShelf.contains) != true, pageIndex != nil {
+                        readerButton("加入书库", systemImage: "bookmark") {
+                            do { try localShelf.addWhileReading(local) }
+                            catch { localShelfError = "未能加入书库：\(error.localizedDescription)" }
+                        }
+                    }
+                } else {
+                    readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
+                }
             }
             .frame(width: 80, alignment: .trailing)
         }
@@ -558,6 +580,11 @@ struct CommunityPageView: View {
         .help("选择章节 · \(chapter.communityDisplayTitle)")
     }
 
+    private var isLocal: Bool {
+        if case .local = origin { return true }
+        return false
+    }
+
     private var isOnline: Bool {
         if case .online = origin { return true }
         return false
@@ -591,6 +618,8 @@ struct CommunityPageView: View {
                       case .image(let image) = try first.read(from: first.file(in: folder, at: 0)),
                       image.size.width > 0, image.size.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
                 return .opening(.init(chapterKey: nextChapter.key, location: .downloaded(folderID: copy.folderID, folder: folder), image: image))
+            case .local:
+                return .openSeparately
             }
         }
     }
@@ -1047,6 +1076,8 @@ struct CommunityPageView: View {
                     return
                 }
                 list = Self.downloadLocations(download, in: folder)
+            case .local(let local):
+                list = (0..<local.document.pageCount).map(PageLocation.local)
             }
             guard !Task.isCancelled else { return }
 
@@ -1069,9 +1100,13 @@ struct CommunityPageView: View {
             }
 
             singlePageOverrides = progress.singlePageOverrides.filter { list.indices.contains($0) }
-            pageIndex = chapterEntry.usesSavedPosition || readingMode != .webtoon ? progress.resumePageIndex(
-                pageCount: list.count, allowsImportedResume: hasImagePageList
-            ) : 0
+            if case .local(let local) = origin {
+                pageIndex = LocalComicReadingPosition.resume(url: local.document.url, shelfID: local.shelfID, pageCount: list.count)
+            } else {
+                pageIndex = chapterEntry.usesSavedPosition || readingMode != .webtoon ? progress.resumePageIndex(
+                    pageCount: list.count, allowsImportedResume: hasImagePageList
+                ) : 0
+            }
         } catch {
             guard !Task.isCancelled else { return }
             pendingChapterTurn = nil
@@ -1088,6 +1123,8 @@ struct CommunityPageView: View {
                 throw CocoaError(.fileReadCorruptFile)
             case .downloaded(let file, _):
                 return try String(contentsOf: file, encoding: .utf8)
+            case .local:
+                throw CocoaError(.fileReadCorruptFile)
             }
         }
         let string = parts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1100,7 +1137,7 @@ struct CommunityPageView: View {
 
     private func recordNovelPosition(_ offset: Int, _ reachedEnd: Bool) {
         progress.recordTextPosition(offset, reachedEnd: reachedEnd)
-        if !didRecordNovelHistory {
+        if !didRecordNovelHistory, let mangaEntry {
             didRecordNovelHistory = true
             history.record(manga: mangaEntry, chapter: chapter)
         }
@@ -1217,6 +1254,11 @@ struct CommunityPageView: View {
             return try await preloader.page(page, at: index, chapterKey: chapter.key, source: source)
         case .downloaded(let file, let kind):
             return try kind.read(from: file)
+        case .local(let page):
+            guard case .local(let local) = origin else { throw CocoaError(.fileReadCorruptFile) }
+            let data = try await local.document.pageData(at: page)
+            guard let image = NSImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+            return .image(image)
         }
     }
 
@@ -1227,9 +1269,14 @@ struct CommunityPageView: View {
     }
 
     private func recordPage(_ index: Int, marksCompletion: Bool = true) {
+        if case .local(let local) = origin {
+            let id = local.shelfID.flatMap { localShelf.contains($0) ? $0 : nil }
+            LocalComicReadingPosition.record(index, url: local.document.url, shelfID: id)
+            return
+        }
         progress.recordDisplayedPage(
             index, pageCount: pages.count, marksCompletion: marksCompletion, isImageChapter: hasImagePageList
         )
-        history.record(manga: mangaEntry, chapter: chapter)
+        if let mangaEntry { history.record(manga: mangaEntry, chapter: chapter) }
     }
 }

@@ -1,16 +1,50 @@
 import Combine
+import CoreGraphics
 import Foundation
 import ZIPFoundation
 
 @MainActor
 final class LocalComicShelf: ObservableObject {
     typealias Entry = LocalComicShelfIndex.Entry
-    static let maxManagedPageBytes = 32 * 1024 * 1024
 
     @Published private(set) var index = LocalComicShelfIndex()
     private(set) var loadError: Error?
 
+    private let coverQueue = CoverLoadQueue()
+    private lazy var covers = CommunityCoverLoading<CGImage>(byteLimit: 48 * 1024 * 1024) { [weak self] key in
+        guard let self, let id = UUID(uuidString: key.lastPathComponent),
+              let entry = self.entries.first(where: { $0.id == id }), await self.coverQueue.acquire() else { return nil }
+        defer { self.coverQueue.release() }
+        guard let resolved = try? self.resolve(entry),
+              let book = try? await LocalComicDocument.open(url: resolved.url, title: entry.title, managed: entry.managedArchive == true),
+              let image = await book.cover() else { return nil }
+        return .init(value: image, byteCount: image.bytesPerRow * image.height)
+    }
+
     var entries: [Entry] { index.entries }
+
+    private func coverKey(for entry: Entry) -> URL { URL(fileURLWithPath: "/" + entry.id.uuidString) }
+
+    func cachedCover(for entry: Entry) -> CGImage? { covers.cached(coverKey(for: entry)) }
+
+    func cover(for entry: Entry) async -> CGImage? { await covers.load(coverKey(for: entry)) }
+
+    func loadDocument(for entry: Entry) async throws -> LocalComicDocument {
+        let resolved = try resolve(entry)
+        let book = try await LocalComicDocument.open(url: resolved.url, title: entry.title, managed: entry.managedArchive == true)
+        if resolved.isStale, let bookmark = try? Self.bookmark(for: resolved.url) {
+            try? refreshBookmark(bookmark, for: entry.id)
+        }
+        return book
+    }
+
+    func addWhileReading(_ playback: LocalComicPlayback) throws {
+        let document = playback.document
+        let position = LocalComicReadingPosition.resume(url: document.url, shelfID: playback.shelfID, pageCount: document.pageCount)
+        let entry = try add(url: document.url, title: document.title)
+        playback.shelfID = entry.id
+        LocalComicReadingPosition.record(position, url: document.url, shelfID: entry.id)
+    }
 
     init() {
         do {
@@ -44,8 +78,8 @@ final class LocalComicShelf: ObservableObject {
         for item in archive {
             entryCount += 1
             guard entryCount <= 10_000 else { throw OPDSClient.Failure.unreadableArchive }
-            if item.type == .file && LocalReaderView.isReadableImagePath(item.path) {
-                guard item.uncompressedSize > 0, item.uncompressedSize <= Self.maxManagedPageBytes else {
+            if item.type == .file && LocalComicDocument.isReadableImagePath(item.path) {
+                guard item.uncompressedSize > 0, item.uncompressedSize <= LocalComicDocument.maxManagedPageBytes else {
                     throw OPDSClient.Failure.unreadableArchive
                 }
                 pageCount += 1

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 @MainActor
@@ -5,9 +6,28 @@ final class OPDSClient {
     private let origin: OPDSOrigin
     private let session: URLSession
     private let delegate: OPDSRequestDelegate
+    private let anonymousDelegate: OPDSRequestDelegate
+    private var anonymousSession: URLSession?
+    private let coverQueue = CoverLoadQueue()
+    private lazy var covers = CommunityCoverLoading<CGImage>(byteLimit: 48 * 1024 * 1024) { [weak self] url in
+        await self?.fetchCover(at: url)
+    }
+    private lazy var directoryPreviews = CommunityCoverLoading<OPDSDirectoryPreview>(byteLimit: 256 * 1024) { [weak self] url in
+        guard let response = try? await self?.loadCatalogue(at: url) else { return nil }
+        let preview = response.feed.directoryPreview
+        let size = 128 + preview.artwork.urls.reduce(0) { $0 + $1.absoluteString.utf8.count }
+        return .init(value: preview, byteCount: size, cacheControl: response.cacheControl)
+    }
 
     init?(url: URL, username: String, password: String) {
         guard let origin = OPDSOrigin(url) else { return nil }
+        self.origin = origin
+        session = Self.makeSession()
+        delegate = OPDSRequestDelegate(origin: origin, username: username, password: password)
+        anonymousDelegate = OPDSRequestDelegate(origin: origin, username: "", password: "")
+    }
+
+    private static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
@@ -15,21 +35,99 @@ final class OPDSClient {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 25
         configuration.timeoutIntervalForResource = 600
-        self.origin = origin
-        session = URLSession(configuration: configuration)
-        delegate = OPDSRequestDelegate(origin: origin, username: username, password: password)
+        return URLSession(configuration: configuration)
     }
 
-    func disconnect() { session.invalidateAndCancel() }
+    func disconnect() {
+        coverQueue.close()
+        session.invalidateAndCancel()
+        anonymousSession?.invalidateAndCancel()
+    }
 
     func catalogue(at url: URL) async throws -> OPDSCatalogue {
+        try await loadCatalogue(at: url).feed
+    }
+
+    private func loadCatalogue(at url: URL) async throws -> (feed: OPDSCatalogue, cacheControl: String?) {
 #if DEBUG
-        if CommunityShelfFixture.isActive { return try OPDSAcceptance.catalogue(at: url, signedIn: delegate.isFixtureLogin) }
+        if CommunityShelfFixture.isActive {
+            return (try OPDSAcceptance.catalogue(at: url, signedIn: delegate.isFixtureLogin), nil)
+        }
 #endif
         let request = try request(url, accepts: "application/atom+xml, application/xml;q=0.9, text/xml;q=0.8")
+        let (data, response) = try await Self.read(request, session: session, delegate: delegate, limit: OPDSCatalogue.maxFeedBytes)
+        guard let url = response.url else { throw Failure.address }
+        return (try OPDSCatalogue.parse(data, from: url), response.value(forHTTPHeaderField: "Cache-Control"))
+    }
+
+    func cachedPreview(for entry: OPDSCatalogue.Entry) -> OPDSDirectoryPreview? {
+        entry.directory.flatMap { directoryPreviews.cached($0) }
+    }
+
+    func cachedCover(for entry: OPDSCatalogue.Entry) -> CGImage? {
+        let links = entry.artwork.urls
+        let candidates = links.isEmpty ? cachedPreview(for: entry)?.artwork.urls ?? [] : links
+        return candidates.lazy.compactMap { self.covers.cached($0) }.first
+    }
+
+    func loadCard(for entry: OPDSCatalogue.Entry, report: (OPDSDirectoryPreview?, CGImage?) -> Void) async {
+        var preview = cachedPreview(for: entry)
+        var image = cachedCover(for: entry)
+        if preview != nil || image != nil { report(preview, image) }
+        let linkedArt = entry.artwork.urls
+        let needsPreview = preview == nil && entry.directory != nil
+        let needsImage = image == nil && !(linkedArt.isEmpty && entry.directory == nil)
+        guard needsPreview || needsImage, await coverQueue.acquire() else { return }
+        defer { coverQueue.release() }
+        guard !Task.isCancelled else { return }
+
+        // The explicit cover need not wait for a directory request just to show its image.
+        if image == nil, !linkedArt.isEmpty {
+            image = await loadFirstCover(in: linkedArt)
+            if !Task.isCancelled { report(preview, image) }
+        }
+        if preview == nil, let directory = entry.directory, !Task.isCancelled {
+            preview = await directoryPreviews.load(directory)
+            if !Task.isCancelled { report(preview, image) }
+        }
+        if image == nil, linkedArt.isEmpty, let preview {
+            image = await loadFirstCover(in: preview.artwork.urls)
+            if !Task.isCancelled { report(preview, image) }
+        }
+    }
+
+    private func loadFirstCover(in links: [URL]) async -> CGImage? {
+        for link in links where !Task.isCancelled {
+            if let image = await covers.load(link) { return image }
+        }
+        return nil
+    }
+
+    private func fetchCover(at url: URL) async -> CommunityCoverLoading<CGImage>.Loaded? {
+#if DEBUG
+        if CommunityShelfFixture.isActive {
+            guard let data = try? OPDSAcceptance.cover(at: url, signedIn: delegate.isFixtureLogin),
+                  let image = await Self.decodeCover(data) else { return nil }
+            return .init(value: image, byteCount: image.bytesPerRow * image.height)
+        }
+#endif
+        guard let request = try? request(url, accepts: "image/*"),
+              let (data, response) = try? await Self.read(request, session: session, delegate: delegate, limit: 8 * 1024 * 1024),
+              let image = await Self.decodeCover(data) else { return nil }
+        return .init(value: image, byteCount: image.bytesPerRow * image.height,
+                     cacheControl: response.value(forHTTPHeaderField: "Cache-Control"))
+    }
+
+    @concurrent private static func decodeCover(_ data: Data) async -> CGImage? {
+        CommunityCoverImages.thumbnail(from: data)
+    }
+
+    @concurrent private static func read(
+        _ request: URLRequest, session: URLSession, delegate: OPDSRequestDelegate, limit: Int
+    ) async throws -> (Data, HTTPURLResponse) {
         let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
-        let final = try check(response)
-        let limit = OPDSCatalogue.maxFeedBytes
+        defer { bytes.task.cancel() }
+        let http = try check(response, origin: delegate.origin)
         guard response.expectedContentLength <= Int64(limit) else { throw OPDSCatalogue.Failure.tooLarge }
         var data = Data()
         for try await byte in bytes {
@@ -37,49 +135,82 @@ final class OPDSClient {
             data.append(byte)
         }
         try Task.checkCancellation()
-        return try OPDSCatalogue.parse(data, from: final)
+        return (data, http)
     }
 
     func download(_ url: URL) async throws -> URL {
-#if DEBUG
-        if CommunityShelfFixture.isActive { return try OPDSAcceptance.download(at: url, signedIn: delegate.isFixtureLogin) }
-#endif
-        let request = try request(url, accepts: "application/vnd.comicbook+zip, application/x-cbz, application/zip, application/octet-stream")
-        let (file, response) = try await session.download(for: request, delegate: delegate)
-        do {
-            _ = try check(response)
+        guard var route = OPDSDownloadRoute(url: url, origin: origin) else { throw Failure.address }
+        while true {
             try Task.checkCancellation()
-            let values = try file.resourceValues(forKeys: [.fileSizeKey])
-            guard let size = values.fileSize, size > 0, size <= OPDSRequestDelegate.maxArchiveBytes else { throw Failure.archiveSize }
+            let (file, response) = try await downloadStep(route)
+            var keepFile = false
+            defer { if !keepFile, let file { try? FileManager.default.removeItem(at: file) } }
+            try Task.checkCancellation()
+            guard route.acceptsResponse(from: response.url) else { throw Failure.address }
+            if try route.follow(status: response.statusCode, location: response.value(forHTTPHeaderField: "Location")) {
+                continue
+            }
+            if route.usesCredentials, response.statusCode == 401 || response.statusCode == 403 { throw Failure.authentication }
+            guard response.statusCode == 200 else { throw Failure.status(response.statusCode) }
+            guard let file, let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= OPDSRequestDelegate.maxArchiveBytes else { throw Failure.archiveSize }
+            keepFile = true
             return file
-        } catch {
-            try? FileManager.default.removeItem(at: file)
-            throw error
         }
+    }
+
+    private func downloadStep(_ route: OPDSDownloadRoute) async throws -> (URL?, HTTPURLResponse) {
+#if DEBUG
+        if CommunityShelfFixture.isActive {
+            return try OPDSAcceptance.downloadStep(at: route.url, signedIn: route.usesCredentials && delegate.isFixtureLogin)
+        }
+#endif
+        // A new request and a distinct session ensure no Authorization or cookies from the catalogue are forwarded.
+        let request = Self.getRequest(route.url, accepts: "application/vnd.comicbook+zip, application/x-cbz, application/zip, application/octet-stream")
+        let transport: URLSession
+        if route.usesCredentials {
+            transport = session
+        } else if let anonymousSession {
+            transport = anonymousSession
+        } else {
+            transport = Self.makeSession()
+            anonymousSession = transport
+        }
+        let (file, response) = try await transport.download(for: request, delegate: route.usesCredentials ? delegate : anonymousDelegate)
+        guard let http = response as? HTTPURLResponse else {
+            try? FileManager.default.removeItem(at: file)
+            throw Failure.address
+        }
+        return (file, http)
     }
 
     private func request(_ url: URL, accepts: String) throws -> URLRequest {
         guard OPDSOrigin(url) == origin else { throw Failure.address }
+        return Self.getRequest(url, accepts: accepts)
+    }
+
+    private static func getRequest(_ url: URL, accepts: String) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue(accepts, forHTTPHeaderField: "Accept")
         return request
     }
 
-    private func check(_ response: URLResponse) throws -> URL {
+    private nonisolated static func check(_ response: URLResponse, origin: OPDSOrigin) throws -> HTTPURLResponse {
         guard let http = response as? HTTPURLResponse, let url = http.url, OPDSOrigin(url) == origin else { throw Failure.address }
         if http.statusCode == 401 || http.statusCode == 403 { throw Failure.authentication }
         guard http.statusCode == 200 else { throw Failure.status(http.statusCode) }
-        return url
+        return http
     }
 
-    enum Failure: LocalizedError {
+    nonisolated enum Failure: LocalizedError {
         case address, authentication, status(Int), archiveSize, unreadableArchive
 
         var errorDescription: String? {
             switch self {
             case .address: "请输入有效的 HTTPS 目录地址；地址中不要包含账号或密码。"
             case .authentication: "无法登录。请核对账号和密码；目前仅支持 HTTP Basic。"
-            case .status(let code): "OPDS 服务返回 HTTP \(code)。目前不跟随重定向。"
+            case .status(300..<400): "OPDS 服务返回了不支持的跳转响应。"
+            case .status(let code): "OPDS 服务返回 HTTP \(code)。"
             case .archiveSize: "下载为空或超过 512 MiB。"
             case .unreadableArchive: "下载内容不是可读取的 CBZ 漫画。"
             }
@@ -111,11 +242,12 @@ private nonisolated final class OPDSRequestDelegate: NSObject, URLSessionDownloa
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic else {
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust {
             completionHandler(.performDefaultHandling, nil)
             return
         }
-        guard !username.isEmpty, origin.permitsBasicCredentials(
+        guard space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic,
+              !username.isEmpty, origin.permitsBasicCredentials(
             host: space.host, port: space.port, scheme: space.protocol,
             isProxy: space.isProxy(), failureCount: challenge.previousFailureCount
         ) else {
