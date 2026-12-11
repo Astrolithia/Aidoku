@@ -6,11 +6,21 @@ struct CommunityPageView: View {
     private struct SpreadRequest: Equatable {
         let pages: ClosedRange<Int>
         let retry: Int
+        let rotations: [Int: CommunityPageRotation]
     }
 
     private struct DisplayedSpread {
+        let id = UUID()
         let indices: ClosedRange<Int>
+        // Raw decoded pages continue to drive wide-page detection and spread pairing.
         let content: [Int: Result<CommunityReaderPage, Error>]
+        var rotations: [Int: CommunityPageRotation] = [:]
+        var orientedImages: [Int: NSImage] = [:]
+
+        func presentedPage(at index: Int) -> Result<CommunityReaderPage, Error>? {
+            if let image = orientedImages[index] { return .success(.image(image)) }
+            return content[index]
+        }
 
         var hasAllImages: Bool {
             indices.allSatisfy { if case .success(.image)? = content[$0] { true } else { false } }
@@ -23,7 +33,7 @@ struct CommunityPageView: View {
         func imagesInDisplayOrder(rightToLeft: Bool) -> [NSImage]? {
             let ordered = displayOrder(rightToLeft: rightToLeft)
             let images = ordered.compactMap { index -> NSImage? in
-                guard case .success(.image(let image))? = content[index] else { return nil }
+                guard case .success(.image(let image))? = presentedPage(at: index) else { return nil }
                 return image
             }
             return images.count == ordered.count ? images : nil
@@ -129,6 +139,7 @@ struct CommunityPageView: View {
     @State private var novel: String?
     @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
+    @State private var pageRotations: [Int: CommunityPageRotation]
     @State private var widePages: Set<Int> = []
     @State private var regroupedPages: [Int: CommunityReaderPage] = [:]
     @State private var detectedReadingMode: CommunityMangaLayoutRules.DetectedMode?
@@ -186,6 +197,8 @@ struct CommunityPageView: View {
         self.onBack = onBack
         self.onShowSynopsis = onShowSynopsis
         overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
+        let progress = CommunityChapterProgress(sourceID: origin.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
+        _pageRotations = State(initialValue: progress.pageRotations)
     }
 
     private static func downloadLocations(_ download: CommunityChapterDownload, in folder: URL) -> [PageLocation] {
@@ -638,7 +651,7 @@ struct CommunityPageView: View {
     @discardableResult
     private func advanceSinglePageChapter(grip: CommunityMangaCurlGeometry.Grip = .centered) -> Bool {
         guard pages.count == 1, let nextChapter, let displayedSpread, displayedSpread.indices == 0...0,
-              case .success(.image(let image))? = displayedSpread.content[0] else { return false }
+              case .success(.image(let image))? = displayedSpread.presentedPage(at: 0) else { return false }
         let handoff: CommunityReaderChapterHandoff? = if let turnStyle, imageZooms.isEmpty, activeTurn == nil {
             .manga(.init(image: image, style: turnStyle, rightToLeft: readingMode == .rightToLeft, grip: grip))
         } else {
@@ -675,6 +688,33 @@ struct CommunityPageView: View {
         // Keep the clicked page visible, including when it was the second page of a spread.
         pageIndex = index
         pagedFocusRequest &+= 1
+    }
+
+    private func setPageRotation(_ rotation: CommunityPageRotation, for index: Int) {
+        guard let visible = displayedSpread, visible.indices.contains(index),
+              case .success(.image)? = visible.content[index] else { return }
+        clearTurns()
+        pendingChapterTurn = nil
+        imageZooms[index] = nil
+        pageRotations[index] = rotation == .original ? nil : rotation
+        progress.savePageRotation(rotation, at: index)
+        pagedFocusRequest &+= 1
+    }
+
+    private func rotationMenu(for index: Int) -> some View {
+        let current = pageRotations[index] ?? .original
+        return Menu("旋转此页", systemImage: "rotate.right") {
+            Button("顺时针旋转 90°", systemImage: "rotate.right") {
+                setPageRotation(current.turnedClockwise, for: index)
+            }
+            Button("逆时针旋转 90°", systemImage: "rotate.left") {
+                setPageRotation(current.turnedCounterclockwise, for: index)
+            }
+            Button("恢复原方向", systemImage: "arrow.counterclockwise") {
+                setPageRotation(.original, for: index)
+            }
+            .disabled(current == .original)
+        }
     }
 
     private func pageLabel(for spread: ClosedRange<Int>) -> String {
@@ -727,7 +767,8 @@ struct CommunityPageView: View {
     }
 
     private func pagedContent(_ indices: ClosedRange<Int>, pairPages: Bool) -> some View {
-        GeometryReader { viewport in
+        let request = SpreadRequest(pages: indices, retry: spreadRetry, rotations: rotations(in: indices))
+        return GeometryReader { viewport in
             if let displayedSpread, displayedSpread.indices == indices {
                 spreadPages(displayedSpread, pairPages: pairPages, interactive: true)
                     .simultaneousGesture(pageDragGesture(from: displayedSpread, pairPages: pairPages, viewport: viewport.size),
@@ -768,8 +809,8 @@ struct CommunityPageView: View {
             .frame(width: 1, height: 1)
             .accessibilityHidden(true)
         }
-        .task(id: SpreadRequest(pages: indices, retry: spreadRetry)) {
-            await showSpread(indices, pairPages: pairPages)
+        .task(id: request) {
+            await showSpread(request, pairPages: pairPages)
         }
     }
 
@@ -845,7 +886,7 @@ struct CommunityPageView: View {
                     let isLeft = index == indices.first
                     let width = widths[isLeft ? 0 : 1]
                     let side: Alignment = indices.count == 1 ? .center : (isLeft ? .trailing : .leading)
-                    let page = displayed.content[index]
+                    let page = displayed.presentedPage(at: index)
                     let onClick: (CGPoint) -> Void = { point in
                         let x = (isLeft ? 0 : widths[0]) + point.x
                         contentClicked(at: x, viewport: geometry.size, indices: displayed.indices, pairPages: pairPages)
@@ -855,6 +896,8 @@ struct CommunityPageView: View {
                             .frame(width: width, height: geometry.size.height)
                             .contextMenu {
                                 CommunitySavePageImageButton(image: image, pageNumber: index + 1)
+                                Divider()
+                                rotationMenu(for: index)
                                 if pairPages {
                                     Divider()
                                     singlePageMenu(for: index)
@@ -952,7 +995,11 @@ struct CommunityPageView: View {
         guard !Task.isCancelled, pageDrag?.id == drag.id, pageDrag?.returning == false else { return }
         // A wide page should never appear as half of a spread, even in a drag preview.
         guard drag.plan.to.count == 1 || widePageIndices(in: content).isEmpty else { return }
-        pageDrag?.incoming = DisplayedSpread(indices: drag.plan.to, content: content)
+        let requested = rotations(in: drag.plan.to)
+        let incoming = await presentedSpread(indices: drag.plan.to, content: content, rotations: requested)
+        guard !Task.isCancelled, pageDrag?.id == drag.id, pageDrag?.returning == false,
+              requested == rotations(in: drag.plan.to) else { return }
+        pageDrag?.incoming = incoming
     }
 
     private func endDrag(_ value: DragGesture.Value, from outgoing: DisplayedSpread, pairPages: Bool, viewport: CGSize) {
@@ -1171,10 +1218,47 @@ struct CommunityPageView: View {
         })
     }
 
-    private func showSpread(_ indices: ClosedRange<Int>, pairPages: Bool) async {
+    private func rotations(in indices: ClosedRange<Int>) -> [Int: CommunityPageRotation] {
+        pageRotations.filter { indices.contains($0.key) }
+    }
+
+    private func presentedSpread(
+        indices: ClosedRange<Int>, content: [Int: Result<CommunityReaderPage, Error>],
+        rotations: [Int: CommunityPageRotation], reusing previous: DisplayedSpread? = nil
+    ) async -> DisplayedSpread {
+        var images: [Int: NSImage] = [:]
+        for (index, rotation) in rotations {
+            guard !Task.isCancelled else { break }
+            guard case .success(.image(let original))? = content[index] else { continue }
+            if let previous, previous.rotations[index] == rotation, let oriented = previous.orientedImages[index],
+               case .success(.image(let old))? = previous.content[index], old === original {
+                images[index] = oriented
+                continue
+            }
+            guard let raw = original.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let pixels = await rotation.pixels(from: raw), !Task.isCancelled else { continue }
+            let size = rotation.swapsAxes ? NSSize(width: original.size.height, height: original.size.width) : original.size
+            images[index] = NSImage(cgImage: pixels, size: size)
+        }
+        return .init(indices: indices, content: content, rotations: rotations, orientedImages: images)
+    }
+
+    private func showSpread(_ request: SpreadRequest, pairPages: Bool) async {
+        let indices = request.pages
         guard !Task.isCancelled, readingMode != .webtoon else { return }
-        // A completed drag may have already installed and recorded these decoded pages.
-        if let displayedSpread, displayedSpread.indices == indices, displayedSpread.hasAllImages { return }
+        if let current = displayedSpread, current.indices == indices {
+            if current.rotations != request.rotations {
+                let presentation = await presentedSpread(indices: indices, content: current.content,
+                                                         rotations: request.rotations, reusing: current)
+                guard !Task.isCancelled, displayedSpread?.id == current.id, let pageIndex, indices.contains(pageIndex),
+                      request.rotations == rotations(in: indices) else { return }
+                // Presentation changes alone do not create a page turn or write new reading progress.
+                displayedSpread = presentation
+                return
+            }
+            // A completed drag may have already installed and recorded these decoded pages.
+            if current.hasAllImages { return }
+        }
         let previous = displayedSpread?.content ?? [:]
         let staged = regroupedPages
         regroupedPages = [:]
@@ -1213,7 +1297,9 @@ struct CommunityPageView: View {
             }
             return
         }
-        let displayed = DisplayedSpread(indices: indices, content: content)
+        let displayed = await presentedSpread(indices: indices, content: content, rotations: request.rotations, reusing: displayedSpread)
+        guard !Task.isCancelled, self.pageIndex == pageIndex, readingMode != .webtoon,
+              request.rotations == rotations(in: indices) else { return }
         if let pendingTurn, pendingTurn.to == indices, pendingTurn.style == turnStyle,
            let outgoing = displayedSpread, outgoing.indices == pendingTurn.from,
            outgoing.hasAllImages, displayed.hasAllImages {

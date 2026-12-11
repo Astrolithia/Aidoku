@@ -8,6 +8,7 @@ nonisolated struct CommunityChapterProgress {
     var importedResumeKey: String { pageKey + ".importedResume" }
     private var lastReadKey: String { pageKey + ".lastRead" }
     private var singlePagesKey: String { pageKey + ".singlePages" }
+    private var rotationsKey: String { pageKey + ".rotations" }
     private var textOffsetKey: String { pageKey + ".textOffset" }
     private var imagePositionKey: String { pageKey + ".imagePosition" }
 
@@ -31,6 +32,26 @@ nonisolated struct CommunityChapterProgress {
         } else {
             defaults.set(indices.sorted(), forKey: singlePagesKey)
         }
+    }
+
+    var pageRotations: [Int: CommunityPageRotation] {
+        let stored = UserDefaults.standard.dictionary(forKey: rotationsKey) as? [String: Int] ?? [:]
+        var rotations: [Int: CommunityPageRotation] = [:]
+        for (key, turns) in stored {
+            if let index = Int(key), index >= 0, let turn = CommunityPageRotation(rawValue: turns), turn != .original {
+                rotations[index] = turn
+            }
+        }
+        return rotations
+    }
+
+    @MainActor
+    func savePageRotation(_ rotation: CommunityPageRotation, at index: Int) {
+        let defaults = UserDefaults.standard
+        var stored = defaults.dictionary(forKey: rotationsKey) as? [String: Int] ?? [:]
+        stored[String(index)] = rotation == .original ? nil : rotation.rawValue
+        if stored.isEmpty { defaults.removeObject(forKey: rotationsKey) }
+        else { defaults.set(stored, forKey: rotationsKey) }
     }
 
     var isCompleted: Bool { UserDefaults.standard.bool(forKey: completedKey) }
