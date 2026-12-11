@@ -3,6 +3,12 @@ import Foundation
 import SwiftUI
 
 struct CommunityLibraryView: View {
+    let onOpenLocalReader: () -> Void
+
+    enum ShelfScope {
+        case community, local
+    }
+
     private struct Selection {
         let entry: CommunityLibraryEntry
         let showsLatestUpdates: Bool
@@ -35,6 +41,8 @@ struct CommunityLibraryView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var history: CommunityReadingHistory
+    @Binding var scope: ShelfScope
+    @State private var localSelection: LocalComicShelf.Entry?
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
     @State private var sourceFilter: String?
@@ -50,39 +58,32 @@ struct CommunityLibraryView: View {
         GridItem(.adaptive(minimum: 128, maximum: 184), spacing: 20, alignment: .top)
     ]
 
+    init(scope: Binding<ShelfScope>, onOpenLocalReader: @escaping () -> Void) {
+        _scope = scope
+        self.onOpenLocalReader = onOpenLocalReader
+    }
+
     var body: some View {
         let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
         let ids = library.entries.map(\.id)
         let unread = CommunityLibraryUnreadSummary(ids.lazy.map { unreadCounts[$0] })
         let request = UnreadRequest(ids: ids, catalogueRevision: updates.catalogueRevision,
-                                    progressRevision: unreadProgressRevision, showingLibrary: selection == nil)
-        ZStack {
-            // Keep the grid and its native scroll view mounted while details are open.
-            libraryList
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(selection == nil ? 1 : 0)
-                .allowsHitTesting(selection == nil)
-                .accessibilityHidden(selection != nil)
-                .disabled(selection != nil)
+                                    progressRevision: unreadProgressRevision, showingLibrary: scope == .community && selection == nil)
+        VStack(spacing: 8) {
+            if selection == nil && localSelection == nil {
+                shelfScopeBar
+            }
 
-            if let selection {
-                CommunityChaptersView(
-                    saved: selection.entry,
-                    backTitle: "返回书库",
-                    showsLatestUpdates: selection.showsLatestUpdates
-                ) {
-                    self.selection = nil
-                }
+            if scope == .local {
+                LocalComicShelfView(selection: $localSelection, onOpenLocalReader: onOpenLocalReader)
             } else {
-                Color.clear
-                    .frame(width: 0, height: 0)
-                    .searchable(text: $searchText, placement: .toolbar, prompt: "搜索书库标题")
+                communityContent
             }
         }
         .padding()
-        .navigationTitle(selection?.entry.title ?? "书库")
+        .navigationTitle(localSelection?.title ?? selection?.entry.title ?? "书库")
         .toolbar {
-            if selection == nil {
+            if scope == .community && selection == nil {
                 if !ids.isEmpty {
                     ToolbarItem(placement: .primaryAction) { unreadTotal(unread) }
                         .sharedBackgroundVisibility(.hidden)
@@ -110,7 +111,7 @@ struct CommunityLibraryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
             .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in
-            if selection == nil { unreadProgressRevision &+= 1 }
+            if scope == .community, selection == nil { unreadProgressRevision &+= 1 }
         }
         .task(id: request) {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
@@ -123,6 +124,58 @@ struct CommunityLibraryView: View {
                 CommunityLibraryCategoryManager()
             case .assign(let entry):
                 CommunityLibraryCategoryAssignment(entry: entry, selected: library.categoryIndex.categoryIDs(for: entry.id))
+            }
+        }
+    }
+
+    private var shelfScopeBar: some View {
+        HStack(spacing: 6) {
+            shelfScopeButton("图源", .community)
+            shelfScopeButton("本地", .local)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("书库范围")
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func shelfScopeButton(_ title: String, _ destination: ShelfScope) -> some View {
+        if scope == destination {
+            Button(title) { }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityAddTraits(.isSelected)
+        } else {
+            Button(title) { scope = destination }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        }
+    }
+
+    private var communityContent: some View {
+        ZStack {
+            // Keep the grid and its native scroll view mounted while details are open.
+            libraryList
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(selection == nil ? 1 : 0)
+                .allowsHitTesting(selection == nil)
+                .accessibilityHidden(selection != nil)
+                .disabled(selection != nil)
+
+            if let selection {
+                CommunityChaptersView(
+                    saved: selection.entry,
+                    backTitle: "返回书库",
+                    showsLatestUpdates: selection.showsLatestUpdates
+                ) {
+                    self.selection = nil
+                }
+            } else {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .searchable(text: $searchText, placement: .toolbar, prompt: "搜索书库标题")
             }
         }
     }

@@ -11,6 +11,8 @@ struct LocalReaderView: View {
 
     struct Session {
         var sourceURL: URL?
+        var title = ""
+        var shelfID: LocalComicShelf.Entry.ID?
         var pages: [Page] = []
         var pageIndex = 0
         var image: NSImage?
@@ -18,6 +20,11 @@ struct LocalReaderView: View {
     }
 
     @Binding var session: Session
+    var shelfEntry: LocalComicShelf.Entry? = nil
+    var onBack: (() -> Void)? = nil
+
+    @EnvironmentObject private var shelf: LocalComicShelf
+    @State private var shelfError: String?
     @State private var isPickingFile = false
     @State private var zoom = CommunityImageZoom()
     @Environment(\.colorScheme) private var systemColorScheme
@@ -30,7 +37,7 @@ struct LocalReaderView: View {
         Group {
             if let errorMessage = session.errorMessage {
                 ContentUnavailableView(
-                    "无法打开页面",
+                    "无法打开漫画",
                     systemImage: "exclamationmark.triangle",
                     description: Text(errorMessage)
                 )
@@ -41,6 +48,8 @@ struct LocalReaderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(preferences.background.color(following: systemColorScheme))
                     .environment(\.colorScheme, preferences.background.scheme(following: systemColorScheme))
+            } else if shelfEntry != nil {
+                ProgressView("正在打开漫画…")
             } else {
                 ContentUnavailableView {
                     Label("本地阅读", systemImage: "book")
@@ -52,10 +61,24 @@ struct LocalReaderView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("本地阅读")
+        .navigationTitle(shelfEntry?.title ?? "本地阅读")
+        .task(id: shelfEntry?.id) {
+            if let shelfEntry { reopen(shelfEntry.bookmark, entry: shelfEntry) }
+        }
+        .alert("本地书库", isPresented: Binding(get: { shelfError != nil }, set: { if !$0 { shelfError = nil } })) {
+            Button("好") { shelfError = nil }
+        } message: {
+            Text(shelfError ?? "")
+        }
         .onChange(of: session.pageIndex) { _, _ in zoom = CommunityImageZoom() }
         .onChange(of: session.sourceURL) { _, _ in zoom = CommunityImageZoom() }
         .toolbar {
+            if let onBack {
+                ToolbarItem(placement: .navigation) {
+                    Button("返回书库", systemImage: "chevron.left", action: onBack)
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
             if !session.pages.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Text("\(session.pageIndex + 1) / \(session.pages.count)")
@@ -87,84 +110,75 @@ struct LocalReaderView: View {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                if !lastComicBookmark.isEmpty {
-                    Button(action: reopenLastComic) {
-                        Label("继续上次阅读", systemImage: "clock").labelStyle(.iconOnly)
+            if shelfEntry == nil {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if session.image != nil {
+                        let isSaved = session.shelfID.map(shelf.contains) ?? false
+                        Button(isSaved ? "已在书库" : "加入书库", systemImage: isSaved ? "bookmark.fill" : "bookmark", action: addToShelf)
+                            .disabled(isSaved)
+                            .help(isSaved ? "已加入书库的「本地」分栏" : "在书库中保留文件引用，不复制原文件")
                     }
-                    .help("继续上次的本地阅读")
-                }
+                    if !lastComicBookmark.isEmpty {
+                        Button(action: { reopen(lastComicBookmark) }) {
+                            Label("继续上次阅读", systemImage: "clock").labelStyle(.iconOnly)
+                        }
+                        .help("继续上次的本地阅读")
+                    }
 
-                Button {
-                    isPickingFile = true
-                } label: {
-                    Label("打开漫画…", systemImage: "folder").labelStyle(.iconOnly)
+                    Button {
+                        isPickingFile = true
+                    } label: {
+                        Label("打开漫画…", systemImage: "folder").labelStyle(.iconOnly)
+                    }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .help("打开 CBZ 或图片文件夹")
                 }
-                .keyboardShortcut("o", modifiers: .command)
-                .help("打开 CBZ 或图片文件夹")
             }
         }
-        .fileImporter(
-            isPresented: $isPickingFile,
-            allowedContentTypes: [.folder, .zip, cbzType],
-            onCompletion: openComic
-        )
+        .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.folder, .zip, cbzType]) { result in
+            do { try openComic(at: result.get()) }
+            catch { session = Session(errorMessage: error.localizedDescription) }
+        }
     }
 
-    private func openComic(_ result: Result<URL, Error>) {
-        do {
-            let url = try result.get()
-            let hasAccess = url.startAccessingSecurityScopedResource()
-            defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+    private func openComic(at url: URL, entry: LocalComicShelf.Entry? = nil, refreshBookmark: Bool = false) throws {
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
 
-            if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
-                let files = try FileManager.default.contentsOfDirectory(
-                    at: url,
-                    includingPropertiesForKeys: nil,
-                    options: [.skipsHiddenFiles]
-                )
-                session.pages = files
-                    .filter { isImage($0.lastPathComponent) }
-                    .sorted {
-                        $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent)
-                            == .orderedAscending
-                    }
-                    .map { .file($0) }
-            } else {
-                let archive = try Archive(url: url, accessMode: .read)
-                session.pages = archive
-                    .filter { entry in
-                        entry.type == .file && isImage(entry.path)
-                            && !entry.path.split(separator: "/").contains {
-                                $0 == "__MACOSX" || $0.hasPrefix(".")
-                            }
-                    }
-                    .map(\.path)
-                    .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-                    .map { .archiveEntry($0) }
-            }
-
-            session.sourceURL = url
-            session.pageIndex = 0
-            session.image = nil
-
-            if session.pages.isEmpty {
-                session.errorMessage = "没有找到 PNG 或 JPEG 图片。"
-            } else {
-                let savedIndex = UserDefaults.standard.integer(forKey: progressKey(for: url))
-                let resumeIndex = min(max(savedIndex, 0), session.pages.count - 1)
-                showPage(at: resumeIndex)
-                if session.image != nil,
-                   let bookmark = try? url.bookmarkData(
-                       options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
-                       includingResourceValuesForKeys: nil,
-                       relativeTo: nil
-                   ) {
-                    lastComicBookmark = bookmark
+        let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        let saved = entry ?? shelf.entry(for: url)
+        let pages: [Page]
+        if isDirectory {
+            let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            pages = files.filter { isImage($0.lastPathComponent) }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                .map { .file($0) }
+        } else {
+            let archive = try Archive(url: url, accessMode: .read)
+            pages = archive.filter { entry in
+                entry.type == .file && isImage(entry.path) && !entry.path.split(separator: "/").contains {
+                    $0 == "__MACOSX" || $0.hasPrefix(".")
                 }
             }
-        } catch {
-            session.errorMessage = error.localizedDescription
+            .map(\.path)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { .archiveEntry($0) }
+        }
+
+        let title = isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        session = Session(sourceURL: url, title: saved?.title ?? title, shelfID: saved?.id, pages: pages)
+        guard !pages.isEmpty else {
+            session.errorMessage = "没有找到 PNG 或 JPEG 图片。"
+            return
+        }
+        showPage(at: LocalComicReadingPosition.resume(url: url, shelfID: saved?.id, pageCount: pages.count))
+        guard session.image != nil else { return }
+        if let bookmark = try? LocalComicShelf.bookmark(for: url) {
+            lastComicBookmark = bookmark
+            if let saved, refreshBookmark || (try? LocalComicShelf.resolve(saved.bookmark).isStale) == true {
+                // A failed renewal leaves the original reference intact.
+                try? shelf.refreshBookmark(bookmark, for: saved.id)
+            }
         }
     }
 
@@ -201,7 +215,8 @@ struct LocalReaderView: View {
 
             session.image = decodedImage
             session.errorMessage = nil
-            UserDefaults.standard.set(index, forKey: progressKey(for: sourceURL))
+            let id = session.shelfID.flatMap { shelf.contains($0) ? $0 : nil }
+            LocalComicReadingPosition.record(index, url: sourceURL, shelfID: id)
         } catch {
             session.errorMessage = error.localizedDescription
         }
@@ -211,22 +226,25 @@ struct LocalReaderView: View {
         ["png", "jpg", "jpeg"].contains((path as NSString).pathExtension.lowercased())
     }
 
-    private func progressKey(for url: URL) -> String {
-        "reader.page.\(url.standardizedFileURL.path)"
+    private func addToShelf() {
+        guard let url = session.sourceURL, session.image != nil else { return }
+        do {
+            let entry = try shelf.add(url: url, title: session.title)
+            session.shelfID = entry.id
+            LocalComicReadingPosition.record(session.pageIndex, url: url, shelfID: entry.id)
+        } catch {
+            shelfError = "未能加入书库：\(error.localizedDescription)"
+        }
     }
 
-    private func reopenLastComic() {
+    private func reopen(_ bookmark: Data, entry: LocalComicShelf.Entry? = nil) {
         do {
-            var isStale = false
-            let url = try URL(
-                resolvingBookmarkData: lastComicBookmark,
-                options: [.withSecurityScope, .withoutUI],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-            openComic(.success(url))
+            let resolved = try LocalComicShelf.resolve(bookmark)
+            try openComic(at: resolved.url, entry: entry, refreshBookmark: resolved.isStale)
         } catch {
-            session.errorMessage = "打不开上次的漫画，请用「打开漫画…」重新选择。"
+            let message = entry == nil ? "打不开上次的漫画，请用「打开漫画…」重新选择。"
+                : "无法读取原文件。请确认文件仍在原位置，或重新连接存放漫画的磁盘。书库条目与进度仍会保留。"
+            session = Session(errorMessage: message)
         }
     }
 }

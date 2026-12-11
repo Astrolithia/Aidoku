@@ -13,6 +13,7 @@ struct AidokuMacApp: App {
     @StateObject private var history: CommunityReadingHistory
     @StateObject private var libraryUpdates: CommunityLibraryUpdates
     @StateObject private var downloads: CommunityDownloads
+    @StateObject private var localShelf: LocalComicShelf
 #if DEBUG
     private var acceptanceError: String?
 #endif
@@ -31,6 +32,7 @@ struct AidokuMacApp: App {
         _history = StateObject(wrappedValue: CommunityReadingHistory())
         _libraryUpdates = StateObject(wrappedValue: CommunityLibraryUpdates())
         _downloads = StateObject(wrappedValue: CommunityDownloads())
+        _localShelf = StateObject(wrappedValue: LocalComicShelf())
     }
 
     var body: some Scene {
@@ -63,5 +65,6 @@ struct AidokuMacApp: App {
             .environmentObject(history)
             .environmentObject(libraryUpdates)
             .environmentObject(downloads)
+            .environmentObject(localShelf)
     }
 }

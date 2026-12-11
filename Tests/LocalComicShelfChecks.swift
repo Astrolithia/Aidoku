@@ -1,0 +1,66 @@
+import Foundation
+
+@main
+struct LocalComicShelfChecks {
+    static func main() throws {
+        try checkIndex()
+        try checkPositions()
+        print("Local comic shelf checks passed")
+    }
+
+    private static func checkIndex() throws {
+        let firstURL = URL(fileURLWithPath: "/comics/a/Comic.cbz")
+        let secondURL = URL(fileURLWithPath: "/comics/b/Comic.cbz")
+        let movedURL = URL(fileURLWithPath: "/comics/c/Comic.cbz")
+        let firstBookmark = Data([1])
+        let secondBookmark = Data([2])
+        let refreshedBookmark = Data([3])
+        var index = LocalComicShelfIndex()
+        let first = index.insert(title: "Comic", bookmark: firstBookmark)
+        let second = index.insert(title: "Comic", bookmark: secondBookmark)
+
+        let serialized = try JSONEncoder().encode(index)
+        let reloaded = try JSONDecoder().decode(LocalComicShelfIndex.self, from: serialized)
+        try expect(reloaded.entries.map(\.id) == [second.id, first.id], "a reload keeps the same stable IDs and newest-first order")
+        let locations = [firstBookmark: firstURL, secondBookmark: secondURL]
+        let normalized = URL(fileURLWithPath: "/comics/a/../a/Comic.cbz")
+        try expect(reloaded.entry(for: normalized) { locations[$0] }?.id == first.id, "dedupe uses normalized resolved location")
+        try expect(reloaded.entry(for: secondURL) { locations[$0] }?.id == second.id, "equal titles in other folders do not merge")
+        try expect(reloaded.entry(for: firstURL) { _ in nil } == nil, "an unresolved bookmark must not match by title")
+        try expect(reloaded.entry(for: movedURL) { $0 == firstBookmark ? movedURL : nil }?.id == first.id,
+                   "the book keeps its identity when its bookmark now resolves to another location")
+        index.refresh(refreshedBookmark, for: first.id)
+        try expect(index.entries.last?.id == first.id && index.entries.last?.bookmark == refreshedBookmark,
+                   "a stale bookmark is refreshed without making a new entry")
+        index.remove(first.id)
+        try expect(index.entries == [second], "removal only affects the exact selected record")
+    }
+
+    private static func checkPositions() throws {
+        let suite = "aidoku.localComicShelfChecks.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(description: "could not open isolated preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = URL(fileURLWithPath: "/comics/original.cbz")
+        let moved = URL(fileURLWithPath: "/comics/moved.cbz")
+        let id = UUID()
+        let other = UUID()
+        defaults.set(3, forKey: "reader.page./comics/original.cbz")
+        func resume(_ url: URL, id: UUID? = nil, count: Int = 8) -> Int {
+            LocalComicReadingPosition.resume(url: url, shelfID: id, pageCount: count, defaults: defaults)
+        }
+        try expect(resume(original, id: id) == 3, "existing path-based progress carries forward")
+        LocalComicReadingPosition.record(3, url: original, shelfID: id, defaults: defaults)
+        try expect(resume(moved, id: id) == 3 && resume(moved, id: other) == 0, "bookmarked position survives a move, not a different entry")
+        try expect(resume(moved, id: id, count: 2) == 1 && resume(moved, id: id, count: 0) == 0, "positions are bounded by the live page count")
+        LocalComicReadingPosition.record(0, url: moved, shelfID: id, defaults: defaults)
+        try expect(resume(original, id: id) == 0, "a valid shelf page zero wins over older path progress")
+        LocalComicReadingPosition.forgetShelfPosition(id, defaults: defaults)
+        try expect(resume(original, id: id) == 3 && resume(moved) == 0, "removing a shelf entry does not remove path-based history")
+    }
+
+    private static func expect(_ condition: Bool, _ message: String) throws {
+        if !condition { throw Failure(description: message) }
+    }
+
+    private struct Failure: Error, CustomStringConvertible { let description: String }
+}

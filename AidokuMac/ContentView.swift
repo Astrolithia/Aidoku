@@ -36,6 +36,7 @@ struct ContentView: View {
     }
 
     @State private var selection: Destination? = .library
+    @State private var shelfScope = CommunityLibraryView.ShelfScope.community
     @State private var localSession = LocalReaderView.Session()
     @State private var reader = CommunityReaderPresentation()
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
@@ -97,7 +98,7 @@ struct ContentView: View {
         } detail: {
             switch selection ?? .library {
             case .library:
-                CommunityLibraryView()
+                CommunityLibraryView(scope: $shelfScope) { selection = .localReader }
             case .browse:
                 CommunitySourcesView()
             case .search:
