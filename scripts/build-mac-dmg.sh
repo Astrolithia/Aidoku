@@ -42,12 +42,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 log="$cache/last-build.log"
+xcode_options=(-jobs 2)
+if [[ ${AIDOKU_CI_PACKAGING:-0} == 1 ]]; then
+    # On the disposable hosted runner, trust the reviewed plugin revisions pinned in Package.resolved.
+    xcode_options+=(-onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation)
+fi
 printf 'Building AidokuMac Release (%s)…\nLog: %s\n' "$revision" "$log"
 if ! xcodebuild \
     -project Aidoku.xcodeproj -scheme AidokuMac -configuration Release \
     -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$cache/DerivedData" -clonedSourcePackagesDirPath "$packages" \
-    -jobs 2 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+    "${xcode_options[@]}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO 'OTHER_CODE_SIGN_FLAGS=--timestamp=none' build >"$log" 2>&1; then
     tail -n 60 "$log" >&2
     fail "Xcode build failed; see $log"
