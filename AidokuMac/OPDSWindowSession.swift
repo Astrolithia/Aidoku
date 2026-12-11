@@ -8,6 +8,7 @@ final class OPDSWindowSession {
         let id = UUID()
         let feed: OPDSCatalogue
         let directory: OPDSDirectoryIdentity?
+        let isCatalogueRoot: Bool
     }
 
     var address = ""
@@ -21,6 +22,22 @@ final class OPDSWindowSession {
     private(set) var failure: String?
 
     var isWorking: Bool { work != nil }
+
+    var recognizedSeries: OPDSDirectoryIdentity? {
+        guard let directory = route.last?.directory else { return nil }
+        // Numbered volumes must be evidenced by acquisitions on pages of the exact same directory.
+        var numbers: Set<Int> = []
+        var links: Set<URL> = []
+        for page in route.reversed() where page.directory?.key == directory.key {
+            for entry in page.feed.entries {
+                guard let archive = entry.archive, let volume = LocalComicVolumeTitle.number(in: entry.title, work: directory.title),
+                      links.insert(archive).inserted else { continue }
+                numbers.insert(volume)
+                if numbers.count >= 2 { return directory }
+            }
+        }
+        return nil
+    }
 
     func goBack() {
         guard !isWorking, route.count > 1 else { return }
@@ -46,7 +63,7 @@ final class OPDSWindowSession {
                 }
                 self.client = candidate
                 let directory = OPDSDirectoryIdentity(url: url, account: account, title: feed.title)
-                self.route = [Page(feed: feed, directory: directory)]
+                self.route = [Page(feed: feed, directory: directory, isCatalogueRoot: true)]
                 self.password = ""
             } catch {
                 candidate.disconnect()
@@ -56,21 +73,27 @@ final class OPDSWindowSession {
     }
 
     func browseDirectory(_ url: URL, title: String) {
-        browse(url, directory: OPDSDirectoryIdentity(url: url, account: username, title: title))
+        browse(url, directory: OPDSDirectoryIdentity(url: url, account: username, title: title), isCatalogueRoot: false)
     }
 
     func browseNext(_ url: URL) {
         // The OPDS `next` link is a page of the current directory, not a new grouping identity.
-        browse(url, directory: route.last?.directory)
+        browse(url, directory: route.last?.directory, isCatalogueRoot: route.last?.isCatalogueRoot ?? true)
     }
 
-    private func browse(_ url: URL, directory: OPDSDirectoryIdentity?) {
+    private func browse(_ url: URL, directory: OPDSDirectoryIdentity?, isCatalogueRoot: Bool) {
         guard let client else { return }
         start("正在读取目录…") { [weak self] in
             let feed = try await client.catalogue(at: url)
             try Task.checkCancellation()
-            self?.route.append(Page(feed: feed, directory: directory))
+            self?.route.append(Page(feed: feed, directory: directory, isCatalogueRoot: isCatalogueRoot))
         }
+    }
+
+    func classifyExistingDownloads(in shelf: LocalComicShelf) {
+        guard let series = recognizedSeries else { return }
+        do { try shelf.inferOPDSGroup(series) }
+        catch { failure = "未能整理本地作品：\(error.localizedDescription)" }
     }
 
     func group(_ directory: OPDSDirectoryIdentity, into shelf: LocalComicShelf) {
@@ -90,7 +113,7 @@ final class OPDSWindowSession {
     func download(_ url: URL, title: String, into shelf: LocalComicShelf) {
         guard let client, let acquisition = acquisitionKey(for: url) else { return }
         downloads.enqueue(url: url, acquisitionKey: acquisition, title: title, directoryKey: route.last?.directory?.key,
-                          client: client, shelf: shelf)
+                          inferredSeries: recognizedSeries, client: client, shelf: shelf)
     }
 
     func retryDownload(_ id: OPDSDownloadQueue.Failed.ID, into shelf: LocalComicShelf) {

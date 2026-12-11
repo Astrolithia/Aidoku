@@ -103,7 +103,15 @@ final class LocalComicShelf: ObservableObject {
         try save(next)
     }
 
-    func importOPDSArchive(_ file: URL, title: String, directoryKey: String?, acquisitionKey: String) throws {
+    func inferOPDSGroup(_ directory: OPDSDirectoryIdentity) throws {
+        var next = index
+        next.inferGroup(forDirectory: directory.key, title: directory.title)
+        try save(next)
+    }
+
+    func importOPDSArchive(
+        _ file: URL, title: String, directoryKey: String?, acquisitionKey: String, inferredSeries: OPDSDirectoryIdentity?
+    ) throws {
         if let loadError { throw loadError }
         guard let archive = try? Archive(url: file, accessMode: .read, pathEncoding: nil) else { throw OPDSClient.Failure.unreadableArchive }
         var pageCount = 0
@@ -125,6 +133,9 @@ final class LocalComicShelf: ObservableObject {
             return
         }
         var next = index
+        if let series = inferredSeries, series.key == directoryKey {
+            next.inferGroup(forDirectory: series.key, title: series.title, incomingTitle: title)
+        }
         let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, opdsDirectoryKey: directoryKey,
                                 opdsAcquisitionKey: acquisitionKey)
         let destination = try Self.managedURL(for: entry.id)

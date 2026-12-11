@@ -10,6 +10,7 @@ final class OPDSDownloadQueue {
         let acquisitionKey: String
         let title: String
         let directoryKey: String?
+        let inferredSeries: OPDSDirectoryIdentity?
     }
 
     struct Failed: Identifiable {
@@ -39,10 +40,14 @@ final class OPDSDownloadQueue {
         return downloaded ? .complete : .available
     }
 
-    func enqueue(url: URL, acquisitionKey: String, title: String, directoryKey: String?, client: OPDSClient, shelf: LocalComicShelf) {
+    func enqueue(
+        url: URL, acquisitionKey: String, title: String, directoryKey: String?, inferredSeries: OPDSDirectoryIdentity?,
+        client: OPDSClient, shelf: LocalComicShelf
+    ) {
         switch state(for: acquisitionKey, shelf: shelf) {
         case .available, .complete:
-            pending.append(Job(url: url, acquisitionKey: acquisitionKey, title: title, directoryKey: directoryKey))
+            pending.append(Job(url: url, acquisitionKey: acquisitionKey, title: title, directoryKey: directoryKey,
+                               inferredSeries: inferredSeries))
             startNext(client: client, shelf: shelf)
         case .failed(let failure, _):
             retry(failure.id, client: client, shelf: shelf)
@@ -55,7 +60,8 @@ final class OPDSDownloadQueue {
         guard let failed = failures.firstIndex(where: { $0.id == id }) else { return }
         let job = failures.remove(at: failed).job
         // Give each attempt its own identity so a stale cancel action cannot cancel a retry.
-        pending.append(Job(url: job.url, acquisitionKey: job.acquisitionKey, title: job.title, directoryKey: job.directoryKey))
+        pending.append(Job(url: job.url, acquisitionKey: job.acquisitionKey, title: job.title, directoryKey: job.directoryKey,
+                           inferredSeries: job.inferredSeries))
         startNext(client: client, shelf: shelf)
     }
 
@@ -92,7 +98,8 @@ final class OPDSDownloadQueue {
                 defer { try? FileManager.default.removeItem(at: file) }
                 try Task.checkCancellation()
                 guard let self, self.active?.id == job.id else { return }
-                try shelf.importOPDSArchive(file, title: job.title, directoryKey: job.directoryKey, acquisitionKey: job.acquisitionKey)
+                try shelf.importOPDSArchive(file, title: job.title, directoryKey: job.directoryKey,
+                                            acquisitionKey: job.acquisitionKey, inferredSeries: job.inferredSeries)
                 self.lastCompletedTitle = job.title
             } catch {
                 guard !Task.isCancelled, let self, self.active?.id == job.id else { return }

@@ -15,6 +15,7 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         let id: UUID
         let title: String
         let opdsDirectoryKey: String?
+        var inferred: Bool? = nil
     }
 
     enum Tile: Identifiable {
@@ -33,6 +34,7 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
     private(set) var entries: [Entry] = []
     // The original index had no group field. Older files remain readable without a rewrite.
     private var savedGroups: [Group]?
+    private var automaticGroupingOptOut: Set<String>?
     var groups: [Group] { savedGroups ?? [] }
 
     /// Compare resolved file locations, not display names or opaque bookmark bytes.
@@ -43,7 +45,11 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
 
     func group(forDirectory key: String) -> Group? { groups.first { $0.opdsDirectoryKey == key } }
 
-    func volumes(in id: Group.ID) -> [Entry] { Self.inVolumeOrder(entries.filter { $0.groupID == id }) }
+    func allowsInferredGroup(forDirectory key: String) -> Bool { automaticGroupingOptOut?.contains(key) != true }
+
+    func volumes(in id: Group.ID) -> [Entry] {
+        Self.inVolumeOrder(entries.filter { $0.groupID == id }, work: groups.first { $0.id == id }?.title)
+    }
 
     func tiles(matching query: String = "") -> [Tile] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,12 +64,20 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
             let members = items.map(\.1)
             guard text.isEmpty || group.title.localizedCaseInsensitiveContains(text)
                 || members.contains(where: { $0.title.localizedCaseInsensitiveContains(text) }) else { return nil }
-            return .group(group, Self.inVolumeOrder(members))
+            return .group(group, Self.inVolumeOrder(members, work: group.title))
         }
     }
 
-    static func inVolumeOrder(_ entries: [Entry]) -> [Entry] {
-        entries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    static func inVolumeOrder(_ entries: [Entry], work: String? = nil) -> [Entry] {
+        let numbered = entries.map { entry in (entry, work.flatMap { LocalComicVolumeTitle.number(in: entry.title, work: $0) }) }
+        return numbered.sorted { lhs, rhs in
+            switch (lhs.1, rhs.1) {
+            case (.some(let n), .some(let m)) where n != m: return n < m
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.0.title.localizedStandardCompare(rhs.0.title) == .orderedAscending
+            }
+        }.map(\.0)
     }
 
     func opdsDownload(for key: String) -> Entry? {
@@ -74,7 +88,11 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         title: String, bookmark: Data, managedArchive: Bool? = nil, opdsDirectoryKey: String? = nil, opdsAcquisitionKey: String? = nil
     ) -> Entry {
         let directory = managedArchive == true ? opdsDirectoryKey : nil
-        let groupID = directory.flatMap { group(forDirectory: $0)?.id }
+        let groupID = directory.flatMap { key -> Group.ID? in
+            guard let group = group(forDirectory: key),
+                  group.inferred != true || LocalComicVolumeTitle.number(in: title, work: group.title) != nil else { return nil }
+            return group.id
+        }
         let entry = Entry(id: UUID(), title: title, bookmark: bookmark, managedArchive: managedArchive,
                           opdsDirectoryKey: directory, opdsAcquisitionKey: managedArchive == true ? opdsAcquisitionKey : nil, groupID: groupID)
         entries.insert(entry, at: 0)
@@ -97,15 +115,37 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
 
     mutating func enableGroup(forDirectory key: String, title: String) {
         guard group(forDirectory: key) == nil else { return }
-        let group = Group(id: UUID(), title: title, opdsDirectoryKey: key)
+        automaticGroupingOptOut?.remove(key)
+        addDirectoryGroup(key: key, title: title, inferred: false)
+    }
+
+    mutating func inferGroup(forDirectory key: String, title: String, incomingTitle: String? = nil) {
+        guard group(forDirectory: key) == nil, allowsInferredGroup(forDirectory: key) else { return }
+        let hasIncomingVolume = incomingTitle.flatMap { LocalComicVolumeTitle.number(in: $0, work: title) } != nil
+        let hasExistingVolume = entries.contains {
+            $0.opdsDirectoryKey == key && $0.groupID == nil && LocalComicVolumeTitle.number(in: $0.title, work: title) != nil
+        }
+        guard hasIncomingVolume || hasExistingVolume else { return }
+        addDirectoryGroup(key: key, title: title, inferred: true)
+    }
+
+    private mutating func addDirectoryGroup(key: String, title: String, inferred: Bool) {
+        let group = Group(id: UUID(), title: title, opdsDirectoryKey: key, inferred: inferred ? true : nil)
         savedGroups = groups + [group]
-        // Do not move an item previously arranged by the user in a different group.
+        // Explicitly arranged volumes stay in their group; inferred series ignore unrelated downloads.
         for index in entries.indices where entries[index].opdsDirectoryKey == key && entries[index].groupID == nil {
-            entries[index].groupID = group.id
+            if !inferred || LocalComicVolumeTitle.number(in: entries[index].title, work: title) != nil {
+                entries[index].groupID = group.id
+            }
         }
     }
 
     mutating func dissolve(_ id: Group.ID) {
+        if let key = groups.first(where: { $0.id == id })?.opdsDirectoryKey {
+            var optedOut = automaticGroupingOptOut ?? []
+            optedOut.insert(key)
+            automaticGroupingOptOut = optedOut
+        }
         savedGroups = groups.filter { $0.id != id }
         for index in entries.indices where entries[index].groupID == id { entries[index].groupID = nil }
     }

@@ -7,6 +7,7 @@ struct LocalComicShelfChecks {
         try checkPositions()
         try checkGroups()
         try checkAcquisitionIdentity()
+        try checkInferredSeries()
         print("Local comic shelf checks passed")
     }
 
@@ -57,6 +58,29 @@ struct LocalComicShelfChecks {
         index.dissolve(group.id)
         try expect(index.group(forDirectory: "exact-directory") == nil && index.entries.contains(where: { $0.id == ten.id && $0.groupID == nil }),
                    "dissolving stops future auto-grouping without removing a download or changing its ID")
+    }
+
+    private static func checkInferredSeries() throws {
+        let work = "A漫画"
+        try expect(LocalComicVolumeTitle.number(in: "A漫画──卷1", work: work) == 1, "recognize explicit title and volume")
+        try expect(LocalComicVolumeTitle.display("A漫画 - 第２卷", in: work) == "卷 2", "shorten the volume only in its work")
+        try expect(LocalComicVolumeTitle.display("A漫画Ⅱ──卷1", in: work) == "A漫画Ⅱ──卷1", "a title prefix alone is not the same work")
+        try expect(LocalComicVolumeTitle.number(in: "A漫画──话1", work: work) == nil, "do not treat a chapter as a volume")
+        var index = LocalComicShelfIndex()
+        let exact = index.insert(title: "A漫画──卷 10", bookmark: Data(), managedArchive: true, opdsDirectoryKey: "series")
+        let otherDirectory = index.insert(title: "A漫画──卷 1", bookmark: Data(), managedArchive: true, opdsDirectoryKey: "elsewhere")
+        let unrelated = index.insert(title: "B漫画──卷 2", bookmark: Data(), managedArchive: true, opdsDirectoryKey: "series")
+        index.inferGroup(forDirectory: "series", title: work)
+        guard let group = index.group(forDirectory: "series") else { throw Failure(description: "missing inferred group") }
+        let two = index.insert(title: "A漫画──卷 2", bookmark: Data(), managedArchive: true, opdsDirectoryKey: "series")
+        try expect(index.volumes(in: group.id).map(\.id) == [two.id, exact.id], "only this directory's matched volumes go in, sorted numerically")
+        try expect(index.entries.filter { $0.groupID == nil }.map(\.id) == [unrelated.id, otherDirectory.id], "leave unrelated downloads ungrouped")
+        index.dissolve(group.id)
+        index.inferGroup(forDirectory: "series", title: work)
+        try expect(index.group(forDirectory: "series") == nil, "dissolving opts out of automatic regrouping")
+        index.enableGroup(forDirectory: "series", title: work)
+        try expect(index.group(forDirectory: "series")?.inferred != true && index.allowsInferredGroup(forDirectory: "series"),
+                   "the user may explicitly re-enable the directory")
     }
 
     private static func checkAcquisitionIdentity() throws {

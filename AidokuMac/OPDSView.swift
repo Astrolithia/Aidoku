@@ -8,6 +8,7 @@ struct OPDSView: View {
     private let columns = [GridItem(.adaptive(minimum: 122, maximum: 172), spacing: 16, alignment: .top)]
 
     @EnvironmentObject private var shelf: LocalComicShelf
+    @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
     @State private var grouping: OPDSDirectoryIdentity?
     @State private var dissolving: LocalComicShelfIndex.Group?
 
@@ -23,7 +24,11 @@ struct OPDSView: View {
                 Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
             if let page = session.route.last, let client = session.client {
-                catalogue(page.feed, client: client).id(page.id)
+                catalogue(page, client: client)
+                    .id(page.id)
+                    .task(id: page.id) {
+                        if !Task.isCancelled { session.classifyExistingDownloads(in: shelf) }
+                    }
             } else {
                 connectionForm
             }
@@ -31,6 +36,11 @@ struct OPDSView: View {
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .navigationTitle(session.route.last?.feed.title ?? "OPDS")
+        .toolbar {
+            if let page = session.route.last, isVolumeDetail(page) {
+                ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
+            }
+        }
         .alert("按 OPDS 目录归组？", isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }), presenting: grouping) { directory in
             Button("归为一组") { session.group(directory, into: shelf) }
             Button("取消", role: .cancel) { }
@@ -61,8 +71,17 @@ struct OPDSView: View {
         .disabled(session.isWorking)
     }
 
-    private func catalogue(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func isVolumeDetail(_ page: OPDSWindowSession.Page) -> Bool {
+        guard !page.isCatalogueRoot, let directory = page.directory else { return false }
+        return shelf.index.group(forDirectory: directory.key) != nil || session.route.contains { related in
+            !related.isCatalogueRoot && related.directory?.key == directory.key
+                && related.feed.entries.contains { $0.archive != nil }
+        }
+    }
+
+    private func catalogue(_ page: OPDSWindowSession.Page, client: OPDSClient) -> some View {
+        let feed = page.feed
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 if session.route.count > 1 {
                     Button("返回", systemImage: "chevron.left", action: session.goBack)
@@ -84,7 +103,7 @@ struct OPDSView: View {
                 if let directory = session.route.last?.directory,
                    feed.entries.contains(where: { $0.archive != nil }) {
                     if let group = shelf.index.group(forDirectory: directory.key) {
-                        Button("已按目录归组", systemImage: "books.vertical") { dissolving = group }
+                        Button(group.inferred == true ? "已自动归组" : "已按目录归组", systemImage: "books.vertical") { dissolving = group }
                             .buttonStyle(.glass)
                             .disabled(session.isWorking)
                             .help("此目录下载的卷会进入同一个本地作品；点击可解散归组")
@@ -97,40 +116,140 @@ struct OPDSView: View {
                 Button("断开连接", action: session.disconnect)
                     .buttonStyle(.glass)
             }
-            ScrollView {
-                if feed.entries.isEmpty {
-                    ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
-                        .frame(maxWidth: .infinity)
-                } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
-                        ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
-                            card(entry, client: client)
-                        }
-                    }
-                }
-                if let next = feed.next {
-                    Button("下一页", systemImage: "chevron.right") { session.browseNext(next) }
-                        .buttonStyle(.glass)
-                        .disabled(session.isWorking)
-                        .padding(.top, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            if let directory = page.directory, isVolumeDetail(page) {
+                volumes(feed, in: directory, client: client, inferred: session.recognizedSeries != nil)
+            } else {
+                catalogueGrid(feed, client: client)
             }
         }
     }
 
-    private func card(_ entry: OPDSCatalogue.Entry, client: OPDSClient) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+    private func catalogueGrid(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {
+        ScrollView {
+            if feed.entries.isEmpty {
+                ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
+                    .frame(maxWidth: .infinity)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
+                    ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
+                        card(entry, client: client)
+                    }
+                }
+            }
+            if let next = feed.next {
+                nextPage(next)
+                    .padding(.top, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private struct VolumeRow: Identifiable {
+        let id: Int
+        let entry: OPDSCatalogue.Entry
+        let number: Int?
+        var title: String { number.map { "卷 \($0.formatted())" } ?? entry.title }
+    }
+
+    @ViewBuilder
+    private func volumes(_ feed: OPDSCatalogue, in directory: OPDSDirectoryIdentity, client: OPDSClient, inferred: Bool) -> some View {
+        let rows = feed.entries.enumerated().map { index, entry in
+            VolumeRow(id: index, entry: entry,
+                      number: entry.archive == nil ? nil : LocalComicVolumeTitle.number(in: entry.title, work: directory.title))
+        }
+        let numbered = rows.filter { $0.number != nil }.sorted { lhs, rhs in
+            let first = lhs.number ?? 0
+            let second = rhs.number ?? 0
+            return first == second ? lhs.id < rhs.id : first < second
+        }
+        let others = rows.filter { $0.number == nil }
+        let primary = inferred ? numbered : numbered + others
+        let secondary = inferred ? others : []
+        if rows.isEmpty {
+            ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let next = feed.next { nextPage(next) }
+        } else if volumeLayout == .cards {
+            ScrollView {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
+                    ForEach(primary) { row in card(row.entry, client: client, title: row.title) }
+                    if !secondary.isEmpty {
+                        Section("其他条目") {
+                            ForEach(secondary) { row in card(row.entry, client: client, title: row.title) }
+                        }
+                    }
+                }
+                if let next = feed.next { nextPage(next).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+        } else {
+            List {
+                if !primary.isEmpty {
+                    let count = primary.filter { $0.entry.archive != nil }.count
+                    let heading = feed.next == nil && count == primary.count ? "\(count.formatted()) 册" : "卷册"
+                    Section(heading) {
+                        ForEach(primary) { row in volumeRow(row.entry, title: row.title, client: client) }
+                    }
+                }
+                if !secondary.isEmpty {
+                    Section("其他条目") {
+                        ForEach(secondary) { row in volumeRow(row.entry, title: row.title, client: client) }
+                    }
+                }
+                if let next = feed.next { nextPage(next) }
+            }
+            .listStyle(.inset)
+        }
+    }
+
+    private func nextPage(_ next: URL) -> some View {
+        Button("下一页", systemImage: "chevron.right") { session.browseNext(next) }
+            .buttonStyle(.glass)
+            .disabled(session.isWorking)
+    }
+
+    private func volumeRow(_ entry: OPDSCatalogue.Entry, title: String, client: OPDSClient) -> some View {
+        HStack(spacing: 10) {
+            OPDSCoverArtwork(entry: entry, client: client, compact: true)
+                .frame(width: 30, height: 45)
+                .accessibilityHidden(true)
             if let directory = entry.directory {
                 Button { session.browseDirectory(directory, title: entry.title) } label: {
-                    cardFace(entry, client: client)
+                    Label(title, systemImage: "folder")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(session.isWorking)
+            } else {
+                Text(title).lineLimit(2)
+                Spacer(minLength: 8)
+            }
+            if let archive = entry.archive {
+                downloadControl(archive, title: entry.title)
+            } else if entry.directory == nil {
+                Text("未提供可下载的 CBZ")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 3)
+        .listRowSeparator(.visible, edges: .bottom)
+        .help(entry.title)
+    }
+
+    private func card(_ entry: OPDSCatalogue.Entry, client: OPDSClient, title: String? = nil) -> some View {
+        let title = title ?? entry.title
+        return VStack(alignment: .leading, spacing: 5) {
+            if let directory = entry.directory {
+                Button { session.browseDirectory(directory, title: entry.title) } label: {
+                    cardFace(entry, client: client, title: title)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(session.isWorking)
                 .help("打开目录：\(entry.title)")
             } else {
-                cardFace(entry, client: client)
+                cardFace(entry, client: client, title: title)
             }
             if let archive = entry.archive {
                 downloadControl(archive, title: entry.title)
@@ -234,10 +353,10 @@ struct OPDSView: View {
         }
     }
 
-    private func cardFace(_ entry: OPDSCatalogue.Entry, client: OPDSClient) -> some View {
+    private func cardFace(_ entry: OPDSCatalogue.Entry, client: OPDSClient, title: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             OPDSCoverArtwork(entry: entry, client: client)
-            Text(entry.title)
+            Text(title)
                 .font(.callout.weight(.medium))
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
@@ -249,16 +368,17 @@ struct OPDSView: View {
 private struct OPDSCoverArtwork: View {
     let entry: OPDSCatalogue.Entry
     let client: OPDSClient
+    var compact = false
     @State private var image: CGImage?
     @State private var preview: OPDSDirectoryPreview?
 
-    private let shape = RoundedRectangle(cornerRadius: 8)
-    private let step: CGFloat = 5
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: compact ? 4 : 8) }
+    private var step: CGFloat { compact ? 0 : 5 }
 
     var body: some View {
         let folder = preview ?? client.cachedPreview(for: entry)
-        let backBooks = folder?.backgroundBooks ?? 0
-        let badge = entry.directory == nil ? nil : (folder?.stackLabel ?? "目录")
+        let backBooks = compact ? 0 : (folder?.backgroundBooks ?? 0)
+        let badge = compact || entry.directory == nil ? nil : (folder?.stackLabel ?? "目录")
         Color.clear
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
@@ -314,7 +434,7 @@ private struct OPDSCoverArtwork: View {
                     }
                 } else {
                     Image(systemName: entry.directory == nil ? "book.closed" : isStack ? "books.vertical" : "folder")
-                        .font(.largeTitle)
+                        .font(compact ? .caption : .largeTitle)
                         .foregroundStyle(.secondary)
                 }
             }

@@ -8,6 +8,7 @@ struct LocalComicShelfView: View {
     @EnvironmentObject private var shelf: LocalComicShelf
     @Environment(CommunityReaderPresentation.self) private var reader
     @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
+    @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
     @State private var search = ""
     @State private var errorMessage: String?
     @State private var opening: LocalComicShelf.Entry?
@@ -38,7 +39,9 @@ struct LocalComicShelfView: View {
                 if let groupID, !ids.contains(groupID) { self.groupID = nil }
             }
             .toolbar {
-                if !shelf.entries.isEmpty {
+                if group != nil {
+                    ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
+                } else if !shelf.entries.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button("前往本地阅读", systemImage: "folder", action: onOpenLocalReader)
                     }
@@ -94,7 +97,7 @@ struct LocalComicShelfView: View {
         }
     }
 
-    private func tile(_ entry: LocalComicShelf.Entry) -> some View {
+    private func tile(_ entry: LocalComicShelf.Entry, title: String? = nil) -> some View {
         Button { opening = entry } label: {
             VStack(alignment: .leading, spacing: 5) {
                 LocalShelfCover(entry: entry)
@@ -106,7 +109,7 @@ struct LocalComicShelfView: View {
                         }
                     }
                     .accessibilityHidden(true)
-                Text(entry.title)
+                Text(title ?? entry.title)
                     .font(.callout.weight(.medium))
                     .lineLimit(2, reservesSpace: true)
                 Text(entry.managedArchive == true ? "OPDS · 已下载" : "本地漫画")
@@ -121,20 +124,23 @@ struct LocalComicShelfView: View {
         .buttonStyle(.plain)
         .disabled(opening != nil)
         .help(entry.title)
-        .contextMenu {
-            Button("归入多卷作品…", systemImage: "books.vertical") { assigning = entry }
-            if entry.groupID != nil {
-                Button("从多卷作品移出", systemImage: "rectangle.portrait.and.arrow.right") {
-                    update { try shelf.separateVolume(entry.id) }
-                }
+        .contextMenu { volumeActions(entry) }
+    }
+
+    @ViewBuilder
+    private func volumeActions(_ entry: LocalComicShelf.Entry) -> some View {
+        Button("归入多卷作品…", systemImage: "books.vertical") { assigning = entry }
+        if entry.groupID != nil {
+            Button("从多卷作品移出", systemImage: "rectangle.portrait.and.arrow.right") {
+                update { try shelf.separateVolume(entry.id) }
             }
-            Divider()
-            Button(entry.managedArchive == true ? "移除下载" : "移出书库", systemImage: "bookmark.slash", role: .destructive) {
-                do { try shelf.remove(entry.id) }
-                catch { errorMessage = "未能移出书库：\(error.localizedDescription)" }
-            }
-            .help(entry.managedArchive == true ? "从书库移除并删除 App 内的下载副本" : "只会移除书库条目，不会删除本地文件")
         }
+        Divider()
+        Button(entry.managedArchive == true ? "移除下载" : "移出书库", systemImage: "bookmark.slash", role: .destructive) {
+            do { try shelf.remove(entry.id) }
+            catch { errorMessage = "未能移出书库：\(error.localizedDescription)" }
+        }
+        .help(entry.managedArchive == true ? "从书库移除并删除 App 内的下载副本" : "只会移除书库条目，不会删除本地文件")
     }
 
     private func groupTile(_ group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {
@@ -185,15 +191,47 @@ struct LocalComicShelfView: View {
             if volumes.isEmpty {
                 ContentUnavailableView("这组还没有下载卷", systemImage: "books.vertical")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+            } else if volumeLayout == .cards {
                 ScrollView {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
-                        ForEach(volumes, content: tile)
+                        ForEach(volumes) { entry in
+                            tile(entry, title: LocalComicVolumeTitle.display(entry.title, in: group.title))
+                        }
                     }
                     .padding(.vertical, 6)
                 }
+            } else {
+                List(volumes) { volumeRow($0, in: group.title) }
+                    .listStyle(.inset)
             }
         }
+    }
+
+    private func volumeRow(_ entry: LocalComicShelf.Entry, in work: String) -> some View {
+        Button { opening = entry } label: {
+            HStack(spacing: 10) {
+                LocalShelfCover(entry: entry)
+                    .frame(width: 30, height: 45)
+                    .accessibilityHidden(true)
+                Text(LocalComicVolumeTitle.display(entry.title, in: work))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if opening?.id == entry.id {
+                    ProgressView().controlSize(.small)
+                } else if entry.managedArchive == true {
+                    Label("已下载", systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(opening != nil)
+        .listRowSeparator(.visible, edges: .bottom)
+        .help(entry.title)
+        .contextMenu { volumeActions(entry) }
     }
 
     private func update(_ action: () throws -> Void) {

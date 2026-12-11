@@ -16,6 +16,7 @@ enum OPDSAcceptance {
                     <link rel="http://opds-spec.org/image" href="cover.png" type="image/png"/></entry>
                 <entry><title>没有封面的目录</title><link href="empty.xml" type="application/atom+xml"/></entry>
                 <entry><title>下载队列样例</title><link href="queue.xml" type="application/atom+xml"/></entry>
+                <entry><title>示例漫画</title><link href="series.xml" type="application/atom+xml"/></entry>
                 """
         case "/opds/comics.xml":
             entries = ["sample.cbz", "sample-2.cbz", "sample-3.cbz"].enumerated().map { index, file in
@@ -24,6 +25,9 @@ enum OPDSAcceptance {
         case "/opds/queue.xml":
             entries = volume("队列 A", file: "queue-a.cbz") + volume("队列 B · 模拟失败", file: "queue-failure.cbz")
                 + volume("队列 C", file: "queue-c.cbz") + volume("队列 D · 可取消", file: "queue-d.cbz")
+        case "/opds/series.xml":
+            entries = volume("示例漫画──卷1", file: "series-1.cbz") + volume("示例漫画 - 卷 2", file: "series-2.cbz")
+                + volume("另一部漫画──卷1", file: "series-other.cbz")
         case "/opds/single.xml": entries = volume("单册样例", file: "sample.cbz")
         case "/opds/empty.xml": entries = ""
         default: throw OPDSClient.Failure.status(404)
@@ -61,7 +65,8 @@ enum OPDSAcceptance {
             case "/opds/sample.cbz": location = "delivery/sample.cbz"
             case "/opds/delivery/sample.cbz": location = "https://\(storage)/archive/sample.cbz?signature=fixture%2Fonly"
             case "/opds/sample-2.cbz", "/opds/sample-3.cbz",
-                 "/opds/queue-a.cbz", "/opds/queue-c.cbz", "/opds/queue-d.cbz": location = nil
+                 "/opds/queue-a.cbz", "/opds/queue-c.cbz", "/opds/queue-d.cbz",
+                 "/opds/series-1.cbz", "/opds/series-2.cbz", "/opds/series-other.cbz": location = nil
             case "/opds/queue-failure.cbz": throw OPDSClient.Failure.status(503)
             default: throw OPDSClient.Failure.status(404)
             }
