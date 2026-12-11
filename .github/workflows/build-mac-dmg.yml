@@ -25,7 +25,6 @@ jobs:
     timeout-minutes: 30
     env:
       AIDOKU_CI_PACKAGING: '1'
-      AIDOKU_DMG_CACHE_DIR: ${{ runner.temp }}/aidoku-dmg-cache
     steps:
       - name: Check out the build revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/aidoku-dmg"
+          export AIDOKU_DMG_CACHE_DIR="$RUNNER_TEMP/aidoku-dmg-cache"
           ./scripts/build-mac-dmg.sh "$output"
           cd "$output"
           shopt -s nullglob
