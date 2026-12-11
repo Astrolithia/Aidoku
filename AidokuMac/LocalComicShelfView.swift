@@ -146,7 +146,7 @@ struct LocalComicShelfView: View {
     private func groupTile(_ group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {
         Button { groupID = group.id } label: {
             VStack(alignment: .leading, spacing: 5) {
-                if let front = volumes.first {
+                if let front = coverVolume(in: group, volumes: volumes) {
                     LocalVolumeStack(front: front, count: volumes.count)
                         .accessibilityHidden(true)
                 }
@@ -170,39 +170,53 @@ struct LocalComicShelfView: View {
         }
     }
 
+    private func coverVolume(in group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> LocalComicShelf.Entry? {
+        volumes.first { LocalComicVolumeTitle.number(in: $0.title, work: group.title) == 1 } ?? volumes.first
+    }
+
     private func volumeList(_ group: LocalComicShelfIndex.Group) -> some View {
         let volumes = shelf.index.volumes(in: group.id)
+        let front = coverVolume(in: group, volumes: volumes)
+        let header = ComicVolumeDetailsHeader(title: group.title,
+                                              source: group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS · 本地书库",
+                                              sourceIcon: "books.vertical", count: volumes.count) {
+            if let front { LocalShelfCover(entry: front).id(front.id) }
+            else { CommunityMangaCover(cover: nil) }
+        }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Button("返回本地书库", systemImage: "chevron.left") { groupID = nil }
                     .buttonStyle(.glass)
                     .keyboardShortcut(reader.session == nil ? .cancelAction : nil)
                     .disabled(opening != nil)
-                Text(group.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(volumes.count.formatted()) 册")
-                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("解散归组…") { dissolving = group }
                     .buttonStyle(.glass)
             }
-            if volumes.isEmpty {
-                ContentUnavailableView("这组还没有下载卷", systemImage: "books.vertical")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if volumeLayout == .cards {
+            if volumeLayout == .cards {
                 ScrollView {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
-                        ForEach(volumes) { entry in
-                            tile(entry, title: LocalComicVolumeTitle.display(entry.title, in: group.title))
+                    header.padding(.bottom, 10)
+                    if volumes.isEmpty {
+                        Text("这组还没有下载卷。").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                            ForEach(volumes) { entry in
+                                tile(entry, title: LocalComicVolumeTitle.display(entry.title, in: group.title))
+                            }
                         }
+                        .padding(.vertical, 6)
                     }
-                    .padding(.vertical, 6)
                 }
             } else {
-                List(volumes) { volumeRow($0, in: group.title) }
-                    .listStyle(.inset)
+                List {
+                    Section { header }
+                    Section("卷册") {
+                        if volumes.isEmpty { Text("这组还没有下载卷。").foregroundStyle(.secondary) }
+                        ForEach(volumes) { volumeRow($0, in: group.title) }
+                    }
+                }
+                .listStyle(.inset)
             }
         }
     }
@@ -210,9 +224,6 @@ struct LocalComicShelfView: View {
     private func volumeRow(_ entry: LocalComicShelf.Entry, in work: String) -> some View {
         Button { opening = entry } label: {
             HStack(spacing: 10) {
-                LocalShelfCover(entry: entry)
-                    .frame(width: 30, height: 45)
-                    .accessibilityHidden(true)
                 Text(LocalComicVolumeTitle.display(entry.title, in: work))
                     .lineLimit(2)
                 Spacer(minLength: 8)

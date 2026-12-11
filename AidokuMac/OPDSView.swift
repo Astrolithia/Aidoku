@@ -35,7 +35,7 @@ struct OPDSView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle(session.route.last?.feed.title ?? "OPDS")
+        .navigationTitle(navigationTitle)
         .toolbar {
             if let page = session.route.last, isVolumeDetail(page) {
                 ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
@@ -69,6 +69,11 @@ struct OPDSView: View {
         }
         .frame(maxWidth: 480)
         .disabled(session.isWorking)
+    }
+
+    private var navigationTitle: String {
+        guard let page = session.route.last else { return "OPDS" }
+        return isVolumeDetail(page) ? page.directory?.title ?? page.feed.title : page.feed.title
     }
 
     private func isVolumeDetail(_ page: OPDSWindowSession.Page) -> Bool {
@@ -165,17 +170,20 @@ struct OPDSView: View {
         let others = rows.filter { $0.number == nil }
         let primary = inferred ? numbered : numbered + others
         let secondary = inferred ? others : []
-        if rows.isEmpty {
-            ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let next = feed.next { nextPage(next) }
-        } else if volumeLayout == .cards {
+        let header = volumeHeader(in: directory, client: client)
+        if volumeLayout == .cards {
             ScrollView {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
-                    ForEach(primary) { row in card(row.entry, client: client, title: row.title) }
-                    if !secondary.isEmpty {
-                        Section("其他条目") {
-                            ForEach(secondary) { row in card(row.entry, client: client, title: row.title) }
+                header.padding(.bottom, 10)
+                if rows.isEmpty {
+                    Text("此目录没有书目。").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
+                        ForEach(primary) { row in card(row.entry, client: client, title: row.title) }
+                        if !secondary.isEmpty {
+                            Section("其他条目") {
+                                ForEach(secondary) { row in card(row.entry, client: client, title: row.title) }
+                            }
                         }
                     }
                 }
@@ -183,21 +191,42 @@ struct OPDSView: View {
             }
         } else {
             List {
+                Section { header }
+                if rows.isEmpty {
+                    Text("此目录没有书目。").foregroundStyle(.secondary)
+                }
                 if !primary.isEmpty {
                     let count = primary.filter { $0.entry.archive != nil }.count
                     let heading = feed.next == nil && count == primary.count ? "\(count.formatted()) 册" : "卷册"
                     Section(heading) {
-                        ForEach(primary) { row in volumeRow(row.entry, title: row.title, client: client) }
+                        ForEach(primary) { row in volumeRow(row.entry, title: row.title) }
                     }
                 }
                 if !secondary.isEmpty {
                     Section("其他条目") {
-                        ForEach(secondary) { row in volumeRow(row.entry, title: row.title, client: client) }
+                        ForEach(secondary) { row in volumeRow(row.entry, title: row.title) }
                     }
                 }
                 if let next = feed.next { nextPage(next) }
             }
             .listStyle(.inset)
+        }
+    }
+
+    private func volumeHeader(in directory: OPDSDirectoryIdentity, client: OPDSClient) -> some View {
+        let books = session.route.filter { !$0.isCatalogueRoot && $0.directory?.key == directory.key }
+            .flatMap { $0.feed.entries }.filter { $0.archive != nil }
+        let numbered = books.compactMap { book in
+            LocalComicVolumeTitle.number(in: book.title, work: directory.title).map { (book, $0) }
+        }
+        let cover = numbered.first { $0.1 == 1 }?.0 ?? numbered.min { $0.1 < $1.1 }?.0 ?? books.first
+        return ComicVolumeDetailsHeader(title: directory.title, source: "OPDS", sourceIcon: "externaldrive.connected.to.line.below") {
+            if let cover {
+                OPDSCoverArtwork(entry: cover, client: client, standalone: true)
+                    .id(cover)
+            } else {
+                CommunityMangaCover(cover: nil)
+            }
         }
     }
 
@@ -207,11 +236,8 @@ struct OPDSView: View {
             .disabled(session.isWorking)
     }
 
-    private func volumeRow(_ entry: OPDSCatalogue.Entry, title: String, client: OPDSClient) -> some View {
+    private func volumeRow(_ entry: OPDSCatalogue.Entry, title: String) -> some View {
         HStack(spacing: 10) {
-            OPDSCoverArtwork(entry: entry, client: client, compact: true)
-                .frame(width: 30, height: 45)
-                .accessibilityHidden(true)
             if let directory = entry.directory {
                 Button { session.browseDirectory(directory, title: entry.title) } label: {
                     Label(title, systemImage: "folder")
@@ -368,17 +394,17 @@ struct OPDSView: View {
 private struct OPDSCoverArtwork: View {
     let entry: OPDSCatalogue.Entry
     let client: OPDSClient
-    var compact = false
+    var standalone = false
     @State private var image: CGImage?
     @State private var preview: OPDSDirectoryPreview?
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: compact ? 4 : 8) }
-    private var step: CGFloat { compact ? 0 : 5 }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 8) }
+    private var step: CGFloat { standalone ? 0 : 5 }
 
     var body: some View {
         let folder = preview ?? client.cachedPreview(for: entry)
-        let backBooks = compact ? 0 : (folder?.backgroundBooks ?? 0)
-        let badge = compact || entry.directory == nil ? nil : (folder?.stackLabel ?? "目录")
+        let backBooks = standalone ? 0 : (folder?.backgroundBooks ?? 0)
+        let badge = standalone || entry.directory == nil ? nil : (folder?.stackLabel ?? "目录")
         Color.clear
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
@@ -434,7 +460,7 @@ private struct OPDSCoverArtwork: View {
                     }
                 } else {
                     Image(systemName: entry.directory == nil ? "book.closed" : isStack ? "books.vertical" : "folder")
-                        .font(compact ? .caption : .largeTitle)
+                        .font(.largeTitle)
                         .foregroundStyle(.secondary)
                 }
             }

@@ -15,32 +15,27 @@ struct CommunityMangaDetailsHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 16) {
+            ComicWorkSummary {
                 CommunityMangaCover(cover: manga.cover)
-                    .frame(width: 108, height: 162)
-                    .accessibilityHidden(true)
+            } details: {
+                titleLabel
 
-                VStack(alignment: .leading, spacing: 8) {
-                    titleLabel
+                let authors = CommunityMangaTags.displayNames(manga.authors)
+                let artists = CommunityMangaTags.displayNames(manga.artists)
+                if !authors.isEmpty { credits(authors, role: .author) }
+                if !artists.isEmpty, artists != authors { credits(artists, role: .artist) }
 
-                    let authors = CommunityMangaTags.displayNames(manga.authors)
-                    let artists = CommunityMangaTags.displayNames(manga.artists)
-                    if !authors.isEmpty { credits(authors, role: .author) }
-                    if !artists.isEmpty, artists != authors { credits(artists, role: .artist) }
-
-                    HStack(spacing: 10) {
-                        Label(sourceName, systemImage: "globe")
-                        if let publicationStatus {
-                            Text(publicationStatus)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(.quaternary, in: Capsule())
-                        }
+                HStack(spacing: 10) {
+                    Label(sourceName, systemImage: "globe")
+                    if let publicationStatus {
+                        Text(publicationStatus)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.quaternary, in: Capsule())
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             let tags = CommunityMangaTags.displayNames(manga.tags)
