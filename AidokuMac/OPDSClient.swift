@@ -140,6 +140,9 @@ final class OPDSClient {
 
     func download(_ url: URL) async throws -> URL {
         guard var route = OPDSDownloadRoute(url: url, origin: origin) else { throw Failure.address }
+#if DEBUG
+        if CommunityShelfFixture.isActive { try await Task.sleep(for: .seconds(3)) }
+#endif
         while true {
             try Task.checkCancellation()
             let (file, response) = try await downloadStep(route)
@@ -200,6 +203,14 @@ final class OPDSClient {
         if http.statusCode == 401 || http.statusCode == 403 { throw Failure.authentication }
         guard http.statusCode == 200 else { throw Failure.status(http.statusCode) }
         return http
+    }
+
+    static func failureMessage(for error: Error) -> String {
+        // Foundation transport errors may embed a signed download URL.
+        if let error = error as? Failure { return error.localizedDescription }
+        if let error = error as? OPDSCatalogue.Failure { return error.localizedDescription }
+        if let error = error as? OPDSDownloadRoute.Failure { return error.localizedDescription }
+        return "操作失败。请检查网络、目录地址或本地存储后重试。"
     }
 
     nonisolated enum Failure: LocalizedError {

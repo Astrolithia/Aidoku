@@ -15,10 +15,9 @@ final class OPDSWindowSession {
     var password = ""
     private(set) var client: OPDSClient?
     private(set) var route: [Page] = []
+    let downloads = OPDSDownloadQueue()
     private var work: Task<Void, Never>?
     private(set) var status: String?
-    private(set) var downloadingCard: Int?
-    private(set) var notice: String?
     private(set) var failure: String?
 
     var isWorking: Bool { work != nil }
@@ -84,39 +83,34 @@ final class OPDSWindowSession {
         catch { failure = "未能解散归组：\(error.localizedDescription)" }
     }
 
-    func download(_ url: URL, title: String, index: Int, into shelf: LocalComicShelf) {
-        guard let client, work == nil else { return }
-        downloadingCard = index
-        let directoryKey = route.last?.directory?.key
-        start("正在下载 CBZ…") { [weak self] in
-            let file = try await client.download(url)
-            defer { try? FileManager.default.removeItem(at: file) }
-            try Task.checkCancellation()
-            guard let self else { return }
-            try shelf.importOPDSArchive(file, title: title, directoryKey: directoryKey)
-            self.notice = "《\(title)》已加入本地书库。"
-        }
+    func acquisitionKey(for url: URL) -> String? {
+        OPDSLocalIdentity.acquisitionKey(url: url, account: username)
+    }
+
+    func download(_ url: URL, title: String, into shelf: LocalComicShelf) {
+        guard let client, let acquisition = acquisitionKey(for: url) else { return }
+        downloads.enqueue(url: url, acquisitionKey: acquisition, title: title, directoryKey: route.last?.directory?.key,
+                          client: client, shelf: shelf)
+    }
+
+    func retryDownload(_ id: OPDSDownloadQueue.Failed.ID, into shelf: LocalComicShelf) {
+        guard let client else { return }
+        downloads.retry(id, client: client, shelf: shelf)
     }
 
     private func start(_ message: String, action: @escaping @MainActor () async throws -> Void) {
         guard work == nil else { return }
         failure = nil
-        notice = nil
         status = message
         work = Task { @MainActor [weak self] in
             defer {
                 self?.status = nil
-                self?.downloadingCard = nil
                 self?.work = nil
             }
             do { try await action() }
             catch {
                 if !Task.isCancelled {
-                    // Foundation transport errors may embed the original URL, so do not display those verbatim.
-                    if let error = error as? OPDSClient.Failure { self?.failure = error.localizedDescription }
-                    else if let error = error as? OPDSCatalogue.Failure { self?.failure = error.localizedDescription }
-                    else if let error = error as? OPDSDownloadRoute.Failure { self?.failure = error.localizedDescription }
-                    else { self?.failure = "操作失败。请检查网络、目录地址或本地存储后重试。" }
+                    self?.failure = OPDSClient.failureMessage(for: error)
                 }
             }
         }
@@ -126,12 +120,12 @@ final class OPDSWindowSession {
 
     func disconnect() {
         cancelWork()
+        downloads.reset()
         client?.disconnect()
         client = nil
         route = []
         username = ""
         password = ""
-        notice = nil
         failure = nil
     }
 }

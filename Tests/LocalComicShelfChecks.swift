@@ -6,6 +6,7 @@ struct LocalComicShelfChecks {
         try checkIndex()
         try checkPositions()
         try checkGroups()
+        try checkAcquisitionIdentity()
         print("Local comic shelf checks passed")
     }
 
@@ -56,6 +57,18 @@ struct LocalComicShelfChecks {
         index.dissolve(group.id)
         try expect(index.group(forDirectory: "exact-directory") == nil && index.entries.contains(where: { $0.id == ten.id && $0.groupID == nil }),
                    "dissolving stops future auto-grouping without removing a download or changing its ID")
+    }
+
+    private static func checkAcquisitionIdentity() throws {
+        var index = LocalComicShelfIndex()
+        _ = index.insert(title: "同名卷", bookmark: Data(), managedArchive: true)
+        let known = index.insert(title: "同名卷", bookmark: Data(), managedArchive: true, opdsAcquisitionKey: "exact-acquisition")
+        let other = index.insert(title: "同名卷", bookmark: Data(), managedArchive: true, opdsAcquisitionKey: "other-acquisition")
+        let decoded = try JSONDecoder().decode(LocalComicShelfIndex.self, from: JSONEncoder().encode(index))
+        try expect(decoded.opdsDownload(for: "exact-acquisition")?.id == known.id
+                   && decoded.opdsDownload(for: "other-acquisition")?.id == other.id,
+                   "only exact acquisitions match and the match survives restart")
+        try expect(decoded.opdsDownload(for: "unknown-acquisition") == nil, "legacy copies are not guessed by title")
     }
 
     private static func checkPositions() throws {

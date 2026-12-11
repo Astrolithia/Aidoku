@@ -220,9 +220,11 @@ struct LocalComicShelfView: View {
 private struct LocalShelfCover: View {
     let entry: LocalComicShelf.Entry
     @EnvironmentObject private var shelf: LocalComicShelf
-    @State private var image: CGImage?
+    @State private var loaded: (key: URL, image: CGImage?)?
 
     var body: some View {
+        let key = shelf.coverKey(for: entry)
+        let image = loaded?.key == key ? loaded?.image : nil
         CommunityCoverFrame {
             if let image = image ?? shelf.cachedCover(for: entry) {
                 GeometryReader { proxy in
@@ -233,9 +235,9 @@ private struct LocalShelfCover: View {
                 CommunityCoverPlaceholder(font: .largeTitle)
             }
         }
-        .task(id: entry.id) {
+        .task(id: key) {
             let image = await shelf.cover(for: entry)
-            if !Task.isCancelled { self.image = image }
+            if !Task.isCancelled { loaded = (key, image) }
         }
     }
 }

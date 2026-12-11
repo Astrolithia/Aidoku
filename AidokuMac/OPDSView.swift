@@ -13,7 +13,7 @@ struct OPDSView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let status = session.status, session.downloadingCard == nil {
+            if let status = session.status {
                 HStack {
                     ProgressView(status).controlSize(.small)
                     Button("取消", action: session.cancelWork)
@@ -70,7 +70,8 @@ struct OPDSView: View {
                     .keyboardShortcut(.cancelAction)
                     .disabled(session.isWorking)
                 }
-                if let notice = session.notice {
+                if let title = session.downloads.lastCompletedTitle {
+                    let notice = "《\(title)》已在本地书库"
                     Label(notice, systemImage: "checkmark.circle")
                         .font(.callout)
                         .lineLimit(1)
@@ -79,6 +80,7 @@ struct OPDSView: View {
                         .buttonStyle(.glass)
                 }
                 Spacer()
+                if session.downloads.scheduledCount > 0 || !session.downloads.failures.isEmpty { downloadQueueMenu }
                 if let directory = session.route.last?.directory,
                    feed.entries.contains(where: { $0.archive != nil }) {
                     if let group = shelf.index.group(forDirectory: directory.key) {
@@ -101,8 +103,8 @@ struct OPDSView: View {
                         .frame(maxWidth: .infinity)
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
-                        ForEach(Array(feed.entries.enumerated()), id: \.offset) { index, entry in
-                            card(entry, index: index, client: client)
+                        ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
+                            card(entry, client: client)
                         }
                     }
                 }
@@ -117,7 +119,7 @@ struct OPDSView: View {
         }
     }
 
-    private func card(_ entry: OPDSCatalogue.Entry, index: Int, client: OPDSClient) -> some View {
+    private func card(_ entry: OPDSCatalogue.Entry, client: OPDSClient) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let directory = entry.directory {
                 Button { session.browseDirectory(directory, title: entry.title) } label: {
@@ -131,7 +133,7 @@ struct OPDSView: View {
                 cardFace(entry, client: client)
             }
             if let archive = entry.archive {
-                downloadControl(archive, title: entry.title, index: index)
+                downloadControl(archive, title: entry.title)
             } else if entry.directory == nil {
                 Text("未提供可下载的 CBZ")
                     .font(.caption)
@@ -141,30 +143,95 @@ struct OPDSView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func downloadControl(_ archive: URL, title: String, index: Int) -> some View {
-        Group {
-            if session.downloadingCard == index {
-                HStack(spacing: 5) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("正在下载《\(title)》")
-                    Text("下载中")
-                        .font(.caption)
-                        .lineLimit(1)
-                    Button("取消下载", systemImage: "xmark", action: session.cancelWork)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.glass)
-                        .controlSize(.mini)
+    private var downloadQueueMenu: some View {
+        let queue = session.downloads
+        return Menu {
+            if let active = queue.active {
+                Section("当前下载") {
+                    Text(active.title)
+                    Button("取消当前下载", systemImage: "xmark") { queue.cancel(active.id) }
+                        .disabled(queue.isCancelling)
                 }
-            } else {
-                Button("下载 CBZ", systemImage: "arrow.down.circle") { session.download(archive, title: title, index: index, into: shelf) }
-                    .buttonStyle(.glass)
-                    .controlSize(.small)
-                    .disabled(session.isWorking)
-                    .help("下载《\(title)》到本地书库")
+            }
+            if !queue.pending.isEmpty {
+                Section("排队中（\(queue.pending.count.formatted())）") {
+                    ForEach(queue.pending) { job in
+                        Button("取消《\(job.title)》", systemImage: "xmark") { queue.cancel(job.id) }
+                    }
+                }
+            }
+            if !queue.failures.isEmpty {
+                Section("下载失败") {
+                    ForEach(queue.failures) { failure in
+                        Button("重试《\(failure.job.title)》", systemImage: "arrow.clockwise") {
+                            session.retryDownload(failure.id, into: shelf)
+                        }
+                        .help(failure.reason)
+                    }
+                }
+            }
+        } label: {
+            Label("下载队列 \(queue.scheduledCount.formatted())", systemImage: queue.failures.isEmpty ? "arrow.down.circle" : "exclamationmark.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .help("查看、取消或重试当前 OPDS 窗口的下载")
+    }
+
+    private func downloadControl(_ archive: URL, title: String) -> some View {
+        let state = session.acquisitionKey(for: archive).map { session.downloads.state(for: $0, shelf: shelf) } ?? .available
+        return Group {
+            switch state {
+            case .waiting(let job):
+                queueStatus("排队中", symbol: "clock", job: job)
+            case .active(let job):
+                queueStatus("下载中", symbol: nil, job: job)
+            case .cancelling:
+                Label("正在取消", systemImage: "xmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .complete:
+                downloadButton(archive, title: title, downloaded: true)
+            case .failed(let failure, let downloaded):
+                downloadButton(archive, title: title, downloaded: downloaded, failure: failure.reason)
+            case .available:
+                downloadButton(archive, title: title, downloaded: false)
             }
         }
         .frame(minHeight: 24, alignment: .leading)
+    }
+
+    private func queueStatus(_ status: String, symbol: String?, job: OPDSDownloadQueue.Job) -> some View {
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol).font(.caption)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Text(status).font(.caption).lineLimit(1)
+            Button("取消《\(job.title)》的下载", systemImage: "xmark") { session.downloads.cancel(job.id) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+                .controlSize(.mini)
+        }
+    }
+
+    private func downloadButton(_ url: URL, title: String, downloaded: Bool, failure: String? = nil) -> some View {
+        HStack(spacing: 4) {
+            if downloaded {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("已下载")
+                    .help(failure.map { "旧副本仍可用：\($0)" } ?? "已下载到本地书库")
+            }
+            Button(downloaded ? "重新下载 CBZ" : failure == nil ? "下载 CBZ" : "重试下载",
+                   systemImage: downloaded || failure != nil ? "arrow.clockwise" : "arrow.down.circle") {
+                session.download(url, title: title, into: shelf)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.small)
+            .help(failure ?? (downloaded ? "重新下载《\(title)》，成功后替换本地副本" : "下载《\(title)》到本地书库"))
+        }
     }
 
     private func cardFace(_ entry: OPDSCatalogue.Entry, client: OPDSClient) -> some View {

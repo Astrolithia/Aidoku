@@ -8,6 +8,7 @@ final class LocalComicShelf: ObservableObject {
     typealias Entry = LocalComicShelfIndex.Entry
 
     @Published private(set) var index = LocalComicShelfIndex()
+    @Published private var coverRevisions: [Entry.ID: UUID] = [:]
     private(set) var loadError: Error?
 
     private let coverQueue = CoverLoadQueue()
@@ -23,7 +24,14 @@ final class LocalComicShelf: ObservableObject {
 
     var entries: [Entry] { index.entries }
 
-    private func coverKey(for entry: Entry) -> URL { URL(fileURLWithPath: "/" + entry.id.uuidString) }
+    func coverKey(for entry: Entry) -> URL {
+        URL(fileURLWithPath: "/" + (coverRevisions[entry.id]?.uuidString ?? "original") + "/" + entry.id.uuidString)
+    }
+
+    func hasOPDSDownload(for key: String) -> Bool {
+        guard let entry = index.opdsDownload(for: key), let url = try? Self.managedURL(for: entry.id) else { return false }
+        return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
 
     func cachedCover(for entry: Entry) -> CGImage? { covers.cached(coverKey(for: entry)) }
 
@@ -95,7 +103,7 @@ final class LocalComicShelf: ObservableObject {
         try save(next)
     }
 
-    func importOPDSArchive(_ file: URL, title: String, directoryKey: String?) throws {
+    func importOPDSArchive(_ file: URL, title: String, directoryKey: String?, acquisitionKey: String) throws {
         if let loadError { throw loadError }
         guard let archive = try? Archive(url: file, accessMode: .read, pathEncoding: nil) else { throw OPDSClient.Failure.unreadableArchive }
         var pageCount = 0
@@ -111,8 +119,14 @@ final class LocalComicShelf: ObservableObject {
             }
         }
         guard pageCount > 0 else { throw OPDSClient.Failure.unreadableArchive }
+        if let existing = index.opdsDownload(for: acquisitionKey) {
+            try Self.replaceOPDSArchive(file, for: existing.id)
+            coverRevisions[existing.id] = UUID()
+            return
+        }
         var next = index
-        let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, opdsDirectoryKey: directoryKey)
+        let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, opdsDirectoryKey: directoryKey,
+                                opdsAcquisitionKey: acquisitionKey)
         let destination = try Self.managedURL(for: entry.id)
         let files = FileManager.default
         try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -121,6 +135,22 @@ final class LocalComicShelf: ObservableObject {
         catch {
             try? files.removeItem(at: destination)
             throw error
+        }
+    }
+
+    private static func replaceOPDSArchive(_ file: URL, for id: Entry.ID) throws {
+        let destination = try managedURL(for: id)
+        let folder = destination.deletingLastPathComponent()
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Stage on the destination volume. A failed download or validation never touches the current copy.
+        let staged = folder.appendingPathComponent(".replacement-\(UUID().uuidString).cbz")
+        try manager.moveItem(at: file, to: staged)
+        defer { try? manager.removeItem(at: staged) }
+        if manager.fileExists(atPath: destination.path) {
+            _ = try manager.replaceItemAt(destination, withItemAt: staged, backupItemName: nil, options: .usingNewMetadataOnly)
+        } else {
+            try manager.moveItem(at: staged, to: destination)
         }
     }
 
@@ -146,6 +176,7 @@ final class LocalComicShelf: ObservableObject {
         next.remove(id)
         try save(next)
         LocalComicReadingPosition.forgetShelfPosition(id)
+        coverRevisions.removeValue(forKey: id)
         if wasManaged, let file = try? Self.managedURL(for: id) { try? FileManager.default.removeItem(at: file) }
     }
 

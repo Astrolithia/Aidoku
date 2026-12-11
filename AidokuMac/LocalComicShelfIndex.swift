@@ -7,6 +7,7 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         var bookmark: Data
         let managedArchive: Bool?
         let opdsDirectoryKey: String?
+        let opdsAcquisitionKey: String?
         var groupID: Group.ID?
     }
 
@@ -65,11 +66,17 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         entries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
-    mutating func insert(title: String, bookmark: Data, managedArchive: Bool? = nil, opdsDirectoryKey: String? = nil) -> Entry {
+    func opdsDownload(for key: String) -> Entry? {
+        entries.first { $0.managedArchive == true && $0.opdsAcquisitionKey == key }
+    }
+
+    mutating func insert(
+        title: String, bookmark: Data, managedArchive: Bool? = nil, opdsDirectoryKey: String? = nil, opdsAcquisitionKey: String? = nil
+    ) -> Entry {
         let directory = managedArchive == true ? opdsDirectoryKey : nil
         let groupID = directory.flatMap { group(forDirectory: $0)?.id }
         let entry = Entry(id: UUID(), title: title, bookmark: bookmark, managedArchive: managedArchive,
-                          opdsDirectoryKey: directory, groupID: groupID)
+                          opdsDirectoryKey: directory, opdsAcquisitionKey: managedArchive == true ? opdsAcquisitionKey : nil, groupID: groupID)
         entries.insert(entry, at: 0)
         return entry
     }
