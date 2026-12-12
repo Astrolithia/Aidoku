@@ -3,7 +3,9 @@ import Observation
 
 /// A sidebar route is temporary; the authenticated connection belongs to its window.
 @MainActor @Observable
-final class OPDSWindowSession {
+final class OPDSWindowSession: Identifiable {
+    let id = UUID()
+
     struct Page: Identifiable {
         let id = UUID()
         let feed: OPDSCatalogue
@@ -19,6 +21,8 @@ final class OPDSWindowSession {
     var remembersPassword = false
     private(set) var selectedServerID: OPDSSavedServer.ID?
     private var connectedAccount = ""
+    private var connectedAddress: URL?
+    private var connectedName: String?
     private(set) var client: OPDSClient?
     private(set) var route: [Page] = []
     let downloads = OPDSDownloadQueue()
@@ -27,6 +31,17 @@ final class OPDSWindowSession {
     private(set) var failure: String?
 
     var isWorking: Bool { work != nil }
+
+    var displayName: String {
+        if let connectedName { return connectedName }
+        let name = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? inputURL?.host ?? "新连接" : name
+    }
+
+    func isUsing(_ server: OPDSSavedServer) -> Bool {
+        if let connectedAddress, client != nil { return server.matches(connectedAddress, username: connectedAccount) }
+        return isWorking && selectedServerID == server.id
+    }
 
     var recognizedSeries: OPDSDirectoryIdentity? {
         guard let directory = route.last?.directory else { return nil }
@@ -106,11 +121,13 @@ final class OPDSWindowSession {
                 }
                 self.client = candidate
                 self.connectedAccount = account
+                self.connectedAddress = url
+                let title = name.isEmpty ? (feed.title == "OPDS" ? url.host ?? feed.title : feed.title) : name
+                self.connectedName = title
                 let directory = OPDSDirectoryIdentity(url: url, account: account, title: feed.title)
                 self.route = [Page(feed: feed, directory: directory, isCatalogueRoot: true)]
                 self.password = ""
                 if save {
-                    let title = name.isEmpty ? (feed.title == "OPDS" ? url.host ?? feed.title : feed.title) : name
                     try await store.save(address: url, username: account, name: title, rememberedPassword: remember ? secret : nil)
                 }
             } catch {
@@ -232,6 +249,8 @@ final class OPDSWindowSession {
         client = nil
         route = []
         connectedAccount = ""
+        connectedAddress = nil
+        connectedName = nil
         clearForm()
         failure = nil
     }
