@@ -41,6 +41,7 @@ struct CommunitySourceContentView: View {
     private let backTitle: String
     let onBack: () -> Void
 
+    @ObservedObject private var sourceSession: CommunitySourceSession
     @AppStorage("browse.community.resultLayout") private var resultLayout = ResultLayout.coverCards
     @AppStorage("browse.community.coverColumns") private var coverColumnSelection = CommunitySourceCoverColumns.defaultValue
     @AppStorage private var searchPresetData: Data?
@@ -122,6 +123,7 @@ struct CommunitySourceContentView: View {
         onBack: @escaping () -> Void
     ) {
         self.loaded = loaded
+        _sourceSession = ObservedObject(wrappedValue: loaded.session)
         self.detailsSearch = detailsSearch
         self.backTitle = backTitle
         self.onBack = onBack
@@ -166,9 +168,25 @@ struct CommunitySourceContentView: View {
         .task(id: loaded.source.key) {
             // This destination already has its request; don't fetch unrelated source UI metadata.
             guard detailsSearch == nil else { return }
-            await loadListings()
+            if loaded.source.key != CommunityTokenLogin.copy.rawValue { await loadListings() }
             guard !Task.isCancelled else { return }
             await loadSearchFilters()
+        }
+        .task(id: sourceSession.copySessionVersion) {
+            guard loaded.source.key == CommunityTokenLogin.copy.rawValue, detailsSearch == nil else { return }
+            await loadListings()
+        }
+        .onChange(of: sourceSession.copySessionVersion) {
+            let favorites = CommunityTokenLogin.copyFavoritesListing
+            if case .listing(let listing)? = searchReturnPoint?.tab, listing.id == favorites {
+                searchReturnPoint = SearchReturnPoint(tab: .home, filterOverrides: [:], request: nil, results: [],
+                                                      nextPage: nil, consecutiveEmptyPages: 0, resultError: nil, wasLoading: false)
+                if homeRequest == nil { retryHome() }
+            }
+            if case .listing(let listing) = tab, listing.id == favorites {
+                if sourceSession.isSignedIn { start(.listing(listing)) } else { select(.home) }
+            }
+            if !sourceSession.isSignedIn { listings.removeAll { $0.id == favorites } }
         }
         .task(id: filterRetryCount) { [retry = filterRetryCount] in
             if retry > 0 { await loadSearchFilters() }
@@ -892,12 +910,14 @@ struct CommunitySourceContentView: View {
     private func loadListings() async {
         let source = loaded.source
         guard source.hasListings, source.features.providesListings else { return }
+        let copyVersion = sourceSession.copySessionVersion
         isLoadingListings = true
-        defer { isLoadingListings = false }
+        listingError = nil
+        defer { if copyVersion == sourceSession.copySessionVersion { isLoadingListings = false } }
 
         do {
             let available = try await source.getListings()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, copyVersion == sourceSession.copySessionVersion else { return }
 
             var ids: Set<String> = []
             listings = available.filter { ids.insert($0.id).inserted }
@@ -906,7 +926,7 @@ struct CommunitySourceContentView: View {
                 select(.listing(first))
             }
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, copyVersion == sourceSession.copySessionVersion else { return }
             listingError = "读取榜单失败，仍可搜索：\(sourceErrorDescription(error))"
         }
     }

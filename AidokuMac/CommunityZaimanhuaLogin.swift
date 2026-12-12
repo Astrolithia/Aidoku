@@ -89,12 +89,15 @@ nonisolated final class CommunityZaimanhuaDefaults: @unchecked Sendable {
 
     func adopt(_ stage: CommunityZaimanhuaDefaults, username: String) -> Bool {
         guard let token = stage.token else { return false }
-        let profile = stage.object(forKey: CommunityZaimanhuaLogin.profileKey) as? Data
+        adopt(token: token, username: username, profile: stage.object(forKey: CommunityZaimanhuaLogin.profileKey) as? Data)
+        return true
+    }
+
+    func adopt(token: String, username: String, profile: Data? = nil) {
         lock.withLock {
             values = [CommunityZaimanhuaLogin.tokenKey: token, CommunityZaimanhuaLogin.usernameKey: username]
             values[CommunityZaimanhuaLogin.profileKey] = profile
         }
-        return true
     }
 
     func clear() { lock.withLock { values.removeAll() } }

@@ -8,24 +8,39 @@ final class CommunitySourceSession: ObservableObject {
     @Published private(set) var isSigningIn = false
     @Published private(set) var zeroSessionNotice: String?
     @Published private(set) var remembersZeroSession = false
+    @Published private(set) var remembersTokenSession = false
+    @Published private(set) var tokenSessionNotice: String?
+    @Published private(set) var copySessionVersion = 0
     var isSignedIn: Bool { signedInSettingKey != nil }
 
     private static var sessions: [String: CommunitySourceSession] = [:]
     private let zaimanhuaDefaults: CommunityZaimanhuaDefaults?
+    private let copyDefaults: CommunityCopyDefaults?
+    private let tokenVault: CommunityTokenVault?
+    private var activeCopyMirror: URL?
+    private var tokenRestore: Task<Void, Never>?
+    private var tokenRetryAfter = Date.distantPast
+    private var usesToken: Bool { tokenVault != nil }
     private let usesZeroSession: Bool
     private var zeroSession: URLSession?
     private var zeroRestore: Task<Void, Never>?
     private var zeroRetryAfter = Date.distantPast
     private var session: URLSession
+    private var copyAuthSession: URLSession?
     private var pendingSignIn: URLSession?
     private var generation = 0
 
     private init(sourceID: String) {
-        let usesToken = sourceID == CommunityZaimanhuaLogin.sourceID
+        let kind = CommunityTokenLogin(rawValue: sourceID)
+        tokenVault = kind.map(CommunityTokenVault.init)
+        copyDefaults = kind == .copy ? CommunityCopyDefaults(live: true) : nil
         usesZeroSession = sourceID == CommunityZeroLogin.sourceID
         remembersZeroSession = usesZeroSession && CommunityZeroSessionVault.rememberedID != nil
-        zaimanhuaDefaults = usesToken ? .init(preferences: .standard) : nil
-        session = URLSession(configuration: Self.makeConfiguration(usesToken: usesToken))
+        zaimanhuaDefaults = kind == .zaimanhua ? .init(preferences: .standard) : nil
+        session = URLSession(configuration: Self.makeConfiguration(usesToken: kind == .zaimanhua))
+        copyAuthSession = kind == .copy ? URLSession(configuration: Self.makeConfiguration(usesToken: true)) : nil
+        remembersTokenSession = tokenVault?.id != nil
+        if kind == .copy { CommunityCopyDefaults.removeLegacyAuthentication() }
     }
 
     static func forSource(_ id: String) -> CommunitySourceSession {
@@ -38,12 +53,17 @@ final class CommunitySourceSession: ObservableObject {
     static func discard(_ id: String) {
         if let session = sessions.removeValue(forKey: id) { session.signOut() }
         else if id == CommunityZeroLogin.sourceID { CommunityZeroSessionVault.forget() }
+        else if let kind = CommunityTokenLogin(rawValue: id) {
+            CommunityTokenVault(kind).forget()
+            if kind == .copy { CommunityCopyDefaults.removeLegacyAuthentication() }
+        }
     }
 
     var interpreterConfiguration: AidokuMacRunner.InterpreterConfiguration {
-        .init(printHandler: { _ in }, requestHandler: { [self] request in
+        let store: (any SourceDefaultsStore)? = (zaimanhuaDefaults as (any SourceDefaultsStore)?) ?? copyDefaults
+        return .init(printHandler: { _ in }, requestHandler: { [self] request in
             try await data(for: request)
-        }, defaultsStore: zaimanhuaDefaults)
+        }, defaultsStore: store)
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
@@ -60,7 +80,23 @@ final class CommunitySourceSession: ObservableObject {
             }
             return result
         }
-        guard let zaimanhuaDefaults, request.value(forHTTPHeaderField: "Authorization") != nil else {
+        let hasAuthorization = request.value(forHTTPHeaderField: "Authorization") != nil
+        let hasCookie = request.value(forHTTPHeaderField: "Cookie") != nil
+        if let copyDefaults, let copyAuthSession, hasAuthorization || hasCookie {
+            guard activeCopyMirror == copyDefaults.mirror,
+                  CommunityTokenLogin.permitsCopySession(request, token: copyDefaults.token, mirror: activeCopyMirror) else {
+                throw URLError(.userAuthenticationRequired)
+            }
+            let active = generation
+            let result = try await copyAuthSession.data(for: request, delegate: NoLoginRedirects.shared)
+            // Only the primary mirror's authenticated read can confirm expiry; the fallback can reject valid tokens.
+            if generation == active, activeCopyMirror == copyDefaults.mirror, request.httpMethod == "GET", let url = request.url,
+               CommunityTokenLogin.copy.verify(result.0, response: result.1, expected: url) == .expired {
+                expireTokenSession()
+            }
+            return result
+        }
+        guard let zaimanhuaDefaults, hasAuthorization || hasCookie else {
             return try await session.data(for: request)
         }
         guard CommunityZaimanhuaLogin.permitsSessionRequest(request, token: zaimanhuaDefaults.token) else {
@@ -68,9 +104,9 @@ final class CommunitySourceSession: ObservableObject {
         }
         let active = generation
         let (data, response) = try await session.data(for: request, delegate: NoLoginRedirects.shared)
-        if generation == active, let response = response as? HTTPURLResponse,
+        if generation == active, let response = response as? HTTPURLResponse, response.url == request.url,
            CommunityZaimanhuaLogin.isExpired(status: response.statusCode, data: data) {
-            signOut()
+            expireTokenSession()
         }
         return (data, response)
     }
@@ -80,26 +116,33 @@ final class CommunitySourceSession: ObservableObject {
         setting: AidokuMacRunner.Setting,
         username: String,
         password: String,
-        rememberZero: Bool = false
+        rememberSession: Bool = false
     ) async throws {
         guard !isSigningIn, source.features.handlesBasicLogin,
               case .login(let login) = setting.value, login.method == .basic,
               let folder = source.url else { throw SignInError.unavailable }
 
+        if usesToken, setting.key != CommunityTokenLogin.settingKey || username.utf8.count > 512 { throw SignInError.unavailable }
         let stage = zaimanhuaDefaults.map { _ in CommunityZaimanhuaDefaults() }
+        let mirror = copyDefaults?.mirror
+        if copyDefaults != nil, mirror == nil { throw SignInError.noSecureHost }
+        let copyStage = copyDefaults.map { _ in CommunityCopyDefaults(mirror: mirror) }
+        let store: (any SourceDefaultsStore)? = (stage as (any SourceDefaultsStore)?) ?? copyStage
         let websitePolicy = HTTPSLoginPolicy(urls: source.urls, zeroOnly: usesZeroSession)
-        guard stage != nil || !websitePolicy.hosts.isEmpty else { throw SignInError.noSecureHost }
-        let config = Self.makeConfiguration(usesToken: stage != nil)
+        guard usesToken || !websitePolicy.hosts.isEmpty else { throw SignInError.noSecureHost }
+        let config = Self.makeConfiguration(usesToken: usesToken)
         let cookies = config.httpCookieStorage
-        let delegate: any URLSessionTaskDelegate = stage != nil ? NoLoginRedirects.shared : websitePolicy
+        let delegate: any URLSessionTaskDelegate = usesToken ? NoLoginRedirects.shared : websitePolicy
         let authSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         let attempt = generation
         pendingSignIn = authSession
         isSigningIn = true
         if usesZeroSession { zeroSessionNotice = nil }
+        if usesToken { tokenSessionNotice = nil }
         defer {
             authSession.invalidateAndCancel()
             stage?.clear()
+            copyStage?.clear()
             pendingSignIn = nil
             isSigningIn = false
         }
@@ -110,12 +153,14 @@ final class CommunitySourceSession: ObservableObject {
             interpreterConfig: .init(printHandler: { _ in }, requestHandler: { request in
                 let permitted = if let stage {
                     CommunityZaimanhuaLogin.permitsSignIn(request, token: stage.token)
+                } else if copyStage != nil {
+                    CommunityTokenLogin.permitsCopySignIn(request, mirror: mirror)
                 } else {
                     websitePolicy.permits(request.url)
                 }
                 guard permitted else { throw URLError(.unsupportedURL) }
                 return try await authSession.data(for: request)
-            }, defaultsStore: stage)
+            }, defaultsStore: store)
         )
         guard authSource.key == source.key, authSource.features.handlesBasicLogin else {
             throw SignInError.unavailable
@@ -125,9 +170,21 @@ final class CommunitySourceSession: ObservableObject {
         guard generation == attempt else { throw CancellationError() }
         guard accepted else { throw SignInError.rejected }
 
-        if let stage, let zaimanhuaDefaults {
-            guard zaimanhuaDefaults.adopt(stage, username: username) else { throw SignInError.noSession }
+        if usesToken {
+            guard copyDefaults?.mirror == mirror else { throw CancellationError() }
+            guard let token = stage?.token ?? copyStage?.token, CommunityTokenLogin.validToken(token) else { throw SignInError.noSession }
+            if let stage, let zaimanhuaDefaults {
+                guard zaimanhuaDefaults.adopt(stage, username: username) else { throw SignInError.noSession }
+            } else {
+                copyDefaults?.adopt(token: token, username: username)
+                activeCopyMirror = mirror
+            }
             replaceSession(with: [])
+            generation &+= 1
+            signedInSettingKey = setting.key
+            if copyDefaults != nil { copySessionVersion &+= 1 }
+            await persistToken(.init(token: token, username: username, mirror: mirror), remember: rememberSession)
+            return
         } else {
             let received = cookies?.cookies ?? []
             if usesZeroSession {
@@ -138,7 +195,7 @@ final class CommunitySourceSession: ObservableObject {
                 forgetZeroSession()
                 generation &+= 1
                 signedInSettingKey = setting.key
-                if rememberZero, setting.key == CommunityZeroLogin.settingKey { await saveZeroSession(scoped) }
+                if rememberSession, setting.key == CommunityZeroLogin.settingKey { await saveZeroSession(scoped) }
                 return
             }
             guard !received.isEmpty else { throw SignInError.noSession }
@@ -146,6 +203,104 @@ final class CommunitySourceSession: ObservableObject {
         }
         generation &+= 1
         signedInSettingKey = setting.key
+    }
+
+    func prepareTokenSession(for source: AidokuMacRunner.Source) async {
+        guard let vault = tokenVault else { return }
+        let previousMirror = copyDefaults?.mirror
+        copyDefaults?.configure(urls: source.urls)
+        if activeCopyMirror != nil, activeCopyMirror != copyDefaults?.mirror { copyMirrorDidChange() }
+        if previousMirror != copyDefaults?.mirror { tokenRetryAfter = .distantPast }
+        guard source.features.handlesBasicLogin, !isSigningIn, !isSignedIn, let id = vault.id else { return }
+        if let tokenRestore { await tokenRestore.value; return }
+        guard Date.now >= tokenRetryAfter else { return }
+        tokenRetryAfter = Date.now.addingTimeInterval(30)
+        let attempt = generation
+        let task = Task { await restoreToken(vault, id: id, generation: attempt) }
+        tokenRestore = task
+        await task.value
+        tokenRestore = nil
+    }
+
+    private func restoreToken(_ vault: CommunityTokenVault, id: UUID, generation attempt: Int) async {
+        func stillCurrent() -> Bool { !Task.isCancelled && !isSigningIn && generation == attempt && vault.id == id }
+        do {
+            let saved = try await vault.load(id)
+            guard stillCurrent() else { return }
+            guard let saved, let request = vault.kind.probe(for: saved), let url = request.url else {
+                forgetTokenSession()
+                tokenSessionNotice = "没有可恢复的登录会话，请重新登录。"
+                return
+            }
+            guard saved.mirror == copyDefaults?.mirror else {
+                copyMirrorDidChange()
+                return
+            }
+            let (bytes, response) = try await (copyAuthSession ?? session).bytes(for: request, delegate: NoLoginRedirects.shared)
+            defer { bytes.task.cancel() }
+            let limit = 128 * 1024
+            var data = Data()
+            if (response as? HTTPURLResponse)?.statusCode == 200 {
+                guard response.expectedContentLength <= Int64(limit) else { throw URLError(.dataLengthExceedsMaximum) }
+                for try await byte in bytes {
+                    guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
+                    data.append(byte)
+                }
+            }
+            guard stillCurrent(), saved.mirror == copyDefaults?.mirror else { return }
+            switch vault.kind.verify(data, response: response, expected: url) {
+            case .accepted:
+                zaimanhuaDefaults?.adopt(token: saved.token, username: saved.username)
+                copyDefaults?.adopt(token: saved.token, username: saved.username)
+                activeCopyMirror = saved.mirror
+                signedInSettingKey = CommunityTokenLogin.settingKey
+                if copyDefaults != nil { copySessionVersion &+= 1 }
+                tokenSessionNotice = nil
+            case .expired:
+                expireTokenSession()
+            case .inconclusive:
+                tokenSessionNotice = "暂时无法验证登录。已保留会话，稍后重新打开图源可重试。"
+            }
+        } catch {
+            if stillCurrent() { tokenSessionNotice = "暂时无法恢复登录。已保留会话，稍后重新打开图源可重试。" }
+        }
+    }
+
+    private func persistToken(_ saved: CommunityTokenLogin.Saved, remember: Bool) async {
+        guard let vault = tokenVault else { return }
+        forgetTokenSession()
+        guard remember else { return }
+        let attempt = generation
+        do {
+            let id = try await vault.stage(saved)
+            guard generation == attempt, !Task.isCancelled, isSignedIn, copyDefaults?.mirror == saved.mirror else {
+                vault.discard(id)
+                return
+            }
+            vault.use(id)
+            remembersTokenSession = true
+        } catch {
+            if generation == attempt { tokenSessionNotice = "未能将会话存入钥匙串。本次登录仍然有效。" }
+        }
+    }
+
+    func forgetTokenSession() {
+        guard let tokenVault else { return }
+        tokenVault.forget()
+        remembersTokenSession = false
+        tokenSessionNotice = nil
+    }
+
+    func copyMirrorDidChange() {
+        guard copyDefaults != nil else { return }
+        let hadSession = isSignedIn || remembersTokenSession
+        signOut()
+        if hadSession { tokenSessionNotice = "站点已切换，请在当前站点重新登录。" }
+    }
+
+    private func expireTokenSession() {
+        signOut()
+        tokenSessionNotice = "登录会话已失效，请重新登录。"
     }
 
     func restoreZeroIfNeeded() async {
@@ -252,12 +407,23 @@ final class CommunitySourceSession: ObservableObject {
         zeroSessionNotice = nil
         forgetZeroSession()
         zaimanhuaDefaults?.clear()
+        copyDefaults?.clear()
+        activeCopyMirror = nil
+        tokenRestore?.cancel()
+        forgetTokenSession()
         replaceSession(with: [])
         signedInSettingKey = nil
+        if copyDefaults != nil { copySessionVersion &+= 1 }
     }
 
     private func replaceSession(with cookies: [HTTPCookie]) {
-        let config = Self.makeConfiguration(usesToken: zaimanhuaDefaults != nil)
+        if let copyAuthSession {
+            // Keep guest browsing isolated from authenticated Copy calls without changing its ordinary cookie behavior.
+            self.copyAuthSession = URLSession(configuration: Self.makeConfiguration(usesToken: true))
+            copyAuthSession.invalidateAndCancel()
+            return
+        }
+        let config = Self.makeConfiguration(usesToken: usesToken)
         for cookie in cookies { config.httpCookieStorage?.setCookie(cookie) }
         let old = session
         session = URLSession(configuration: config)

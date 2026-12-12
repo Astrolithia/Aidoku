@@ -181,7 +181,7 @@ nonisolated struct CommunitySourcePreferences: Sendable {
     private static func isOrdinaryKey(_ key: String) -> Bool {
         let reserved: Set<String> = [
             "true", "login", "logout", "password", "passwd", "username", "token", "cookie", "cookies", "auth", "secret",
-            "session", "credential", "credentials", "apikey", "api_key", "accesstoken", "refreshtoken", "auth_token", "profile"
+            "session", "credential", "credentials", "apikey", "api_key", "accesstoken", "refreshtoken", "auth_token", "profile", "favstatemap"
         ]
         return !key.lowercased().split(separator: ".").contains { reserved.contains(String($0)) }
     }

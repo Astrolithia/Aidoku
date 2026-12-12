@@ -12,6 +12,8 @@ struct CommunitySourceSettingsView: View {
     @State private var username = ""
     @State private var password = ""
     @AppStorage("community.zero.rememberSessionOnLogin") private var rememberZero = true
+    @AppStorage("community.zaimanhua.rememberSessionOnLogin") private var rememberZaimanhua = true
+    @AppStorage("community.copymanga.rememberSessionOnLogin") private var rememberCopy = true
     @State private var isLoading = false
     @State private var showsForm = false
     @State private var feedback: String?
@@ -21,6 +23,9 @@ struct CommunitySourceSettingsView: View {
     @State private var preferenceFeedback: String?
 
     private var isZero: Bool { source.key == CommunityZeroLogin.sourceID }
+    private var tokenLogin: CommunityTokenLogin? { CommunityTokenLogin(rawValue: source.key) }
+
+    private var rememberToken: Binding<Bool> { tokenLogin == .copy ? $rememberCopy : $rememberZaimanhua }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -133,6 +138,8 @@ struct CommunitySourceSettingsView: View {
                 SecureField("密码", text: $password)
                 if isZero, selectedKey == CommunityZeroLogin.settingKey {
                     Toggle("记住 Zero 登录会话", isOn: $rememberZero)
+                } else if let tokenLogin, selectedKey == CommunityTokenLogin.settingKey {
+                    Toggle("记住\(tokenLogin.name)登录会话", isOn: rememberToken)
                 }
             }
 
@@ -176,10 +183,24 @@ struct CommunitySourceSettingsView: View {
                 if let notice = session.zeroSessionNotice {
                     Text(notice).font(.caption).foregroundStyle(.secondary)
                 }
+            } else if let tokenLogin {
+                if session.remembersTokenSession {
+                    Button("忘记已保存的会话", systemImage: "key.slash") {
+                        session.forgetTokenSession()
+                        rememberToken.wrappedValue = false
+                    }
+                    .buttonStyle(.link)
+                }
+                Text(tokenLogin == .copy
+                     ? "登录会话默认存入本机钥匙串，不保存密码。切换站点后需重新登录。"
+                     : "登录会话默认存入本机钥匙串，不保存密码。会话失效后需重新登录。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let notice = session.tokenSessionNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary)
+                }
             } else {
-                Text(source.key == CommunityZaimanhuaLogin.sourceID
-                     ? "会话仅在本次运行期间保留。账号、密码和令牌不会写入磁盘。"
-                     : "只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
+                Text("只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -231,6 +252,10 @@ struct CommunitySourceSettingsView: View {
         }
         preferenceValues = preferences.values()
         preferenceFeedback = nil
+        if tokenLogin == .copy, control.id == "url" {
+            session.copyMirrorDidChange()
+            onSessionChange()
+        }
         guard (control.notification != nil && source.features.handlesNotifications) || control.refreshesSettings else { return }
 
         isApplyingPreference = true
@@ -268,14 +293,14 @@ struct CommunitySourceSettingsView: View {
               let setting = options.first(where: { $0.key == selectedKey }) else { return }
         let enteredName = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let enteredPassword = password
-        let persistZero = isZero && rememberZero
+        let persistSession = isZero ? rememberZero : tokenLogin != nil && rememberToken.wrappedValue
         guard !enteredName.isEmpty, !enteredPassword.isEmpty else { return }
         password = ""
         feedback = nil
         Task {
             do {
                 try await session.signIn(source: source, setting: setting, username: enteredName, password: enteredPassword,
-                                         rememberZero: persistZero)
+                                         rememberSession: persistSession)
                 username = ""
                 showsForm = false
                 onSessionChange()
