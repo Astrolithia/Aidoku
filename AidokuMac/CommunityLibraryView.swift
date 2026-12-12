@@ -3,7 +3,6 @@ import Foundation
 import SwiftUI
 
 struct CommunityLibraryView: View {
-    let onOpenLocalReader: () -> Void
 
     enum ShelfScope {
         case community, local
@@ -57,9 +56,8 @@ struct CommunityLibraryView: View {
         GridItem(.adaptive(minimum: 128, maximum: 184), spacing: 20, alignment: .top)
     ]
 
-    init(scope: Binding<ShelfScope>, onOpenLocalReader: @escaping () -> Void) {
+    init(scope: Binding<ShelfScope>) {
         _scope = scope
-        self.onOpenLocalReader = onOpenLocalReader
     }
 
     var body: some View {
@@ -74,7 +72,7 @@ struct CommunityLibraryView: View {
             }
 
             if scope == .local {
-                LocalComicShelfView(columns: coverColumns, onOpenLocalReader: onOpenLocalReader)
+                LocalComicShelfView(columns: coverColumns)
             } else {
                 communityContent
             }

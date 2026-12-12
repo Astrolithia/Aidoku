@@ -16,15 +16,25 @@ nonisolated struct LocalComicDocument: Sendable {
     let title: String
     let managed: Bool
     private let pages: [Page]
+    var novelText: String? = nil
+    private var epubCover: String? = nil
 
     var pageCount: Int { pages.count }
     var readingKey: String { url.standardizedFileURL.path }
 
-    @concurrent static func open(url: URL, title: String? = nil, managed: Bool = false) async throws -> Self {
+    @concurrent static func open(url: URL, title: String? = nil, managed: Bool = false, coverOnly: Bool = false) async throws -> Self {
         try Task.checkCancellation()
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        let fallback = isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        if !managed, !isDirectory, url.pathExtension.lowercased() == "epub" {
+            let archive = try Archive(url: url, accessMode: .read, pathEncoding: nil)
+            let book = try LocalEPUB.load(archive, coverOnly: coverOnly)
+            let name = book.title.flatMap { $0.isEmpty ? nil : $0 }
+            return .init(url: url, title: title ?? name ?? fallback, managed: false, pages: book.pages.map(Page.archiveEntry),
+                         novelText: book.text, epubCover: book.cover)
+        }
         let pages: [Page]
         if isDirectory && !managed {
             let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
@@ -40,7 +50,6 @@ nonisolated struct LocalComicDocument: Sendable {
         }
         guard !pages.isEmpty else { throw Failure.empty }
         try Task.checkCancellation()
-        let fallback = isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
         return .init(url: url, title: title ?? fallback, managed: managed, pages: pages)
     }
 
@@ -49,7 +58,8 @@ nonisolated struct LocalComicDocument: Sendable {
         guard pages.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let maxBytes = managed ? min(limit ?? Self.maxManagedPageBytes, Self.maxManagedPageBytes) : limit
+        let isBoundedArchive = managed || url.pathExtension.lowercased() == "epub"
+        let maxBytes = isBoundedArchive ? min(limit ?? Self.maxManagedPageBytes, Self.maxManagedPageBytes) : limit
         switch pages[index] {
         case .file(let file):
             if let maxBytes {
@@ -75,6 +85,13 @@ nonisolated struct LocalComicDocument: Sendable {
     }
 
     @concurrent func cover() async -> CGImage? {
+        if let epubCover {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if let archive = try? Archive(url: url, accessMode: .read, pathEncoding: nil),
+               let data = try? LocalEPUB.read(epubCover, from: archive, limit: 16 * 1024 * 1024),
+               let image = CommunityCoverImages.thumbnail(from: data) { return image }
+        }
         // Use the first usable page, without opening the whole book or contacting the OPDS server.
         for index in pages.indices.prefix(3) {
             guard !Task.isCancelled else { return nil }

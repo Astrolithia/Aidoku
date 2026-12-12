@@ -251,6 +251,13 @@ struct CommunityPageView: View {
         }
     }
 
+    private var novelOffset: Int {
+        if case .local(let local) = origin {
+            return LocalComicReadingPosition.textOffset(url: local.document.url, shelfID: local.shelfID)
+        }
+        return progress.savedTextOffset
+    }
+
     private var progress: CommunityChapterProgress {
         CommunityChapterProgress(
             sourceID: origin.sourceID,
@@ -367,7 +374,7 @@ struct CommunityPageView: View {
         if let novel {
             CommunityNovelReaderView(
                 text: novel,
-                startingOffset: progress.savedTextOffset,
+                startingOffset: novelOffset,
                 showsTools: showsTools,
                 onContentClick: onToggleTools,
                 onRead: recordNovelPosition,
@@ -1124,6 +1131,12 @@ struct CommunityPageView: View {
                 }
                 list = Self.downloadLocations(download, in: folder)
             case .local(let local):
+                if let text = local.document.novelText {
+                    guard !Task.isCancelled else { return }
+                    isAutoScrolling = false
+                    novel = text
+                    return
+                }
                 list = (0..<local.document.pageCount).map(PageLocation.local)
             }
             guard !Task.isCancelled else { return }
@@ -1183,6 +1196,11 @@ struct CommunityPageView: View {
     }
 
     private func recordNovelPosition(_ offset: Int, _ reachedEnd: Bool) {
+        if case .local(let local) = origin {
+            let entry = local.shelfID.flatMap { id in localShelf.entries.first { $0.id == id } }
+            LocalComicReadingPosition.recordText(offset, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID)
+            return
+        }
         progress.recordTextPosition(offset, reachedEnd: reachedEnd)
         if !didRecordNovelHistory, let mangaEntry {
             didRecordNovelHistory = true

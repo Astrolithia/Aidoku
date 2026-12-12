@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		BA086E1B30C64CF7006119CA /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = BA086E1A30C64CF7006119CA /* ZIPFoundation */; };
 		BA086E1D30C65ACF006119CA /* AidokuMacRunner in Frameworks */ = {isa = PBXBuildFile; productRef = BA086E1C30C65ACF006119CA /* AidokuMacRunner */; };
+		BAF25D812F1C4F6980F62C14 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = FB2C83982E43F074003CA85F /* SwiftSoup */; };
 		EE7A41CB2F5CF7710044AF4C /* CHoshiDicts in Frameworks */ = {isa = PBXBuildFile; productRef = EE7A41CA2F5CF7710044AF4C /* CHoshiDicts */; };
 		FB17114B296770CC00AD523D /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = FB17114A296770CC00AD523D /* NukeUI */; };
 		FB2C83992E43F074003CA85F /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = FB2C83982E43F074003CA85F /* SwiftSoup */; };
@@ -63,6 +64,7 @@
 			files = (
 				BA086E1B30C64CF7006119CA /* ZIPFoundation in Frameworks */,
 				BA086E1D30C65ACF006119CA /* AidokuMacRunner in Frameworks */,
+				BAF25D812F1C4F6980F62C14 /* SwiftSoup in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -155,6 +157,7 @@
 			packageProductDependencies = (
 				BA086E1A30C64CF7006119CA /* ZIPFoundation */,
 				BA086E1C30C65ACF006119CA /* AidokuMacRunner */,
+				FB2C83982E43F074003CA85F /* SwiftSoup */,
 			);
 			productName = AidokuMac;
 			productReference = BA086E0F30C64A5C006119CA /* AidokuMac.app */;

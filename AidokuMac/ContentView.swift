@@ -7,7 +7,6 @@ struct ContentView: View {
         case search
         case history
         case downloads
-        case localReader
         case opds
         case settings
 
@@ -18,7 +17,6 @@ struct ContentView: View {
             case .search: "搜索"
             case .history: "历史"
             case .downloads: "下载"
-            case .localReader: "本地阅读"
             case .opds: "OPDS"
             case .settings: "设置"
             }
@@ -31,7 +29,6 @@ struct ContentView: View {
             case .search: "magnifyingglass"
             case .history: "clock"
             case .downloads: "arrow.down.circle"
-            case .localReader: "folder"
             case .opds: "externaldrive.connected.to.line.below"
             case .settings: "gearshape"
             }
@@ -91,7 +88,6 @@ struct ContentView: View {
                 Section("来源") {
                     sidebarRow(.browse)
                     sidebarRow(.search)
-                    sidebarRow(.localReader)
                     sidebarRow(.opds)
                 }
                 Section("应用") {
@@ -105,7 +101,7 @@ struct ContentView: View {
         } detail: {
             switch selection ?? .library {
             case .library:
-                CommunityLibraryView(scope: $shelfScope) { selection = .localReader }
+                CommunityLibraryView(scope: $shelfScope)
             case .browse:
                 CommunitySourcesView()
             case .search:
@@ -114,8 +110,6 @@ struct ContentView: View {
                 CommunityHistoryView()
             case .downloads:
                 CommunityDownloadsView()
-            case .localReader:
-                LocalReaderView()
             case .opds:
                 OPDSServersView(workspace: opdsWorkspace) {
                     shelfScope = .local

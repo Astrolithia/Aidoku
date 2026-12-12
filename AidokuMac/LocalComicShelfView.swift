@@ -1,14 +1,13 @@
 import AppKit
 import CoreGraphics
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LocalComicShelfView: View {
     let columns: [GridItem]
-    let onOpenLocalReader: () -> Void
 
     @EnvironmentObject private var shelf: LocalComicShelf
     @Environment(CommunityReaderPresentation.self) private var reader
-    @AppStorage("reader.lastComicBookmark") private var lastComicBookmark = Data()
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
     @State private var search = ""
     @State private var errorMessage: String?
@@ -16,6 +15,10 @@ struct LocalComicShelfView: View {
     @State private var groupID: LocalComicShelfIndex.Group.ID?
     @State private var assigning: LocalComicShelf.Entry?
     @State private var dissolving: LocalComicShelfIndex.Group?
+    @State private var showsImporter = false
+    @State private var importing: Task<Void, Never>?
+
+    private let importTypes: [UTType] = [.folder, .zip, .epub, UTType(filenameExtension: "cbz") ?? .zip]
 
     private var group: LocalComicShelfIndex.Group? { shelf.index.groups.first { $0.id == groupID } }
 
@@ -44,12 +47,24 @@ struct LocalComicShelfView: View {
             .toolbar {
                 if group != nil {
                     ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
-                } else if !shelf.entries.isEmpty {
+                } else {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("前往本地阅读", systemImage: "folder", action: onOpenLocalReader)
+                        Button("添加…", systemImage: "plus") { showsImporter = true }
+                            .keyboardShortcut("o", modifiers: .command)
+                            .disabled(importing != nil || opening != nil || shelf.loadError != nil)
                     }
                 }
             }
+            .fileImporter(isPresented: $showsImporter, allowedContentTypes: importTypes, allowsMultipleSelection: true, onCompletion: importFiles)
+            .overlay(alignment: .bottom) {
+                if importing != nil {
+                    ProgressView("正在导入…").controlSize(.small)
+                        .padding(10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 12)
+                }
+            }
+            .onDisappear { importing?.cancel() }
             .task(id: opening?.id) {
                 if let opening { await open(opening) }
             }
@@ -68,9 +83,9 @@ struct LocalComicShelfView: View {
             ContentUnavailableView {
                 Label("还没有收藏本地漫画", systemImage: "folder")
             } description: {
-                Text("在「本地阅读」打开 CBZ、ZIP 或漫画图片文件夹，再点「加入书库」。原文件不会被复制或移动。")
+                Text("添加 CBZ、EPUB、ZIP 或图片文件夹。只保存文件书签，不复制或移动原文件。")
             } actions: {
-                Button("前往本地阅读", action: onOpenLocalReader)
+                Button("添加本地文件…") { showsImporter = true }.disabled(importing != nil)
             }
         } else {
             let matches = shelf.index.tiles(matching: search)
@@ -235,22 +250,29 @@ struct LocalComicShelfView: View {
     private func continuation(for group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {
         switch LocalComicReadingPosition.continuation(groupID: group.id, volumeIDs: volumes.map(\.id)) {
         case .resume(let id, let pageIndex):
-            if let entry = volumes.first(where: { $0.id == id }) {
-                let title = LocalComicVolumeTitle.display(entry.title, in: group.title)
-                HStack(spacing: 8) {
-                    Button("继续阅读", systemImage: "book") { resumeVolume(id, in: group.id) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(opening != nil || reader.session != nil)
-                    Text("\(title) · 第 \((pageIndex + 1).formatted()) 页")
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            continuationButton(id, group: group, volumes: volumes, detail: "第 \((pageIndex + 1).formatted()) 页")
+        case .resumeText(let id):
+            continuationButton(id, group: group, volumes: volumes, detail: nil)
         case .missingVolume:
             Label("上次阅读的卷已不在这部作品中，请从下方选择。", systemImage: "book.closed")
                 .foregroundStyle(.secondary)
         case .none:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func continuationButton(_ id: UUID, group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry], detail: String?) -> some View {
+        if let entry = volumes.first(where: { $0.id == id }) {
+            let title = LocalComicVolumeTitle.display(entry.title, in: group.title)
+            HStack(spacing: 8) {
+                Button("继续阅读", systemImage: "book") { resumeVolume(id, in: group.id) }
+                    .buttonStyle(.glassProminent)
+                    .disabled(opening != nil || reader.session != nil)
+                Text(detail.map { "\(title) · \($0)" } ?? title)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -297,13 +319,36 @@ struct LocalComicShelfView: View {
         catch { errorMessage = error.localizedDescription }
     }
 
+    private func importFiles(_ result: Result<[URL], Error>) {
+        guard importing == nil else { return }
+        importing = Task { @MainActor in
+            defer { importing = nil }
+            do {
+                var failures: [String] = []
+                for url in try result.get() {
+                    try Task.checkCancellation()
+                    if shelf.entry(for: url) != nil { continue }
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let document = try await LocalComicDocument.open(url: url)
+                        try Task.checkCancellation()
+                        _ = try shelf.add(url: url, title: document.title)
+                    } catch is CancellationError { return }
+                    catch { failures.append("\(url.lastPathComponent)：\(error.localizedDescription)") }
+                }
+                if !failures.isEmpty { errorMessage = failures.prefix(5).joined(separator: "\n") }
+            } catch is CancellationError { }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
     private func open(_ entry: LocalComicShelf.Entry) async {
         defer { if !Task.isCancelled, opening?.id == entry.id { opening = nil } }
         do {
             let book = try await shelf.loadDocument(for: entry)
             try Task.checkCancellation()
             guard shelf.contains(entry.id) else { return }
-            if !book.managed, let bookmark = try? LocalComicShelf.bookmark(for: book.url) { lastComicBookmark = bookmark }
             reader.openLocal(book, shelfID: entry.id)
         } catch {
             guard !Task.isCancelled else { return }

@@ -17,7 +17,8 @@ final class LocalComicShelf: ObservableObject {
               let entry = self.entries.first(where: { $0.id == id }), await self.coverQueue.acquire() else { return nil }
         defer { self.coverQueue.release() }
         guard let resolved = try? self.resolve(entry),
-              let book = try? await LocalComicDocument.open(url: resolved.url, title: entry.title, managed: entry.managedArchive == true),
+              let book = try? await LocalComicDocument.open(url: resolved.url, title: entry.title,
+                                                            managed: entry.managedArchive == true, coverOnly: true),
               let image = await book.cover() else { return nil }
         return .init(value: image, byteCount: image.bytesPerRow * image.height)
     }
