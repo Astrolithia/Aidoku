@@ -11,7 +11,7 @@ struct CommunitySourceSettingsView: View {
     @State private var selectedKey = ""
     @State private var username = ""
     @State private var password = ""
-    @State private var rememberZero = false
+    @AppStorage("community.zero.rememberSessionOnLogin") private var rememberZero = true
     @State private var isLoading = false
     @State private var showsForm = false
     @State private var feedback: String?
@@ -62,7 +62,6 @@ struct CommunitySourceSettingsView: View {
         .frame(width: 430, alignment: .leading)
         .interactiveDismissDisabled(session.isSigningIn)
         .task(id: session.signedInSettingKey) { await loadOptions() }
-        .onAppear { if isZero { rememberZero = session.remembersZeroSession } }
         .onDisappear {
             username = ""
             password = ""
@@ -154,7 +153,6 @@ struct CommunitySourceSettingsView: View {
                 if session.isSignedIn {
                     Button("退出登录") {
                         session.signOut()
-                        rememberZero = false
                         username = ""
                         password = ""
                         feedback = nil
@@ -172,7 +170,7 @@ struct CommunitySourceSettingsView: View {
                     }
                     .buttonStyle(.link)
                 }
-                Text("仅将有有效期的 Zero 登录会话存入本机钥匙串，不保存账号密码。过期后需重新登录。")
+                Text("默认将有有效期的 Zero 登录会话存入本机钥匙串，可取消勾选。不保存账号密码，过期后需重新登录。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let notice = session.zeroSessionNotice {

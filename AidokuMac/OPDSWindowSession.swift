@@ -17,8 +17,8 @@ final class OPDSWindowSession: Identifiable {
     var username = ""
     var password = ""
     var serverName = ""
-    var savesServer = false
-    var remembersPassword = false
+    var savesServer = true
+    var remembersPassword = true
     private(set) var selectedServerID: OPDSSavedServer.ID?
     private var connectedAccount = ""
     private var connectedAddress: URL?
@@ -95,11 +95,7 @@ final class OPDSWindowSession: Identifiable {
             return
         }
         // Reconnect is a read-only use of the saved credential, not a save or overwrite.
-        let save = savesServer && !restoring
-        if save, OPDSSavedServer.persistableAddress(url) == nil {
-            failure = OPDSServerStore.Failure.unsafeAddress.localizedDescription
-            return
-        }
+        let save = savesServer && !restoring && !store.loadFailed && OPDSSavedServer.persistableAddress(url) != nil
         let account = username
         let name = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
         let typedPassword = password
@@ -160,6 +156,11 @@ final class OPDSWindowSession: Identifiable {
         }
     }
 
+    var canSaveInputAddress: Bool {
+        guard let url = inputURL, OPDSOrigin(url) != nil else { return true }
+        return OPDSSavedServer.persistableAddress(url) != nil
+    }
+
     private var inputURL: URL? { URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
     private func clearForm() {
@@ -168,8 +169,8 @@ final class OPDSWindowSession: Identifiable {
         username = ""
         password = ""
         serverName = ""
-        savesServer = false
-        remembersPassword = false
+        savesServer = true
+        remembersPassword = true
     }
 
     private enum ServerConnectionFailure: LocalizedError {

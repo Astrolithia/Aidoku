@@ -79,14 +79,19 @@ struct OPDSView: View {
                     TextField("目录地址", text: $session.address, prompt: Text("https://example.org/opds/index.xml"))
                     TextField("账号", text: $session.username)
                     SecureField("密码", text: $session.password, prompt: Text(hasSavedPassword ? "留空则使用钥匙串密码" : "若服务器要求登录"))
-                    Toggle("保存服务器", isOn: $session.savesServer)
-                        .disabled(servers.loadFailed)
-                    if session.savesServer {
-                        TextField("显示名称", text: $session.serverName, prompt: Text("留空则使用目录名称"))
-                        Toggle("将密码存入 macOS 钥匙串", isOn: $session.remembersPassword)
-                            .disabled(session.username.isEmpty)
+                    if session.canSaveInputAddress, !servers.loadFailed {
+                        Toggle("保存服务器", isOn: $session.savesServer)
+                        if session.savesServer {
+                            TextField("显示名称", text: $session.serverName, prompt: Text("留空则使用目录名称"))
+                            Toggle("将密码存入 macOS 钥匙串", isOn: $session.remembersPassword)
+                                .disabled(session.username.isEmpty)
+                        }
+                    } else if !session.canSaveInputAddress {
+                        Text("含查询参数的地址可能带有令牌，只临时连接，不保存地址或密码。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
-                    Text("支持 OPDS 1.x 和 HTTP Basic。密码默认不保存；存入钥匙串后，首次打开 OPDS 时可自动恢复上次连接。")
+                    Text("支持 OPDS 1.x 和 HTTP Basic。新登录默认保存服务器，密码仅存入本机钥匙串。可以取消勾选。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("连接", systemImage: "link") { session.connect(using: servers) }
