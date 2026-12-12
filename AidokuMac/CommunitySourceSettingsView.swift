@@ -200,7 +200,9 @@ struct CommunitySourceSettingsView: View {
                     Text(notice).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Text("只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
+                Text(source.key == CommunityWenkuLogin.sourceID
+                     ? "官网要求 Cloudflare 验证时，会打开验证窗口。请手动完成验证；账号密码不会写入磁盘，Cookie 仅在本次运行期间保留。"
+                     : "只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -307,6 +309,8 @@ struct CommunitySourceSettingsView: View {
             } catch is CancellationError {
                 return
             } catch let error as CommunitySourceSession.SignInError {
+                feedback = error.localizedDescription
+            } catch let error as CommunityWenkuVerification.Failure {
                 feedback = error.localizedDescription
             } catch {
                 // Plugin errors can contain request data; don't display or log them here.

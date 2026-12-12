@@ -22,6 +22,9 @@ final class CommunitySourceSession: ObservableObject {
     private var tokenRetryAfter = Date.distantPast
     private var usesToken: Bool { tokenVault != nil }
     private let usesZeroSession: Bool
+    private let usesWenkuSession: Bool
+    private var wenkuUserAgent: String?
+    private var pendingWenkuVerification: CommunityWenkuVerification?
     private var zeroSession: URLSession?
     private var zeroRestore: Task<Void, Never>?
     private var zeroRetryAfter = Date.distantPast
@@ -35,6 +38,7 @@ final class CommunitySourceSession: ObservableObject {
         tokenVault = kind.map(CommunityTokenVault.init)
         copyDefaults = kind == .copy ? CommunityCopyDefaults(live: true) : nil
         usesZeroSession = sourceID == CommunityZeroLogin.sourceID
+        usesWenkuSession = sourceID == CommunityWenkuLogin.sourceID
         remembersZeroSession = usesZeroSession && CommunityZeroSessionVault.rememberedID != nil
         zaimanhuaDefaults = kind == .zaimanhua ? .init(preferences: .standard) : nil
         session = URLSession(configuration: Self.makeConfiguration(usesToken: kind == .zaimanhua))
@@ -80,6 +84,18 @@ final class CommunitySourceSession: ObservableObject {
             }
             return result
         }
+        if usesWenkuSession {
+            var scoped = request
+            if CommunityWenkuLogin.permits(request.url) {
+                if let wenkuUserAgent { scoped.setValue(wenkuUserAgent, forHTTPHeaderField: "User-Agent") }
+                return try await session.data(for: scoped, delegate: CommunityWenkuNetworkPolicy())
+            }
+            // Covers and external requests remain anonymous; website cookies never go to a CDN or redirect.
+            scoped.httpShouldHandleCookies = false
+            scoped.setValue(nil, forHTTPHeaderField: "Cookie")
+            scoped.setValue(nil, forHTTPHeaderField: "Authorization")
+            return try await session.data(for: scoped, delegate: NoLoginRedirects.shared)
+        }
         let hasAuthorization = request.value(forHTTPHeaderField: "Authorization") != nil
         let hasCookie = request.value(forHTTPHeaderField: "Cookie") != nil
         if let copyDefaults, let copyAuthSession, hasAuthorization || hasCookie {
@@ -123,6 +139,8 @@ final class CommunitySourceSession: ObservableObject {
               let folder = source.url else { throw SignInError.unavailable }
 
         if usesToken, setting.key != CommunityTokenLogin.settingKey || username.utf8.count > 512 { throw SignInError.unavailable }
+        if usesWenkuSession, setting.key != CommunityWenkuLogin.settingKey { throw SignInError.unavailable }
+        let wenku = usesWenkuSession ? CommunityWenkuVerification() : nil
         let stage = zaimanhuaDefaults.map { _ in CommunityZaimanhuaDefaults() }
         let mirror = copyDefaults?.mirror
         if copyDefaults != nil, mirror == nil { throw SignInError.noSecureHost }
@@ -132,10 +150,13 @@ final class CommunitySourceSession: ObservableObject {
         guard usesToken || !websitePolicy.hosts.isEmpty else { throw SignInError.noSecureHost }
         let config = Self.makeConfiguration(usesToken: usesToken)
         let cookies = config.httpCookieStorage
-        let delegate: any URLSessionTaskDelegate = usesToken ? NoLoginRedirects.shared : websitePolicy
+        let delegate: any URLSessionTaskDelegate
+        if wenku != nil { delegate = CommunityWenkuNetworkPolicy() }
+        else { delegate = usesToken ? NoLoginRedirects.shared : websitePolicy }
         let authSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         let attempt = generation
         pendingSignIn = authSession
+        pendingWenkuVerification = wenku
         isSigningIn = true
         if usesZeroSession { zeroSessionNotice = nil }
         if usesToken { tokenSessionNotice = nil }
@@ -144,6 +165,8 @@ final class CommunitySourceSession: ObservableObject {
             stage?.clear()
             copyStage?.clear()
             pendingSignIn = nil
+            wenku?.cancel()
+            pendingWenkuVerification = nil
             isSigningIn = false
         }
 
@@ -159,15 +182,22 @@ final class CommunitySourceSession: ObservableObject {
                     websitePolicy.permits(request.url)
                 }
                 guard permitted else { throw URLError(.unsupportedURL) }
+                if let wenku { return try await wenku.data(for: request, using: authSession) }
                 return try await authSession.data(for: request)
             }, defaultsStore: store)
         )
         guard authSource.key == source.key, authSource.features.handlesBasicLogin else {
             throw SignInError.unavailable
         }
-        let accepted = try await authSource.handleBasicLogin(key: setting.key, username: username, password: password)
+        let accepted: Bool
+        do { accepted = try await authSource.handleBasicLogin(key: setting.key, username: username, password: password) }
+        catch {
+            if let verificationFailure = wenku?.failure { throw verificationFailure }
+            throw error
+        }
         try Task.checkCancellation()
         guard generation == attempt else { throw CancellationError() }
+        if let verificationFailure = wenku?.failure { throw verificationFailure }
         guard accepted else { throw SignInError.rejected }
 
         if usesToken {
@@ -198,8 +228,10 @@ final class CommunitySourceSession: ObservableObject {
                 if rememberSession, setting.key == CommunityZeroLogin.settingKey { await saveZeroSession(scoped) }
                 return
             }
-            guard !received.isEmpty else { throw SignInError.noSession }
-            replaceSession(with: received)
+            let acceptedCookies = usesWenkuSession ? received.filter(CommunityWenkuLogin.isWebsiteCookie) : received
+            guard !acceptedCookies.isEmpty else { throw SignInError.noSession }
+            replaceSession(with: acceptedCookies)
+            if let wenku { wenkuUserAgent = wenku.userAgent }
         }
         generation &+= 1
         signedInSettingKey = setting.key
@@ -401,6 +433,8 @@ final class CommunitySourceSession: ObservableObject {
     func signOut() {
         generation &+= 1
         pendingSignIn?.invalidateAndCancel()
+        pendingWenkuVerification?.cancel()
+        wenkuUserAgent = nil
         zeroRestore?.cancel()
         zeroSession?.invalidateAndCancel()
         zeroSession = nil
