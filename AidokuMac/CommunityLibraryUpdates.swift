@@ -7,6 +7,20 @@ final class CommunityLibraryUpdates: ObservableObject {
     private typealias Snapshot = CommunityLibraryChapterSnapshot
     typealias ChapterCheck = CommunityLibraryChapterCheck<CommunityLibraryEntry.ID>
 
+    private struct LatestBatch {
+        let id = UUID()
+        var check = ChapterCheck()
+        // Keep just the newly found chapters in reading order, not a second copy of every catalogue.
+        var newChapters: [CommunityLibraryEntry.ID: [AidokuMacRunner.Chapter]] = [:]
+    }
+
+    private struct CatalogueObservation {
+        let entry: CommunityLibraryEntry
+        let keys: Set<String>
+        let observedAt: ContinuousClock.Instant
+        let possibleNewChapters: [AidokuMacRunner.Chapter]
+    }
+
     private enum RefreshPurpose: Equatable {
         case newChapters, startup, retryNewChapters, missingCatalogues
 
@@ -51,11 +65,12 @@ final class CommunityLibraryUpdates: ObservableObject {
     var canRefresh: Bool { !loadFailed && !isRefreshing }
     @Published private(set) var summary: String?
     // The batch is session-only, independent of catalogue repair and cumulative badges.
-    @Published private var chapterCheck = ChapterCheck()
+    @Published private var latestBatch = LatestBatch()
     var latestChapterCheck: CommunityLibraryUpdateReport<CommunityLibraryEntry.ID>? {
-        chapterCheck.report.hasObservations ? chapterCheck.report : nil
+        latestBatch.check.report.hasObservations ? latestBatch.check.report : nil
     }
-    var chapterCheckFailures: [ChapterCheck.Failure] { chapterCheck.failures }
+    var latestChapterCheckID: UUID { latestBatch.id }
+    var chapterCheckFailures: [ChapterCheck.Failure] { latestBatch.check.failures }
     @Published private(set) var catalogueFailures: [ChapterCheck.Failure] = []
     @Published private(set) var coverSaveError: String?
     @Published private(set) var storageError: String?
@@ -107,6 +122,13 @@ final class CommunityLibraryUpdates: ObservableObject {
 
     func readableChapterKeys(for id: CommunityLibraryEntry.ID) -> Set<String> {
         snapshots[id]?.readable ?? []
+    }
+
+    /// A later detail load may have refreshed readability after the check captured its new chapters.
+    func latestReadableNewChapters(for id: CommunityLibraryEntry.ID) -> [AidokuMacRunner.Chapter] {
+        guard !unavailableWorks.contains(id), let chapters = latestBatch.newChapters[id] else { return [] }
+        let readable = readableChapterKeys(for: id)
+        return chapters.filter { readable.contains($0.key) && !$0.locked }
     }
 
     /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
@@ -171,7 +193,7 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     func retryFailedChapterChecks(in library: CommunityLibrary) async {
-        await refresh(chapterCheck.retryTargets(in: library.entries, id: \.id), library: library, purpose: .retryNewChapters)
+        await refresh(latestBatch.check.retryTargets(in: library.entries, id: \.id), library: library, purpose: .retryNewChapters)
     }
 
     func fillMissingCatalogues(in library: CommunityLibrary) async {
@@ -183,7 +205,7 @@ final class CommunityLibraryUpdates: ObservableObject {
     private func refresh(_ entries: [CommunityLibraryEntry], library: CommunityLibrary, purpose: RefreshPurpose) async {
         guard !Task.isCancelled, canRefresh, !entries.isEmpty else { return }
         activityTitle = purpose.activityTitle
-        if purpose.startsNewBatch { chapterCheck = ChapterCheck() }
+        if purpose.startsNewBatch { latestBatch = LatestBatch() }
         if purpose == .missingCatalogues { catalogueFailures = [] }
         summary = nil
         coverSaveError = nil
@@ -191,7 +213,7 @@ final class CommunityLibraryUpdates: ObservableObject {
         defer { activityTitle = nil }
 
         var sourceCache: [String: Result<LoadedCommunitySource, Error>] = [:]
-        var observations: [(entry: CommunityLibraryEntry, keys: Set<String>, observedAt: ContinuousClock.Instant)] = []
+        var observations: [CatalogueObservation] = []
         var covers: [CommunityLibraryEntry.ID: CommunityWorkRecovery.CoverCandidate] = [:]
         var failures: [ChapterCheck.Failure] = []
 
@@ -224,7 +246,15 @@ final class CommunityLibraryUpdates: ObservableObject {
                 setOriginalUnavailable(false, for: entry.id)
                 if purpose != .startup, let cover = result.coverCandidate { covers[entry.id] = cover }
                 guard let chapters = result.chapters else { throw RefreshError.noChapterList }
-                observations.append((entry, Self.readableKeys(chapters), .now))
+                let keys = Self.readableKeys(chapters)
+                var possible: [AidokuMacRunner.Chapter] = []
+                if purpose.checksNewChapters, let known = snapshots[entry.id]?.known {
+                    var additions = keys.subtracting(known)
+                    if !additions.isEmpty {
+                        possible = chapters.reversed().filter { !$0.locked && additions.remove($0.key) != nil }
+                    }
+                }
+                observations.append(.init(entry: entry, keys: keys, observedAt: .now, possibleNewChapters: possible))
             } catch {
                 guard !Task.isCancelled else { return }
                 if (error as? CommunitySavedWorkLookup.Failure) == .missingOriginal {
@@ -252,17 +282,22 @@ final class CommunityLibraryUpdates: ObservableObject {
 
         var updated = snapshots
         var checked: [ChapterCheck.Observation] = []
+        var newChapters: [CommunityLibraryEntry.ID: [AidokuMacRunner.Chapter]] = [:]
         var times = catalogueTimes
-        for (entry, keys, observedAt) in observations {
-            let id = entry.id
-            var snapshot = updated[id] ?? Snapshot(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
+        for observation in observations {
+            let id = observation.entry.id
+            var snapshot = updated[id] ?? Snapshot(sourceID: id.sourceID, mangaKey: id.mangaKey)
             if purpose.checksNewChapters {
-                checked.append(.init(work: id, change: snapshot.updateBadgeBaseline(with: keys)))
+                let change = snapshot.updateBadgeBaseline(with: observation.keys)
+                checked.append(.init(work: id, change: change))
+                if case .checked(let keys) = change, !keys.isEmpty {
+                    newChapters[id] = observation.possibleNewChapters.filter { keys.contains($0.key) }
+                }
             }
             // A detail opened during a long refresh might already have supplied a newer catalogue.
-            if times[id].map({ $0 <= observedAt }) ?? true {
-                snapshot.replaceCatalogue(with: keys)
-                times[id] = observedAt
+            if times[id].map({ $0 <= observation.observedAt }) ?? true {
+                snapshot.replaceCatalogue(with: observation.keys)
+                times[id] = observation.observedAt
             }
             updated[id] = snapshot
         }
@@ -271,7 +306,7 @@ final class CommunityLibraryUpdates: ObservableObject {
             if updated != snapshots { try save(updated) }
             catalogueTimes = times
             if purpose.checksNewChapters {
-                finishAttempt(checked, failures: failures, purpose: purpose, coverNote: coverNote)
+                finishAttempt(checked, newChapters: newChapters, failures: failures, purpose: purpose, coverNote: coverNote)
             } else {
                 catalogueFailures = failures
                 summary = ["已获取 \(observations.count) 本作品的章节目录。", coverNote].compactMap { $0 }.joined(separator: " ")
@@ -285,7 +320,8 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     private func finishAttempt(
-        _ checked: [ChapterCheck.Observation], failures: [ChapterCheck.Failure], purpose: RefreshPurpose, coverNote: String?
+        _ checked: [ChapterCheck.Observation], newChapters: [CommunityLibraryEntry.ID: [AidokuMacRunner.Chapter]] = [:],
+        failures: [ChapterCheck.Failure], purpose: RefreshPurpose, coverNote: String?
     ) {
         guard purpose.checksNewChapters else {
             catalogueFailures = failures
@@ -293,10 +329,13 @@ final class CommunityLibraryUpdates: ObservableObject {
             return
         }
 
-        var merged = chapterCheck
-        merged.finishAttempt(checked, failures: failures)
-        chapterCheck = merged
-        let report = merged.report
+        var merged = latestBatch
+        for (id, chapters) in newChapters where !merged.check.report.didCheck(id) {
+            merged.newChapters[id] = chapters
+        }
+        merged.check.finishAttempt(checked, failures: failures)
+        latestBatch = merged
+        let report = merged.check.report
         var notes: [String] = []
         if report.chapterCount > 0 {
             notes.append("本次发现 \(report.newChaptersByWork.count) 本作品有 \(report.chapterCount) 话新章。")

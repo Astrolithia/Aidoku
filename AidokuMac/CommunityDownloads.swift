@@ -40,6 +40,12 @@ struct CommunityChapterDownload: Codable, Identifiable {
 
 @MainActor
 final class CommunityDownloads: ObservableObject {
+    struct Chapters: Identifiable {
+        let entry: CommunityLibraryEntry
+        let chapters: [AidokuMacRunner.Chapter]
+        var id: CommunityLibraryEntry.ID { entry.id }
+    }
+
     struct QueueItem: Identifiable {
         let id: CommunityHistoryEntry.ID
         let mangaTitle: String
@@ -123,16 +129,23 @@ final class CommunityDownloads: ObservableObject {
         manga: AidokuMacRunner.Manga,
         chapters: [AidokuMacRunner.Chapter]
     ) {
-        guard canSchedule else { return }
         let entry = CommunityLibraryEntry(source: source, manga: manga)
+        _ = enqueue([Chapters(entry: entry, chapters: chapters)])
+    }
+
+    /// Persist all selected works together; nil means the queue could not be saved or opened.
+    func enqueue(_ batches: [Chapters]) -> Int? {
+        guard canSchedule else { return nil }
         var known = scheduledIDs
         known.formUnion(entries.map(\.id))
-        let added = chapters.compactMap { chapter -> Job? in
-            let id = CommunityHistoryEntry.ID(manga: entry.id, chapterKey: chapter.key)
-            guard !chapter.locked, known.insert(id).inserted else { return nil }
-            return Job(folderID: UUID(), entry: entry, chapter: chapter)
+        let added = batches.flatMap { batch in
+            batch.chapters.compactMap { chapter -> Job? in
+                let id = CommunityHistoryEntry.ID(manga: batch.entry.id, chapterKey: chapter.key)
+                guard !chapter.locked, !chapter.key.isEmpty, known.insert(id).inserted else { return nil }
+                return Job(folderID: UUID(), entry: batch.entry, chapter: chapter)
+            }
         }
-        appendJobs(added)
+        return appendJobs(added) ? added.count : nil
     }
 
     func cancel(_ id: CommunityHistoryEntry.ID) {
@@ -227,13 +240,16 @@ final class CommunityDownloads: ObservableObject {
         }
     }
 
-    private func appendJobs(_ added: [Job]) {
-        guard !added.isEmpty else { return }
+    @discardableResult
+    private func appendJobs(_ added: [Job]) -> Bool {
+        guard !added.isEmpty else { return true }
         let addedIDs = Set(added.map(\.id))
         var updated = queue
         updated.failures.removeAll { addedIDs.contains($0.id) }
         updated.jobs.append(contentsOf: added)
-        if saveQueue(updated) { startNextIfIdle() }
+        guard saveQueue(updated) else { return false }
+        startNextIfIdle()
+        return true
     }
 
     private func startNextIfIdle() {

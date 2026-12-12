@@ -39,6 +39,7 @@ struct CommunityLibraryView: View {
 
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
+    @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var history: CommunityReadingHistory
     @Binding var scope: ShelfScope
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
@@ -49,6 +50,8 @@ struct CommunityLibraryView: View {
     @State private var unreadCounts: [CommunityLibraryEntry.ID: Int] = [:]
     @State private var categoryFilter: UUID?
     @State private var categorySheet: CategorySheet?
+    @State private var latestDownloadScope: CommunityLatestDownloadSelectionView.Scope?
+    @State private var latestDownloadNotice: String?
     @State private var selection: Selection?
     @State private var errorMessage: String?
 
@@ -100,6 +103,7 @@ struct CommunityLibraryView: View {
                 }
             }
         }
+        .onChange(of: updates.latestChapterCheckID) { _, _ in latestDownloadNotice = nil }
         .onChange(of: sources.map(\.id)) { _, sourceIDs in
             if let sourceFilter, !sourceIDs.contains(sourceFilter) { self.sourceFilter = nil }
         }
@@ -114,6 +118,11 @@ struct CommunityLibraryView: View {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
             guard request.showingLibrary, !Task.isCancelled else { return }
             unreadCounts = updates.unreadCounts(for: request.ids)
+        }
+        .sheet(item: $latestDownloadScope) { scope in
+            CommunityLatestDownloadSelectionView(scope: scope) { count in
+                latestDownloadNotice = "已将 \(count.formatted()) 话新章加入队列，可在「下载」查看。"
+            }
         }
         .sheet(item: $categorySheet) { sheet in
             switch sheet {
@@ -289,10 +298,9 @@ struct CommunityLibraryView: View {
                 let withoutCatalogue = chapterFilter == .unread ? library.entries.filter {
                     !updates.hasCatalogue(for: $0.id) || updates.unavailableWorks.contains($0.id)
                 }.count : 0
-                if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
-                if chapterFilter == .latestUpdates { latestUpdateFilterStatus }
-
                 let matches = visibleEntries
+                if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
+                if chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
                 if matches.isEmpty && chapterFilter == .latestUpdates {
                     latestUpdateEmpty
                 } else if matches.isEmpty && chapterFilter == .unread {
@@ -353,12 +361,24 @@ struct CommunityLibraryView: View {
         }
     }
 
-    private var latestUpdateFilterStatus: some View {
-        HStack(spacing: 8) {
-            Label("本次有新章", systemImage: "sparkle")
-                .font(.subheadline.weight(.medium))
-            Spacer()
-            Button("清除新章筛选") { chapterFilter = .all }
+    private func latestUpdateFilterStatus(for entries: [CommunityLibraryEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label("本次有新章", systemImage: "sparkle")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Button("批量下载新章…", systemImage: "arrow.down.circle") {
+                    latestDownloadNotice = nil
+                    latestDownloadScope = .init(checkID: updates.latestChapterCheckID, workIDs: entries.map(\.id))
+                }
+                .buttonStyle(.glass)
+                .disabled(entries.isEmpty || !downloads.canSchedule)
+                .help("为当前筛选中的作品选择要加入队列的未读新章")
+                Button("清除新章筛选") { chapterFilter = .all }
+            }
+            if let latestDownloadNotice {
+                Text(latestDownloadNotice).font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
