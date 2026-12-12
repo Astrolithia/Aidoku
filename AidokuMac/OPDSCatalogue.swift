@@ -22,13 +22,34 @@ nonisolated struct OPDSOrigin: Equatable, Sendable {
     }
 }
 
+nonisolated struct OPDSAcquisition: Hashable, Sendable {
+    enum Format: String, CaseIterable, Sendable {
+        case cbz, epub
+
+        var label: String { rawValue.uppercased() }
+
+        var acceptHeader: String {
+            switch self {
+            case .cbz: "application/vnd.comicbook+zip, application/x-cbz, application/zip, application/octet-stream"
+            case .epub: "application/epub+zip, application/zip;q=0.5, application/octet-stream;q=0.5"
+            }
+        }
+    }
+
+    let url: URL
+    let format: Format
+}
+
 nonisolated struct OPDSCatalogue: Sendable {
     struct Entry: Hashable, Sendable {
         let title: String
         let directory: URL?
-        let archive: URL?
+        let acquisitions: [OPDSAcquisition]
         let publication: URL?
         let artwork: OPDSArtwork
+
+        // Only CBZ acquisitions are evidence for comic volume grouping.
+        var archive: URL? { acquisitions.first { $0.format == .cbz }?.url }
     }
 
     let title: String
@@ -127,7 +148,7 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
     private struct Draft {
         var title = ""
         var directory: URL?
-        var archive: URL?
+        var acquisitions: [OPDSAcquisition.Format: URL] = [:]
         var publication: URL?
         var artwork = OPDSArtwork()
     }
@@ -154,7 +175,9 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
             text = ""
         } else if name == "link", let raw = attributes["href"], !raw.isEmpty,
                   let link = URL(string: raw, relativeTo: base)?.absoluteURL, OPDSOrigin(link) == origin {
-            let rel = attributes["rel"] ?? "alternate"
+            let rawRelation = attributes["rel"] ?? "alternate"
+            let securePrefix = "https://opds-spec.org/"
+            let rel = rawRelation.hasPrefix(securePrefix) ? "http://opds-spec.org/" + rawRelation.dropFirst(securePrefix.count) : rawRelation
             let type = attributes["type"]?.lowercased() ?? ""
             let mime = type.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
             if depth == 2 {
@@ -162,13 +185,18 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
                 artwork.add(link, relation: rel, mime: mime)
             } else if depth == 3, entry != nil {
                 if entry?.artwork.add(link, relation: rel, mime: mime) == true { return }
-                let cbz = ["application/vnd.comicbook+zip", "application/x-cbz"].contains(mime)
-                    || (link.pathExtension.lowercased() == "cbz" && (type.isEmpty || mime == "application/zip" || mime == "application/octet-stream"))
                 let fullPublication = [Self.acquisition, Self.acquisition + "/open-access"].contains(rel)
                 if fullPublication, mime != "application/atom+xml", mime != "text/html" {
-                    // Other complete publications count toward the pile, but still cannot be downloaded as CBZ.
                     if entry?.publication == nil { entry?.publication = link }
-                    if cbz, entry?.archive == nil { entry?.archive = link }
+                    // EPUB requires an explicit MIME type. Keep CBZ's existing extension fallback.
+                    if mime == "application/epub+zip", entry?.acquisitions[.epub] == nil {
+                        entry?.acquisitions[.epub] = link
+                    } else if entry?.acquisitions[.cbz] == nil,
+                              ["application/vnd.comicbook+zip", "application/x-cbz"].contains(mime)
+                                || (link.pathExtension.lowercased() == "cbz"
+                                    && (type.isEmpty || mime == "application/zip" || mime == "application/octet-stream")) {
+                        entry?.acquisitions[.cbz] = link
+                    }
                 } else if mime == "application/atom+xml", !rel.hasPrefix(Self.acquisition), entry?.directory == nil {
                     entry?.directory = link
                 }
@@ -190,8 +218,11 @@ private nonisolated final class FeedParser: NSObject, XMLParserDelegate {
             fieldDepth = nil
         } else if name == "entry", depth == 2, let entry {
             if entries.count >= 2_000 { parser.abortParsing(); return }
+            let acquisitions = OPDSAcquisition.Format.allCases.compactMap { format in
+                entry.acquisitions[format].map { OPDSAcquisition(url: $0, format: format) }
+            }
             entries.append(.init(title: entry.title.isEmpty ? "未命名条目" : entry.title,
-                                 directory: entry.directory, archive: entry.archive, publication: entry.publication, artwork: entry.artwork))
+                                 directory: entry.directory, acquisitions: acquisitions, publication: entry.publication, artwork: entry.artwork))
             self.entry = nil
         }
     }

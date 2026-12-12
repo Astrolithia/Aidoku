@@ -1,6 +1,6 @@
 import Foundation
 
-/// Only explicit CBZ acquisitions may leave their catalogue origin, and credentials never follow them there.
+/// Only explicit publication downloads may leave their catalogue origin, and credentials never follow them there.
 nonisolated struct OPDSDownloadRoute {
     private static let redirectCodes: Set<Int> = [301, 302, 303, 307, 308]
     private static let maximumRedirects = 5

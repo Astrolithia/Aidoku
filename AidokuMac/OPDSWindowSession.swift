@@ -212,14 +212,15 @@ final class OPDSWindowSession: Identifiable {
         catch { failure = "未能解散归组：\(error.localizedDescription)" }
     }
 
-    func acquisitionKey(for url: URL) -> String? {
-        OPDSLocalIdentity.acquisitionKey(url: url, account: connectedAccount)
+    func acquisitionKey(for acquisition: OPDSAcquisition) -> String? {
+        OPDSLocalIdentity.acquisitionKey(url: acquisition.url, account: connectedAccount, format: acquisition.format)
     }
 
-    func download(_ url: URL, title: String, into shelf: LocalComicShelf) {
-        guard let client, let acquisition = acquisitionKey(for: url) else { return }
-        downloads.enqueue(url: url, acquisitionKey: acquisition, title: title, directoryKey: route.last?.directory?.key,
-                          inferredSeries: recognizedSeries, client: client, shelf: shelf)
+    func download(_ acquisition: OPDSAcquisition, title: String, into shelf: LocalComicShelf) {
+        guard let client, let key = acquisitionKey(for: acquisition) else { return }
+        let comic = acquisition.format == .cbz
+        downloads.enqueue(acquisition, acquisitionKey: key, title: title, directoryKey: comic ? route.last?.directory?.key : nil,
+                          inferredSeries: comic ? recognizedSeries : nil, client: client, shelf: shelf)
     }
 
     func retryDownload(_ id: OPDSDownloadQueue.Failed.ID, into shelf: LocalComicShelf) {

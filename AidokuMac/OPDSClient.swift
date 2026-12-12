@@ -138,14 +138,14 @@ final class OPDSClient {
         return (data, http)
     }
 
-    func download(_ url: URL) async throws -> URL {
-        guard var route = OPDSDownloadRoute(url: url, origin: origin) else { throw Failure.address }
+    func download(_ acquisition: OPDSAcquisition) async throws -> URL {
+        guard var route = OPDSDownloadRoute(url: acquisition.url, origin: origin) else { throw Failure.address }
 #if DEBUG
         if CommunityShelfFixture.isActive { try await Task.sleep(for: .seconds(3)) }
 #endif
         while true {
             try Task.checkCancellation()
-            let (file, response) = try await downloadStep(route)
+            let (file, response) = try await downloadStep(route, format: acquisition.format)
             var keepFile = false
             defer { if !keepFile, let file { try? FileManager.default.removeItem(at: file) } }
             try Task.checkCancellation()
@@ -162,14 +162,14 @@ final class OPDSClient {
         }
     }
 
-    private func downloadStep(_ route: OPDSDownloadRoute) async throws -> (URL?, HTTPURLResponse) {
+    private func downloadStep(_ route: OPDSDownloadRoute, format: OPDSAcquisition.Format) async throws -> (URL?, HTTPURLResponse) {
 #if DEBUG
         if CommunityShelfFixture.isActive {
-            return try OPDSAcceptance.downloadStep(at: route.url, signedIn: route.usesCredentials && delegate.isFixtureLogin)
+            return try OPDSAcceptance.downloadStep(at: route.url, format: format, signedIn: route.usesCredentials && delegate.isFixtureLogin)
         }
 #endif
         // A new request and a distinct session ensure no Authorization or cookies from the catalogue are forwarded.
-        let request = Self.getRequest(route.url, accepts: "application/vnd.comicbook+zip, application/x-cbz, application/zip, application/octet-stream")
+        let request = Self.getRequest(route.url, accepts: format.acceptHeader)
         let transport: URLSession
         if route.usesCredentials {
             transport = session
@@ -214,7 +214,7 @@ final class OPDSClient {
     }
 
     nonisolated enum Failure: LocalizedError {
-        case address, authentication, status(Int), archiveSize, unreadableArchive
+        case address, authentication, status(Int), archiveSize, unreadableArchive(OPDSAcquisition.Format)
 
         var errorDescription: String? {
             switch self {
@@ -223,7 +223,8 @@ final class OPDSClient {
             case .status(300..<400): "OPDS 服务返回了不支持的跳转响应。"
             case .status(let code): "OPDS 服务返回 HTTP \(code)。"
             case .archiveSize: "下载为空或超过 512 MiB。"
-            case .unreadableArchive: "下载内容不是可读取的 CBZ 漫画。"
+            case .unreadableArchive(.cbz): "下载内容不是可读取的 CBZ 漫画。"
+            case .unreadableArchive(.epub): "下载内容不是可读取的 EPUB，可能已损坏、超出限制或受 DRM 保护。"
             }
         }
     }

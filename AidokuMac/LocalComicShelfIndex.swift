@@ -6,9 +6,13 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         let title: String
         var bookmark: Data
         let managedArchive: Bool?
+        // Missing in existing indexes; those managed downloads remain CBZ.
+        let managedEPUB: Bool?
         let opdsDirectoryKey: String?
         let opdsAcquisitionKey: String?
         var groupID: Group.ID?
+
+        var managedExtension: String { managedEPUB == true ? "epub" : "cbz" }
     }
 
     struct Group: Codable, Equatable, Identifiable {
@@ -85,16 +89,18 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
     }
 
     mutating func insert(
-        title: String, bookmark: Data, managedArchive: Bool? = nil, opdsDirectoryKey: String? = nil, opdsAcquisitionKey: String? = nil
+        title: String, bookmark: Data, managedArchive: Bool? = nil, managedEPUB: Bool = false,
+        opdsDirectoryKey: String? = nil, opdsAcquisitionKey: String? = nil
     ) -> Entry {
-        let directory = managedArchive == true ? opdsDirectoryKey : nil
+        let storesEPUB = managedArchive == true && managedEPUB
+        let directory = managedArchive == true && !storesEPUB ? opdsDirectoryKey : nil
         let groupID = directory.flatMap { key -> Group.ID? in
             guard let group = group(forDirectory: key),
                   group.inferred != true || LocalComicVolumeTitle.number(in: title, work: group.title) != nil else { return nil }
             return group.id
         }
         let entry = Entry(id: UUID(), title: title, bookmark: bookmark, managedArchive: managedArchive,
-                          opdsDirectoryKey: directory, opdsAcquisitionKey: managedArchive == true ? opdsAcquisitionKey : nil, groupID: groupID)
+                          managedEPUB: storesEPUB ? true : nil, opdsDirectoryKey: directory, opdsAcquisitionKey: managedArchive == true ? opdsAcquisitionKey : nil, groupID: groupID)
         entries.insert(entry, at: 0)
         return entry
     }

@@ -333,13 +333,7 @@ struct OPDSView: View {
                 Text(title).lineLimit(2)
                 Spacer(minLength: 8)
             }
-            if let archive = entry.archive {
-                downloadControl(archive, title: entry.title)
-            } else if entry.directory == nil {
-                Text("未提供可下载的 CBZ")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            VStack(alignment: .leading, spacing: 3) { downloadControls(for: entry) }
         }
         .padding(.vertical, 3)
         .listRowSeparator(.visible, edges: .bottom)
@@ -360,13 +354,7 @@ struct OPDSView: View {
             } else {
                 cardFace(entry, client: client, title: title)
             }
-            if let archive = entry.archive {
-                downloadControl(archive, title: entry.title)
-            } else if entry.directory == nil {
-                Text("未提供可下载的 CBZ")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            downloadControls(for: entry)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -376,7 +364,7 @@ struct OPDSView: View {
         return Menu {
             if let active = queue.active {
                 Section("当前下载") {
-                    Text(active.title)
+                    Text("\(active.title) · \(active.acquisition.format.label)")
                     Button("取消当前下载", systemImage: "xmark") { queue.cancel(active.id) }
                         .disabled(queue.isCancelling)
                 }
@@ -384,14 +372,14 @@ struct OPDSView: View {
             if !queue.pending.isEmpty {
                 Section("排队中（\(queue.pending.count.formatted())）") {
                     ForEach(queue.pending) { job in
-                        Button("取消《\(job.title)》", systemImage: "xmark") { queue.cancel(job.id) }
+                        Button("取消《\(job.title)》的 \(job.acquisition.format.label)", systemImage: "xmark") { queue.cancel(job.id) }
                     }
                 }
             }
             if !queue.failures.isEmpty {
                 Section("下载失败") {
                     ForEach(queue.failures) { failure in
-                        Button("重试《\(failure.job.title)》", systemImage: "arrow.clockwise") {
+                        Button("重试《\(failure.job.title)》的 \(failure.job.acquisition.format.label)", systemImage: "arrow.clockwise") {
                             session.retryDownload(failure.id, into: shelf)
                         }
                         .help(failure.reason)
@@ -405,8 +393,21 @@ struct OPDSView: View {
         .help("查看、取消或重试当前 OPDS 窗口的下载")
     }
 
-    private func downloadControl(_ archive: URL, title: String) -> some View {
-        let state = session.acquisitionKey(for: archive).map { session.downloads.state(for: $0, shelf: shelf) } ?? .available
+    @ViewBuilder
+    private func downloadControls(for entry: OPDSCatalogue.Entry) -> some View {
+        if !entry.acquisitions.isEmpty {
+            ForEach(entry.acquisitions, id: \.self) { acquisition in
+                downloadControl(acquisition, title: entry.title)
+            }
+        } else if entry.directory == nil {
+            Text("未提供可下载的 CBZ 或 EPUB")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func downloadControl(_ acquisition: OPDSAcquisition, title: String) -> some View {
+        let state = session.acquisitionKey(for: acquisition).map { session.downloads.state(for: $0, shelf: shelf) } ?? .available
         return Group {
             switch state {
             case .waiting(let job):
@@ -418,11 +419,11 @@ struct OPDSView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .complete:
-                downloadButton(archive, title: title, downloaded: true)
+                downloadButton(acquisition, title: title, downloaded: true)
             case .failed(let failure, let downloaded):
-                downloadButton(archive, title: title, downloaded: downloaded, failure: failure.reason)
+                downloadButton(acquisition, title: title, downloaded: downloaded, failure: failure.reason)
             case .available:
-                downloadButton(archive, title: title, downloaded: false)
+                downloadButton(acquisition, title: title, downloaded: false)
             }
         }
         .frame(minHeight: 24, alignment: .leading)
@@ -436,15 +437,16 @@ struct OPDSView: View {
                 ProgressView().controlSize(.small)
             }
             Text(status).font(.caption).lineLimit(1)
-            Button("取消《\(job.title)》的下载", systemImage: "xmark") { session.downloads.cancel(job.id) }
+            Button("取消《\(job.title)》的 \(job.acquisition.format.label) 下载", systemImage: "xmark") { session.downloads.cancel(job.id) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glass)
                 .controlSize(.mini)
         }
     }
 
-    private func downloadButton(_ url: URL, title: String, downloaded: Bool, failure: String? = nil) -> some View {
-        HStack(spacing: 4) {
+    private func downloadButton(_ acquisition: OPDSAcquisition, title: String, downloaded: Bool, failure: String? = nil) -> some View {
+        let format = acquisition.format.label
+        return HStack(spacing: 4) {
             if downloaded {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
@@ -452,9 +454,9 @@ struct OPDSView: View {
                     .accessibilityLabel("已下载")
                     .help(failure.map { "旧副本仍可用：\($0)" } ?? "已下载到本地书库")
             }
-            Button(downloaded ? "重新下载 CBZ" : failure == nil ? "下载 CBZ" : "重试下载",
+            Button(failure != nil ? "重试 \(format)" : downloaded ? "重新下载 \(format)" : "下载 \(format)",
                    systemImage: downloaded || failure != nil ? "arrow.clockwise" : "arrow.down.circle") {
-                session.download(url, title: title, into: shelf)
+                session.download(acquisition, title: title, into: shelf)
             }
             .buttonStyle(.glass)
             .controlSize(.small)

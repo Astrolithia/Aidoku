@@ -130,7 +130,7 @@ struct LocalComicShelfView: View {
                 Text(title ?? entry.title)
                     .font(.callout.weight(.medium))
                     .lineLimit(2, reservesSpace: true)
-                Text(entry.managedArchive == true ? "OPDS · 已下载" : "本地漫画")
+                Text(entry.managedArchive == true ? "OPDS · \(entry.managedExtension.uppercased()) · 已下载" : "本地漫画")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -352,7 +352,7 @@ struct LocalComicShelfView: View {
             reader.openLocal(book, shelfID: entry.id)
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = entry.managedArchive == true ? "无法读取已下载的 CBZ。请从 OPDS 目录重新下载。"
+            errorMessage = entry.managedArchive == true ? "无法读取已下载的 \(entry.managedExtension.uppercased())。请从 OPDS 目录重新下载。"
                 : "无法读取原文件。请确认文件位置或重新连接存放漫画的磁盘。书库条目与进度仍会保留。"
         }
     }

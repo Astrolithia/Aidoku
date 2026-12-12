@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 enum OPDSAcceptance {
     private static let host = "opds-acceptance.invalid"
+    private static var textDownloads = 0
 
     static func catalogue(at url: URL, signedIn: Bool) throws -> OPDSCatalogue {
         try validate(url, signedIn: signedIn)
@@ -17,6 +18,7 @@ enum OPDSAcceptance {
                 <entry><title>没有封面的目录</title><link href="empty.xml" type="application/atom+xml"/></entry>
                 <entry><title>下载队列样例</title><link href="queue.xml" type="application/atom+xml"/></entry>
                 <entry><title>示例漫画</title><link href="series.xml" type="application/atom+xml"/></entry>
+                <entry><title>EPUB 下载样例</title><link href="epubs.xml" type="application/atom+xml"/></entry>
                 """
         case "/opds/comics.xml":
             entries = ["sample.cbz", "sample-2.cbz", "sample-3.cbz"].enumerated().map { index, file in
@@ -28,6 +30,18 @@ enum OPDSAcceptance {
         case "/opds/series.xml":
             entries = volume("示例漫画──卷1", file: "series-1.cbz") + volume("示例漫画 - 卷 2", file: "series-2.cbz")
                 + volume("另一部漫画──卷1", file: "series-other.cbz")
+        case "/opds/epubs.xml":
+            entries = """
+            <entry><title>文字 EPUB 样例</title><link href="book-text" type="application/epub+zip"
+                rel="http://opds-spec.org/acquisition"/></entry>
+            <entry><title>图像 EPUB 样例</title><link href="book-images" type="application/epub+zip"
+                rel="http://opds-spec.org/acquisition/open-access"/>
+                <link href="book-images" type="application/vnd.comicbook+zip" rel="http://opds-spec.org/acquisition"/></entry>
+            <entry><title>损坏 EPUB 样例</title><link href="book-invalid.epub" type="application/epub+zip"
+                rel="http://opds-spec.org/acquisition"/></entry>
+            <entry><title>只有试读，不应提供下载</title><link href="book-preview.epub" type="application/epub+zip"
+                rel="http://opds-spec.org/acquisition/sample"/></entry>
+            """
         case "/opds/single.xml": entries = volume("单册样例", file: "sample.cbz")
         case "/opds/empty.xml": entries = ""
         default: throw OPDSClient.Failure.status(404)
@@ -51,17 +65,19 @@ enum OPDSAcceptance {
         return CommunityShelfFixture.image
     }
 
-    static func downloadStep(at url: URL, signedIn: Bool) throws -> (URL?, HTTPURLResponse) {
+    static func downloadStep(at url: URL, format: OPDSAcquisition.Format, signedIn: Bool) throws -> (URL?, HTTPURLResponse) {
         let storage = "opds-storage.invalid"
         let location: String?
         if url.host == storage {
             // Simulate signed storage rejecting an authenticated request or a modified signature.
-            guard !signedIn, url.path == "/archive/sample.cbz",
+            guard !signedIn, url.path == (format == .epub ? "/archive/text-book" : "/archive/sample.cbz"),
                   url.absoluteString.hasSuffix("?signature=fixture%2Fonly") else { throw OPDSClient.Failure.status(403) }
             location = nil
         } else {
             try validate(url, signedIn: signedIn)
             switch url.path {
+            case "/opds/book-text": location = "https://\(storage)/archive/text-book?signature=fixture%2Fonly"
+            case "/opds/book-images", "/opds/book-invalid.epub": location = nil
             case "/opds/sample.cbz": location = "delivery/sample.cbz"
             case "/opds/delivery/sample.cbz": location = "https://\(storage)/archive/sample.cbz?signature=fixture%2Fonly"
             case "/opds/sample-2.cbz", "/opds/sample-3.cbz",
@@ -76,8 +92,19 @@ enum OPDSAcceptance {
             throw OPDSClient.Failure.address
         }
         if location != nil { return (nil, response) }
-        guard let bytes = Data(base64Encoded: archive) else { throw OPDSClient.Failure.unreadableArchive }
-        let file = CommunityShelfFixture.root.appendingPathComponent(UUID().uuidString).appendingPathExtension("cbz")
+        let bytes: Data
+        if format == .epub, url.path == "/archive/text-book" {
+            textDownloads += 1
+            // Two good downloads, then a bad payload to exercise preserving an existing copy on failure.
+            if textDownloads == 3 { bytes = Data("不是 EPUB 的回应".utf8) }
+            else { bytes = try OPDSEPUBAcceptance.makeBook(imageOnly: false) }
+        } else if format == .epub, url.path == "/opds/book-images" {
+            bytes = try OPDSEPUBAcceptance.makeBook(imageOnly: true)
+        } else {
+            guard let comic = Data(base64Encoded: archive) else { throw OPDSClient.Failure.unreadableArchive(format) }
+            bytes = comic // Also the intentionally mislabeled book-invalid.epub payload.
+        }
+        let file = CommunityShelfFixture.root.appendingPathComponent(UUID().uuidString)
         try bytes.write(to: file, options: .atomic)
         return (file, response)
     }

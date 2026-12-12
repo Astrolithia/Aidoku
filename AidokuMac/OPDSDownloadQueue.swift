@@ -6,7 +6,7 @@ import Observation
 final class OPDSDownloadQueue {
     struct Job: Identifiable {
         let id = UUID()
-        let url: URL
+        let acquisition: OPDSAcquisition
         let acquisitionKey: String
         let title: String
         let directoryKey: String?
@@ -41,12 +41,12 @@ final class OPDSDownloadQueue {
     }
 
     func enqueue(
-        url: URL, acquisitionKey: String, title: String, directoryKey: String?, inferredSeries: OPDSDirectoryIdentity?,
+        _ acquisition: OPDSAcquisition, acquisitionKey: String, title: String, directoryKey: String?, inferredSeries: OPDSDirectoryIdentity?,
         client: OPDSClient, shelf: LocalComicShelf
     ) {
         switch state(for: acquisitionKey, shelf: shelf) {
         case .available, .complete:
-            pending.append(Job(url: url, acquisitionKey: acquisitionKey, title: title, directoryKey: directoryKey,
+            pending.append(Job(acquisition: acquisition, acquisitionKey: acquisitionKey, title: title, directoryKey: directoryKey,
                                inferredSeries: inferredSeries))
             startNext(client: client, shelf: shelf)
         case .failed(let failure, _):
@@ -60,7 +60,7 @@ final class OPDSDownloadQueue {
         guard let failed = failures.firstIndex(where: { $0.id == id }) else { return }
         let job = failures.remove(at: failed).job
         // Give each attempt its own identity so a stale cancel action cannot cancel a retry.
-        pending.append(Job(url: job.url, acquisitionKey: job.acquisitionKey, title: job.title, directoryKey: job.directoryKey,
+        pending.append(Job(acquisition: job.acquisition, acquisitionKey: job.acquisitionKey, title: job.title, directoryKey: job.directoryKey,
                            inferredSeries: job.inferredSeries))
         startNext(client: client, shelf: shelf)
     }
@@ -94,11 +94,12 @@ final class OPDSDownloadQueue {
             defer { self?.finish(job, client: client, shelf: shelf) }
             do {
                 try Task.checkCancellation()
-                let file = try await client.download(job.url)
+                let file = try await client.download(job.acquisition)
                 defer { try? FileManager.default.removeItem(at: file) }
+                let archive = try await ValidatedOPDSArchive.open(file, format: job.acquisition.format)
                 try Task.checkCancellation()
                 guard let self, self.active?.id == job.id else { return }
-                try shelf.importOPDSArchive(file, title: job.title, directoryKey: job.directoryKey,
+                try shelf.importOPDSArchive(archive, title: job.title, directoryKey: job.directoryKey,
                                             acquisitionKey: job.acquisitionKey, inferredSeries: job.inferredSeries)
                 self.lastCompletedTitle = job.title
             } catch {

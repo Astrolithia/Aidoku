@@ -28,11 +28,11 @@ nonisolated struct LocalComicDocument: Sendable {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
         let fallback = isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
-        if !managed, !isDirectory, url.pathExtension.lowercased() == "epub" {
+        if !isDirectory, url.pathExtension.lowercased() == "epub" {
             let archive = try Archive(url: url, accessMode: .read, pathEncoding: nil)
             let book = try LocalEPUB.load(archive, coverOnly: coverOnly)
             let name = book.title.flatMap { $0.isEmpty ? nil : $0 }
-            return .init(url: url, title: title ?? name ?? fallback, managed: false, pages: book.pages.map(Page.archiveEntry),
+            return .init(url: url, title: title ?? name ?? fallback, managed: managed, pages: book.pages.map(Page.archiveEntry),
                          novelText: book.text, epubCover: book.cover)
         }
         let pages: [Page]

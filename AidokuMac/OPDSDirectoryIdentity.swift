@@ -18,8 +18,9 @@ nonisolated enum OPDSLocalIdentity {
         fingerprint("opds-directory-v1", url: url, account: account)
     }
 
-    static func acquisitionKey(url: URL, account: String) -> String? {
-        fingerprint("opds-acquisition-v1", url: url, account: account)
+    static func acquisitionKey(url: URL, account: String, format: OPDSAcquisition.Format = .cbz) -> String? {
+        // CBZ keeps its original fingerprint. Format variants of one endpoint never replace one another.
+        fingerprint(format == .cbz ? "opds-acquisition-v1" : "opds-acquisition-epub-v1", url: url, account: account)
     }
 
     private static func fingerprint(_ namespace: String, url: URL, account: String) -> String? {
