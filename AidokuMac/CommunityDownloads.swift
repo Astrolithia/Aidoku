@@ -55,11 +55,14 @@ final class CommunityDownloads: ObservableObject {
         var skipped = 0
         var failed = 0
         var firstFailure: String?
+        var retainedUnread = 0
+        var retainedRead = 0
 
         var message: String {
             var result = "已删除 \(removed.formatted()) 话的离线副本。"
             if skipped > 0 { result += " 跳过 \(skipped.formatted()) 话（未读、正在使用或副本已变更）。" }
             if failed > 0 { result += " \(failed.formatted()) 话删除失败。" }
+            result += " 仍保留 \(retainedUnread.formatted()) 话未读和 \(retainedRead.formatted()) 话已读副本。"
             return result
         }
     }
@@ -240,7 +243,23 @@ final class CommunityDownloads: ObservableObject {
             }
             await Task.yield()
         }
+        report.retainedUnread = entries.filter { !$0.isRead }.count
+        report.retainedRead = entries.count - report.retainedUnread
         return report
+    }
+
+    func readableCopy(folderID: UUID) throws -> CommunityChapterDownload {
+        guard !isCleaningReadDownloads else { throw RemovalError.cleaning }
+        guard let copy = entries.first(where: { $0.folderID == folderID }), !copy.chapter.locked, !copy.chapter.key.isEmpty,
+              CommunityOfflineChapters.containsEveryPage(copy.pageFiles(in: try Self.folder(for: folderID))) else {
+            throw CopyReadError.incomplete
+        }
+        return copy
+    }
+
+    private enum CopyReadError: LocalizedError {
+        case incomplete
+        var errorDescription: String? { "这话没有完整的离线副本，请重新下载。不会自动打开其他章节。" }
     }
 
     func deleteDownload(folderID: UUID) throws {

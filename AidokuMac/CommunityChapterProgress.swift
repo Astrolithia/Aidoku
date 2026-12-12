@@ -96,6 +96,38 @@ nonisolated struct CommunityChapterProgress {
         }
     }
 
+    /// Snapshot dates for all chapters of these exact works, including positions outside the
+    /// downloaded subset or the bounded history list. Never change progress during this lookup.
+    static func lastReadDates(
+        for works: Set<CommunityLibraryCategories.WorkID>, in defaults: UserDefaults = .standard
+    ) -> [CommunityLibraryCategories.WorkID: [String: Date]] {
+        guard !works.isEmpty else { return [:] }
+        let values = defaults.dictionaryRepresentation()
+        let supplements = [".textOffset", ".importedResume"]
+        var seen = Set<CommunityBackupReconciliation.ChapterID>()
+        var dates: [CommunityLibraryCategories.WorkID: [String: Date]] = [:]
+        for key in values.keys where key.hasPrefix(storagePrefix) {
+            let suffix = supplements.first(where: key.hasSuffix)
+            let base = suffix.map { String(key.dropLast($0.count)) } ?? key
+            guard let id = backupChapterID(for: base),
+                  works.contains(.init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey)), seen.insert(id).inserted else { continue }
+            let state = Self(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
+            let date: Date?
+            if values[state.pageKey] != nil || values[state.textOffsetKey] != nil {
+                date = (values[state.lastReadKey] as? Date) ?? .distantPast
+            } else if values[state.completedKey] as? Bool != true,
+                      let bytes = values[state.importedResumeKey] as? Data,
+                      let hint = try? PropertyListDecoder().decode(CommunityBackupResumePages.Position.self, from: bytes),
+                      hint.pageIndex(matching: hint.pageCount) != nil {
+                date = hint.dateRead ?? .distantPast
+            } else { date = nil }
+            if let date, date.timeIntervalSinceReferenceDate.isFinite {
+                dates[.init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey), default: [:]][id.chapterKey] = date
+            }
+        }
+        return dates
+    }
+
     static func completedChapters(in defaults: UserDefaults = .standard) -> [CommunityBackupReconciliation.WorkID: Set<String>] {
         // Take one snapshot instead of querying UserDefaults separately for every unread chapter.
         var byWork: [CommunityBackupReconciliation.WorkID: Set<String>] = [:]

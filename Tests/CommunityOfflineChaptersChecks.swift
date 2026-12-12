@@ -23,6 +23,19 @@ struct CommunityOfflineChaptersChecks {
         try expect(resume(["1": first], completed: ["1"]) == nil, "completing chapter 1 does not jump a gap to 3")
         try expect(resume(["1": first, "3": first]) == nil, "ambiguous legacy positions require a manual selection")
         try expect(resume([:]) == nil, "no reading position is not a resume")
+
+        typealias Latest = CommunityOfflineChapters.LatestReading
+        func latest(_ dates: [String: Date]) -> Latest {
+            CommunityOfflineChapters.latestReading(in: Set(dates.keys), lastReadAt: { dates[$0] })
+        }
+        try expect(latest([:]) == .none, "no stored or historical visit does not pick an arbitrary chapter")
+        try expect(latest(["1": first, "2": later]) == .chapter("2"),
+                   "keep the actual newest chapter even if it is outside the downloaded subset")
+        try expect(latest(["1": first, "3": first]) == .ambiguous,
+                   "legacy equal timestamps cannot select an arbitrary downloaded chapter")
+        try expect(latest(["1": first, "2": first, "3": later]) == .chapter("3"),
+                   "a newer exact chapter supersedes ambiguous older visits")
+        try expect(latest(["": later, "1": first]) == .chapter("1"), "ignore empty chapter identities")
     }
 
     private static func checkFiles() throws {
