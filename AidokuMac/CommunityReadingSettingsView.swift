@@ -100,7 +100,7 @@ struct CommunityNovelPreferences: DynamicProperty {
 
 struct CommunityReadingSettingsView: View {
     private enum SettingsSheet: String, Identifiable {
-        case fonts, backupPreview
+        case fonts
         var id: String { rawValue }
     }
 
@@ -252,21 +252,11 @@ struct CommunityReadingSettingsView: View {
             Section {
                 CommunityMacBackupControls()
             } header: {
-                Text("Mac 书库备份")
+                Text("备份与恢复")
             } footer: {
-                Text("备份图源书架、分类、章节进度和自定义封面。不包含离线文件、本地书架、独立浏览历史或登录资料。与原版 .aib 分开。")
+                Text("统一导出 .aib：书架、分类和漫画进度使用 Aidoku 标准字段；小说位置和自定义封面保存在可选的 Mac 扩展。恢复先预览，只补缺失项。不含本地书架、下载、独立浏览历史或登录资料。")
             }
 
-            Section {
-                CommunityBackupExportButton()
-                Button("导入 Aidoku 备份…", systemImage: "doc.text.magnifyingglass") {
-                    activeSheet = .backupPreview
-                }
-            } header: {
-                Text("备份与迁移")
-            } footer: {
-                Text("进度仅限书库作品：包含已读状态和有实际总页数的漫画续读。不导出小说文字位置或独立的浏览历史。原版恢复可能替换书库和阅读历史，请先备份原有数据。")
-            }
         }
         .formStyle(.grouped)
         .frame(maxWidth: 680)
@@ -275,7 +265,6 @@ struct CommunityReadingSettingsView: View {
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .fonts: NovelFontPicker(selection: preferences.$fontName)
-            case .backupPreview: CommunityBackupPreviewView()
             }
         }
     }

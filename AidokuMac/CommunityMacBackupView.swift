@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 
 extension UTType {
     nonisolated static var aidokuMacBackup: UTType {
-        .init(exportedAs: CommunityMacBackup.identifier, conformingTo: .propertyList)
+        .init(importedAs: CommunityMacBackup.identifier, conformingTo: .propertyList)
     }
 }
 
 private nonisolated struct CommunityMacBackupDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.aidokuMacBackup] }
+    static var readableContentTypes: [UTType] { [.aidokuBackup] }
     let data: Data
 
     init(data: Data) { self.data = data }
@@ -35,9 +35,9 @@ struct CommunityMacBackupControls: View {
     @State private var failed = false
 
     var body: some View {
-        Button("导出 Mac 书库备份…", systemImage: "square.and.arrow.up") { export() }
+        Button("导出 Aidoku 备份…", systemImage: "square.and.arrow.up") { export() }
             .disabled(isPreparing)
-            .fileExporter(isPresented: $showsExporter, document: document, contentType: .aidokuMacBackup, defaultFilename: filename) { result in
+            .fileExporter(isPresented: $showsExporter, document: document, contentType: .aidokuBackup, defaultFilename: filename) { result in
                 switch result {
                 case .success(let url): feedback("已导出：\(url.lastPathComponent)")
                 case .failure: feedback("无法写入所选位置，未导出备份。", failed: true)
@@ -45,7 +45,7 @@ struct CommunityMacBackupControls: View {
             }
             .onChange(of: showsExporter) { _, showing in if !showing { document = nil } }
             .sheet(isPresented: $showsRestore) { CommunityMacBackupRestoreView() }
-        Button("预览并恢复 Mac 备份…", systemImage: "arrow.counterclockwise") { showsRestore = true }
+        Button("预览并恢复 Aidoku 备份…", systemImage: "arrow.counterclockwise") { showsRestore = true }
             .disabled(isPreparing)
         if isPreparing { ProgressView("正在准备备份…").controlSize(.small) }
         if let message { Text(message).font(.caption).foregroundStyle(failed ? Color.red : Color.secondary) }
@@ -78,7 +78,8 @@ struct CommunityMacBackupControls: View {
                 for id in ids {
                     if let file = covers.customURL(for: id) { customFiles[id] = file }
                 }
-                let data = try await CommunityMacBackup.encode(books: books, categories: categories, progress: progress, coverURLs: customFiles)
+                let data = try await CommunityMacBackup.encode(books: books, categories: categories, progress: progress, coverURLs: customFiles,
+                                                               appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
                 if let fixtureURL {
                     try data.write(to: fixtureURL, options: .atomic)
                     feedback("已将 Mac 备份写入验收沙盒。")
@@ -121,7 +122,7 @@ struct CommunityMacBackupControls: View {
 private struct CommunityMacBackupRestoreView: View {
     private struct Request: Identifiable { let id = UUID(); let url: URL }
     private enum Stage {
-        case empty, reading, preview(CommunityMacBackupRestore), finished(CommunityMacBackupRestore.Summary), failed(String)
+        case empty, reading, upstream(URL), preview(CommunityMacBackupRestore), finished(CommunityMacBackupRestore.Summary), failed(String)
     }
 
     @EnvironmentObject private var library: CommunityLibrary
@@ -134,16 +135,28 @@ private struct CommunityMacBackupRestoreView: View {
     @State private var isRestoring = false
 
     var body: some View {
+        Group {
+            if case .upstream(let url) = stage {
+                CommunityBackupPreviewView(initialURL: url, onSelectBackup: select)
+            } else {
+                restoreContent
+            }
+        }
+    }
+
+    private var restoreContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("恢复 Mac 书库备份").font(.headline)
+                Text("恢复 Aidoku 备份").font(.headline)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).disabled(isRestoring)
             }
             Divider()
             switch stage {
+            case .upstream:
+                EmptyView()
             case .empty:
-                ContentUnavailableView("选择 Mac 备份", systemImage: "doc",
+                ContentUnavailableView("选择 .aib 备份", systemImage: "doc",
                                        description: Text("先预览可补回的资料，再决定是否恢复。"))
             case .reading:
                 ProgressView("正在读取并验证备份…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,7 +181,7 @@ private struct CommunityMacBackupRestoreView: View {
                 }.formStyle(.grouped)
             }
             HStack {
-                Button("选择 Mac 备份…", systemImage: "folder") { showsImporter = true }
+                Button("选择备份…", systemImage: "folder") { showsImporter = true }
                     .disabled(isRestoring)
 #if DEBUG
                 if CommunityShelfFixture.isActive {
@@ -188,7 +201,7 @@ private struct CommunityMacBackupRestoreView: View {
         .padding(16)
         .frame(minWidth: 510, minHeight: 475)
         .interactiveDismissDisabled(isRestoring)
-        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.aidokuMacBackup]) { result in
+        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.aidokuBackup, .aidokuMacBackup]) { result in
             switch result {
             case .success(let url): select(url)
             case .failure: stage = .failed("无法打开所选文件。")
@@ -222,7 +235,7 @@ private struct CommunityMacBackupRestoreView: View {
                 }
             }
             Section {
-                Text("已有作品、分类、进度和封面不会被覆盖。缺少的图源需另外安装，图源原封面可在打开作品或手动检查新章后补齐。")
+                Text("已有作品、分类、进度和封面不会被覆盖。缺少的图源需另外安装，图源原封面可在打开作品或手动检查新章后补齐。原版 Aidoku 只识别通用资料，不保留 Mac 专属扩展。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
@@ -235,9 +248,13 @@ private struct CommunityMacBackupRestoreView: View {
 
     private func inspect(_ url: URL) async {
         do {
-            let backup = try await CommunityMacBackup.open(url)
+            let backup = try await CommunityMacBackup.openIfSupported(url)
             guard !Task.isCancelled else { return }
-            stage = .preview(try CommunityMacBackupRestore(backup, library: library, history: history, covers: covers))
+            if let backup {
+                stage = .preview(try CommunityMacBackupRestore(backup, library: library, history: history, covers: covers))
+            } else {
+                stage = .upstream(url)
+            }
         } catch {
             if !Task.isCancelled {
                 stage = .failed((error as? CommunityMacBackup.Failure)?.localizedDescription ?? "无法读取备份，请检查文件是否可访问。")

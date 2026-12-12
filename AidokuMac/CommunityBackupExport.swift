@@ -1,6 +1,6 @@
 import Foundation
 
-/// Writes the library and supported chapter progress subset of the upstream Aidoku backup schema.
+/// Writes upstream Aidoku fields. Optional Mac-only data lives under one namespaced extension.
 nonisolated enum CommunityBackupExport {
     enum ExportError: LocalizedError {
         case emptyLibrary
@@ -45,10 +45,18 @@ nonisolated enum CommunityBackupExport {
         }
     }
 
+    struct Category: Encodable, Sendable {
+        let title: String
+        let sort: Int
+        let group = false
+    }
+
     static func encode(
-        books: [CommunityBackupLibraryMerge.Book], date: Date, version: String?, progress: [ReadingProgress] = []
+        books: [CommunityBackupLibraryMerge.Book], date: Date, version: String?, progress: [ReadingProgress] = [],
+        categories: [Category] = [], membership: [CommunityBackupReconciliation.WorkID: [String]] = [:],
+        macExtension: CommunityMacBackup.AIBExtension? = nil
     ) throws -> Data {
-        guard !books.isEmpty else { throw ExportError.emptyLibrary }
+        guard !books.isEmpty || !categories.isEmpty else { throw ExportError.emptyLibrary }
         var seen = Set<CommunityBackupReconciliation.WorkID>()
         var library: [LibraryWork] = []
         var manga: [WorkDetails] = []
@@ -56,7 +64,8 @@ nonisolated enum CommunityBackupExport {
             guard !book.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ExportError.invalidWork
             }
-            library.append(.init(dateAdded: date, mangaId: book.id.mangaKey, sourceId: book.id.sourceID))
+            library.append(.init(dateAdded: date, mangaId: book.id.mangaKey, sourceId: book.id.sourceID,
+                                 categories: membership[book.id]))
             manga.append(.init(
                 id: book.id.mangaKey, sourceId: book.id.sourceID, title: book.title,
                 cover: book.cover?.absoluteString, url: book.url?.absoluteString, viewer: book.viewer.rawValue
@@ -68,7 +77,8 @@ nonisolated enum CommunityBackupExport {
         let backup = Backup(
             library: library, manga: manga, history: history.isEmpty ? nil : history,
             sources: Set(library.map(\.sourceId)).sorted(), date: date, version: version,
-            name: history.isEmpty ? "AidokuMac 书库" : "AidokuMac 书库与进度"
+            name: history.isEmpty ? "AidokuMac 书库" : "AidokuMac 书库与进度",
+            categories: categories.isEmpty && macExtension == nil ? nil : categories, aidokuMac: macExtension
         )
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
@@ -86,6 +96,8 @@ nonisolated enum CommunityBackupExport {
         let version: String?
         let name: String
         let automatic = false
+        let categories: [Category]?
+        let aidokuMac: CommunityMacBackup.AIBExtension?
     }
 
     private struct LibraryWork: Encodable {
@@ -95,6 +107,7 @@ nonisolated enum CommunityBackupExport {
         let dateAdded: Date
         let mangaId: String
         let sourceId: String
+        let categories: [String]?
     }
 
     private struct WorkDetails: Encodable {

@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CommunityBackupPreviewView: View {
+    var initialURL: URL? = nil
+    var onSelectBackup: ((URL) -> Void)? = nil
     private struct Request: Identifiable {
         let id = UUID()
         let url: URL
@@ -142,6 +144,12 @@ struct CommunityBackupPreviewView: View {
         } message: { action in
             Text(action.confirmation)
         }
+        .task {
+            if let initialURL, request == nil {
+                phase = .loading
+                request = Request(url: initialURL)
+            }
+        }
         .task(id: request?.id) {
             if let request { await inspect(request.url) }
         }
@@ -153,8 +161,12 @@ struct CommunityBackupPreviewView: View {
         finishedImports.removeAll()
         switch result {
         case .success(let url):
-            phase = .loading
-            request = Request(url: url)
+            if let onSelectBackup {
+                onSelectBackup(url)
+            } else {
+                phase = .loading
+                request = Request(url: url)
+            }
         case .failure(let error):
             request = nil
             phase = .failed(error.localizedDescription)

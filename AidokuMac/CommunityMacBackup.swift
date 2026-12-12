@@ -1,13 +1,13 @@
 import Foundation
 
-/// A Mac-only, data-only format. Do not serialize the library objects or UserDefaults wholesale:
-/// those can contain plugin URLs or settings, and neither belongs in this backup.
+/// An internal projection of standard .aib records plus optional Mac-only fields.
+/// The old Mac-specific envelope remains readable but is never exported.
 nonisolated struct CommunityMacBackup: Codable, Sendable {
     static let identifier = "com.astrolithia.AidokuMac.library-backup"
     static let currentVersion = 1
-    static let fileExtension = "aidokumacbackup"
+    static let fileExtension = "aib"
     static let maxFileBytes = 128 * 1024 * 1024
-    static let maxCoverBytes = 64 * 1024 * 1024
+    static let maxCoverBytes = 48 * 1024 * 1024
     static let maxPageIndex = 1_000_000
     static let maxTextOffset = 64 * 1024 * 1024
 
@@ -64,8 +64,8 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         var errorDescription: String? {
             switch self {
             case .empty: "图源书库没有可备份的资料。"
-            case .tooLarge: "备份或其中的图片、记录数超过安全上限。"
-            case .invalid: "这不是有效的 AidokuMac 书库备份。原版 .aib 请用原有入口。"
+            case .tooLarge: "备份或其中的图片、记录数超过安全上限；新导出的 .aib 最多 64 MiB。"
+            case .invalid: "这不是有效的 Aidoku .aib 备份，或 Mac 扩展与书库记录不一致。"
             case .unsupportedVersion: "此 Mac 备份使用了不支持的版本，请先更新应用。"
             case .invalidCover: "至少有一张自定义封面无法读取，未继续处理备份。"
             case .unreadableLocalData: "无法完整读取本机书库或分类，未继续处理备份。"
@@ -74,7 +74,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     }
 
     @concurrent static func encode(
-        books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL]
+        books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL], appVersion: String? = nil
     ) async throws -> Data {
         guard !books.isEmpty || !categories.isEmpty else { throw Failure.empty }
         guard coverURLs.count <= 1_000 else { throw Failure.tooLarge }
@@ -92,15 +92,12 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         }
         let snapshot = Self(format: identifier, version: currentVersion, createdAt: .now,
                             books: books, categories: categories, progress: progress, covers: covers)
-        try snapshot.validate()
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        let data = try encoder.encode(snapshot)
-        guard data.count <= maxFileBytes else { throw Failure.tooLarge }
-        return data
+        do { return try snapshot.encodeAIB(appVersion: appVersion) }
+        catch CommunityBackupExport.ExportError.tooLarge { throw Failure.tooLarge }
     }
 
-    @concurrent static func open(_ url: URL) async throws -> Self {
+    /// nil means an upstream .aib with no Mac extension: use the existing cautious importer.
+    @concurrent static func openIfSupported(_ url: URL) async throws -> Self? {
         try Task.checkCancellation()
         guard url.isFileURL else { throw Failure.invalid }
         let access = url.startAccessingSecurityScopedResource()
@@ -112,16 +109,24 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         defer { try? handle.close() }
         let bytes = try handle.read(upToCount: maxFileBytes + 1) ?? Data()
         guard bytes.count <= maxFileBytes else { throw Failure.tooLarge }
-        guard bytes.starts(with: Data("bplist00".utf8)) else { throw Failure.invalid }
-        let decoder = PropertyListDecoder()
-        guard let header = try? decoder.decode(Header.self, from: bytes), header.format == identifier else { throw Failure.invalid }
-        guard header.version == currentVersion else { throw Failure.unsupportedVersion }
-        guard let backup = try? decoder.decode(Self.self, from: bytes) else { throw Failure.invalid }
-        try backup.validate()
-        return backup
+        return try decodeIfSupported(bytes)
     }
 
-    private func validate() throws {
+    static func decodeIfSupported(_ bytes: Data) throws -> Self? {
+        guard bytes.count <= maxFileBytes else { throw Failure.tooLarge }
+        // Both binary and XML .aib plists may contain the Mac extension; legacy JSON uses the old importer.
+        guard (try? PropertyListSerialization.propertyList(from: bytes, options: 0, format: nil)) != nil else { return nil }
+        let decoder = PropertyListDecoder()
+        if let header = try? decoder.decode(Header.self, from: bytes), header.format == identifier {
+            guard header.version == currentVersion else { throw Failure.unsupportedVersion }
+            guard let backup = try? decoder.decode(Self.self, from: bytes) else { throw Failure.invalid }
+            try backup.validate(legacy: true)
+            return backup
+        }
+        return try decodeAIB(bytes)
+    }
+
+    func validate(legacy: Bool = false) throws {
         guard books.count <= 20_000, categories.count <= 1_000, progress.count <= 250_000, covers.count <= 1_000 else {
             throw Failure.tooLarge
         }
@@ -156,7 +161,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         for cover in covers {
             try Task.checkCancellation()
             guard works.contains(cover.work), coverIDs.insert(cover.work).inserted else { throw Failure.invalid }
-            guard cover.bytes.count <= Self.maxCoverBytes - imageBytes else { throw Failure.tooLarge }
+            guard cover.bytes.count <= (legacy ? 64 * 1024 * 1024 : Self.maxCoverBytes) - imageBytes else { throw Failure.tooLarge }
             imageBytes += cover.bytes.count
             guard (try? CommunityCoverAsset(data: cover.bytes, previewLimit: 64)) != nil else { throw Failure.invalidCover }
         }
