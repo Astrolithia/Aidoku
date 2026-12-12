@@ -8,9 +8,11 @@ struct OPDSView: View {
     private let columns = [GridItem(.adaptive(minimum: 122, maximum: 172), spacing: 16, alignment: .top)]
 
     @EnvironmentObject private var shelf: LocalComicShelf
+    @EnvironmentObject private var servers: OPDSServerStore
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
     @State private var grouping: OPDSDirectoryIdentity?
     @State private var dissolving: LocalComicShelfIndex.Group?
+    @State private var removingServer: OPDSSavedServer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -53,22 +55,98 @@ struct OPDSView: View {
         } message: { _ in
             Text("此目录后续下载将不再自动归组。已下载的各卷会回到本地书库，文件和页码不变。")
         }
+        .confirmationDialog("移除已保存的服务器？", isPresented: Binding(
+            get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }
+        ), presenting: removingServer) { server in
+            Button("移除服务器", role: .destructive) { session.removeServer(server.id, using: servers) }
+            Button("取消", role: .cancel) { }
+        } message: { server in
+            Text("「\(server.name)」和保存的密码会被移除，已下载漫画和阅读进度不变。")
+        }
     }
 
     private var connectionForm: some View {
-        Form {
-            TextField("目录地址", text: $session.address, prompt: Text("https://example.org/opds/index.xml"))
-            TextField("账号", text: $session.username)
-            SecureField("密码", text: $session.password)
-            Text("支持 OPDS 1.x 和 HTTP Basic 登录。账号密码仅在本次连接中使用。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button("连接", systemImage: "link", action: session.connect)
-                .buttonStyle(.glassProminent)
-                .disabled(session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let hasSavedPassword = servers.servers.contains(where: session.canUsePassword(from:))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if servers.loadFailed {
+                    Label("无法读取已保存的服务器。仍可临时连接。", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.secondary)
+                } else if !servers.servers.isEmpty {
+                    savedServers
+                }
+                Form {
+                    TextField("目录地址", text: $session.address, prompt: Text("https://example.org/opds/index.xml"))
+                    TextField("账号", text: $session.username)
+                    SecureField("密码", text: $session.password, prompt: Text(hasSavedPassword ? "留空则使用钥匙串密码" : "若服务器要求登录"))
+                    Toggle("保存服务器", isOn: $session.savesServer)
+                        .disabled(servers.loadFailed)
+                    if session.savesServer {
+                        TextField("显示名称", text: $session.serverName, prompt: Text("留空则使用目录名称"))
+                        Toggle("将密码存入 macOS 钥匙串", isOn: $session.remembersPassword)
+                            .disabled(session.username.isEmpty)
+                    }
+                    Text("支持 OPDS 1.x 和 HTTP Basic。未勾选保存密码时，密码仅在当前连接中使用。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button("连接", systemImage: "link") { session.connect(using: servers) }
+                        .buttonStyle(.glassProminent)
+                        .disabled(session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .frame(maxWidth: 520, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: 480)
-        .disabled(session.isWorking)
+        .disabled(session.isWorking || servers.isUpdating)
+    }
+
+    private var savedServers: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("已保存的服务器")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("新连接", systemImage: "plus", action: session.newServer)
+                    .buttonStyle(.glass)
+            }
+            ForEach(servers.servers) { server in
+                HStack(spacing: 8) {
+                    Button { session.selectServer(server) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: session.selectedServerID == server.id ? "checkmark.circle.fill" : "server.rack")
+                                .foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(server.name).lineLimit(1)
+                                Text(server.address.absoluteString)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("填入服务器地址和账号")
+                    Menu {
+                        if server.remembersPassword {
+                            Button("忘记密码", systemImage: "key.slash") { session.forgetServerPassword(server.id, using: servers) }
+                        }
+                        Button("移除服务器…", systemImage: "trash", role: .destructive) { removingServer = server }
+                    } label: {
+                        Label("管理服务器", systemImage: "ellipsis.circle")
+                            .labelStyle(.iconOnly)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                }
+                Divider()
+            }
+        }
     }
 
     private var navigationTitle: String {

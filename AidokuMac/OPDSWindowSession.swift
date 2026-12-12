@@ -14,6 +14,11 @@ final class OPDSWindowSession {
     var address = ""
     var username = ""
     var password = ""
+    var serverName = ""
+    var savesServer = false
+    var remembersPassword = false
+    private(set) var selectedServerID: OPDSSavedServer.ID?
+    private var connectedAccount = ""
     private(set) var client: OPDSClient?
     private(set) var route: [Page] = []
     let downloads = OPDSDownloadQueue()
@@ -45,15 +50,53 @@ final class OPDSWindowSession {
         failure = nil
     }
 
-    func connect() {
-        guard work == nil else { return }
-        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let candidate = OPDSClient(url: url, username: username, password: password) else {
+    func selectServer(_ server: OPDSSavedServer) {
+        guard !isWorking, client == nil else { return }
+        selectedServerID = server.id
+        address = server.address.absoluteString
+        username = server.username
+        serverName = server.name
+        password = ""
+        savesServer = true
+        remembersPassword = server.remembersPassword
+        failure = nil
+    }
+
+    func newServer() {
+        guard !isWorking, client == nil else { return }
+        clearForm()
+        failure = nil
+    }
+
+    func canUsePassword(from server: OPDSSavedServer) -> Bool {
+        guard server.id == selectedServerID, server.remembersPassword, let url = inputURL else { return false }
+        return server.matches(url, username: username)
+    }
+
+    func connect(using store: OPDSServerStore) {
+        guard work == nil, client == nil else { return }
+        guard let url = inputURL, OPDSOrigin(url) != nil else {
             failure = OPDSClient.Failure.address.localizedDescription
             return
         }
+        let save = savesServer
+        if save, OPDSSavedServer.persistableAddress(url) == nil {
+            failure = OPDSServerStore.Failure.unsafeAddress.localizedDescription
+            return
+        }
         let account = username
+        let name = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typedPassword = password
+        let remember = save && remembersPassword && !account.isEmpty
+        let selected = store.servers.first(where: canUsePassword(from:))
         start("正在连接…") { [weak self] in
+            var secret = typedPassword
+            if secret.isEmpty, let selected {
+                guard let saved = try await store.password(for: selected) else { throw ServerConnectionFailure.passwordMissing }
+                secret = saved
+            }
+            try Task.checkCancellation()
+            guard let candidate = OPDSClient(url: url, username: account, password: secret) else { throw OPDSClient.Failure.address }
             do {
                 let feed = try await candidate.catalogue(at: url)
                 try Task.checkCancellation()
@@ -62,18 +105,55 @@ final class OPDSWindowSession {
                     return
                 }
                 self.client = candidate
+                self.connectedAccount = account
                 let directory = OPDSDirectoryIdentity(url: url, account: account, title: feed.title)
                 self.route = [Page(feed: feed, directory: directory, isCatalogueRoot: true)]
                 self.password = ""
+                if save {
+                    let title = name.isEmpty ? (feed.title == "OPDS" ? url.host ?? feed.title : feed.title) : name
+                    try await store.save(address: url, username: account, name: title, rememberedPassword: remember ? secret : nil)
+                }
             } catch {
-                candidate.disconnect()
+                // Saving a profile is optional and must not disconnect an already verified session.
+                if self?.client !== candidate { candidate.disconnect() }
                 throw error
             }
         }
     }
 
+    func forgetServerPassword(_ id: OPDSSavedServer.ID, using store: OPDSServerStore) {
+        start("正在移除已保存的密码…") { [weak self] in
+            try await store.forgetPassword(id)
+            if self?.selectedServerID == id { self?.remembersPassword = false }
+        }
+    }
+
+    func removeServer(_ id: OPDSSavedServer.ID, using store: OPDSServerStore) {
+        start("正在移除服务器…") { [weak self] in
+            try await store.remove(id)
+            if self?.selectedServerID == id { self?.clearForm() }
+        }
+    }
+
+    private var inputURL: URL? { URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
+    private func clearForm() {
+        selectedServerID = nil
+        address = ""
+        username = ""
+        password = ""
+        serverName = ""
+        savesServer = false
+        remembersPassword = false
+    }
+
+    private enum ServerConnectionFailure: LocalizedError {
+        case passwordMissing
+        var errorDescription: String? { "钥匙串里没有这台服务器的密码。请手动输入后连接。" }
+    }
+
     func browseDirectory(_ url: URL, title: String) {
-        browse(url, directory: OPDSDirectoryIdentity(url: url, account: username, title: title), isCatalogueRoot: false)
+        browse(url, directory: OPDSDirectoryIdentity(url: url, account: connectedAccount, title: title), isCatalogueRoot: false)
     }
 
     func browseNext(_ url: URL) {
@@ -107,7 +187,7 @@ final class OPDSWindowSession {
     }
 
     func acquisitionKey(for url: URL) -> String? {
-        OPDSLocalIdentity.acquisitionKey(url: url, account: username)
+        OPDSLocalIdentity.acquisitionKey(url: url, account: connectedAccount)
     }
 
     func download(_ url: URL, title: String, into shelf: LocalComicShelf) {
@@ -133,7 +213,11 @@ final class OPDSWindowSession {
             do { try await action() }
             catch {
                 if !Task.isCancelled {
-                    self?.failure = OPDSClient.failureMessage(for: error)
+                    if error is OPDSServerStore.Failure || error is OPDSPasswordStore.Failure || error is ServerConnectionFailure {
+                        self?.failure = error.localizedDescription
+                    } else {
+                        self?.failure = OPDSClient.failureMessage(for: error)
+                    }
                 }
             }
         }
@@ -147,8 +231,8 @@ final class OPDSWindowSession {
         client?.disconnect()
         client = nil
         route = []
-        username = ""
-        password = ""
+        connectedAccount = ""
+        clearForm()
         failure = nil
     }
 }
