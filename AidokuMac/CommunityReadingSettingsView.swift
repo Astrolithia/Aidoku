@@ -105,12 +105,25 @@ struct CommunityReadingSettingsView: View {
     }
 
     @State private var activeSheet: SettingsSheet?
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
+    @AppStorage(CommunityLibraryStartupCheck.enabledKey) private var checksLibraryOnLaunch = false
     private var preferences = CommunityNovelPreferences()
     private var manga = CommunityMangaPreferences()
     private var webtoon = CommunityWebtoonPreferences()
 
     var body: some View {
         Form {
+            Section {
+                Toggle("启动时检查书架更新", isOn: $checksLibraryOnLaunch)
+                    .onChange(of: checksLibraryOnLaunch) { _, enabled in
+                        if !enabled { libraryUpdates.cancelStartupCheck() }
+                    }
+            } header: {
+                Text("书库更新")
+            } footer: {
+                Text("开启后，从下次启动起每天最多在后台检查一次已收藏的图源作品。不自动下载，也不标记已读。")
+            }
+
             Section {
                 Picker("阅读方式", selection: manga.$mode) {
                     ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in

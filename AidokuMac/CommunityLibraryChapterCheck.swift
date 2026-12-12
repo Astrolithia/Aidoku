@@ -1,4 +1,4 @@
-/// One manual shelf check can span multiple attempts. A retry replaces failures, not successful observations.
+/// One shelf check can span multiple attempts. A retry replaces failures, not successful observations.
 nonisolated struct CommunityLibraryChapterCheck<Work: Hashable & Sendable>: Sendable {
     struct Failure: Identifiable, Equatable, Sendable {
         let id: Work

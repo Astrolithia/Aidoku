@@ -8,13 +8,15 @@ final class CommunityLibraryUpdates: ObservableObject {
     typealias ChapterCheck = CommunityLibraryChapterCheck<CommunityLibraryEntry.ID>
 
     private enum RefreshPurpose: Equatable {
-        case newChapters, retryNewChapters, missingCatalogues
+        case newChapters, startup, retryNewChapters, missingCatalogues
 
         var checksNewChapters: Bool { self != .missingCatalogues }
+        var startsNewBatch: Bool { self == .newChapters || self == .startup }
 
         var activityTitle: String {
             switch self {
             case .newChapters: "正在检查新章…"
+            case .startup: "正在自动检查书架新章…"
             case .retryNewChapters: "正在重试检查失败的作品…"
             case .missingCatalogues: "正在补齐章节目录…"
             }
@@ -22,7 +24,7 @@ final class CommunityLibraryUpdates: ObservableObject {
 
         var saveFailureTitle: String {
             switch self {
-            case .newChapters, .retryNewChapters: "保存新章记录失败"
+            case .newChapters, .startup, .retryNewChapters: "保存新章记录失败"
             case .missingCatalogues: "保存章节目录失败"
             }
         }
@@ -58,6 +60,8 @@ final class CommunityLibraryUpdates: ObservableObject {
     @Published private(set) var coverSaveError: String?
     @Published private(set) var storageError: String?
     private var loadFailed = false
+    private var didConsiderStartupCheck = false
+    private var startupTask: Task<Void, Never>?
     private var catalogueTimes: [CommunityLibraryEntry.ID: ContinuousClock.Instant] = [:]
 
     init() {
@@ -134,7 +138,35 @@ final class CommunityLibraryUpdates: ObservableObject {
         }
     }
 
+    func scheduleStartupCheck(in library: CommunityLibrary) {
+        // The model outlives individual windows and screens; opening a new one is not a new launch.
+        guard !didConsiderStartupCheck else { return }
+        didConsiderStartupCheck = true
+        guard CommunityLibraryStartupCheck.isEnabled, library.loadError == nil, !library.entries.isEmpty else { return }
+        startupTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { self.startupTask = nil }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                guard self.canRefresh, !library.entries.isEmpty, CommunityLibraryStartupCheck.isEnabled,
+                      try await CommunityLibraryStartupCheck.claimToday() else { return }
+                try Task.checkCancellation()
+                guard CommunityLibraryStartupCheck.isEnabled else { return }
+                await self.refresh(library.entries, library: library, purpose: .startup)
+            } catch is CancellationError {
+                // Turning the preference off or starting a manual check cancels a pending start.
+            } catch {
+                guard !Task.isCancelled, self.canRefresh else { return }
+                self.storageError = "无法记录启动检查时间。本次未自动检查，仍可手动检查。"
+            }
+        }
+    }
+
+    func cancelStartupCheck() { startupTask?.cancel() }
+
     func refresh(_ library: CommunityLibrary) async {
+        guard canRefresh, !library.entries.isEmpty else { return }
+        cancelStartupCheck()
         await refresh(library.entries, library: library, purpose: .newChapters)
     }
 
@@ -149,9 +181,9 @@ final class CommunityLibraryUpdates: ObservableObject {
     }
 
     private func refresh(_ entries: [CommunityLibraryEntry], library: CommunityLibrary, purpose: RefreshPurpose) async {
-        guard canRefresh, !entries.isEmpty else { return }
+        guard !Task.isCancelled, canRefresh, !entries.isEmpty else { return }
         activityTitle = purpose.activityTitle
-        if purpose == .newChapters { chapterCheck = ChapterCheck() }
+        if purpose.startsNewBatch { chapterCheck = ChapterCheck() }
         if purpose == .missingCatalogues { catalogueFailures = [] }
         summary = nil
         coverSaveError = nil
@@ -185,11 +217,12 @@ final class CommunityLibraryUpdates: ObservableObject {
                 }
 
                 let result = try await CommunitySavedWorkLookup.load(
-                    entry.manga, from: loaded, includeDetails: CommunityImageURL.coverAddress(entry.cover) == nil
+                    entry.manga, from: loaded,
+                    includeDetails: purpose != .startup && CommunityImageURL.coverAddress(entry.cover) == nil
                 )
                 guard !Task.isCancelled else { return }
                 setOriginalUnavailable(false, for: entry.id)
-                if let cover = result.coverCandidate { covers[entry.id] = cover }
+                if purpose != .startup, let cover = result.coverCandidate { covers[entry.id] = cover }
                 guard let chapters = result.chapters else { throw RefreshError.noChapterList }
                 observations.append((entry, Self.readableKeys(chapters), .now))
             } catch {
@@ -277,7 +310,7 @@ final class CommunityLibraryUpdates: ObservableObject {
             notes.append(purpose == .retryNewChapters ? "这次重试没有成功检查的作品。" : "没有成功检查的章节目录。")
         }
         if let coverNote { notes.append(coverNote) }
-        summary = notes.joined(separator: " ")
+        summary = (purpose == .startup ? "启动时自动检查：" : "") + notes.joined(separator: " ")
     }
 
     private func failure(for entry: CommunityLibraryEntry, message: String) -> ChapterCheck.Failure {

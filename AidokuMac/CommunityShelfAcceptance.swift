@@ -119,6 +119,8 @@ struct CommunityShelfAcceptanceCommands: Commands {
             Divider()
             Button("模拟 A 断线", action: CommunityShelfAcceptance.disconnectStableBook)
             Button("恢复 A 连线", action: CommunityShelfAcceptance.reconnectStableBook)
+            Divider()
+            Button("清除模拟启动检查日期", action: CommunityLibraryStartupCheck.resetFixtureMarker)
         }
     }
 }

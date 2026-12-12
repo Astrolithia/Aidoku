@@ -80,7 +80,7 @@ nonisolated struct CommunityLibraryUnreadSummary: Equatable {
     }
 }
 
-/// A receipt for one manual check, separate from unread progress and cumulative badges.
+/// A receipt for one check, separate from unread progress and cumulative badges.
 nonisolated struct CommunityLibraryUpdateReport<Work: Hashable & Sendable>: Sendable {
     private var observations: [Work: CommunityLibraryChapterSnapshot.BadgeCheck] = [:]
     private(set) var newChaptersByWork: [Work: Set<String>] = [:]

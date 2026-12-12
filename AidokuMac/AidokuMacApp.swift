@@ -69,5 +69,6 @@ struct AidokuMacApp: App {
             .environmentObject(downloads)
             .environmentObject(localShelf)
             .environmentObject(opdsServers)
+            .onAppear { libraryUpdates.scheduleStartupCheck(in: library) }
     }
 }
