@@ -60,6 +60,33 @@ final class CommunityCoverOverrides: ObservableObject {
         files.removeValue(forKey: key)
     }
 
+    func hasCoverFile(for work: CommunityLibraryEntry.ID) -> Bool {
+        guard let key = Self.key(for: work), let folder else { return true }
+        if files[key] != nil { return true }
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: Self.fileURL(key, in: folder).path)
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return false
+        } catch { return true }
+    }
+
+    func restoreMissingCover(_ cover: CommunityMacBackup.Cover) throws -> Bool {
+        guard let key = Self.key(for: cover.work), let folder else { throw CommunityCoverAsset.Failure.invalidWork }
+        guard !hasCoverFile(for: cover.work) else { return false }
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = Self.fileURL(key, in: folder)
+        let staged = folder.appendingPathComponent(".restore-\(UUID().uuidString)")
+        // Publish the already validated bytes atomically, but do not replace even an out-of-process edit.
+        defer { try? files.removeItem(at: staged) }
+        try cover.bytes.write(to: staged, options: .atomic)
+        do { try files.linkItem(at: staged, to: file) }
+        catch let error as CocoaError where error.code == .fileWriteFileExists { return false }
+        self.files[key] = Self.fileVersion(at: file) ?? .init(modified: .now, byteCount: cover.bytes.count)
+        return true
+    }
+
     private static func fileURL(_ key: String, in folder: URL) -> URL {
         folder.appendingPathComponent(key).appendingPathExtension("cover")
     }

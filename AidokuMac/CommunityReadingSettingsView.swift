@@ -250,6 +250,14 @@ struct CommunityReadingSettingsView: View {
             }
 
             Section {
+                CommunityMacBackupControls()
+            } header: {
+                Text("Mac 书库备份")
+            } footer: {
+                Text("备份图源书架、分类、章节进度和自定义封面。不包含离线文件、本地书架、独立浏览历史或登录资料。与原版 .aib 分开。")
+            }
+
+            Section {
                 CommunityBackupExportButton()
                 Button("导入 Aidoku 备份…", systemImage: "doc.text.magnifyingglass") {
                     activeSheet = .backupPreview

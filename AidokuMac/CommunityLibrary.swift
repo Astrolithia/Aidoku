@@ -197,6 +197,59 @@ final class CommunityLibrary: ObservableObject {
         return merged.added
     }
 
+    struct MacBackupState {
+        let entries: [CommunityLibraryEntry]
+        let categories: CommunityLibraryCategories
+    }
+
+    func macBackupState() throws -> MacBackupState {
+        guard loadError == nil, categoryLoadError == nil else { throw CommunityMacBackup.Failure.unreadableLocalData }
+        let liveBooks: [CommunityLibraryEntry]
+        let liveCategories: CommunityLibraryCategories
+        do {
+            do { liveBooks = try Self.readEntries(from: Self.fileURL()) }
+            catch let error as CocoaError where (error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile) && entries.isEmpty { liveBooks = [] }
+            do { liveCategories = try CommunityLibraryCategories.read(from: Self.fileURL(.categories)) }
+            catch let error as CocoaError where (error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile) && categoryIndex.categories.isEmpty {
+                liveCategories = CommunityLibraryCategories()
+            }
+        } catch { throw CommunityMacBackup.Failure.unreadableLocalData }
+        return .init(entries: liveBooks, categories: liveCategories)
+    }
+
+    func applyMacBackup(
+        books: [CommunityMacBackup.Book], categories: [CommunityLibraryCategories.MissingCategory]
+    ) throws -> CommunityMacBackupRestore.Summary {
+        // Preserve live records from another window or process. Write append-only changes, never the backup's original index.
+        let state = try macBackupState()
+        var known = Set(state.entries.map(\.id))
+        var next = state.entries
+        for book in books {
+            guard let work = CommunityBackupReconciliation.WorkID(sourceID: book.id.sourceID, mangaKey: book.id.mangaKey),
+                  known.insert(book.id).inserted else { continue }
+            next.append(.init(backupBook: .init(id: work, title: book.title, url: nil, cover: nil, viewer: book.viewer), sourceName: book.sourceName))
+        }
+        var report = CommunityMacBackupRestore.Summary()
+        if next.count > state.entries.count {
+            try save(next)
+            report.books = next.count - state.entries.count
+        } else { entries = state.entries }
+        var index = state.categories
+        let added = index.restoreMissingCategories(categories, allowing: known)
+        if index != state.categories {
+            do {
+                try index.write(to: Self.fileURL(.categories))
+                categoryIndex = index
+                report.categories = added.categories
+                report.memberships = added.memberships
+            } catch {
+                categoryIndex = state.categories
+                report.failures.append("无法保存分类。已恢复的作品仍在，可重新预览后重试分类。")
+            }
+        } else { categoryIndex = state.categories }
+        return report
+    }
+
     private static func readEntries(from url: URL) throws -> [CommunityLibraryEntry] {
         try JSONDecoder().decode([CommunityLibraryEntry].self, from: Data(contentsOf: url))
     }

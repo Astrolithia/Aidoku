@@ -182,3 +182,67 @@ nonisolated struct CommunityChapterProgress {
         defaults.removeObject(forKey: imagePositionKey)
     }
 }
+
+extension CommunityChapterProgress {
+    static func macBackupProgress(
+        for works: Set<CommunityMacBackup.Work>, in defaults: UserDefaults = .standard
+    ) -> [CommunityMacBackup.Progress] {
+        guard !works.isEmpty else { return [] }
+        let values = defaults.dictionaryRepresentation()
+        let ids = Set(values.keys.lazy.compactMap { key -> CommunityBackupReconciliation.ChapterID? in
+            let supplement = [".textOffset", ".importedResume"].first(where: key.hasSuffix)
+            let base = supplement.map { String(key.dropLast($0.count)) } ?? key
+            guard let chapter = backupChapterID(for: base),
+                  works.contains(.init(sourceID: chapter.work.sourceID, mangaKey: chapter.work.mangaKey)) else { return nil }
+            return chapter
+        })
+        return ids.sorted { ($0.work.sourceID, $0.work.mangaKey, $0.chapterKey) < ($1.work.sourceID, $1.work.mangaKey, $1.chapterKey) }
+            .compactMap { id in
+                let state = Self(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
+                let completed = values[state.completedKey] as? Bool == true
+                var date = (values[state.lastReadKey] as? Date).flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? $0 : nil }
+                let offset = (values[state.textOffsetKey] as? Int).flatMap { (0...CommunityMacBackup.maxTextOffset).contains($0) ? $0 : nil }
+                var page: Int?
+                var count: Int?
+                if offset == nil {
+                    page = (values[state.pageKey] as? Int).flatMap { (0...CommunityMacBackup.maxPageIndex).contains($0) ? $0 : nil }
+                    if let page, let verified = values[state.imagePositionKey] as? [Int], verified.count == 2,
+                       verified[0] == page, (1...Int(Int16.max)).contains(verified[1]), page < verified[1] {
+                        count = verified[1]
+                    } else if page == nil, let hint = state.importedResume(in: defaults),
+                              (1...Int(Int16.max)).contains(hint.pageCount) {
+                        page = hint.pageIndex
+                        count = hint.pageCount
+                        date = date ?? hint.dateRead
+                    }
+                }
+                let record = CommunityMacBackup.Progress(work: .init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey),
+                                                         chapterKey: id.chapterKey, completed: completed, pageIndex: page,
+                                                         pageCount: count, textOffset: offset, dateRead: date)
+                return record.isValid ? record : nil
+            }
+    }
+
+    @MainActor
+    func restoreMacProgress(_ record: CommunityMacBackup.Progress, in defaults: UserDefaults = .standard) throws -> Bool {
+        guard record.isValid, !hasSavedProgress(in: defaults) else { return false }
+        if let offset = record.textOffset {
+            defaults.set(0, forKey: pageKey)
+            defaults.set(offset, forKey: textOffsetKey)
+        } else if let page = record.pageIndex {
+            if let count = record.pageCount, !record.completed,
+               let hint = CommunityBackupResumePages.Position(pageNumber: page + 1, totalPages: count, dateRead: record.dateRead) {
+                // Like .aib, verify known totals against the actual image chapter before using the offset.
+                let encoder = PropertyListEncoder()
+                encoder.outputFormat = .binary
+                defaults.set(try encoder.encode(hint), forKey: importedResumeKey)
+                return true
+            }
+            defaults.set(page, forKey: pageKey)
+            if let count = record.pageCount { defaults.set([page, count], forKey: imagePositionKey) }
+        }
+        if record.completed { defaults.set(true, forKey: completedKey) }
+        if let date = record.dateRead { defaults.set(date, forKey: lastReadKey) }
+        return true
+    }
+}

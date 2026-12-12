@@ -1,0 +1,187 @@
+import Foundation
+
+/// A Mac-only, data-only format. Do not serialize the library objects or UserDefaults wholesale:
+/// those can contain plugin URLs or settings, and neither belongs in this backup.
+nonisolated struct CommunityMacBackup: Codable, Sendable {
+    static let identifier = "com.astrolithia.AidokuMac.library-backup"
+    static let currentVersion = 1
+    static let fileExtension = "aidokumacbackup"
+    static let maxFileBytes = 128 * 1024 * 1024
+    static let maxCoverBytes = 64 * 1024 * 1024
+    static let maxPageIndex = 1_000_000
+    static let maxTextOffset = 64 * 1024 * 1024
+
+    typealias Work = CommunityLibraryCategories.WorkID
+
+    struct Book: Codable, Sendable, Identifiable {
+        let id: Work
+        let title: String
+        let sourceName: String
+        let viewer: Int
+    }
+
+    struct Category: Codable, Sendable, Identifiable {
+        let id: UUID
+        let name: String
+        let members: [Work]
+    }
+
+    struct Progress: Codable, Sendable {
+        let work: Work
+        let chapterKey: String
+        let completed: Bool
+        let pageIndex: Int?
+        let pageCount: Int?
+        let textOffset: Int?
+        let dateRead: Date?
+
+        var chapterID: CommunityBackupReconciliation.ChapterID? {
+            .init(work: .init(sourceID: work.sourceID, mangaKey: work.mangaKey), chapterKey: chapterKey)
+        }
+    }
+
+    struct Cover: Codable, Sendable {
+        let work: Work
+        let bytes: Data
+    }
+
+    private struct Header: Decodable {
+        let format: String
+        let version: Int
+    }
+
+    let format: String
+    let version: Int
+    let createdAt: Date
+    let books: [Book]
+    let categories: [Category]
+    let progress: [Progress]
+    let covers: [Cover]
+
+    enum Failure: LocalizedError {
+        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData
+
+        var errorDescription: String? {
+            switch self {
+            case .empty: "图源书库没有可备份的资料。"
+            case .tooLarge: "备份或其中的图片、记录数超过安全上限。"
+            case .invalid: "这不是有效的 AidokuMac 书库备份。原版 .aib 请用原有入口。"
+            case .unsupportedVersion: "此 Mac 备份使用了不支持的版本，请先更新应用。"
+            case .invalidCover: "至少有一张自定义封面无法读取，未继续处理备份。"
+            case .unreadableLocalData: "无法完整读取本机书库或分类，未继续处理备份。"
+            }
+        }
+    }
+
+    @concurrent static func encode(
+        books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL]
+    ) async throws -> Data {
+        guard !books.isEmpty || !categories.isEmpty else { throw Failure.empty }
+        guard coverURLs.count <= 1_000 else { throw Failure.tooLarge }
+        var covers: [Cover] = []
+        var coverBytes = 0
+        for book in books {
+            try Task.checkCancellation()
+            guard let url = coverURLs[book.id] else { continue }
+            let bytes: Data
+            do { bytes = try CommunityCoverAsset.readFile(url) }
+            catch { throw Failure.invalidCover }
+            guard bytes.count <= maxCoverBytes - coverBytes else { throw Failure.tooLarge }
+            coverBytes += bytes.count
+            covers.append(.init(work: book.id, bytes: bytes))
+        }
+        let snapshot = Self(format: identifier, version: currentVersion, createdAt: .now,
+                            books: books, categories: categories, progress: progress, covers: covers)
+        try snapshot.validate()
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let data = try encoder.encode(snapshot)
+        guard data.count <= maxFileBytes else { throw Failure.tooLarge }
+        return data
+    }
+
+    @concurrent static func open(_ url: URL) async throws -> Self {
+        try Task.checkCancellation()
+        guard url.isFileURL else { throw Failure.invalid }
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard info.isRegularFile == true, let size = info.fileSize, size > 0 else { throw Failure.invalid }
+        guard size <= maxFileBytes else { throw Failure.tooLarge }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let bytes = try handle.read(upToCount: maxFileBytes + 1) ?? Data()
+        guard bytes.count <= maxFileBytes else { throw Failure.tooLarge }
+        guard bytes.starts(with: Data("bplist00".utf8)) else { throw Failure.invalid }
+        let decoder = PropertyListDecoder()
+        guard let header = try? decoder.decode(Header.self, from: bytes), header.format == identifier else { throw Failure.invalid }
+        guard header.version == currentVersion else { throw Failure.unsupportedVersion }
+        guard let backup = try? decoder.decode(Self.self, from: bytes) else { throw Failure.invalid }
+        try backup.validate()
+        return backup
+    }
+
+    private func validate() throws {
+        guard books.count <= 20_000, categories.count <= 1_000, progress.count <= 250_000, covers.count <= 1_000 else {
+            throw Failure.tooLarge
+        }
+        guard format == Self.identifier, version == Self.currentVersion, createdAt.timeIntervalSinceReferenceDate.isFinite,
+              !books.isEmpty || !categories.isEmpty else { throw Failure.invalid }
+        var works = Set<Work>()
+        for book in books {
+            try Task.checkCancellation()
+            guard Self.isSourceID(book.id.sourceID), Self.isText(book.id.mangaKey, maxBytes: 4096),
+                  Self.isText(book.title, maxBytes: 4096), Self.isText(book.sourceName, maxBytes: 1024), (0...4).contains(book.viewer),
+                  works.insert(book.id).inserted else { throw Failure.invalid }
+        }
+        var categoryIDs = Set<UUID>()
+        var memberCount = 0
+        for category in categories {
+            try Task.checkCancellation()
+            guard categoryIDs.insert(category.id).inserted, Self.isText(category.name, maxBytes: 1024), category.name.count <= 40,
+                  category.name == category.name.trimmingCharacters(in: .whitespacesAndNewlines) else { throw Failure.invalid }
+            guard category.members.count <= 100_000 - memberCount else { throw Failure.tooLarge }
+            memberCount += category.members.count
+            let membership = Set(category.members)
+            guard membership.count == category.members.count, membership.isSubset(of: works) else { throw Failure.invalid }
+        }
+        var chapters = Set<CommunityBackupReconciliation.ChapterID>()
+        for record in progress {
+            try Task.checkCancellation()
+            guard works.contains(record.work), Self.isText(record.chapterKey, maxBytes: 4096),
+                  let id = record.chapterID, chapters.insert(id).inserted, record.isValid else { throw Failure.invalid }
+        }
+        var coverIDs = Set<Work>()
+        var imageBytes = 0
+        for cover in covers {
+            try Task.checkCancellation()
+            guard works.contains(cover.work), coverIDs.insert(cover.work).inserted else { throw Failure.invalid }
+            guard cover.bytes.count <= Self.maxCoverBytes - imageBytes else { throw Failure.tooLarge }
+            imageBytes += cover.bytes.count
+            guard (try? CommunityCoverAsset(data: cover.bytes, previewLimit: 64)) != nil else { throw Failure.invalidCover }
+        }
+    }
+
+    private static func isText(_ text: String, maxBytes: Int) -> Bool {
+        text.utf8.count <= maxBytes && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !text.contains("\0")
+    }
+
+    private static func isSourceID(_ id: String) -> Bool {
+        !id.isEmpty && id != "." && id != ".." && id.utf8.count <= 128
+            && id.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || [45, 46, 95].contains($0) }
+    }
+}
+
+extension CommunityMacBackup.Progress {
+    nonisolated var isValid: Bool {
+        guard completed || pageIndex != nil || textOffset != nil,
+              dateRead.map({ $0.timeIntervalSinceReferenceDate.isFinite }) ?? true else { return false }
+        if let textOffset {
+            return (0...CommunityMacBackup.maxTextOffset).contains(textOffset) && pageIndex == nil && pageCount == nil
+        }
+        if let pageCount {
+            guard let pageIndex, (1...Int(Int16.max)).contains(pageCount), pageIndex < pageCount else { return false }
+        }
+        return pageIndex.map { (0...CommunityMacBackup.maxPageIndex).contains($0) } ?? true
+    }
+}

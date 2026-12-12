@@ -13,6 +13,13 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
         fileprivate(set) var members: Set<WorkID> = []
     }
 
+    struct MissingCategory: Sendable {
+        let id: UUID
+        let name: String
+        let canCreate: Bool
+        let members: Set<WorkID>
+    }
+
     enum CategoryError: LocalizedError, Equatable {
         case emptyName, nameTooLong, duplicateName, missingCategory, missingWork, invalidFile
 
@@ -68,6 +75,40 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
                 categories[index].members.remove(work)
             }
         }
+    }
+
+    mutating func restoreMissingCategories(
+        _ actions: [MissingCategory], allowing works: Set<WorkID>
+    ) -> (categories: Int, memberships: Int) {
+        let alreadyClassified = Set(membershipByWork.keys)
+        var byID = Dictionary(uniqueKeysWithValues: categories.indices.map { (categories[$0].id, $0) })
+        var names = Set(categories.map { Self.nameKey($0.name) })
+        var created = 0
+        var assigned = 0
+        for action in actions {
+            let index: Int
+            if let existing = byID[action.id] {
+                index = existing
+            } else if action.canCreate {
+                var name = action.name
+                var sequence = 2
+                while !names.insert(Self.nameKey(name)).inserted {
+                    let suffix = "（备份 \(sequence)）"
+                    name = String(action.name.prefix(40 - suffix.count)) + suffix
+                    sequence += 1
+                }
+                index = categories.count
+                byID[action.id] = index
+                categories.append(.init(id: action.id, name: name))
+                created += 1
+            } else { continue }
+            // Do not alter classifications the user already set, even if the backup has other memberships.
+            let members = action.members.intersection(works).subtracting(alreadyClassified)
+            let before = categories[index].members.count
+            categories[index].members.formUnion(members)
+            assigned += categories[index].members.count - before
+        }
+        return (created, assigned)
     }
 
     static func read(from url: URL) throws -> Self {
