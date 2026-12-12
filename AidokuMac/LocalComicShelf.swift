@@ -88,7 +88,10 @@ final class LocalComicShelf: ObservableObject {
 
     func separateVolume(_ id: Entry.ID) throws { try updateIndex { try $0.move([id], into: nil) } }
 
-    func dissolveGroup(_ id: LocalComicShelfIndex.Group.ID) throws { try updateIndex { $0.dissolve(id) } }
+    func dissolveGroup(_ id: LocalComicShelfIndex.Group.ID) throws {
+        try updateIndex { $0.dissolve(id) }
+        LocalComicReadingPosition.forgetGroup(id)
+    }
 
     func groupOPDSDirectory(_ directory: OPDSDirectoryIdentity) throws {
         try updateIndex { $0.enableGroup(forDirectory: directory.key, title: directory.title) }

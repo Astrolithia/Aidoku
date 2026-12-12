@@ -198,7 +198,11 @@ struct LocalComicShelfView: View {
             }
             if volumeLayout == .cards {
                 ScrollView {
-                    header.padding(.bottom, 10)
+                    VStack(alignment: .leading, spacing: 4) {
+                        header
+                        continuation(for: group, volumes: volumes)
+                    }
+                    .padding(.bottom, 10)
                     if volumes.isEmpty {
                         Text("这组还没有下载卷。").foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,7 +217,10 @@ struct LocalComicShelfView: View {
                 }
             } else {
                 List {
-                    Section { header }
+                    Section {
+                        header
+                        continuation(for: group, volumes: volumes)
+                    }
                     Section("卷册") {
                         if volumes.isEmpty { Text("这组还没有下载卷。").foregroundStyle(.secondary) }
                         ForEach(volumes) { volumeRow($0, in: group.title) }
@@ -222,6 +229,43 @@ struct LocalComicShelfView: View {
                 .listStyle(.inset)
             }
         }
+    }
+
+    @ViewBuilder
+    private func continuation(for group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {
+        switch LocalComicReadingPosition.continuation(groupID: group.id, volumeIDs: volumes.map(\.id)) {
+        case .resume(let id, let pageIndex):
+            if let entry = volumes.first(where: { $0.id == id }) {
+                let title = LocalComicVolumeTitle.display(entry.title, in: group.title)
+                HStack(spacing: 8) {
+                    Button("继续阅读", systemImage: "book") { resumeVolume(id, in: group.id) }
+                        .buttonStyle(.glassProminent)
+                        .disabled(opening != nil || reader.session != nil)
+                    Text("\(title) · 第 \((pageIndex + 1).formatted()) 页")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        case .missingVolume:
+            Label("上次阅读的卷已不在这部作品中，请从下方选择。", systemImage: "book.closed")
+                .foregroundStyle(.secondary)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private func resumeVolume(_ id: LocalComicShelf.Entry.ID, in group: LocalComicShelfIndex.Group.ID) {
+        // Recheck membership at the click: another instance may have moved or removed the volume.
+        shelf.reload()
+        guard shelf.loadError == nil else {
+            errorMessage = "无法读取本地书库，请稍后重试。"
+            return
+        }
+        guard let entry = shelf.entries.first(where: { $0.id == id && $0.groupID == group }) else {
+            errorMessage = "上次阅读的卷已不在这部作品中。"
+            return
+        }
+        opening = entry
     }
 
     private func volumeRow(_ entry: LocalComicShelf.Entry, in work: String) -> some View {

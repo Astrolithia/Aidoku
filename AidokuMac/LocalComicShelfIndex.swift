@@ -180,6 +180,36 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
 nonisolated enum LocalComicReadingPosition {
     private static func pathKey(_ url: URL) -> String { "reader.page.\(url.standardizedFileURL.path)" }
     private static func shelfKey(_ id: UUID) -> String { "reader.localShelf.page.\(id.uuidString)" }
+    private static func lastReadKey(_ id: UUID) -> String { shelfKey(id) + ".lastRead" }
+    private static func groupVolumeKey(_ id: UUID) -> String { "reader.localShelf.group.\(id.uuidString).lastVolume" }
+
+    enum GroupContinuation: Equatable {
+        case none, missingVolume, resume(volumeID: UUID, pageIndex: Int)
+    }
+
+    static func continuation(groupID: UUID, volumeIDs: [UUID], defaults: UserDefaults = .standard) -> GroupContinuation {
+        func savedPage(_ id: UUID) -> Int? {
+            guard let page = defaults.object(forKey: shelfKey(id)) as? Int, page >= 0, page < Int.max else { return nil }
+            return page
+        }
+        if let value = defaults.string(forKey: groupVolumeKey(groupID)), let volume = UUID(uuidString: value) {
+            guard volumeIDs.contains(volume), let page = savedPage(volume) else { return .missingVolume }
+            return .resume(volumeID: volume, pageIndex: page)
+        }
+        // Volumes begun before they were grouped can use their individual read times. Older positions only
+        // have a page number, so use them only if there is a single known starting point.
+        let saved = volumeIDs.compactMap { id -> (id: UUID, page: Int, date: Date?)? in
+            guard let page = savedPage(id) else { return nil }
+            return (id, page, defaults.object(forKey: lastReadKey(id)) as? Date)
+        }
+        if let recentDate = saved.compactMap(\.date).max() {
+            let latest = saved.filter { $0.date == recentDate }
+            if latest.count == 1, let volume = latest.first { return .resume(volumeID: volume.id, pageIndex: volume.page) }
+        } else if saved.count == 1, let volume = saved.first {
+            return .resume(volumeID: volume.id, pageIndex: volume.page)
+        }
+        return .none
+    }
 
     static func resume(url: URL, shelfID: UUID?, pageCount: Int, defaults: UserDefaults = .standard) -> Int {
         guard pageCount > 0 else { return 0 }
@@ -189,12 +219,24 @@ nonisolated enum LocalComicReadingPosition {
     }
 
     /// Only call after successfully showing the page. Retain the old path key for unshelved reading.
-    static func record(_ page: Int, url: URL, shelfID: UUID?, defaults: UserDefaults = .standard) {
+    static func record(_ page: Int, url: URL, shelfID: UUID?, groupID: UUID? = nil, defaults: UserDefaults = .standard) {
         defaults.set(page, forKey: pathKey(url))
-        if let shelfID { defaults.set(page, forKey: shelfKey(shelfID)) }
+        if let shelfID {
+            defaults.set(page, forKey: shelfKey(shelfID))
+            defaults.set(Date(), forKey: lastReadKey(shelfID))
+            if let groupID, defaults.string(forKey: groupVolumeKey(groupID)) != shelfID.uuidString {
+                defaults.set(shelfID.uuidString, forKey: groupVolumeKey(groupID))
+            }
+        }
     }
 
     static func forgetShelfPosition(_ id: UUID, defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: shelfKey(id))
+        defaults.removeObject(forKey: lastReadKey(id))
+        // Keep the group's last volume ID so it can report a missing volume instead of jumping.
+    }
+
+    static func forgetGroup(_ id: UUID, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: groupVolumeKey(id))
     }
 }

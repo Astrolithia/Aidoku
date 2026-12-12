@@ -1356,8 +1356,8 @@ struct CommunityPageView: View {
 
     private func recordPage(_ index: Int, marksCompletion: Bool = true) {
         if case .local(let local) = origin {
-            let id = local.shelfID.flatMap { localShelf.contains($0) ? $0 : nil }
-            LocalComicReadingPosition.record(index, url: local.document.url, shelfID: id)
+            let entry = local.shelfID.flatMap { id in localShelf.entries.first { $0.id == id } }
+            LocalComicReadingPosition.record(index, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID)
             return
         }
         progress.recordDisplayedPage(
