@@ -11,6 +11,7 @@ struct CommunitySourceSettingsView: View {
     @State private var selectedKey = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var rememberZero = false
     @State private var isLoading = false
     @State private var showsForm = false
     @State private var feedback: String?
@@ -18,6 +19,8 @@ struct CommunitySourceSettingsView: View {
     @State private var preferenceValues: [String: CommunitySourcePreferences.Value] = [:]
     @State private var isApplyingPreference = false
     @State private var preferenceFeedback: String?
+
+    private var isZero: Bool { source.key == CommunityZeroLogin.sourceID }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -59,6 +62,7 @@ struct CommunitySourceSettingsView: View {
         .frame(width: 430, alignment: .leading)
         .interactiveDismissDisabled(session.isSigningIn)
         .task(id: session.signedInSettingKey) { await loadOptions() }
+        .onAppear { if isZero { rememberZero = session.remembersZeroSession } }
         .onDisappear {
             username = ""
             password = ""
@@ -128,6 +132,9 @@ struct CommunitySourceSettingsView: View {
                 }
                 TextField(usesEmail ? "邮箱" : "账号", text: $username)
                 SecureField("密码", text: $password)
+                if isZero, selectedKey == CommunityZeroLogin.settingKey {
+                    Toggle("记住 Zero 登录会话", isOn: $rememberZero)
+                }
             }
 
             HStack {
@@ -147,6 +154,7 @@ struct CommunitySourceSettingsView: View {
                 if session.isSignedIn {
                     Button("退出登录") {
                         session.signOut()
+                        rememberZero = false
                         username = ""
                         password = ""
                         feedback = nil
@@ -156,11 +164,27 @@ struct CommunitySourceSettingsView: View {
                     .disabled(session.isSigningIn)
                 }
             }
-            Text(source.key == CommunityZaimanhuaLogin.sourceID
-                 ? "会话仅在本次运行期间保留。账号、密码和令牌不会写入磁盘。"
-                 : "只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if isZero {
+                if session.remembersZeroSession {
+                    Button("忘记已保存的会话", systemImage: "key.slash") {
+                        session.forgetZeroSession()
+                        rememberZero = false
+                    }
+                    .buttonStyle(.link)
+                }
+                Text("仅将有有效期的 Zero 登录会话存入本机钥匙串，不保存账号密码。过期后需重新登录。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let notice = session.zeroSessionNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(source.key == CommunityZaimanhuaLogin.sourceID
+                     ? "会话仅在本次运行期间保留。账号、密码和令牌不会写入磁盘。"
+                     : "只在你信任的扩展中登录。Cookie 会话仅在本次运行期间保留。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .disabled(session.isSigningIn || isApplyingPreference || isLoading)
     }
@@ -246,12 +270,14 @@ struct CommunitySourceSettingsView: View {
               let setting = options.first(where: { $0.key == selectedKey }) else { return }
         let enteredName = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let enteredPassword = password
+        let persistZero = isZero && rememberZero
         guard !enteredName.isEmpty, !enteredPassword.isEmpty else { return }
         password = ""
         feedback = nil
         Task {
             do {
-                try await session.signIn(source: source, setting: setting, username: enteredName, password: enteredPassword)
+                try await session.signIn(source: source, setting: setting, username: enteredName, password: enteredPassword,
+                                         rememberZero: persistZero)
                 username = ""
                 showsForm = false
                 onSessionChange()

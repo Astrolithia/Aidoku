@@ -97,6 +97,10 @@ enum CommunitySourceLoader {
         let folder = try installedFolder(for: sourceID)
         let session = CommunitySourceSession.forSource(sourceID)
         let source = try await AidokuMacRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
+        if sourceID == CommunityZeroLogin.sourceID, source.key == sourceID, source.features.handlesBasicLogin {
+            await session.restoreZeroIfNeeded()
+            try Task.checkCancellation()
+        }
         return LoadedCommunitySource(source: source, session: session)
     }
 

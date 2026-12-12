@@ -6,7 +6,7 @@ final class OPDSServerStore: ObservableObject {
     @Published private(set) var servers: [OPDSSavedServer] = []
     @Published private(set) var isUpdating = false
     private(set) var loadFailed = false
-    private let passwords: OPDSPasswordStore
+    private let passwords: LocalKeychainStore
     private let isFixture: Bool
     private var fixtureLastServer: String?
     private static let lastServerKey = "opds.lastConnectedServerID"
@@ -17,7 +17,8 @@ final class OPDSServerStore: ObservableObject {
         fixture = CommunityShelfFixture.isActive
 #endif
         isFixture = fixture
-        passwords = OPDSPasswordStore(bundleID: Bundle.main.bundleIdentifier ?? "com.astrolithia.AidokuMac", inMemoryOnly: fixture)
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.astrolithia.AidokuMac"
+        passwords = LocalKeychainStore(service: bundleID + ".opds-password", label: "AidokuMac · OPDS", inMemoryOnly: fixture)
         do {
             servers = try JSONDecoder().decode([OPDSSavedServer].self, from: Data(contentsOf: Self.location()))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
@@ -53,7 +54,7 @@ final class OPDSServerStore: ObservableObject {
 
     func password(for server: OPDSSavedServer) async throws -> String? {
         guard servers.contains(server), server.remembersPassword else { return nil }
-        return try await passwords.password(for: server.id)
+        return try await passwords.value(for: server.id)
     }
 
     /// Save metadata even if the opted-in keychain operation is denied. The caller keeps its live connection.

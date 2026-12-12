@@ -238,7 +238,7 @@ final class OPDSWindowSession: Identifiable {
             do { try await action() }
             catch {
                 if !Task.isCancelled {
-                    if error is OPDSServerStore.Failure || error is OPDSPasswordStore.Failure || error is ServerConnectionFailure {
+                    if error is OPDSServerStore.Failure || error is LocalKeychainStore.Failure || error is ServerConnectionFailure {
                         self?.failure = error.localizedDescription
                     } else {
                         self?.failure = OPDSClient.failureMessage(for: error)

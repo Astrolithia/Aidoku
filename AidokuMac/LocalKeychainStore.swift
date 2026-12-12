@@ -3,17 +3,19 @@ import Security
 
 /// Use macOS's local login keychain, without sync or an access-group entitlement.
 /// Security calls may prompt or block, so they are not made on the main actor.
-actor OPDSPasswordStore {
+actor LocalKeychainStore {
     private let service: String
+    private let label: String
     private let inMemoryOnly: Bool
     private var fixturePasswords: [UUID: String] = [:]
 
-    init(bundleID: String, inMemoryOnly: Bool) {
-        service = bundleID + ".opds-password"
+    init(service: String, label: String, inMemoryOnly: Bool = false) {
+        self.service = service
+        self.label = label
         self.inMemoryOnly = inMemoryOnly
     }
 
-    func password(for id: UUID) throws -> String? {
+    func value(for id: UUID) throws -> String? {
         if inMemoryOnly { return fixturePasswords[id] }
         var query = item(id)
         query[kSecReturnData as String] = true
@@ -34,7 +36,7 @@ actor OPDSPasswordStore {
         if status == errSecItemNotFound {
             var attributes = query
             attributes[kSecValueData as String] = secret[kSecValueData as String]
-            attributes[kSecAttrLabel as String] = "AidokuMac · OPDS"
+            attributes[kSecAttrLabel as String] = label
             status = SecItemAdd(attributes as CFDictionary, nil)
             if status == errSecDuplicateItem { status = SecItemUpdate(query as CFDictionary, secret as CFDictionary) }
         }
@@ -53,6 +55,6 @@ actor OPDSPasswordStore {
 
     nonisolated enum Failure: LocalizedError {
         case unavailable
-        var errorDescription: String? { "无法访问钥匙串。请检查 macOS 的钥匙串权限，或手动输入密码。" }
+        var errorDescription: String? { "无法访问钥匙串。请检查 macOS 的钥匙串权限，或改用手动登录。" }
     }
 }
