@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import SwiftUI
 
@@ -28,6 +29,8 @@ struct LocalComicShelfView: View {
             if let group { volumeList(group) }
         }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear { shelf.reload() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in shelf.reload() }
             .sheet(item: $assigning) { LocalComicGroupingSheet(anchor: $0) }
             .confirmationDialog("解散多卷作品？", isPresented: Binding(get: { dissolving != nil }, set: { if !$0 { dissolving = nil } }), presenting: dissolving) { group in
                 Button("解散归组", role: .destructive) { update { try shelf.dissolveGroup(group.id) } }

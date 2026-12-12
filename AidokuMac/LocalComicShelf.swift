@@ -9,7 +9,7 @@ final class LocalComicShelf: ObservableObject {
 
     @Published private(set) var index = LocalComicShelfIndex()
     @Published private var coverRevisions: [Entry.ID: UUID] = [:]
-    private(set) var loadError: Error?
+    @Published private(set) var loadError: Error?
 
     private let coverQueue = CoverLoadQueue()
     private lazy var covers = CommunityCoverLoading<CGImage>(byteLimit: 48 * 1024 * 1024) { [weak self] key in
@@ -54,11 +54,13 @@ final class LocalComicShelf: ObservableObject {
         LocalComicReadingPosition.record(position, url: document.url, shelfID: entry.id)
     }
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         do {
-            index = try JSONDecoder().decode(LocalComicShelfIndex.self, from: Data(contentsOf: Self.fileURL()))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            // Begin with an empty local shelf; no file is written until the first addition.
+            let current = try Self.readIndex(at: Self.fileURL())
+            if current != index { index = current }
+            if loadError != nil { loadError = nil }
         } catch {
             loadError = error
         }
@@ -71,48 +73,34 @@ final class LocalComicShelf: ObservableObject {
     func contains(_ id: Entry.ID) -> Bool { entries.contains { $0.id == id } }
 
     func add(url: URL, title: String) throws -> Entry {
-        if let existing = entry(for: url) { return existing }
-        var next = index
-        let entry = try next.insert(title: title, bookmark: Self.bookmark(for: url))
-        try save(next)
-        return entry
+        try updateIndex { next in
+            if let existing = next.entry(for: url, resolving: { try? Self.resolve($0).url }) { return existing }
+            return try next.insert(title: title, bookmark: Self.bookmark(for: url))
+        }
     }
 
     func groupVolumes(_ ids: Set<Entry.ID>, title: String, into group: LocalComicShelfIndex.Group.ID?) throws {
-        var next = index
-        if let group { try next.move(ids, into: group) }
-        else { try next.createGroup(title: title, entries: ids) }
-        try save(next)
+        try updateIndex { next in
+            if let group { try next.move(ids, into: group) }
+            else { try next.createGroup(title: title, entries: ids) }
+        }
     }
 
-    func separateVolume(_ id: Entry.ID) throws {
-        var next = index
-        try next.move([id], into: nil)
-        try save(next)
-    }
+    func separateVolume(_ id: Entry.ID) throws { try updateIndex { try $0.move([id], into: nil) } }
 
-    func dissolveGroup(_ id: LocalComicShelfIndex.Group.ID) throws {
-        var next = index
-        next.dissolve(id)
-        try save(next)
-    }
+    func dissolveGroup(_ id: LocalComicShelfIndex.Group.ID) throws { try updateIndex { $0.dissolve(id) } }
 
     func groupOPDSDirectory(_ directory: OPDSDirectoryIdentity) throws {
-        var next = index
-        next.enableGroup(forDirectory: directory.key, title: directory.title)
-        try save(next)
+        try updateIndex { $0.enableGroup(forDirectory: directory.key, title: directory.title) }
     }
 
     func inferOPDSGroup(_ directory: OPDSDirectoryIdentity) throws {
-        var next = index
-        next.inferGroup(forDirectory: directory.key, title: directory.title)
-        try save(next)
+        try updateIndex { $0.inferGroup(forDirectory: directory.key, title: directory.title) }
     }
 
     func importOPDSArchive(
         _ file: URL, title: String, directoryKey: String?, acquisitionKey: String, inferredSeries: OPDSDirectoryIdentity?
     ) throws {
-        if let loadError { throw loadError }
         guard let archive = try? Archive(url: file, accessMode: .read, pathEncoding: nil) else { throw OPDSClient.Failure.unreadableArchive }
         var pageCount = 0
         var entryCount = 0
@@ -127,24 +115,28 @@ final class LocalComicShelf: ObservableObject {
             }
         }
         guard pageCount > 0 else { throw OPDSClient.Failure.unreadableArchive }
-        if let existing = index.opdsDownload(for: acquisitionKey) {
-            try Self.replaceOPDSArchive(file, for: existing.id)
-            coverRevisions[existing.id] = UUID()
-            return
-        }
-        var next = index
-        if let series = inferredSeries, series.key == directoryKey {
-            next.inferGroup(forDirectory: series.key, title: series.title, incomingTitle: title)
-        }
-        let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, opdsDirectoryKey: directoryKey,
-                                opdsAcquisitionKey: acquisitionKey)
-        let destination = try Self.managedURL(for: entry.id)
-        let files = FileManager.default
-        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try files.moveItem(at: file, to: destination)
-        do { try save(next) }
-        catch {
-            try? files.removeItem(at: destination)
+        var newFile: URL?
+        do {
+            let replacedID: Entry.ID? = try updateIndex { next in
+                if let existing = next.opdsDownload(for: acquisitionKey) {
+                    try Self.replaceOPDSArchive(file, for: existing.id)
+                    return existing.id
+                }
+                if let series = inferredSeries, series.key == directoryKey {
+                    next.inferGroup(forDirectory: series.key, title: series.title, incomingTitle: title)
+                }
+                let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, opdsDirectoryKey: directoryKey,
+                                        opdsAcquisitionKey: acquisitionKey)
+                let destination = try Self.managedURL(for: entry.id)
+                let files = FileManager.default
+                try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try files.moveItem(at: file, to: destination)
+                newFile = destination
+                return nil
+            }
+            if let replacedID { coverRevisions[replacedID] = UUID() }
+        } catch {
+            if let newFile { try? FileManager.default.removeItem(at: newFile) }
             throw error
         }
     }
@@ -176,16 +168,16 @@ final class LocalComicShelf: ObservableObject {
     }
 
     func refreshBookmark(_ bookmark: Data, for id: Entry.ID) throws {
-        var next = index
-        next.refresh(bookmark, for: id)
-        try save(next)
+        try updateIndex { $0.refresh(bookmark, for: id) }
     }
 
     func remove(_ id: Entry.ID) throws {
-        let wasManaged = entries.first { $0.id == id }?.managedArchive == true
-        var next = index
-        next.remove(id)
-        try save(next)
+        let wasManaged: Bool? = try updateIndex { next in
+            guard let entry = next.entries.first(where: { $0.id == id }) else { return nil }
+            next.remove(id)
+            return entry.managedArchive == true
+        }
+        guard let wasManaged else { return }
         LocalComicReadingPosition.forgetShelfPosition(id)
         coverRevisions.removeValue(forKey: id)
         if wasManaged, let file = try? Self.managedURL(for: id) { try? FileManager.default.removeItem(at: file) }
@@ -209,12 +201,34 @@ final class LocalComicShelf: ObservableObject {
         try CommunityMacStorage.root().appendingPathComponent("LocalComicShelf.json")
     }
 
-    private func save(_ next: LocalComicShelfIndex) throws {
-        if let loadError { throw loadError }
-        guard next != index else { return }
+    private static func readIndex(at file: URL) throws -> LocalComicShelfIndex {
+        do { return try JSONDecoder().decode(LocalComicShelfIndex.self, from: Data(contentsOf: file)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return LocalComicShelfIndex()
+        }
+    }
+
+    /// Two app instances (for example an installed version and Xcode) may share this container.
+    /// Coordinate the read, change and atomic write of the whole index, not a stale in-memory copy.
+    private func updateIndex<Value>(_ change: (inout LocalComicShelfIndex) throws -> Value) throws -> Value {
         let file = try Self.fileURL()
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(next).write(to: file, options: .atomic)
-        index = next
+        var coordinationError: NSError?
+        var result: Result<(LocalComicShelfIndex, Value), Error>?
+        NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &coordinationError) { url in
+            result = Result {
+                let stored = try Self.readIndex(at: url)
+                var next = stored
+                let value = try change(&next)
+                if next != stored { try JSONEncoder().encode(next).write(to: url, options: .atomic) }
+                return (next, value)
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw CocoaError(.fileWriteUnknown) }
+        let (next, value) = try result.get()
+        if next != index { index = next }
+        if loadError != nil { loadError = nil }
+        return value
     }
 }
