@@ -26,6 +26,15 @@ struct CommunityWebtoonContinuationChecks {
                    && CommunityWebtoonAutoScroll.loadRange(visible: 0...0, pageCount: 0, online: true, isPlaying: true) == nil,
                    "normal online loading does not eagerly mount extra rows; an empty chapter has no load range")
 
+        try expect(CommunityWebtoonContinuation.shouldPreparePreview(pageCount: 20, lastVisible: nil, bridgeVisible: true),
+                   "the seam can prepare its opening before target visibility catches up after a mode switch")
+        try expect(CommunityWebtoonContinuation.shouldPreparePreview(pageCount: 20, lastVisible: 17, bridgeVisible: false),
+                   "scrolling near the end still begins preparation before the bridge appears")
+        try expect(!CommunityWebtoonContinuation.shouldPreparePreview(pageCount: 20, lastVisible: 8, bridgeVisible: false)
+                   && !CommunityWebtoonContinuation.shouldPreparePreview(pageCount: 20, lastVisible: 20, bridgeVisible: false)
+                   && !CommunityWebtoonContinuation.shouldPreparePreview(pageCount: 0, lastVisible: nil, bridgeVisible: true),
+                   "do not preview from mid-chapter, an invalid page ID, or an empty chapter")
+
         let notYet = seam(top: 650)
         try expect(!notYet.showsEndOfArtwork && !notYet.reachedOpening, "the last artwork still extends beyond the viewport")
         let cardEnters = seam(top: 430)

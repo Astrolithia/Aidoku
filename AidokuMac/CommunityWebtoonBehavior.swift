@@ -93,6 +93,15 @@ nonisolated enum CommunityWebtoonContinuation {
         pageCount > 0 && lastVisible == pageCount - 1 && lastLoaded && atScrollEnd
     }
 
+    /// Previewing the next image is safe as soon as the chapter end is near. Actual handoff
+    /// still requires the decoded last page, decoded opening, and a scroll through the seam.
+    static func shouldPreparePreview(pageCount: Int, lastVisible: Int?, bridgeVisible: Bool) -> Bool {
+        guard pageCount > 0 else { return false }
+        if bridgeVisible { return true }
+        guard let lastVisible, (0..<pageCount).contains(lastVisible) else { return false }
+        return lastVisible >= max(0, pageCount - 3)
+    }
+
     struct Seam: Equatable {
         static let interstitialHeight: CGFloat = 96
 
