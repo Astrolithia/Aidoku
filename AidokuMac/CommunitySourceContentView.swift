@@ -737,7 +737,7 @@ struct CommunitySourceContentView: View {
         return Button {
             selectedManga = manga
         } label: {
-            CommunityMangaCover(cover: manga.cover)
+            CommunityMangaCover(cover: manga.cover, workID: .init(sourceID: loaded.source.key, mangaKey: manga.key))
                 .accessibilityHidden(true)
                 .overlay(alignment: .bottomLeading) {
                     Text(manga.title)
@@ -774,7 +774,7 @@ struct CommunitySourceContentView: View {
             selectedManga = manga
         } label: {
             HStack(spacing: 12) {
-                CommunityMangaCover(cover: manga.cover)
+                CommunityMangaCover(cover: manga.cover, workID: .init(sourceID: loaded.source.key, mangaKey: manga.key))
                     .frame(width: 48, height: 72)
                     .accessibilityHidden(true)
 

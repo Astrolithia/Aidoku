@@ -41,6 +41,7 @@ struct CommunityLibraryView: View {
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var history: CommunityReadingHistory
+    @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @Binding var scope: ShelfScope
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
@@ -52,6 +53,7 @@ struct CommunityLibraryView: View {
     @State private var categorySheet: CategorySheet?
     @State private var latestDownloadScope: CommunityLatestDownloadSelectionView.Scope?
     @State private var latestDownloadNotice: String?
+    @State private var coverExportRequest: CommunityCoverExportRequest?
     @State private var selection: Selection?
     @State private var errorMessage: String?
 
@@ -103,6 +105,7 @@ struct CommunityLibraryView: View {
                 }
             }
         }
+        .modifier(CommunityCoverExport(request: $coverExportRequest))
         .onChange(of: updates.latestChapterCheckID) { _, _ in latestDownloadNotice = nil }
         .onChange(of: sources.map(\.id)) { _, sourceIDs in
             if let sourceFilter, !sourceIDs.contains(sourceFilter) { self.sourceFilter = nil }
@@ -510,7 +513,7 @@ struct CommunityLibraryView: View {
             selection = Selection(entry: entry, showsLatestUpdates: chapterFilter == .latestUpdates)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                CommunityMangaCover(cover: entry.cover)
+                CommunityMangaCover(cover: entry.cover, workID: entry.id)
                     .accessibilityHidden(true)
                     .overlay(alignment: .topLeading) {
                         if badgeCount > 0 && !unavailable {
@@ -552,6 +555,12 @@ struct CommunityLibraryView: View {
         .help("\(entry.title) · \(unreadLabel)")
         .accessibilityValue(unreadLabel)
         .contextMenu {
+            let coverURL = coverOverrides.customURL(for: entry.id) ?? CommunityImageURL.coverAddress(entry.cover)
+            Button("保存封面原图…", systemImage: "square.and.arrow.down") {
+                if let coverURL { coverExportRequest = .init(title: entry.title, url: coverURL) }
+            }
+            .disabled(coverURL == nil || coverExportRequest != nil)
+            Divider()
             Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
             if newCount > 0 {
                 Button("清除累计新章提示", systemImage: "checkmark.circle") {

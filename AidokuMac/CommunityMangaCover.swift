@@ -5,6 +5,8 @@ struct CommunityMangaCover: View {
     let cover: String?
     var cornerRadius: CGFloat = 8
     var placeholderFont: Font = .largeTitle
+    var workID: CommunityLibraryEntry.ID? = nil
+    @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     var body: some View {
         CommunityCoverFrame(cornerRadius: cornerRadius) {
@@ -17,7 +19,9 @@ struct CommunityMangaCover: View {
         }
     }
 
-    private var coverURL: URL? { CommunityImageURL.coverAddress(cover) }
+    private var coverURL: URL? {
+        workID.flatMap { coverOverrides.customURL(for: $0) } ?? CommunityImageURL.coverAddress(cover)
+    }
 }
 
 struct CommunityCoverFrame<Artwork: View>: View {

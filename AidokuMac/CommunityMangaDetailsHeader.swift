@@ -10,13 +10,23 @@ struct CommunityMangaDetailsHeader: View {
     var actionForTag: (String) -> (() -> Void)? = { _ in nil }
     var actionForCredit: (CommunityMangaCreditRole, String) -> (() -> Void)? = { _, _ in nil }
     var actionForAuthorInSource: (String) -> (() -> Void)? = { _ in nil }
+    var coverWorkID: CommunityLibraryEntry.ID? = nil
+    var coverFallback: String? = nil
+    var onOpenCover: (() -> Void)? = nil
 
     @State private var showsFullSynopsis = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ComicWorkSummary {
-                CommunityMangaCover(cover: manga.cover)
+                if let onOpenCover {
+                    Button(action: onOpenCover) { coverArtwork.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .help("查看封面大图")
+                        .accessibilityLabel("查看封面大图")
+                } else {
+                    coverArtwork
+                }
             } details: {
                 titleLabel
 
@@ -77,6 +87,11 @@ struct CommunityMangaDetailsHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
+    }
+
+    private var coverArtwork: some View {
+        CommunityMangaCover(cover: CommunityImageURL.coverAddress(manga.cover) == nil ? coverFallback : manga.cover,
+                            workID: coverWorkID ?? .init(sourceID: sourceID, mangaKey: manga.key))
     }
 
     @ViewBuilder

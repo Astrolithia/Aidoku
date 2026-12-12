@@ -42,6 +42,7 @@ struct CommunityChaptersView: View {
     @State private var latestUpdatePlan = CommunityLatestChapterPlan()
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
+    @State private var showsCover = false
     @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
 
     init(loaded: LoadedCommunitySource, manga: AidokuMacRunner.Manga, onBack: @escaping () -> Void) {
@@ -92,7 +93,7 @@ struct CommunityChaptersView: View {
 
     private var backShortcut: KeyboardShortcut? {
         // Only the frontmost detail can go back; a sheet, reader or nested result owns Esc instead.
-        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment,
+        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment, !showsCover,
               !showsVersionSearch, reader.session == nil else { return nil }
         return .cancelAction
     }
@@ -160,7 +161,8 @@ struct CommunityChaptersView: View {
                     CommunityMangaDetailsHeader(
                         manga: details ?? manga, sourceID: mangaID.sourceID, sourceName: libraryEntry.sourceName,
                         actionForTitle: globalSearchAction, actionForTag: tagAction, actionForCredit: creditAction,
-                        actionForAuthorInSource: { sourceCreditAction(.author, $0) }
+                        actionForAuthorInSource: { sourceCreditAction(.author, $0) },
+                        coverWorkID: mangaID, coverFallback: manga.cover, onOpenCover: { showsCover = true }
                     )
                     if showsOfflineList {
                         offlineContinuation(local)
@@ -205,6 +207,10 @@ struct CommunityChaptersView: View {
         }
         .sheet(isPresented: $showsCategoryAssignment) {
             CommunityLibraryCategoryAssignment(entry: libraryEntry, selected: library.categoryIndex.categoryIDs(for: mangaID))
+        }
+        .sheet(isPresented: $showsCover) {
+            CommunityCoverViewer(work: mangaID, title: libraryEntry.title,
+                                 sourceCover: CommunityImageURL.coverAddress(details?.cover) ?? CommunityImageURL.coverAddress(manga.cover))
         }
     }
 

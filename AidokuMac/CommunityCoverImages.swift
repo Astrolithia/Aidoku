@@ -23,6 +23,11 @@ enum CommunityCoverImages {
 
     @concurrent
     private static func fetch(_ url: URL, using session: URLSession) async -> CommunityCoverLoading<CGImage>.Loaded? {
+        if url.isFileURL {
+            guard let data = try? CommunityCoverAsset.readFile(url),
+                  let asset = try? CommunityCoverAsset(data: data, previewLimit: 720) else { return nil }
+            return .init(value: asset.preview, byteCount: asset.preview.bytesPerRow * asset.preview.height)
+        }
         let request = URLRequest(url: url)
         guard let (data, response) = try? await response(for: request, using: session), let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { return nil }
@@ -32,6 +37,36 @@ enum CommunityCoverImages {
         }
         return .init(value: image, byteCount: image.bytesPerRow * image.height,
                      cacheControl: response.value(forHTTPHeaderField: "Cache-Control"))
+    }
+
+    static func original(at url: URL) async throws -> CommunityCoverAsset {
+        try await fetchOriginal(url, using: session)
+    }
+
+    @concurrent private static func fetchOriginal(_ url: URL, using session: URLSession) async throws -> CommunityCoverAsset {
+        try Task.checkCancellation()
+        if url.isFileURL { return try CommunityCoverAsset(data: CommunityCoverAsset.readFile(url)) }
+        guard CommunityImageURL.coverAddress(url.absoluteString) != nil else { throw CommunityCoverAsset.Failure.unavailable }
+        let request = URLRequest(url: url)
+#if DEBUG
+        if CommunityShelfFixture.isActive {
+            let (data, _) = try CommunityShelfFixture.response(for: request)
+            return try CommunityCoverAsset(data: data)
+        }
+#endif
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              CommunityImageURL.coverAddress(http.url?.absoluteString) != nil else { throw CommunityCoverAsset.Failure.unavailable }
+        let limit = CommunityCoverAsset.maxBytes
+        guard response.expectedContentLength <= Int64(limit) else { throw CommunityCoverAsset.Failure.tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw CommunityCoverAsset.Failure.tooLarge }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        return try CommunityCoverAsset(data: data)
     }
 
     nonisolated static func thumbnail(from data: Data) -> CGImage? {
