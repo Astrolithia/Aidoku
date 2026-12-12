@@ -1,3 +1,5 @@
+import AidokuMacRunner
+import Combine
 import SwiftUI
 
 struct CommunityDownloadsView: View {
@@ -5,11 +7,30 @@ struct CommunityDownloadsView: View {
     @Environment(CommunityReaderPresentation.self) private var reader
     @State private var deletionCandidate: CommunityChapterDownload?
     @State private var deletionError: String?
+    @State private var cleanupScope: CommunityDownloadCleanupView.Scope?
+    @State private var cleanupReport: CommunityDownloads.CleanupReport?
+    @State private var sizes: [UUID: CommunityDownloadStorage.Size] = [:]
+    @State private var progressRevision = 0
 
     var body: some View {
+        let _ = progressRevision
+        let ids = downloads.entries.map(\.folderID)
         downloadsList
             .padding()
             .navigationTitle("下载")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("清理已读…", systemImage: "trash") { startCleanup() }
+                        .disabled(downloads.entries.isEmpty || downloads.isCleaningReadDownloads)
+                        .help("选择已读章节，预览并清理其离线副本")
+                }
+            }
+            .task(id: ids) { await measureCopies() }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
+                .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in progressRevision &+= 1 }
+            .sheet(item: $cleanupScope) { scope in
+                CommunityDownloadCleanupView(scope: scope, sizes: $sizes) { cleanupReport = $0 }
+            }
             .alert(
                 "删除下载？",
                 isPresented: Binding(
@@ -29,6 +50,10 @@ struct CommunityDownloadsView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let error = deletionError ?? downloads.storageError {
                 Text(error).foregroundStyle(.red)
+            }
+            if let cleanupReport {
+                Text(cleanupReport.message).foregroundStyle(.secondary)
+                if let failure = cleanupReport.firstFailure { Text(failure).foregroundStyle(.red) }
             }
             if let error = downloads.queueError {
                 Text(error).foregroundStyle(.red)
@@ -96,13 +121,57 @@ struct CommunityDownloadsView: View {
                     }
                     if !downloads.entries.isEmpty {
                         Section("已下载") {
-                            ForEach(downloads.entries) { entry in
-                                downloadedRow(entry)
+                            ForEach(CommunityDownloadWork.grouped(downloads.entries)) { work in
+                                downloadedWork(work)
                             }
                         }
                     }
                 }
                 .listStyle(.inset)
+            }
+        }
+    }
+
+    private func measureCopies() async {
+        let entries = downloads.entries
+        let keys = Set(entries.map(\.folderID))
+        sizes = sizes.filter { keys.contains($0.key) }
+        let requests = entries.compactMap { copy -> CommunityDownloadStorage.Copy? in
+            guard sizes[copy.folderID] == nil, let folder = try? CommunityDownloads.folder(for: copy.folderID) else { return nil }
+            return .init(id: copy.folderID, folder: folder, pageExtensions: copy.pageKinds.map(\.rawValue))
+        }
+        guard !requests.isEmpty else { return }
+        let result = await CommunityDownloadStorage.measure(requests)
+        guard !Task.isCancelled else { return }
+        sizes.merge(result) { _, new in new }
+    }
+
+    private func startCleanup(work: CommunityLibraryEntry.ID? = nil) {
+        deletionError = nil
+        cleanupReport = nil
+        let candidates = downloads.cleanableReadDownloads().filter { work == nil || $0.manga.id == work }
+        cleanupScope = .init(folderIDs: Set(candidates.map(\.folderID)))
+    }
+
+    private func downloadedWork(_ work: CommunityDownloadWork) -> some View {
+        let read = work.copies.filter(\.isRead).count
+        let estimate = CommunityDownloadStorage.estimate(for: work.copies.map(\.folderID), in: sizes)
+        return DisclosureGroup {
+            ForEach(work.copies, id: \.folderID) { copy in downloadedRow(copy) }
+        } label: {
+            HStack(spacing: 10) {
+                CommunityMangaThumbnail(cover: work.entry.cover)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(work.entry.title).lineLimit(2)
+                    Text("\(work.entry.sourceName) · \(work.copies.count.formatted()) 话 · 已读 \(read.formatted()) 话")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(estimate.label).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .contextMenu {
+                Button("清理这部作品的已读下载…", systemImage: "trash") { startCleanup(work: work.id) }
+                    .disabled(downloads.isCleaningReadDownloads)
             }
         }
     }
@@ -115,13 +184,11 @@ struct CommunityDownloadsView: View {
             )
         } label: {
             HStack(spacing: 10) {
-                CommunityMangaThumbnail(cover: entry.manga.cover)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.manga.title).lineLimit(2)
-                    Text("\(entry.chapter.communityDisplayTitle) · \(entry.pageKinds.count) 页")
+                    Text(entry.chapter.communityDisplayTitle).lineLimit(2)
+                    Text("\(entry.pageKinds.count.formatted()) 页 · \(entry.isRead ? "已读" : "未读")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -134,6 +201,7 @@ struct CommunityDownloadsView: View {
             } label: {
                 Label("删除下载…", systemImage: "trash")
             }
+            .disabled(downloads.isCleaningReadDownloads)
         }
     }
 

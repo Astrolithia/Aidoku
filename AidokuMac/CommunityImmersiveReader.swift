@@ -75,6 +75,7 @@ struct CommunityImmersiveReader: View {
         var handoff: CommunityReaderChapterHandoff?
     }
 
+    @EnvironmentObject private var downloads: CommunityDownloads
     @State private var route: ChapterRoute
     @State private var showsTools = false
 
@@ -116,6 +117,13 @@ struct CommunityImmersiveReader: View {
         .navigationTitle(CommunityMangaTitle.cleaned(session.manga.title, sourceID: session.origin.sourceID))
         .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
         .onExitCommand(perform: onClose)
+        .onChange(of: currentCopyID, initial: true) { _, id in downloads.trackReader(session.id, folderID: id) }
+        .onDisappear { downloads.trackReader(session.id, folderID: nil) }
+    }
+
+    private var currentCopyID: UUID? {
+        if case .downloaded(let copy) = route.origin { return copy.folderID }
+        return nil
     }
 
     private func toggleTools() { showsTools.toggle() }

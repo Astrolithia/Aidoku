@@ -33,6 +33,10 @@ struct CommunityChapterDownload: Codable, Identifiable {
 
     var id: CommunityHistoryEntry.ID { .init(manga: manga.id, chapterKey: chapter.key) }
 
+    var isRead: Bool {
+        CommunityChapterProgress(sourceID: manga.sourceID, mangaKey: manga.mangaKey, chapterKey: chapter.key).isCompleted
+    }
+
     func pageFiles(in folder: URL) -> [URL] {
         pageKinds.enumerated().map { $0.element.file(in: folder, at: $0.offset) }
     }
@@ -44,6 +48,20 @@ final class CommunityDownloads: ObservableObject {
         let entry: CommunityLibraryEntry
         let chapters: [AidokuMacRunner.Chapter]
         var id: CommunityLibraryEntry.ID { entry.id }
+    }
+
+    struct CleanupReport {
+        var removed = 0
+        var skipped = 0
+        var failed = 0
+        var firstFailure: String?
+
+        var message: String {
+            var result = "已删除 \(removed.formatted()) 话的离线副本。"
+            if skipped > 0 { result += " 跳过 \(skipped.formatted()) 话（未读、正在使用或副本已变更）。" }
+            if failed > 0 { result += " \(failed.formatted()) 话删除失败。" }
+            return result
+        }
     }
 
     struct QueueItem: Identifiable {
@@ -89,6 +107,8 @@ final class CommunityDownloads: ObservableObject {
     @Published private(set) var storageError: String?
     @Published private(set) var queueError: String?
     @Published private(set) var isPaused = false
+    @Published private(set) var isCleaningReadDownloads = false
+    @Published private var openReaderCopies: [UUID: UUID] = [:]
     @Published private var queue = QueueState()
     private var activeTask: Task<Void, Never>?
     private var queueLoadFailed = false
@@ -180,16 +200,88 @@ final class CommunityDownloads: ObservableObject {
         startNextIfIdle()
     }
 
-    func deleteDownload(folderID: UUID) throws {
-        // Match the exact saved copy: an old confirmation must not delete a re-download.
-        guard entries.contains(where: { $0.folderID == folderID }) else { return }
-        let folder = try Self.folder(for: folderID)
-        do {
-            try FileManager.default.removeItem(at: folder)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile {
-            // The files are already gone; discard the stale listing.
+    func trackReader(_ id: UUID, folderID: UUID?) {
+        if openReaderCopies[id] != folderID { openReaderCopies[id] = folderID }
+    }
+
+    func cleanableReadDownloads(in folderIDs: Set<UUID>? = nil) -> [CommunityChapterDownload] {
+        let reading = Set(openReaderCopies.values)
+        let scheduled = scheduledIDs
+        return entries.filter { entry in
+            (folderIDs?.contains(entry.folderID) ?? true) && !reading.contains(entry.folderID)
+                && !scheduled.contains(entry.id) && !entry.chapter.key.isEmpty && entry.isRead
         }
+    }
+
+    func deleteReadDownloads(_ approved: [UUID]) async -> CleanupReport? {
+        guard !isCleaningReadDownloads else { return nil }
+        isCleaningReadDownloads = true
+        defer { isCleaningReadDownloads = false }
+        var report = CleanupReport()
+        var processed: Set<UUID> = []
+        // Validate and remove each chapter without suspension. Only yield between copies, so a chapter
+        // marked unread or opened in another window since confirmation is protected at removal time.
+        for id in approved where processed.insert(id).inserted {
+            if Task.isCancelled { break }
+            let copy = entries.first(where: { $0.folderID == id })
+            if let copy, copy.isRead, !copy.chapter.key.isEmpty, !openReaderCopies.values.contains(id), !scheduledIDs.contains(copy.id) {
+                do {
+                    let removed = try removeCopy(copy)
+                    entries.removeAll { $0.folderID == id }
+                    if removed { report.removed += 1 } else { report.skipped += 1 }
+                } catch {
+                    report.failed += 1
+                    if report.firstFailure == nil {
+                        report.firstFailure = "\(copy.manga.title) · \(copy.chapter.communityDisplayTitle)：\(error.localizedDescription)"
+                    }
+                }
+            } else {
+                report.skipped += 1
+            }
+            await Task.yield()
+        }
+        return report
+    }
+
+    func deleteDownload(folderID: UUID) throws {
+        guard !isCleaningReadDownloads else { throw RemovalError.cleaning }
+        guard let copy = entries.first(where: { $0.folderID == folderID }) else { return }
+        guard !openReaderCopies.values.contains(folderID), !scheduledIDs.contains(copy.id) else { throw RemovalError.inUse }
+        _ = try removeCopy(copy)
         entries.removeAll { $0.folderID == folderID }
+    }
+
+    private func removeCopy(_ copy: CommunityChapterDownload) throws -> Bool {
+        let folder = try Self.folder(for: copy.folderID)
+        let attributes: URLResourceValues
+        do {
+            attributes = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return false
+        }
+        let parent = try folder.deletingLastPathComponent().resourceValues(forKeys: [.isSymbolicLinkKey])
+        guard parent.isSymbolicLink == false, attributes.isDirectory == true, attributes.isSymbolicLink == false else { throw RemovalError.changedCopy }
+        let manifest = folder.appendingPathComponent("chapter.json")
+        let manifestInfo = try? manifest.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard manifestInfo?.isRegularFile == true, manifestInfo?.isSymbolicLink == false,
+              let bytes = manifestInfo?.fileSize, (1...4 * 1024 * 1024).contains(bytes),
+              let data = try? Data(contentsOf: manifest),
+              let saved = try? JSONDecoder().decode(CommunityChapterDownload.self, from: data),
+              saved.folderID == copy.folderID, saved.id == copy.id else { throw RemovalError.changedCopy }
+        try FileManager.default.removeItem(at: folder)
+        return true
+    }
+
+    private enum RemovalError: LocalizedError {
+        case cleaning, inUse, changedCopy
+
+        var errorDescription: String? {
+            switch self {
+            case .cleaning: "正在清理已读下载，请稍后再试。"
+            case .inUse: "此离线副本正在使用，请先关闭阅读或等待队列完成。"
+            case .changedCopy: "无法确认这份离线副本，未删除。"
+            }
+        }
     }
 
     private func restoreQueue() {
