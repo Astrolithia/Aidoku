@@ -50,6 +50,7 @@ struct CommunitySourceHomeView: View {
         }
     }
 
+    let sourceID: String
     let home: AidokuMacRunner.Home
     let onManga: (AidokuMacRunner.Manga) -> Void
     let onListing: (AidokuMacRunner.Listing) -> Void
@@ -135,7 +136,7 @@ struct CommunitySourceHomeView: View {
                 .contentShape(Rectangle())
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                CommunityMangaCover(cover: link.imageUrl)
+                CommunityMangaCover(cover: link.imageUrl, workID: workID(for: link), fallbackCover: fallbackCover(for: link))
                     .frame(width: 100, height: 150)
                     .accessibilityHidden(true)
                 Text(link.title)
@@ -150,6 +151,16 @@ struct CommunitySourceHomeView: View {
             .contentShape(Rectangle())
             .help(link.title)
         }
+    }
+
+    private func workID(for link: HomeLink) -> CommunityLibraryEntry.ID? {
+        guard case .manga(let manga) = link.value, !manga.key.isEmpty else { return nil }
+        return .init(sourceID: sourceID, mangaKey: manga.key)
+    }
+
+    private func fallbackCover(for link: HomeLink) -> String? {
+        guard case .manga(let manga) = link.value else { return nil }
+        return CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString
     }
 
     private func banner(_ link: HomeLink, width: CGFloat) -> some View {

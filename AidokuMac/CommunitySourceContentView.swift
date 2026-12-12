@@ -532,7 +532,7 @@ struct CommunitySourceContentView: View {
     private var homeContent: some View {
         if let home {
             CommunitySourceHomeView(
-                home: home,
+                sourceID: loaded.source.key, home: home,
                 onManga: { selectedManga = $0 },
                 onListing: { listing in
                     select(.listing(listings.first { $0.id == listing.id } ?? listing))

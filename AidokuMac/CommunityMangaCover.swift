@@ -6,21 +6,25 @@ struct CommunityMangaCover: View {
     var cornerRadius: CGFloat = 8
     var placeholderFont: Font = .largeTitle
     var workID: CommunityLibraryEntry.ID? = nil
+    var fallbackCover: String? = nil
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     var body: some View {
         CommunityCoverFrame(cornerRadius: cornerRadius) {
-            if let coverURL {
-                CommunityCachedCover(url: coverURL, placeholderFont: placeholderFont)
-                    .id(coverURL)
+            if !coverURLs.isEmpty {
+                CommunityCachedCover(urls: coverURLs, placeholderFont: placeholderFont)
+                    .id(coverURLs)
             } else {
                 CommunityCoverPlaceholder(font: placeholderFont)
             }
         }
     }
 
-    private var coverURL: URL? {
-        workID.flatMap { coverOverrides.customURL(for: $0) } ?? CommunityImageURL.coverAddress(cover)
+    private var coverURLs: [URL] {
+        // A broken custom file must not silently become a different, remote cover.
+        if let custom = workID.flatMap({ coverOverrides.customURL(for: $0) }) { return [custom] }
+        var seen = Set<URL>()
+        return [cover, fallbackCover].compactMap(CommunityImageURL.coverAddress).filter { seen.insert($0).inserted }
     }
 }
 
@@ -39,7 +43,7 @@ struct CommunityCoverFrame<Artwork: View>: View {
 }
 
 private struct CommunityCachedCover: View {
-    let url: URL
+    let urls: [URL]
     let placeholderFont: Font
 
     @State private var image: CGImage?
@@ -49,7 +53,7 @@ private struct CommunityCachedCover: View {
         let loader = CommunityCoverImages.shared
         Group {
             // Read the shared cache synchronously when a list recreates this view.
-            if let image = image ?? loader.cached(url) {
+            if let image = image ?? urls.lazy.compactMap({ loader.cached($0) }).first {
                 GeometryReader { proxy in
                     Image(decorative: image, scale: 1).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -62,10 +66,16 @@ private struct CommunityCachedCover: View {
         }
         .task {
             guard image == nil else { return }
-            let loaded = await loader.load(url)
-            guard !Task.isCancelled else { return }
-            image = loaded
-            failed = loaded == nil
+            if let cached = urls.lazy.compactMap({ loader.cached($0) }).first {
+                image = cached
+                return
+            }
+            for url in urls {
+                let loaded = await loader.load(url)
+                guard !Task.isCancelled else { return }
+                if let loaded { image = loaded; return }
+            }
+            failed = true
         }
     }
 }
