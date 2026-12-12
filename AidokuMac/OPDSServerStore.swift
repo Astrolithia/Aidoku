@@ -7,12 +7,16 @@ final class OPDSServerStore: ObservableObject {
     @Published private(set) var isUpdating = false
     private(set) var loadFailed = false
     private let passwords: OPDSPasswordStore
+    private let isFixture: Bool
+    private var fixtureLastServer: String?
+    private static let lastServerKey = "opds.lastConnectedServerID"
 
     init() {
         var fixture = false
 #if DEBUG
         fixture = CommunityShelfFixture.isActive
 #endif
+        isFixture = fixture
         passwords = OPDSPasswordStore(bundleID: Bundle.main.bundleIdentifier ?? "com.astrolithia.AidokuMac", inMemoryOnly: fixture)
         do {
             servers = try JSONDecoder().decode([OPDSSavedServer].self, from: Data(contentsOf: Self.location()))
@@ -20,6 +24,30 @@ final class OPDSServerStore: ObservableObject {
             // A clean install has no saved servers.
         } catch {
             loadFailed = true
+        }
+    }
+
+    var previousServer: OPDSSavedServer? {
+        // Users updating from the first saved-server version have no last-server selection yet.
+        guard let lastServer else { return servers.count == 1 ? servers.first : nil }
+        return servers.first { $0.id.uuidString == lastServer }
+    }
+
+    func recordConnection(to url: URL, username: String) {
+        guard let match = servers.first(where: { $0.matches(url, username: username) }) else { return }
+        lastServer = match.id.uuidString
+    }
+
+    func clearPreviousConnection(to url: URL, username: String) {
+        guard previousServer?.matches(url, username: username) == true else { return }
+        lastServer = "" // A deliberate disconnect is different from a first upgrade.
+    }
+
+    private var lastServer: String? {
+        get { isFixture ? fixtureLastServer : UserDefaults.standard.string(forKey: Self.lastServerKey) }
+        set {
+            if isFixture { fixtureLastServer = newValue }
+            else { UserDefaults.standard.set(newValue, forKey: Self.lastServerKey) }
         }
     }
 
@@ -73,7 +101,9 @@ final class OPDSServerStore: ObservableObject {
         defer { isUpdating = false }
         guard servers.contains(where: { $0.id == id }) else { return }
         try await passwords.forget(id)
+        let wasPrevious = previousServer?.id == id
         try write(servers.filter { $0.id != id })
+        if wasPrevious { lastServer = "" }
     }
 
     private func beginUpdate() throws {

@@ -5,6 +5,7 @@ import Observation
 final class OPDSWorkspace {
     private var sessions: [OPDSWindowSession]
     private(set) var current: OPDSWindowSession
+    private var didRestorePrevious = false
 
     init() {
         let first = OPDSWindowSession()
@@ -14,6 +15,15 @@ final class OPDSWorkspace {
 
     var openSessions: [OPDSWindowSession] {
         sessions.filter { $0.client != nil || $0.isWorking || $0 === current }
+    }
+
+    func restorePreviousConnection(using store: OPDSServerStore) {
+        guard !didRestorePrevious else { return }
+        didRestorePrevious = true
+        guard current.client == nil, !current.isWorking, current.address.isEmpty,
+              let previous = store.previousServer else { return }
+        current.selectServer(previous)
+        if previous.remembersPassword { current.connect(using: store, restoring: true) }
     }
 
     func show(_ session: OPDSWindowSession) {
@@ -33,6 +43,7 @@ final class OPDSWorkspace {
     func newConnection() { editableSession().newServer() }
 
     func close() {
+        didRestorePrevious = false
         for session in sessions { session.disconnect() }
         let first = OPDSWindowSession()
         current = first

@@ -9,6 +9,7 @@ struct OPDSServersView: View {
         let current = workspace.current
         OPDSView(session: current, onShowLocalShelf: onShowLocalShelf)
             .id(current.id)
+            .onAppear { workspace.restorePreviousConnection(using: servers) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {

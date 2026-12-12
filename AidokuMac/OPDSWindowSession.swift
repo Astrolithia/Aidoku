@@ -88,13 +88,14 @@ final class OPDSWindowSession: Identifiable {
         return server.matches(url, username: username)
     }
 
-    func connect(using store: OPDSServerStore) {
+    func connect(using store: OPDSServerStore, restoring: Bool = false) {
         guard work == nil, client == nil else { return }
         guard let url = inputURL, OPDSOrigin(url) != nil else {
             failure = OPDSClient.Failure.address.localizedDescription
             return
         }
-        let save = savesServer
+        // Reconnect is a read-only use of the saved credential, not a save or overwrite.
+        let save = savesServer && !restoring
         if save, OPDSSavedServer.persistableAddress(url) == nil {
             failure = OPDSServerStore.Failure.unsafeAddress.localizedDescription
             return
@@ -104,7 +105,8 @@ final class OPDSWindowSession: Identifiable {
         let typedPassword = password
         let remember = save && remembersPassword && !account.isEmpty
         let selected = store.servers.first(where: canUsePassword(from:))
-        start("正在连接…") { [weak self] in
+        if restoring, selected == nil { return }
+        start(restoring ? "正在恢复 OPDS 连接…" : "正在连接…") { [weak self] in
             var secret = typedPassword
             if secret.isEmpty, let selected {
                 guard let saved = try await store.password(for: selected) else { throw ServerConnectionFailure.passwordMissing }
@@ -128,7 +130,13 @@ final class OPDSWindowSession: Identifiable {
                 self.route = [Page(feed: feed, directory: directory, isCatalogueRoot: true)]
                 self.password = ""
                 if save {
+                    // The metadata can already be saved even when permission to store the password is denied.
+                    defer {
+                        if !Task.isCancelled { store.recordConnection(to: url, username: account) }
+                    }
                     try await store.save(address: url, username: account, name: title, rememberedPassword: remember ? secret : nil)
+                } else if !restoring, selectedServerID != nil {
+                    store.recordConnection(to: url, username: account)
                 }
             } catch {
                 // Saving a profile is optional and must not disconnect an already verified session.
@@ -242,7 +250,9 @@ final class OPDSWindowSession: Identifiable {
 
     func cancelWork() { work?.cancel() }
 
-    func disconnect() {
+    func disconnect(using store: OPDSServerStore? = nil) {
+        // A window close ends the live session but still allows opted-in reconnection next time.
+        if let store, let connectedAddress { store.clearPreviousConnection(to: connectedAddress, username: connectedAccount) }
         cancelWork()
         downloads.reset()
         client?.disconnect()

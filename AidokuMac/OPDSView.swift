@@ -86,7 +86,7 @@ struct OPDSView: View {
                         Toggle("将密码存入 macOS 钥匙串", isOn: $session.remembersPassword)
                             .disabled(session.username.isEmpty)
                     }
-                    Text("支持 OPDS 1.x 和 HTTP Basic。未勾选保存密码时，密码仅在当前连接中使用。")
+                    Text("支持 OPDS 1.x 和 HTTP Basic。密码默认不保存；存入钥匙串后，首次打开 OPDS 时可自动恢复上次连接。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("连接", systemImage: "link") { session.connect(using: servers) }
@@ -196,7 +196,7 @@ struct OPDSView: View {
                             .disabled(session.isWorking)
                     }
                 }
-                Button("断开连接", action: session.disconnect)
+                Button("断开连接") { session.disconnect(using: servers) }
                     .buttonStyle(.glass)
             }
             if let directory = page.directory, isVolumeDetail(page) {
