@@ -444,6 +444,18 @@ struct CommunitySourceContentView: View {
     }
 
     private func refreshAfterSessionChange() {
+        if loaded.source.key == CommunityWenkuLogin.sourceID {
+            // Home recommendations may have degraded while account-only detail pages were blocked.
+            if tab == .home {
+                home = nil
+                retryHome()
+                return
+            }
+            if case .listing(let listing) = tab {
+                start(.listing(listing))
+                return
+            }
+        }
         if loaded.source.key == CommunityZaimanhuaLogin.sourceID,
            case .listing(let listing) = tab, listing.id == "subscribe" {
             // A guest's subscription list can come back empty rather than as an error.
@@ -533,6 +545,7 @@ struct CommunitySourceContentView: View {
         if let home {
             CommunitySourceHomeView(
                 sourceID: loaded.source.key, home: home,
+                isEnabled: selectedManga == nil && !showsSettings && !showsSearchPreset,
                 onManga: { selectedManga = $0 },
                 onListing: { listing in
                     select(.listing(listings.first { $0.id == listing.id } ?? listing))

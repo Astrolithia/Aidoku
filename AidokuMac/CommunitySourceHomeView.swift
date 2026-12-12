@@ -10,6 +10,8 @@ struct CommunitySourceHomeView: View {
         let links: [HomeLink]
         let listing: AidokuMacRunner.Listing?
         let bannerAspect: CGFloat?
+        var featured: [AidokuMacRunner.Manga]? = nil
+        var autoScrollInterval: TimeInterval? = nil
 
         init?(_ component: AidokuMacRunner.HomeComponent) {
             title = component.title
@@ -23,8 +25,10 @@ struct CommunitySourceHomeView: View {
                 } else {
                     bannerAspect = 2.0
                 }
-            case .bigScroller(let entries, _):
-                links = entries.map { $0.intoLink() }
+            case .bigScroller(let entries, let interval):
+                links = []
+                featured = entries
+                autoScrollInterval = interval
                 listing = nil
                 bannerAspect = nil
             case .scroller(let entries, let destination), .mangaList(_, _, let entries, let destination):
@@ -46,12 +50,13 @@ struct CommunitySourceHomeView: View {
             case .filters:
                 return nil
             }
-            guard !links.isEmpty else { return nil }
+            guard !links.isEmpty || featured?.isEmpty == false else { return nil }
         }
     }
 
     let sourceID: String
     let home: AidokuMacRunner.Home
+    var isEnabled = true
     let onManga: (AidokuMacRunner.Manga) -> Void
     let onListing: (AidokuMacRunner.Listing) -> Void
 
@@ -93,15 +98,20 @@ struct CommunitySourceHomeView: View {
                     }
                 }
             }
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(shelf.links.indices, id: \.self) { index in
-                        let link = shelf.links[index]
-                        homeTile(link, bannerAspect: shelf.bannerAspect)
+            if let entries = shelf.featured {
+                CommunityHomeBigScroller(sourceID: sourceID, entries: entries, autoScrollInterval: shelf.autoScrollInterval,
+                                         isEnabled: isEnabled, onManga: onManga)
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 10) {
+                        ForEach(shelf.links.indices, id: \.self) { index in
+                            let link = shelf.links[index]
+                            homeTile(link, bannerAspect: shelf.bannerAspect)
+                        }
                     }
                 }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
     }
 

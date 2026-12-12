@@ -67,7 +67,20 @@ enum CommunityShelfAcceptance {
 
 private nonisolated struct FixtureRunner: AidokuMacRunner.Runner {
     let source: CommunityShelfFixture.Source
-    let features = SourceFeatures()
+    let features = SourceFeatures(providesHome: true)
+
+    func getHome() async throws -> Home {
+        let books = CommunityShelfFixture.Book.allCases.filter { $0.source == source && $0 != .missingOriginal }
+        let entries = books.enumerated().map { index, book in
+            Manga(sourceKey: source.rawValue, key: book.rawValue, title: book.title, cover: book.coverURL?.absoluteString,
+                  authors: ["模拟作者"], description: index == 0 ? "这是生成的推荐样例，展示原生大封面、作者、简介和标签。点击推荐会打开同一作品，不访问真实图源。" : nil,
+                  tags: index == 0 ? ["标签一", "较长的示例标签", "生成样例"] : nil)
+        }
+        return Home(components: [
+            HomeComponent(title: "推荐大轮播", value: .bigScroller(entries: entries, autoScrollInterval: 5)),
+            HomeComponent(title: "普通封面书架", value: .scroller(entries: entries.map { $0.intoLink() }))
+        ])
+    }
 
     func getSearchMangaList(query: String?, page: Int, filters: [FilterValue]) async throws -> MangaPageResult {
         let entries = CommunityShelfFixture.Book.allCases.filter { book in
