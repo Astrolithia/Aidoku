@@ -737,7 +737,7 @@ struct CommunityPageView: View {
     private func turnPage(from visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) {
         let index = destination(from: visibleSpread, by: offset)
         guard pages.indices.contains(index) else {
-            if offset > 0, visibleSpread == 0...0 { advanceSinglePageChapter() }
+            advanceFromPagedEnd(visibleSpread, by: offset)
             return
         }
         pendingChapterTurn = nil
@@ -751,6 +751,14 @@ struct CommunityPageView: View {
         }
         // The actual adjacent page remains the anchor if decoding later changes the pairing.
         pageIndex = index
+    }
+
+    private func advanceFromPagedEnd(_ visibleSpread: ClosedRange<Int>, by offset: Int) {
+        guard let displayedSpread, displayedSpread.indices == visibleSpread,
+              CommunityMangaTurnInput.canAdvanceChapter(from: visibleSpread, pageCount: pages.count, offset: offset,
+                isLoaded: visibleSpread.allSatisfy { if case .success? = displayedSpread.content[$0] { true } else { false } })
+        else { return }
+        if !advanceSinglePageChapter() { selectNextChapter() }
     }
 
     private func clearTurns() {
@@ -829,15 +837,6 @@ struct CommunityPageView: View {
         guard let motion = CommunityReaderKeyboard.motion(for: event) else { return false }
         // Holding a key must not start a stream of chapter-page requests.
         if event.isARepeat { return true }
-
-        if motion == .screenDown, indices.upperBound == pages.count - 1 {
-            if advanceSinglePageChapter() { return true }
-            if let displayedSpread, displayedSpread.indices == indices,
-               indices.allSatisfy({ if case .success? = displayedSpread.content[$0] { true } else { false } }) {
-                selectNextChapter()
-            }
-            return true
-        }
 
         let offset = switch motion {
         case .left: leadingPageOffset

@@ -115,6 +115,15 @@ struct CommunityMangaTurnChecks {
                    "portrait edges remain clickable even inside the middle of a wide window")
         try expect(CommunityMangaTurnInput.clickSide(at: 600, in: artwork) == nil,
                    "clicking the center still belongs to the reader tools")
+        let rtlForward = CommunityMangaTurnInput.Side.left.pageOffset(rightToLeft: true)
+        let ltrForward = CommunityMangaTurnInput.Side.right.pageOffset(rightToLeft: false)
+        try expect(CommunityMangaTurnInput.canAdvanceChapter(from: 7...8, pageCount: 9, offset: rtlForward, isLoaded: true)
+                   && CommunityMangaTurnInput.canAdvanceChapter(from: 8...8, pageCount: 9, offset: ltrForward, isLoaded: true),
+                   "the forward edge on a loaded final single or double spread advances in either reading direction")
+        try expect(!CommunityMangaTurnInput.canAdvanceChapter(from: 6...7, pageCount: 9, offset: 1, isLoaded: true)
+                   && !CommunityMangaTurnInput.canAdvanceChapter(from: 7...8, pageCount: 9, offset: 1, isLoaded: false)
+                   && !CommunityMangaTurnInput.canAdvanceChapter(from: 7...8, pageCount: 9, offset: -1, isLoaded: true),
+                   "a nonfinal spread, unloaded page, or backward action cannot advance chapters")
         try expect(CommunityMangaTurnInput.dragSide(horizontal: -16, vertical: 4) == .right
                    && CommunityMangaTurnInput.dragSide(horizontal: 20, vertical: -8) == .left,
                    "drag direction chooses the physical edge in either direction")

@@ -20,6 +20,10 @@ nonisolated enum CommunityMangaTurnInput {
         return nil
     }
 
+    static func canAdvanceChapter(from spread: ClosedRange<Int>, pageCount: Int, offset: Int, isLoaded: Bool) -> Bool {
+        offset > 0 && isLoaded && pageCount > 0 && spread.lowerBound >= 0 && spread.upperBound == pageCount - 1
+    }
+
     static func dragSide(horizontal: CGFloat, vertical: CGFloat) -> Side? {
         guard abs(horizontal) >= 10, abs(horizontal) > abs(vertical) * 1.25 else { return nil }
         return horizontal < 0 ? .right : .left
