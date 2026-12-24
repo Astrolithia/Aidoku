@@ -22,8 +22,8 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: xcode-27
-    timeout-minutes: 30
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     outputs:
       artifact_name: ${{ steps.package.outputs.name }}
       commit: ${{ steps.package.outputs.commit }}
@@ -54,13 +54,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for candidate in /Applications/Xcode_27.app/Contents/Developer /Applications/Xcode_26.app/Contents/Developer; do
-            if [[ -d "$candidate" ]]; then
-              export DEVELOPER_DIR="$candidate"
-              printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
-              break
+          ls -d /Applications/Xcode*.app || true
+          selected=''
+          best_major=0
+          best_minor=-1
+          for app in /Applications/Xcode*.app; do
+            [[ -d "$app/Contents/Developer" ]] || continue
+            dev="$app/Contents/Developer"
+            sdk=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)
+            [[ -n "$sdk" ]] || continue
+            major=${sdk%%.*}
+            rest=${sdk#*.}
+            minor=${rest%%.*}
+            [[ "$minor" == "$sdk" ]] && minor=0
+            if (( major > best_major || (major == best_major && minor > best_minor) )); then
+              best_major=$major
+              best_minor=$minor
+              selected="$dev"
             fi
           done
+          if [[ -n "$selected" ]]; then
+            export DEVELOPER_DIR="$selected"
+            printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf 'iOS SDK: %s\n' "$sdk"
