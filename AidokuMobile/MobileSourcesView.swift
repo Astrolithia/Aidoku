@@ -5,6 +5,7 @@ struct MobileSourcesView: View {
     private enum Scope: String, CaseIterable {
         case installed = "已安装"
         case catalog = "社区目录"
+        case opds = "OPDS"
     }
 
     @State private var scope: Scope = .installed
@@ -33,6 +34,8 @@ struct MobileSourcesView: View {
                     installedList
                 case .catalog:
                     catalogList
+                case .opds:
+                    MobileOPDSView()
                 }
             }
         }

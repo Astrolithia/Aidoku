@@ -49,7 +49,7 @@ final class OPDSClient {
     }
 
     private func loadCatalogue(at url: URL) async throws -> (feed: OPDSCatalogue, cacheControl: String?) {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive {
             return (try OPDSAcceptance.catalogue(at: url, signedIn: delegate.isFixtureLogin), nil)
         }
@@ -104,7 +104,7 @@ final class OPDSClient {
     }
 
     private func fetchCover(at url: URL) async -> CommunityCoverLoading<CGImage>.Loaded? {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive {
             guard let data = try? OPDSAcceptance.cover(at: url, signedIn: delegate.isFixtureLogin),
                   let image = await Self.decodeCover(data) else { return nil }
@@ -140,7 +140,7 @@ final class OPDSClient {
 
     func download(_ acquisition: OPDSAcquisition) async throws -> URL {
         guard var route = OPDSDownloadRoute(url: acquisition.url, origin: origin) else { throw Failure.address }
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { try await Task.sleep(for: .seconds(3)) }
 #endif
         while true {
@@ -163,7 +163,7 @@ final class OPDSClient {
     }
 
     private func downloadStep(_ route: OPDSDownloadRoute, format: OPDSAcquisition.Format) async throws -> (URL?, HTTPURLResponse) {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive {
             return try OPDSAcceptance.downloadStep(at: route.url, format: format, signedIn: route.usesCredentials && delegate.isFixtureLogin)
         }
@@ -242,7 +242,7 @@ private nonisolated final class OPDSRequestDelegate: NSObject, URLSessionDownloa
         self.password = password
     }
 
-#if DEBUG
+#if os(macOS) && DEBUG
     var isFixtureLogin: Bool { username == "demo" && password == "demo" }
 #endif
 

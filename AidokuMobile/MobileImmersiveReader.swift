@@ -5,11 +5,13 @@ import UIKit
 enum MobileReaderOrigin {
     case online(LoadedCommunitySource)
     case downloaded(CommunityChapterDownload)
+    case local(document: LocalComicDocument, shelfID: UUID?, groupID: UUID?)
 
     var sourceID: String {
         switch self {
         case .online(let loaded): loaded.source.key
         case .downloaded(let copy): copy.manga.sourceID
+        case .local: LocalComicDocument.sourceID
         }
     }
 
@@ -17,12 +19,18 @@ enum MobileReaderOrigin {
         switch self {
         case .online(let loaded): loaded.source.name
         case .downloaded(let copy): copy.manga.sourceName
+        case .local: "本地书架"
         }
     }
 
     var downloadFolderID: UUID? {
         if case .downloaded(let copy) = self { return copy.folderID }
         return nil
+    }
+
+    var isLocal: Bool {
+        if case .local = self { return true }
+        return false
     }
 }
 
@@ -187,6 +195,8 @@ struct MobileImmersiveReader: View {
                         mangaKey: manga.key,
                         chapter: activeChapter,
                         rawText: text,
+                        initialOffsetOverride: localInitialTextOffset,
+                        onTextOffsetChange: recordLocalTextOffsetIfNeeded,
                         onToggleTools: toggleTools,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最新一章") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一章") }
@@ -256,6 +266,12 @@ struct MobileImmersiveReader: View {
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                        } else if activeOrigin.isLocal {
+                            Text("本地")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.secondary.opacity(0.22)))
                         }
                     }
                     Text(activeChapter.communityDisplayTitle)
@@ -492,6 +508,16 @@ struct MobileImmersiveReader: View {
         }
     }
 
+    private var localInitialTextOffset: Int? {
+        guard case .local(let document, let shelfID, _) = activeOrigin else { return nil }
+        return LocalComicReadingPosition.textOffset(url: document.url, shelfID: shelfID)
+    }
+
+    private func recordLocalTextOffsetIfNeeded(_ offset: Int) {
+        guard case .local(let document, let shelfID, let groupID) = activeOrigin else { return }
+        LocalComicReadingPosition.recordText(offset, url: document.url, shelfID: shelfID, groupID: groupID)
+    }
+
     private func loadActiveChapter() async {
         isLoadingChapter = true
         loadError = nil
@@ -504,6 +530,21 @@ struct MobileImmersiveReader: View {
         rotations = progress.pageRotations
 
         switch activeOrigin {
+        case .local(let document, let shelfID, let groupID):
+            if let text = document.novelText {
+                novelText = text
+                isLoadingChapter = false
+                return
+            }
+            let localSource = MobileReaderPageSource.local(document: document, shelfID: shelfID, groupID: groupID)
+            pageSource = localSource
+            currentIndex = LocalComicReadingPosition.resume(url: document.url, shelfID: shelfID, pageCount: document.pageCount)
+            if (overrides.mode ?? mangaPrefs.mode) == .automatic,
+               case .image(let firstImage) = try? await localSource.loadPage(at: 0, chapterKey: activeChapter.key, preloader: preloader) {
+                detectedAutoMode = CommunityMangaLayoutRules.detectMode(in: [firstImage.pixelSize])
+            }
+            isLoadingChapter = false
+
         case .downloaded(let copy):
             history.record(manga: copy.manga, chapter: activeChapter)
             do {

@@ -152,7 +152,7 @@ private struct MobileSettingsView: View {
 
             Section("功能进度") {
                 LabeledContent("第一期（M1–M4 核心闭环）", value: "全部完成")
-                LabeledContent("第二期（本地书架 / OPDS / 封面）", value: "待推进")
+                LabeledContent("第二期（M5–M7 本地书架 / OPDS / 自定义封面）", value: "全部完成")
             }
         }
         .navigationTitle("设置")

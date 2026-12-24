@@ -24,6 +24,7 @@ struct MobileMangaDetailView: View {
     @State private var onlyUnread = false
     @State private var onlyOffline = false
     @State private var showsCategorySheet = false
+    @State private var showsCoverEditor = false
     @State private var progressRevision = 0
     @State private var readingChapter: AidokuMacRunner.Chapter?
     @State private var downloadNotice: String?
@@ -124,7 +125,14 @@ struct MobileMangaDetailView: View {
         .navigationTitle(displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showsCoverEditor = true
+                } label: {
+                    Image(systemName: "photo")
+                }
+                .accessibilityLabel("预览或替换封面")
+
                 if loadedSource != nil && !chapters.isEmpty {
                     Menu {
                         Button("下载所有未读章节", systemImage: "arrow.down.circle") {
@@ -160,6 +168,14 @@ struct MobileMangaDetailView: View {
                 MobileCategoryAssignmentSheet(entry: entry)
             }
         }
+        .sheet(isPresented: $showsCoverEditor) {
+            MobileCoverEditorSheet(
+                title: displayTitle,
+                workID: workID,
+                remoteCoverURL: manga.cover,
+                fallbackCoverURL: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString
+            )
+        }
         .fullScreenCover(item: Binding(
             get: { readingChapter.map(MobileChapterPreviewItem.init) },
             set: { if $0 == nil { readingChapter = nil; progressRevision &+= 1 } }
@@ -179,14 +195,19 @@ struct MobileMangaDetailView: View {
     private var headerView: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 14) {
-                CommunityMangaCover(
-                    cover: manga.cover,
-                    cornerRadius: 10,
-                    placeholderFont: .title2,
-                    workID: workID,
-                    fallbackCover: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString
-                )
-                .frame(width: 104, height: 156)
+                Button {
+                    showsCoverEditor = true
+                } label: {
+                    CommunityMangaCover(
+                        cover: manga.cover,
+                        cornerRadius: 10,
+                        placeholderFont: .title2,
+                        workID: workID,
+                        fallbackCover: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString
+                    )
+                    .frame(width: 104, height: 156)
+                }
+                .buttonStyle(.plain)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(displayTitle)

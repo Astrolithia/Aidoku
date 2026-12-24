@@ -178,17 +178,53 @@ final class LocalComicShelf: ObservableObject {
         if removed.managedArchive == true, let file = try? Self.managedURL(for: removed) { try? FileManager.default.removeItem(at: file) }
     }
 
+#if os(iOS)
+    /// Import a user-selected or Files-shared CBZ/ZIP/EPUB as a managed copy inside the app sandbox
+    /// so iOS never revokes file access after relaunch.
+    func importLocalArchive(from sourceURL: URL) async throws -> Entry {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+        let ext = sourceURL.pathExtension.lowercased()
+        let isEPUB = ext == "epub"
+        let doc = try await LocalComicDocument.open(url: sourceURL, managed: true, coverOnly: false)
+        var newFile: URL?
+        do {
+            let created: Entry = try updateIndex { next in
+                let entry = next.insert(title: doc.title, bookmark: Data(), managedArchive: true, managedEPUB: isEPUB)
+                let destination = try Self.managedURL(for: entry)
+                let files = FileManager.default
+                try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try files.copyItem(at: sourceURL, to: destination)
+                newFile = destination
+                return entry
+            }
+            return created
+        } catch {
+            if let newFile { try? FileManager.default.removeItem(at: newFile) }
+            throw error
+        }
+    }
+#endif
+
     static func bookmark(for url: URL) throws -> Data {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
+#if os(macOS)
         return try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                                     includingResourceValuesForKeys: nil, relativeTo: nil)
+#else
+        return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+#endif
     }
 
     static func resolve(_ data: Data) throws -> (url: URL, isStale: Bool) {
         var isStale = false
+#if os(macOS)
         let url = try URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI, .withoutMounting],
                           relativeTo: nil, bookmarkDataIsStale: &isStale)
+#else
+        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
+#endif
         return (url, isStale)
     }
 

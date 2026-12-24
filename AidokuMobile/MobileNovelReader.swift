@@ -7,6 +7,8 @@ struct MobileNovelReader: View {
     let mangaKey: String
     let chapter: AidokuMacRunner.Chapter
     let rawText: String
+    var initialOffsetOverride: Int? = nil
+    var onTextOffsetChange: ((Int) -> Void)? = nil
     let onToggleTools: () -> Void
     let onNextChapter: () -> Void
     let onPreviousChapter: () -> Void
@@ -38,7 +40,11 @@ struct MobileNovelReader: View {
                     initialUTF16Offset: currentOffset,
                     onProgress: { offset, reachedEnd in
                         currentOffset = offset
-                        progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+                        if let onTextOffsetChange {
+                            onTextOffsetChange(offset)
+                        } else {
+                            progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+                        }
                     },
                     onToggleTools: onToggleTools
                 )
@@ -107,7 +113,8 @@ struct MobileNovelReader: View {
             }
         }
         .onAppear {
-            currentOffset = max(0, min(progress.savedTextOffset, rawText.utf16.count))
+            let saved = initialOffsetOverride ?? progress.savedTextOffset
+            currentOffset = max(0, min(saved, rawText.utf16.count))
         }
     }
 
@@ -176,7 +183,11 @@ struct MobileNovelReader: View {
         guard pageRanges.indices.contains(currentPageIndex) else { return }
         let offset = pageRanges[currentPageIndex].location
         currentOffset = offset
-        progress.recordTextPosition(offset, reachedEnd: currentPageIndex == pageRanges.count - 1)
+        if let onTextOffsetChange {
+            onTextOffsetChange(offset)
+        } else {
+            progress.recordTextPosition(offset, reachedEnd: currentPageIndex == pageRanges.count - 1)
+        }
     }
 
     private static func paginate(_ attributed: NSAttributedString, in pageSize: CGSize) -> [NSRange] {

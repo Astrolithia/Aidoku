@@ -5,11 +5,13 @@ import UIKit
 enum MobileReaderPageSource {
     case online(source: AidokuMacRunner.Source, pages: [AidokuMacRunner.Page])
     case downloaded(copy: CommunityChapterDownload, folder: URL)
+    case local(document: LocalComicDocument, shelfID: UUID?, groupID: UUID?)
 
     var count: Int {
         switch self {
         case .online(_, let pages): pages.count
         case .downloaded(let copy, _): copy.pageKinds.count
+        case .local(let document, _, _): document.pageCount
         }
     }
 
@@ -17,6 +19,7 @@ enum MobileReaderPageSource {
         switch self {
         case .online(let source, _): source.key
         case .downloaded(let copy, _): copy.manga.sourceID
+        case .local: LocalComicDocument.sourceID
         }
     }
 
@@ -37,6 +40,22 @@ enum MobileReaderPageSource {
             return try await Task.detached(priority: .userInitiated) {
                 try kind.read(from: file)
             }.value
+        case .local(let document, _, _):
+            let data = try await document.pageData(at: index)
+            guard let image = ReaderPlatformImage(imageData: data) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return .image(image)
+        }
+    }
+
+    func recordDisplayedPage(_ pageIndex: Int, mangaKey: String, chapterKey: String) {
+        switch self {
+        case .local(let document, let shelfID, let groupID):
+            LocalComicReadingPosition.record(pageIndex, url: document.url, shelfID: shelfID, groupID: groupID)
+        case .online, .downloaded:
+            let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapterKey)
+            progress.recordDisplayedPage(pageIndex, pageCount: count, marksCompletion: true, isImageChapter: true)
         }
     }
 }
@@ -309,8 +328,7 @@ struct MobileMangaPagedReader: View {
 
     private func recordProgress(for spread: ClosedRange<Int>) {
         guard pageCount > 0 else { return }
-        let progress = CommunityChapterProgress(sourceID: pageSource.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
-        progress.recordDisplayedPage(spread.upperBound, pageCount: pageCount, marksCompletion: true, isImageChapter: true)
+        pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapterKey: chapter.key)
     }
 
     private struct LoadKey: Equatable {

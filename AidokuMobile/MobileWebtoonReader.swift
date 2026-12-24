@@ -260,8 +260,7 @@ struct MobileWebtoonReader: View {
             currentIndex = high
             onCurrentImageChange(images[high])
         }
-        let progress = CommunityChapterProgress(sourceID: pageSource.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
-        progress.recordDisplayedPage(high, pageCount: pageCount, marksCompletion: true, isImageChapter: true)
+        pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapterKey: chapter.key)
 
         if let source = pageSource.onlineSource {
             preloader.updateWindow(

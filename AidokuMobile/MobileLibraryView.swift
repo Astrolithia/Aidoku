@@ -2,12 +2,18 @@ import AidokuMacRunner
 import SwiftUI
 
 struct MobileLibraryView: View {
+    private enum ShelfScope: String, CaseIterable {
+        case community = "社区书库"
+        case local = "本地书架"
+    }
+
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
+    @State private var shelfScope: ShelfScope = .community
     @State private var searchText = ""
     @State private var selectedCategoryID: UUID?
     @State private var selectedSourceID: String?
@@ -25,8 +31,19 @@ struct MobileLibraryView: View {
         let displayedEntries = filteredEntries()
         let unreadCounts = libraryUpdates.unreadCounts(for: displayedEntries.map(\.id))
 
-        Group {
-            if let error = library.loadError {
+        VStack(spacing: 0) {
+            Picker("书库范围", selection: $shelfScope) {
+                ForEach(ShelfScope.allCases, id: \.self) { scope in
+                    Text(scope.rawValue).tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+
+            if shelfScope == .local {
+                MobileLocalShelfView(searchText: $searchText)
+            } else if let error = library.loadError {
                 ContentUnavailableView(
                     "无法读取书库",
                     systemImage: "exclamationmark.triangle",
@@ -94,7 +111,7 @@ struct MobileLibraryView: View {
             }
         }
         .navigationTitle("书库")
-        .searchable(text: $searchText, prompt: "筛选书库作品")
+        .searchable(text: $searchText, prompt: shelfScope == .local ? "搜索本地漫画或 EPUB" : "筛选书库作品")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 NavigationLink {

@@ -8,6 +8,8 @@ struct AidokuMobileApp: App {
     @StateObject private var libraryUpdates = CommunityLibraryUpdates()
     @StateObject private var downloads = CommunityDownloads()
     @StateObject private var coverOverrides = CommunityCoverOverrides()
+    @StateObject private var localShelf = LocalComicShelf()
+    @StateObject private var opdsServers = OPDSServerStore()
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +19,8 @@ struct AidokuMobileApp: App {
                 .environmentObject(libraryUpdates)
                 .environmentObject(downloads)
                 .environmentObject(coverOverrides)
+                .environmentObject(localShelf)
+                .environmentObject(opdsServers)
                 .onAppear {
                     libraryUpdates.scheduleStartupCheck(in: library)
                 }
