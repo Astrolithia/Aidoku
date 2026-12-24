@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     outputs:
       artifact_name: ${{ steps.package.outputs.name }}
@@ -50,15 +50,17 @@ jobs:
             exit 1
           fi
 
-      - name: Select Xcode 27
+      - name: Select Xcode 26+
         shell: bash
         run: |
           set -euo pipefail
-          preferred=/Applications/Xcode_27.app/Contents/Developer
-          if [[ -d "$preferred" ]]; then
-            export DEVELOPER_DIR="$preferred"
-            printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
+          for candidate in /Applications/Xcode_27.app/Contents/Developer /Applications/Xcode_26.app/Contents/Developer; do
+            if [[ -d "$candidate" ]]; then
+              export DEVELOPER_DIR="$candidate"
+              printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              break
+            fi
+          done
           xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf 'iOS SDK: %s\n' "$sdk"
