@@ -5,6 +5,7 @@ struct MobileLibraryView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
+    @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     @State private var searchText = ""
@@ -151,6 +152,12 @@ struct MobileLibraryView: View {
                     if !libraryUpdates.chapterCheckFailures.isEmpty {
                         Button("重试失败的更新检查", systemImage: "arrow.clockwise.circle") {
                             Task { await libraryUpdates.retryFailedChapterChecks(in: library) }
+                        }
+                    }
+
+                    if let report = libraryUpdates.latestChapterCheck, !report.newChaptersByWork.isEmpty {
+                        Button("批量下载本次新未读章节", systemImage: "arrow.down.circle") {
+                            enqueueLatestNewChapters()
                         }
                     }
 
@@ -322,6 +329,27 @@ struct MobileLibraryView: View {
             try library.remove(entry.id)
         } catch {
             feedback = error.localizedDescription
+        }
+    }
+
+    private func enqueueLatestNewChapters() {
+        var batches: [CommunityDownloads.Chapters] = []
+        for entry in library.entries {
+            let newChapters = libraryUpdates.latestReadableNewChapters(for: entry.id).filter { chapter in
+                !CommunityChapterProgress(sourceID: entry.sourceID, mangaKey: entry.mangaKey, chapterKey: chapter.key).isCompleted
+            }
+            if !newChapters.isEmpty {
+                batches.append(.init(entry: entry, chapters: newChapters))
+            }
+        }
+        guard !batches.isEmpty else {
+            feedback = "本次检查出的新章节均已读或暂无可下载章节。"
+            return
+        }
+        if let added = downloads.enqueue(batches) {
+            feedback = added > 0 ? "已将 \(added) 话新未读章节加入离线下载队列。" : "新章节均已离线或在下载队列中。"
+        } else {
+            feedback = "无法写入下载队列，请检查存储后重试。"
         }
     }
 }

@@ -2,12 +2,50 @@ import AidokuMacRunner
 import SwiftUI
 import UIKit
 
+enum MobileReaderPageSource {
+    case online(source: AidokuMacRunner.Source, pages: [AidokuMacRunner.Page])
+    case downloaded(copy: CommunityChapterDownload, folder: URL)
+
+    var count: Int {
+        switch self {
+        case .online(_, let pages): pages.count
+        case .downloaded(let copy, _): copy.pageKinds.count
+        }
+    }
+
+    var sourceID: String {
+        switch self {
+        case .online(let source, _): source.key
+        case .downloaded(let copy, _): copy.manga.sourceID
+        }
+    }
+
+    var onlineSource: AidokuMacRunner.Source? {
+        if case .online(let source, _) = self { return source }
+        return nil
+    }
+
+    func loadPage(at index: Int, chapterKey: String, preloader: CommunityReaderPreloader) async throws -> CommunityReaderPage {
+        switch self {
+        case .online(let source, let pages):
+            guard pages.indices.contains(index) else { throw CocoaError(.fileReadNoSuchFile) }
+            return try await preloader.page(pages[index], at: index, chapterKey: chapterKey, source: source)
+        case .downloaded(let copy, let folder):
+            guard copy.pageKinds.indices.contains(index) else { throw CocoaError(.fileReadNoSuchFile) }
+            let kind = copy.pageKinds[index]
+            let file = kind.file(in: folder, at: index)
+            return try await Task.detached(priority: .userInitiated) {
+                try kind.read(from: file)
+            }.value
+        }
+    }
+}
+
 struct MobileMangaPagedReader: View {
-    let source: AidokuMacRunner.Source
+    let pageSource: MobileReaderPageSource
     let manga: AidokuMacRunner.Manga
     let chapter: AidokuMacRunner.Chapter
     let nextChapter: AidokuMacRunner.Chapter?
-    let pages: [AidokuMacRunner.Page]
     let preloader: CommunityReaderPreloader
     let rightToLeft: Bool
     let pagedLayout: CommunityMangaPreferences.PagedLayout
@@ -30,12 +68,14 @@ struct MobileMangaPagedReader: View {
     @State private var retryNonce = 0
     @State private var swipeOffset: CGFloat = 0
 
+    private var pageCount: Int { pageSource.count }
+
     var body: some View {
         GeometryReader { proxy in
             let pairPages = shouldPairPages(for: proxy.size)
             let spread = CommunityMangaLayoutRules.spread(
-                containing: min(max(currentIndex, 0), max(pages.count - 1, 0)),
-                pageCount: pages.count,
+                containing: min(max(currentIndex, 0), max(pageCount - 1, 0)),
+                pageCount: pageCount,
                 pairPages: pairPages,
                 singlePages: singlePages,
                 firstPageAlone: firstPageAlone
@@ -129,7 +169,7 @@ struct MobileMangaPagedReader: View {
         } else {
             VStack(spacing: 10) {
                 ProgressView()
-                Text("正在加载第 \(index + 1) / \(pages.count) 页…")
+                Text("正在加载第 \(index + 1) / \(pageCount) 页…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -159,7 +199,7 @@ struct MobileMangaPagedReader: View {
     private func advanceFromCurrent() {
         let spread = CommunityMangaLayoutRules.spread(
             containing: currentIndex,
-            pageCount: pages.count,
+            pageCount: pageCount,
             pairPages: false,
             singlePages: singlePages,
             firstPageAlone: firstPageAlone
@@ -170,7 +210,7 @@ struct MobileMangaPagedReader: View {
     private func retreatFromCurrent() {
         let spread = CommunityMangaLayoutRules.spread(
             containing: currentIndex,
-            pageCount: pages.count,
+            pageCount: pageCount,
             pairPages: false,
             singlePages: singlePages,
             firstPageAlone: firstPageAlone
@@ -179,10 +219,9 @@ struct MobileMangaPagedReader: View {
     }
 
     private func advance(from spread: ClosedRange<Int>) {
-        if spread.upperBound + 1 < pages.count {
+        if spread.upperBound + 1 < pageCount {
             setIndex(spread.upperBound + 1)
         } else {
-            // Final page edge advances directly to the next chapter, matching AidokuMac.
             onNextChapter()
         }
     }
@@ -217,10 +256,10 @@ struct MobileMangaPagedReader: View {
 
     private func loadSpread(_ spread: ClosedRange<Int>) async {
         for index in spread {
-            guard pages.indices.contains(index) else { continue }
+            guard (0..<pageCount).contains(index) else { continue }
             if loadedImages[index] == nil {
                 do {
-                    let loaded = try await preloader.page(pages[index], at: index, chapterKey: chapter.key, source: source)
+                    let loaded = try await pageSource.loadPage(at: index, chapterKey: chapter.key, preloader: preloader)
                     try Task.checkCancellation()
                     if case .image(let image) = loaded {
                         loadedImages[index] = image
@@ -252,14 +291,13 @@ struct MobileMangaPagedReader: View {
             onCurrentImageChange(orientedImages[first] ?? loadedImages[first])
         }
 
-        // Release distant decoded UIImages in this view's local dictionary; preloader owns the byte-budgeted cache.
-        let keep = max(0, spread.lowerBound - 2)...min(max(pages.count - 1, 0), spread.upperBound + 2)
+        let keep = max(0, spread.lowerBound - 2)...min(max(pageCount - 1, 0), spread.upperBound + 2)
         loadedImages = loadedImages.filter { keep.contains($0.key) }
         orientedImages = orientedImages.filter { keep.contains($0.key) }
     }
 
     private func updatePreload(for spread: ClosedRange<Int>) {
-        guard !pages.isEmpty else { return }
+        guard pageCount > 0, let source = pageSource.onlineSource else { return }
         preloader.updateWindow(
             .init(visible: spread, count: max(1, preloadCount)),
             source: source,
@@ -270,9 +308,9 @@ struct MobileMangaPagedReader: View {
     }
 
     private func recordProgress(for spread: ClosedRange<Int>) {
-        guard !pages.isEmpty else { return }
-        let progress = CommunityChapterProgress(sourceID: source.key, mangaKey: manga.key, chapterKey: chapter.key)
-        progress.recordDisplayedPage(spread.upperBound, pageCount: pages.count, marksCompletion: true, isImageChapter: true)
+        guard pageCount > 0 else { return }
+        let progress = CommunityChapterProgress(sourceID: pageSource.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
+        progress.recordDisplayedPage(spread.upperBound, pageCount: pageCount, marksCompletion: true, isImageChapter: true)
     }
 
     private struct LoadKey: Equatable {

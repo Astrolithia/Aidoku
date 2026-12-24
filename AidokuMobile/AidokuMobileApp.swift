@@ -6,6 +6,7 @@ struct AidokuMobileApp: App {
     @StateObject private var library = CommunityLibrary()
     @StateObject private var history = CommunityReadingHistory()
     @StateObject private var libraryUpdates = CommunityLibraryUpdates()
+    @StateObject private var downloads = CommunityDownloads()
     @StateObject private var coverOverrides = CommunityCoverOverrides()
 
     var body: some Scene {
@@ -14,6 +15,7 @@ struct AidokuMobileApp: App {
                 .environmentObject(library)
                 .environmentObject(history)
                 .environmentObject(libraryUpdates)
+                .environmentObject(downloads)
                 .environmentObject(coverOverrides)
                 .onAppear {
                     libraryUpdates.scheduleStartupCheck(in: library)

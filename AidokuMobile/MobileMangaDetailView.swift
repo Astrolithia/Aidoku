@@ -10,6 +10,7 @@ struct MobileMangaDetailView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
+    @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(CommunityGlobalSearchNavigation.self) private var globalSearch
 
     @State private var loadedSource: LoadedCommunitySource?
@@ -21,9 +22,11 @@ struct MobileMangaDetailView: View {
     @State private var showsFullDescription = false
     @State private var sortAscending = false
     @State private var onlyUnread = false
+    @State private var onlyOffline = false
     @State private var showsCategorySheet = false
     @State private var progressRevision = 0
     @State private var readingChapter: AidokuMacRunner.Chapter?
+    @State private var downloadNotice: String?
 
     private var workID: CommunityLibraryEntry.ID {
         .init(sourceID: sourceID, mangaKey: manga.key)
@@ -91,7 +94,7 @@ struct MobileMangaDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else if displayedChapters.isEmpty {
-                    Text(onlyUnread ? "没有未读章节。" : "暂无可用章节。")
+                    Text(onlyOffline ? "没有已下载的离线章节。" : (onlyUnread ? "没有未读章节。" : "暂无可用章节。"))
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(displayedChapters, id: \.key) { chapter in
@@ -99,10 +102,14 @@ struct MobileMangaDetailView: View {
                     }
                 }
             } header: {
-                HStack {
+                HStack(spacing: 10) {
                     Text("章节（\(chapters.count)）")
                     Spacer()
-                    Button(onlyUnread ? "显示全部" : "仅未读") {
+                    Button(onlyOffline ? "全部" : "仅离线") {
+                        onlyOffline.toggle()
+                    }
+                    .font(.caption)
+                    Button(onlyUnread ? "含已读" : "仅未读") {
                         onlyUnread.toggle()
                     }
                     .font(.caption)
@@ -116,7 +123,32 @@ struct MobileMangaDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(displayTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if loadedSource != nil && !chapters.isEmpty {
+                    Menu {
+                        Button("下载所有未读章节", systemImage: "arrow.down.circle") {
+                            downloadUnreadChapters()
+                        }
+                        Button("下载全部章节", systemImage: "arrow.down.to.line") {
+                            downloadAllChapters()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                    .accessibilityLabel("批量下载")
+                }
+            }
+        }
         .refreshable { await loadDetails() }
+        .alert("下载提示", isPresented: Binding(
+            get: { downloadNotice != nil },
+            set: { if !$0 { downloadNotice = nil } }
+        )) {
+            Button("好", role: .cancel) { downloadNotice = nil }
+        } message: {
+            Text(downloadNotice ?? "")
+        }
         .task {
             if isSaved {
                 libraryUpdates.clearBadge(for: workID)
@@ -132,12 +164,13 @@ struct MobileMangaDetailView: View {
             get: { readingChapter.map(MobileChapterPreviewItem.init) },
             set: { if $0 == nil { readingChapter = nil; progressRevision &+= 1 } }
         )) { item in
-            if let loadedSource {
+            if let origin = readerOrigin(for: item.chapter) {
                 MobileImmersiveReader(
-                    loaded: loadedSource,
+                    origin: origin,
                     manga: manga,
                     initialChapter: item.chapter,
-                    chapters: chapters
+                    chapters: chapters,
+                    originForChapter: { chapter in readerOrigin(for: chapter) }
                 )
             }
         }
@@ -264,6 +297,9 @@ struct MobileMangaDetailView: View {
         let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: manga.key, chapterKey: chapter.key)
         let isRead = progress.isCompleted
         let hasProgress = progress.hasSavedProgress()
+        let downloadedCopy = downloads.completed(for: workID, chapterKey: chapter.key)
+        let historyID = CommunityHistoryEntry.ID(manga: workID, chapterKey: chapter.key)
+        let isScheduled = downloads.scheduledIDs.contains(historyID)
 
         return Button {
             guard !chapter.locked else { return }
@@ -297,6 +333,13 @@ struct MobileMangaDetailView: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if downloadedCopy != nil {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(.tint)
+                } else if isScheduled {
+                    ProgressView()
+                        .controlSize(.small)
+                }
                 if isRead {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.secondary)
@@ -323,6 +366,16 @@ struct MobileMangaDetailView: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !chapter.locked {
+                if let downloadedCopy {
+                    Button("删除离线", role: .destructive) {
+                        try? downloads.deleteDownload(folderID: downloadedCopy.folderID)
+                    }
+                } else if !isScheduled, let loadedSource {
+                    Button("下载") {
+                        downloads.enqueue(from: loadedSource.source, manga: manga, chapters: [chapter])
+                    }
+                    .tint(.indigo)
+                }
                 Button("之前全部已读") {
                     markPreviousRead(from: chapter)
                 }
@@ -343,10 +396,49 @@ struct MobileMangaDetailView: View {
     }
 
     private func visibleChapters() -> [AidokuMacRunner.Chapter] {
-        let base = sortAscending ? Array(chapters.reversed()) : chapters
-        guard onlyUnread else { return base }
-        return base.filter { chapter in
-            !CommunityChapterProgress(sourceID: sourceID, mangaKey: manga.key, chapterKey: chapter.key).isCompleted
+        var base = sortAscending ? Array(chapters.reversed()) : chapters
+        if onlyOffline {
+            let offlineKeys = Set(downloads.completed(for: workID).map(\.chapter.key))
+            base = base.filter { offlineKeys.contains($0.key) }
+        }
+        if onlyUnread {
+            base = base.filter { chapter in
+                !CommunityChapterProgress(sourceID: sourceID, mangaKey: manga.key, chapterKey: chapter.key).isCompleted
+            }
+        }
+        return base
+    }
+
+    private func readerOrigin(for chapter: AidokuMacRunner.Chapter) -> MobileReaderOrigin? {
+        if let copy = downloads.completed(for: workID, chapterKey: chapter.key) {
+            return .downloaded(copy)
+        }
+        if let loadedSource {
+            return .online(loadedSource)
+        }
+        return nil
+    }
+
+    private func downloadUnreadChapters() {
+        guard let loadedSource else { return }
+        let unread = chapters.reversed().filter { chapter in
+            !chapter.locked && !CommunityChapterProgress(sourceID: sourceID, mangaKey: manga.key, chapterKey: chapter.key).isCompleted
+        }
+        enqueueDownloads(unread, from: loadedSource.source)
+    }
+
+    private func downloadAllChapters() {
+        guard let loadedSource else { return }
+        let all = Array(chapters.reversed().filter { !$0.locked })
+        enqueueDownloads(all, from: loadedSource.source)
+    }
+
+    private func enqueueDownloads(_ list: [AidokuMacRunner.Chapter], from source: AidokuMacRunner.Source) {
+        let entry = CommunityLibraryEntry(source: source, manga: manga)
+        if let added = downloads.enqueue([.init(entry: entry, chapters: list)]) {
+            downloadNotice = added > 0 ? "已将 \(added) 话加入离线下载队列。" : "所选章节均已离线或在队列中。"
+        } else {
+            downloadNotice = "无法写入下载队列，请检查存储空间后重试。"
         }
     }
 

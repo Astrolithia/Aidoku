@@ -1,7 +1,9 @@
 import AidokuMacRunner
-import AppKit
 import Combine
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 struct CommunityChapterDownload: Codable, Identifiable {
     enum PageKind: String, Codable {
@@ -15,7 +17,7 @@ struct CommunityChapterDownload: Codable, Identifiable {
         func read(from file: URL) throws -> CommunityReaderPage {
             switch self {
             case .png:
-                guard let image = NSImage(data: try Data(contentsOf: file)) else {
+                guard let image = ReaderPlatformImage(imageData: try Data(contentsOf: file)) else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
                 return .image(image)
@@ -371,7 +373,22 @@ final class CommunityDownloads: ObservableObject {
     }
 
     private func run(_ job: Job) async {
+#if os(iOS)
+        var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "AidokuMobile.DownloadChapter") {
+            if backgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTaskID)
+                backgroundTaskID = .invalid
+            }
+        }
+#endif
         defer {
+#if os(iOS)
+            if backgroundTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(backgroundTaskID)
+                backgroundTaskID = .invalid
+            }
+#endif
             active = nil
             activeTask = nil
             startNextIfIdle()
@@ -459,8 +476,7 @@ final class CommunityDownloads: ObservableObject {
         switch page {
         case .image(let image):
             return try autoreleasepool {
-                guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                      let data = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
+                guard let data = image.pngEncodedData() else {
                     throw DownloadError.invalidImage
                 }
                 let kind = CommunityChapterDownload.PageKind.png

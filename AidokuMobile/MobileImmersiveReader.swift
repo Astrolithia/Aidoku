@@ -2,6 +2,30 @@ import AidokuMacRunner
 import SwiftUI
 import UIKit
 
+enum MobileReaderOrigin {
+    case online(LoadedCommunitySource)
+    case downloaded(CommunityChapterDownload)
+
+    var sourceID: String {
+        switch self {
+        case .online(let loaded): loaded.source.key
+        case .downloaded(let copy): copy.manga.sourceID
+        }
+    }
+
+    var sourceName: String {
+        switch self {
+        case .online(let loaded): loaded.source.name
+        case .downloaded(let copy): copy.manga.sourceName
+        }
+    }
+
+    var downloadFolderID: UUID? {
+        if case .downloaded(let copy) = self { return copy.folderID }
+        return nil
+    }
+}
+
 struct MobileImmersiveReader: View {
     private enum ResolvedMode {
         case novel
@@ -9,11 +33,13 @@ struct MobileImmersiveReader: View {
         case paged(rightToLeft: Bool)
     }
 
-    let loaded: LoadedCommunitySource
+    let initialOrigin: MobileReaderOrigin
+    let originForChapter: (AidokuMacRunner.Chapter) -> MobileReaderOrigin?
     let manga: AidokuMacRunner.Manga
     let chapters: [AidokuMacRunner.Chapter]
 
     @EnvironmentObject private var history: CommunityReadingHistory
+    @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var systemScheme
 
@@ -24,9 +50,11 @@ struct MobileImmersiveReader: View {
     @AppStorage("reader.mobile.imageCacheLimitMiB") private var mobileCacheLimit = MobileReaderCacheLimit.mib128
     @AppStorage("reader.mobile.keepScreenAwake") private var keepScreenAwake = true
 
+    @State private var sessionID = UUID()
+    @State private var activeOrigin: MobileReaderOrigin
     @State private var activeChapter: AidokuMacRunner.Chapter
     @State private var preloader: CommunityReaderPreloader
-    @State private var pages: [AidokuMacRunner.Page] = []
+    @State private var pageSource: MobileReaderPageSource?
     @State private var novelText: String?
     @State private var detectedAutoMode: CommunityMangaLayoutRules.DetectedMode?
     @State private var isLoadingChapter = true
@@ -40,15 +68,18 @@ struct MobileImmersiveReader: View {
     @State private var edgeNotice: String?
 
     init(
-        loaded: LoadedCommunitySource,
+        origin: MobileReaderOrigin,
         manga: AidokuMacRunner.Manga,
         initialChapter: AidokuMacRunner.Chapter,
-        chapters: [AidokuMacRunner.Chapter]
+        chapters: [AidokuMacRunner.Chapter],
+        originForChapter: ((AidokuMacRunner.Chapter) -> MobileReaderOrigin?)? = nil
     ) {
-        self.loaded = loaded
+        self.initialOrigin = origin
+        self.originForChapter = originForChapter ?? { _ in origin }
         self.manga = manga
         self.chapters = chapters
-        overrides = CommunityMangaOverrides(sourceID: loaded.source.key, mangaKey: manga.key)
+        overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
+        _activeOrigin = State(initialValue: origin)
         _activeChapter = State(initialValue: initialChapter)
         _preloader = State(initialValue: CommunityReaderPreloader(chapterKey: initialChapter.key))
     }
@@ -85,16 +116,19 @@ struct MobileImmersiveReader: View {
         .statusBarHidden(!showsTools)
         .persistentSystemOverlays(showsTools ? .automatic : .hidden)
         .task(id: activeChapter.key) {
+            downloads.trackReader(sessionID, folderID: activeOrigin.downloadFolderID)
             await loadActiveChapter()
         }
         .onAppear {
             preloader.setByteLimit(mobileCacheLimit.bytes)
+            downloads.trackReader(sessionID, folderID: activeOrigin.downloadFolderID)
             if keepScreenAwake {
                 UIApplication.shared.isIdleTimerDisabled = true
             }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            downloads.trackReader(sessionID, folderID: nil)
             preloader.close()
         }
         .onChange(of: mobileCacheLimit) { _, limit in
@@ -104,12 +138,13 @@ struct MobileImmersiveReader: View {
             UIApplication.shared.isIdleTimerDisabled = awake
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            let visible: ClosedRange<Int>? = pages.indices.contains(currentIndex) ? currentIndex...currentIndex : nil
+            let count = pageSource?.count ?? 0
+            let visible: ClosedRange<Int>? = (0..<count).contains(currentIndex) ? currentIndex...currentIndex : nil
             preloader.trimForMemoryPressure(keeping: visible)
         }
         .sheet(isPresented: $showsSettings) {
             MobileReaderSettingsView(
-                scope: .manga(sourceID: loaded.source.key, mangaKey: manga.key, isNovel: novelText != nil)
+                scope: .manga(sourceID: activeOrigin.sourceID, mangaKey: manga.key, isNovel: novelText != nil)
             )
             .presentationDetents([.medium, .large])
         }
@@ -121,7 +156,7 @@ struct MobileImmersiveReader: View {
 
     @ViewBuilder
     private func readerContent(for mode: ResolvedMode) -> some View {
-        if isLoadingChapter && pages.isEmpty && novelText == nil {
+        if isLoadingChapter && pageSource == nil && novelText == nil {
             VStack(spacing: 12) {
                 ProgressView()
                 Text("正在加载「\(activeChapter.communityDisplayTitle)」…")
@@ -131,7 +166,7 @@ struct MobileImmersiveReader: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: toggleTools)
-        } else if let loadError, pages.isEmpty && novelText == nil {
+        } else if let loadError, pageSource == nil && novelText == nil {
             ContentUnavailableView {
                 Label("章节加载失败", systemImage: "exclamationmark.triangle")
             } description: {
@@ -148,7 +183,7 @@ struct MobileImmersiveReader: View {
             case .novel:
                 if let text = novelText {
                     MobileNovelReader(
-                        sourceID: loaded.source.key,
+                        sourceID: activeOrigin.sourceID,
                         mangaKey: manga.key,
                         chapter: activeChapter,
                         rawText: text,
@@ -158,46 +193,48 @@ struct MobileImmersiveReader: View {
                     )
                 }
             case .webtoon:
-                MobileWebtoonReader(
-                    source: loaded.source,
-                    manga: manga,
-                    chapter: activeChapter,
-                    nextChapter: nextChapter,
-                    pages: pages,
-                    preloader: preloader,
-                    preloadCount: mangaPrefs.pagesToPreload,
-                    currentIndex: $currentIndex,
-                    onCurrentImageChange: { currentPageImage = $0 },
-                    onToggleTools: toggleTools,
-                    onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") }
-                )
+                if let pageSource {
+                    MobileWebtoonReader(
+                        pageSource: pageSource,
+                        manga: manga,
+                        chapter: activeChapter,
+                        nextChapter: nextChapter,
+                        preloader: preloader,
+                        preloadCount: mangaPrefs.pagesToPreload,
+                        currentIndex: $currentIndex,
+                        onCurrentImageChange: { currentPageImage = $0 },
+                        onToggleTools: toggleTools,
+                        onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") }
+                    )
+                }
             case .paged(let rightToLeft):
-                MobileMangaPagedReader(
-                    source: loaded.source,
-                    manga: manga,
-                    chapter: activeChapter,
-                    nextChapter: nextChapter,
-                    pages: pages,
-                    preloader: preloader,
-                    rightToLeft: rightToLeft,
-                    pagedLayout: overrides.layout ?? mangaPrefs.layout,
-                    firstPageAlone: overrides.firstPageAlone ?? mangaPrefs.firstPageAlone,
-                    preloadCount: mangaPrefs.pagesToPreload,
-                    animateTurns: mangaPrefs.turnAnimationEnabled,
-                    currentIndex: $currentIndex,
-                    rotations: $rotations,
-                    onCurrentImageChange: { currentPageImage = $0 },
-                    onToggleTools: toggleTools,
-                    onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
-                    onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一话") }
-                )
+                if let pageSource {
+                    MobileMangaPagedReader(
+                        pageSource: pageSource,
+                        manga: manga,
+                        chapter: activeChapter,
+                        nextChapter: nextChapter,
+                        preloader: preloader,
+                        rightToLeft: rightToLeft,
+                        pagedLayout: overrides.layout ?? mangaPrefs.layout,
+                        firstPageAlone: overrides.firstPageAlone ?? mangaPrefs.firstPageAlone,
+                        preloadCount: mangaPrefs.pagesToPreload,
+                        animateTurns: mangaPrefs.turnAnimationEnabled,
+                        currentIndex: $currentIndex,
+                        rotations: $rotations,
+                        onCurrentImageChange: { currentPageImage = $0 },
+                        onToggleTools: toggleTools,
+                        onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
+                        onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一话") }
+                    )
+                }
             }
         }
     }
 
     private func chromeOverlay(for mode: ResolvedMode) -> some View {
-        VStack {
-            // Top bar
+        let totalPages = pageSource?.count ?? 0
+        return VStack {
             HStack(spacing: 10) {
                 Button {
                     dismiss()
@@ -209,9 +246,18 @@ struct MobileImmersiveReader: View {
                 .accessibilityLabel("返回")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(CommunityMangaTitle.cleaned(manga.title, sourceID: loaded.source.key))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        if activeOrigin.downloadFolderID != nil {
+                            Text("离线")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                        }
+                    }
                     Text(activeChapter.communityDisplayTitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -265,9 +311,8 @@ struct MobileImmersiveReader: View {
 
             Spacer()
 
-            // Bottom bar
             VStack(spacing: 8) {
-                if novelText == nil && pages.count > 1 {
+                if novelText == nil && totalPages > 1 {
                     HStack(spacing: 12) {
                         Text("\(currentIndex + 1)")
                             .font(.caption.monospacedDigit())
@@ -278,11 +323,11 @@ struct MobileImmersiveReader: View {
                                 get: { Double(currentIndex) },
                                 set: { currentIndex = Int($0.rounded()) }
                             ),
-                            in: 0...Double(max(pages.count - 1, 1)),
+                            in: 0...Double(max(totalPages - 1, 1)),
                             step: 1
                         )
 
-                        Text("\(pages.count)")
+                        Text("\(totalPages)")
                             .font(.caption.monospacedDigit())
                             .frame(minWidth: 28, alignment: .leading)
                     }
@@ -349,7 +394,6 @@ struct MobileImmersiveReader: View {
         }
     }
 
-    // Chapters from source are ordered newest-first; reading order is reversed.
     private var activeChapterIndex: Int? {
         chapters.firstIndex { $0.key == activeChapter.key }
     }
@@ -418,7 +462,7 @@ struct MobileImmersiveReader: View {
     private func rotateCurrentPage() {
         let next = (rotations[currentIndex] ?? .original).turnedClockwise
         rotations[currentIndex] = next == .original ? nil : next
-        let progress = CommunityChapterProgress(sourceID: loaded.source.key, mangaKey: manga.key, chapterKey: activeChapter.key)
+        let progress = CommunityChapterProgress(sourceID: activeOrigin.sourceID, mangaKey: manga.key, chapterKey: activeChapter.key)
         progress.savePageRotation(next, at: currentIndex)
     }
 
@@ -428,8 +472,13 @@ struct MobileImmersiveReader: View {
             return
         }
         guard target.key != activeChapter.key else { return }
+        guard let nextOrigin = originForChapter(target) else {
+            showEdgeNotice("该章节没有可用的离线副本，且图源未打开。")
+            return
+        }
         preloader.enterChapter(target.key)
         currentPageImage = nil
+        activeOrigin = nextOrigin
         activeChapter = target
     }
 
@@ -446,53 +495,87 @@ struct MobileImmersiveReader: View {
     private func loadActiveChapter() async {
         isLoadingChapter = true
         loadError = nil
-        pages = []
+        pageSource = nil
         novelText = nil
         detectedAutoMode = nil
         currentPageImage = nil
 
-        let progress = CommunityChapterProgress(sourceID: loaded.source.key, mangaKey: manga.key, chapterKey: activeChapter.key)
+        let progress = CommunityChapterProgress(sourceID: activeOrigin.sourceID, mangaKey: manga.key, chapterKey: activeChapter.key)
         rotations = progress.pageRotations
 
-        history.record(
-            manga: CommunityLibraryEntry(source: loaded.source, manga: manga),
-            chapter: activeChapter
-        )
-
-        do {
-            let fetched = try await preloader.chapterPages(source: loaded.source, manga: manga, chapter: activeChapter)
-            try Task.checkCancellation()
-            guard !fetched.isEmpty else {
-                loadError = "该章节没有返回可阅读内容。"
+        switch activeOrigin {
+        case .downloaded(let copy):
+            history.record(manga: copy.manga, chapter: activeChapter)
+            do {
+                let verified = try downloads.readableCopy(folderID: copy.folderID)
+                let folder = try CommunityDownloads.folder(for: verified.folderID)
+                if !verified.pageKinds.isEmpty && verified.pageKinds.allSatisfy({ $0 == .txt }) {
+                    let text = try await Task.detached(priority: .userInitiated) {
+                        try verified.pageFiles(in: folder)
+                            .map { try String(contentsOf: $0, encoding: .utf8) }
+                            .joined(separator: "\n\n")
+                    }.value
+                    try Task.checkCancellation()
+                    novelText = text
+                    isLoadingChapter = false
+                    return
+                }
+                let offlineSource = MobileReaderPageSource.downloaded(copy: verified, folder: folder)
+                pageSource = offlineSource
+                currentIndex = progress.resumePageIndex(pageCount: verified.pageKinds.count, allowsImportedResume: true)
+                if (overrides.mode ?? mangaPrefs.mode) == .automatic,
+                   manga.viewer == .unknown || manga.viewer == .vertical,
+                   case .image(let firstImage) = try? await offlineSource.loadPage(at: 0, chapterKey: activeChapter.key, preloader: preloader) {
+                    detectedAutoMode = CommunityMangaLayoutRules.detectMode(in: [firstImage.pixelSize])
+                }
                 isLoadingChapter = false
+            } catch is CancellationError {
                 return
-            }
-
-            let textParts = fetched.compactMap { page -> String? in
-                if case .text(let value) = page.content { return value }
-                return nil
-            }
-            if !textParts.isEmpty && textParts.count == fetched.count {
-                novelText = textParts.joined(separator: "\n\n")
+            } catch {
+                loadError = error.localizedDescription
                 isLoadingChapter = false
+            }
+
+        case .online(let loaded):
+            history.record(
+                manga: CommunityLibraryEntry(source: loaded.source, manga: manga),
+                chapter: activeChapter
+            )
+            do {
+                let fetched = try await preloader.chapterPages(source: loaded.source, manga: manga, chapter: activeChapter)
+                try Task.checkCancellation()
+                guard !fetched.isEmpty else {
+                    loadError = "该章节没有返回可阅读内容。"
+                    isLoadingChapter = false
+                    return
+                }
+
+                let textParts = fetched.compactMap { page -> String? in
+                    if case .text(let value) = page.content { return value }
+                    return nil
+                }
+                if !textParts.isEmpty && textParts.count == fetched.count {
+                    novelText = textParts.joined(separator: "\n\n")
+                    isLoadingChapter = false
+                    return
+                }
+
+                let onlineSource = MobileReaderPageSource.online(source: loaded.source, pages: fetched)
+                pageSource = onlineSource
+                currentIndex = progress.resumePageIndex(pageCount: fetched.count, allowsImportedResume: true)
+
+                if (overrides.mode ?? mangaPrefs.mode) == .automatic,
+                   manga.viewer == .unknown || manga.viewer == .vertical,
+                   case .image(let firstImage) = try? await onlineSource.loadPage(at: 0, chapterKey: activeChapter.key, preloader: preloader) {
+                    detectedAutoMode = CommunityMangaLayoutRules.detectMode(in: [firstImage.pixelSize])
+                }
+                isLoadingChapter = false
+            } catch is CancellationError {
                 return
+            } catch {
+                loadError = error.localizedDescription
+                isLoadingChapter = false
             }
-
-            pages = fetched
-            currentIndex = progress.resumePageIndex(pageCount: fetched.count, allowsImportedResume: true)
-
-            if (overrides.mode ?? mangaPrefs.mode) == .automatic,
-               manga.viewer == .unknown || manga.viewer == .vertical,
-               let firstPage = fetched.first,
-               case .image(let firstImage) = try? await preloader.page(firstPage, at: 0, chapterKey: activeChapter.key, source: loaded.source) {
-                detectedAutoMode = CommunityMangaLayoutRules.detectMode(in: [firstImage.pixelSize])
-            }
-            isLoadingChapter = false
-        } catch is CancellationError {
-            return
-        } catch {
-            loadError = error.localizedDescription
-            isLoadingChapter = false
         }
     }
 }

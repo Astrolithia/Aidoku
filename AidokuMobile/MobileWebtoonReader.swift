@@ -3,11 +3,10 @@ import SwiftUI
 import UIKit
 
 struct MobileWebtoonReader: View {
-    let source: AidokuMacRunner.Source
+    let pageSource: MobileReaderPageSource
     let manga: AidokuMacRunner.Manga
     let chapter: AidokuMacRunner.Chapter
     let nextChapter: AidokuMacRunner.Chapter?
-    let pages: [AidokuMacRunner.Page]
     let preloader: CommunityReaderPreloader
     let preloadCount: Int
     @Binding var currentIndex: Int
@@ -33,6 +32,8 @@ struct MobileWebtoonReader: View {
     @State private var hasScrolledToInitial = false
     @State private var retryNonce = 0
 
+    private var pageCount: Int { pageSource.count }
+
     var body: some View {
         GeometryReader { proxy in
             let pageWidth = mobilePageWidth(in: proxy.size)
@@ -40,7 +41,7 @@ struct MobileWebtoonReader: View {
             ZStack(alignment: prefs.autoScrollButtonSide == .left ? .bottomLeading : .bottomTrailing) {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
-                        ForEach(pages.indices, id: \.self) { index in
+                        ForEach(0..<pageCount, id: \.self) { index in
                             webtoonPageSlot(index, width: pageWidth)
                                 .id(index)
                                 .onAppear {
@@ -144,13 +145,13 @@ struct MobileWebtoonReader: View {
                 }
             }
             .onAppear {
-                if !hasScrolledToInitial && currentIndex > 0 && pages.indices.contains(currentIndex) {
+                if !hasScrolledToInitial && currentIndex > 0 && (0..<pageCount).contains(currentIndex) {
                     hasScrolledToInitial = true
                     scrollPosition.scrollTo(id: currentIndex, anchor: .top)
                 }
             }
             .onChange(of: currentIndex) { _, target in
-                if !visibleIndices.contains(target), pages.indices.contains(target) {
+                if !visibleIndices.contains(target), (0..<pageCount).contains(target) {
                     scrollPosition.scrollTo(id: target, anchor: .top)
                 }
             }
@@ -232,9 +233,9 @@ struct MobileWebtoonReader: View {
     }
 
     private func loadPage(at index: Int) async {
-        guard pages.indices.contains(index), images[index] == nil else { return }
+        guard (0..<pageCount).contains(index), images[index] == nil else { return }
         do {
-            let loaded = try await preloader.page(pages[index], at: index, chapterKey: chapter.key, source: source)
+            let loaded = try await pageSource.loadPage(at: index, chapterKey: chapter.key, preloader: preloader)
             try Task.checkCancellation()
             if case .image(let image) = loaded {
                 images[index] = image
@@ -254,34 +255,39 @@ struct MobileWebtoonReader: View {
     }
 
     private func handleVisibleChange() {
-        guard let low = visibleIndices.min(), let high = visibleIndices.max(), !pages.isEmpty else { return }
+        guard let low = visibleIndices.min(), let high = visibleIndices.max(), pageCount > 0 else { return }
         if currentIndex != high {
             currentIndex = high
             onCurrentImageChange(images[high])
         }
-        let progress = CommunityChapterProgress(sourceID: source.key, mangaKey: manga.key, chapterKey: chapter.key)
-        progress.recordDisplayedPage(high, pageCount: pages.count, marksCompletion: true, isImageChapter: true)
+        let progress = CommunityChapterProgress(sourceID: pageSource.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
+        progress.recordDisplayedPage(high, pageCount: pageCount, marksCompletion: true, isImageChapter: true)
 
-        preloader.updateWindow(
-            .init(visible: low...high, count: max(1, preloadCount)),
-            source: source,
-            manga: manga,
-            chapterKey: chapter.key,
-            next: nextChapter
-        )
+        if let source = pageSource.onlineSource {
+            preloader.updateWindow(
+                .init(visible: low...high, count: max(1, preloadCount)),
+                source: source,
+                manga: manga,
+                chapterKey: chapter.key,
+                next: nextChapter
+            )
+        }
 
-        if CommunityWebtoonContinuation.shouldPreparePreview(pageCount: pages.count, lastVisible: high, bridgeVisible: false) {
+        if CommunityWebtoonContinuation.shouldPreparePreview(pageCount: pageCount, lastVisible: high, bridgeVisible: false) {
             prepareNextChapterPreview(force: false)
         }
 
-        // Keep only a tight local window of UIImage references to avoid memory spikes on long strips.
-        let retainWindow = max(0, low - 4)...min(pages.count - 1, high + 4)
+        let retainWindow = max(0, low - 4)...min(pageCount - 1, high + 4)
         images = images.filter { retainWindow.contains($0.key) }
     }
 
     private func prepareNextChapterPreview(force: Bool) {
         guard let nextChapter, !nextChapter.locked else { return }
         if !force, bridgeResult != nil || bridgeTask != nil { return }
+        guard let source = pageSource.onlineSource else {
+            bridgeResult = .success(.openSeparately)
+            return
+        }
         bridgeTask?.cancel()
         bridgeResult = nil
         bridgeTask = Task {
