@@ -71,7 +71,7 @@ final class CommunitySourceSession: ObservableObject {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfFixture.response(for: request) }
 #endif
         if let zeroSession, CommunityZeroLogin.permits(request.url) {

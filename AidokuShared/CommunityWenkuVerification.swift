@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
 import Combine
 import SwiftUI
 import WebKit
@@ -6,7 +10,7 @@ import WebKit
 /// One user-initiated login attempt, one nonpersistent browser, at most one challenge/retry.
 /// The password POST stays in URLSession; the browser loads a clean GET for manual verification.
 @MainActor
-final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigationDelegate, WKHTTPCookieStoreObserver, NSWindowDelegate {
+final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
     enum Failure: LocalizedError {
         case cancelled, timedOut, unavailable, notVerified
 
@@ -24,7 +28,11 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
     private(set) var failure: Failure?
     private(set) var userAgent: String?
     let webView: WKWebView
+#if os(macOS)
     private var window: NSWindow?
+#elseif os(iOS)
+    private var presentedController: UIViewController?
+#endif
     private var completion: CheckedContinuation<[HTTPCookie], Error>?
     private var timeout: Task<Void, Never>?
     private var hasVerified = false
@@ -85,15 +93,21 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
     }
 
     private func verify(at url: URL) async throws -> [HTTPCookie] {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw Failure.unavailable }
 #endif
-        guard CommunityWenkuLogin.permits(url), NSApp.keyWindow != nil, !Task.isCancelled, failure == nil else {
+        guard CommunityWenkuLogin.permits(url), !Task.isCancelled, failure == nil else {
             throw Failure.unavailable
         }
+#if os(macOS)
+        guard NSApp.keyWindow != nil else { throw Failure.unavailable }
+#elseif os(iOS)
+        guard let presenter = Self.topViewController() else { throw Failure.unavailable }
+#endif
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 completion = continuation
+#if os(macOS)
                 let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 760, height: 600),
                                       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
                 window.title = "轻小说文库 · 网站验证"
@@ -104,6 +118,13 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
                 self.window = window
                 window.center()
                 window.makeKeyAndOrderFront(nil)
+#elseif os(iOS)
+                let controller = UIHostingController(rootView: VerificationScreen(verification: self))
+                controller.modalPresentationStyle = .pageSheet
+                controller.isModalInPresentation = true
+                self.presentedController = controller
+                presenter.present(controller, animated: true)
+#endif
                 webView.load(URLRequest(url: url))
                 timeout = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(240)) } catch { return }
@@ -114,6 +135,22 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
             Task { @MainActor [weak self] in self?.cancel() }
         }
     }
+
+#if os(iOS)
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let root = activeScene?.windows.first(where: \.isKeyWindow)?.rootViewController
+                ?? activeScene?.windows.first?.rootViewController else {
+            return nil
+        }
+        var current = root
+        while let presented = current.presentedViewController {
+            current = presented
+        }
+        return current
+    }
+#endif
 
     func cancel() {
         failure = failure ?? .cancelled
@@ -129,17 +166,19 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
         completion = nil
         timeout?.cancel()
         timeout = nil
+#if os(macOS)
         if let window {
             self.window = nil
             window.delegate = nil
             window.close()
         }
+#elseif os(iOS)
+        if let controller = presentedController {
+            presentedController = nil
+            controller.dismiss(animated: true)
+        }
+#endif
         waiting?.resume(with: result)
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        cancel()
-        return true
     }
 
     func checkManually() { Task { await checkCompletion(manual: true) } }
@@ -208,10 +247,20 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
     }
 }
 
+#if os(macOS)
+extension CommunityWenkuVerification: NSWindowDelegate {
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        cancel()
+        return true
+    }
+}
+#endif
+
 private struct VerificationScreen: View {
     @ObservedObject var verification: CommunityWenkuVerification
 
     var body: some View {
+#if os(macOS)
         VStack(alignment: .leading, spacing: 10) {
             Label("https://www.wenku8.net", systemImage: "lock.shield")
                 .font(.headline)
@@ -227,14 +276,53 @@ private struct VerificationScreen: View {
             }
         }
         .padding(14)
+#else
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("https://www.wenku8.net", systemImage: "lock.shield")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                Text(verification.notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                VerificationWebView(webView: verification.webView)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: 12) {
+                    Button("重新载入") { verification.webView.reload() }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                    Button("已完成验证，继续登录") { verification.checkManually() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding()
+            }
+            .navigationTitle("轻小说文库 · 网站验证")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { verification.cancel() }
+                }
+            }
+        }
+#endif
     }
 }
 
+#if os(macOS)
 private struct VerificationWebView: NSViewRepresentable {
     let webView: WKWebView
     func makeNSView(context: Context) -> WKWebView { webView }
     func updateNSView(_ nsView: WKWebView, context: Context) { }
 }
+#elseif os(iOS)
+private struct VerificationWebView: UIViewRepresentable {
+    let webView: WKWebView
+    func makeUIView(context: Context) -> WKWebView { webView }
+    func updateUIView(_ uiView: WKWebView, context: Context) { }
+}
+#endif
 
 /// URLSession must not forward the password POST or login cookies to a redirect on another site.
 nonisolated final class CommunityWenkuNetworkPolicy: NSObject, URLSessionTaskDelegate, Sendable {

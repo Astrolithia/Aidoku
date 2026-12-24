@@ -1,10 +1,26 @@
 import SwiftUI
+import UIKit
 
 @main
 struct AidokuMobileApp: App {
+    @StateObject private var library = CommunityLibrary()
+    @StateObject private var history = CommunityReadingHistory()
+    @StateObject private var libraryUpdates = CommunityLibraryUpdates()
+    @StateObject private var coverOverrides = CommunityCoverOverrides()
+
     var body: some Scene {
         WindowGroup {
             MobileRootView()
+                .environmentObject(library)
+                .environmentObject(history)
+                .environmentObject(libraryUpdates)
+                .environmentObject(coverOverrides)
+                .onAppear {
+                    libraryUpdates.scheduleStartupCheck(in: library)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                    coverOverrides.reload()
+                }
         }
     }
 }

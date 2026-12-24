@@ -41,7 +41,7 @@ enum CommunitySourceLoader {
         .appendingPathComponent("index.min.json")
 
     static func isInstalled(_ sourceID: String) -> Bool {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return CommunityShelfFixture.Source(rawValue: sourceID) != nil }
 #endif
         guard let folder = try? installedFolder(for: sourceID) else {
@@ -53,7 +53,7 @@ enum CommunitySourceLoader {
     }
 
     static func installedSources() throws -> [InstalledCommunitySource] {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return CommunityShelfAcceptance.sources }
 #endif
         let manager = FileManager.default
@@ -91,7 +91,7 @@ enum CommunitySourceLoader {
     }
 
     static func openInstalled(_ sourceID: String) async throws -> LoadedCommunitySource {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfAcceptance.open(sourceID) }
 #endif
         let folder = try installedFolder(for: sourceID)
@@ -108,7 +108,7 @@ enum CommunitySourceLoader {
     }
 
     static func uninstall(_ sourceID: String) throws {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
 #endif
         let folder = try installedFolder(for: sourceID)
@@ -171,7 +171,7 @@ enum CommunitySourceLoader {
     }
 
     private static func stageSource(downloadPath: String, sourceID: String) async throws -> StagedSource {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw URLError(.notConnectedToInternet) }
 #endif
         guard let url = URL(string: downloadPath, relativeTo: catalogURL)?.absoluteURL,
