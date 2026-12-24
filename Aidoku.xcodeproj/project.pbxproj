@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1D0000130C6000100000001 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = A1D0001130C6000100000001 /* ZIPFoundation */; };
+		A1D0000230C6000100000001 /* AidokuMacRunner in Frameworks */ = {isa = PBXBuildFile; productRef = A1D0001230C6000100000001 /* AidokuMacRunner */; };
+		A1D0000330C6000100000001 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = A1D0001330C6000100000001 /* SwiftSoup */; };
 		BA086E1B30C64CF7006119CA /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = BA086E1A30C64CF7006119CA /* ZIPFoundation */; };
 		BA086E1D30C65ACF006119CA /* AidokuMacRunner in Frameworks */ = {isa = PBXBuildFile; productRef = BA086E1C30C65ACF006119CA /* AidokuMacRunner */; };
 		BAF25D812F1C4F6980F62C14 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = FB2C83982E43F074003CA85F /* SwiftSoup */; };
@@ -34,6 +37,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A1D0000430C6000100000001 /* AidokuMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AidokuMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BA086E0F30C64A5C006119CA /* AidokuMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AidokuMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB1B4835277CE1920056D02C /* Aidoku.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aidoku.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB4EEBDF27A4F5C1005081A3 /* CloudKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CloudKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS15.2.sdk/System/Library/Frameworks/CloudKit.framework; sourceTree = DEVELOPER_DIR; };
@@ -52,12 +56,24 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		A1D0000530C6000100000001 /* AidokuShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AidokuShared; sourceTree = "<group>"; };
+		A1D0000630C6000100000001 /* AidokuMobile */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AidokuMobile; sourceTree = "<group>"; };
 		BA086E1030C64A5C006119CA /* AidokuMac */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AidokuMac; sourceTree = "<group>"; };
 		FB77CD38303A838B00DF3DA3 /* Aidoku */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (FB77CE44303A838C00DF3DA3 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Aidoku; sourceTree = "<group>"; };
 		FBB44E732EC635620032EFBB /* AidokuTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AidokuTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		A1D0000930C6000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1D0000130C6000100000001 /* ZIPFoundation in Frameworks */,
+				A1D0000230C6000100000001 /* AidokuMacRunner in Frameworks */,
+				A1D0000330C6000100000001 /* SwiftSoup in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		BA086E0C30C64A5C006119CA /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -101,7 +117,9 @@
 			children = (
 				FB77CD38303A838B00DF3DA3 /* Aidoku */,
 				FBB44E732EC635620032EFBB /* AidokuTests */,
+				A1D0000530C6000100000001 /* AidokuShared */,
 				BA086E1030C64A5C006119CA /* AidokuMac */,
+				A1D0000630C6000100000001 /* AidokuMobile */,
 				FB1B4836277CE1920056D02C /* Products */,
 				FB1B4875277CE7FE0056D02C /* Frameworks */,
 				FB82E9632BF07649006A9314 /* Recovered References */,
@@ -116,6 +134,7 @@
 				FB1B4835277CE1920056D02C /* Aidoku.app */,
 				FBB44E722EC635620032EFBB /* AidokuTests.xctest */,
 				BA086E0F30C64A5C006119CA /* AidokuMac.app */,
+				A1D0000430C6000100000001 /* AidokuMobile.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -138,6 +157,32 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		A1D0000730C6000100000001 /* AidokuMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1D0000E30C6000100000001 /* Build configuration list for PBXNativeTarget "AidokuMobile" */;
+			buildPhases = (
+				A1D0000830C6000100000001 /* Sources */,
+				A1D0000930C6000100000001 /* Frameworks */,
+				A1D0000A30C6000100000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1D0000530C6000100000001 /* AidokuShared */,
+				A1D0000630C6000100000001 /* AidokuMobile */,
+			);
+			name = AidokuMobile;
+			packageProductDependencies = (
+				A1D0001130C6000100000001 /* ZIPFoundation */,
+				A1D0001230C6000100000001 /* AidokuMacRunner */,
+				A1D0001330C6000100000001 /* SwiftSoup */,
+			);
+			productName = AidokuMobile;
+			productReference = A1D0000430C6000100000001 /* AidokuMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
 		BA086E0E30C64A5C006119CA /* AidokuMac */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = BA086E1930C64A5E006119CA /* Build configuration list for PBXNativeTarget "AidokuMac" */;
@@ -151,6 +196,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				A1D0000530C6000100000001 /* AidokuShared */,
 				BA086E1030C64A5C006119CA /* AidokuMac */,
 			);
 			name = AidokuMac;
@@ -230,6 +276,9 @@
 				LastSwiftUpdateCheck = 2700;
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
+					A1D0000730C6000100000001 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 					BA086E0E30C64A5C006119CA = {
 						CreatedOnToolsVersion = 27.0;
 					};
@@ -311,11 +360,19 @@
 				FB1B4834277CE1920056D02C /* Aidoku */,
 				FBB44E712EC635620032EFBB /* AidokuTests */,
 				BA086E0E30C64A5C006119CA /* AidokuMac */,
+				A1D0000730C6000100000001 /* AidokuMobile */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		A1D0000A30C6000100000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		BA086E0D30C64A5C006119CA /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -385,6 +442,13 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		A1D0000830C6000100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		BA086E0B30C64A5C006119CA /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -417,6 +481,79 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		A1D0000C30C6000100000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "AidokuMobile-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Aidoku+";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.astrolithia.AidokuMobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A1D0000D30C6000100000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "AidokuMobile-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Aidoku+";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.astrolithia.AidokuMobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		BA086E1730C64A5E006119CA /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -793,6 +930,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		A1D0000E30C6000100000001 /* Build configuration list for PBXNativeTarget "AidokuMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1D0000C30C6000100000001 /* Debug */,
+				A1D0000D30C6000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		BA086E1930C64A5E006119CA /* Build configuration list for PBXNativeTarget "AidokuMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -915,6 +1061,21 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A1D0001130C6000100000001 /* ZIPFoundation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FB7B7ED6278CE949001E6EAF /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
+			productName = ZIPFoundation;
+		};
+		A1D0001230C6000100000001 /* AidokuMacRunner */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BA086E2030C65ACF006119CA /* XCRemoteSwiftPackageReference "AidokuMacRunner" */;
+			productName = AidokuMacRunner;
+		};
+		A1D0001330C6000100000001 /* SwiftSoup */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FB2C83972E43F074003CA85F /* XCRemoteSwiftPackageReference "SwiftSoup" */;
+			productName = SwiftSoup;
+		};
 		BA086E1A30C64CF7006119CA /* ZIPFoundation */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = FB7B7ED6278CE949001E6EAF /* XCRemoteSwiftPackageReference "ZIPFoundation" */;

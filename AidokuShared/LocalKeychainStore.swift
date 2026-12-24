@@ -55,6 +55,12 @@ actor LocalKeychainStore {
 
     nonisolated enum Failure: LocalizedError {
         case unavailable
-        var errorDescription: String? { "无法访问钥匙串。请检查 macOS 的钥匙串权限，或改用手动登录。" }
+        var errorDescription: String? {
+#if os(macOS)
+            "无法访问钥匙串。请检查 macOS 的钥匙串权限，或改用手动登录。"
+#else
+            "无法访问钥匙串，请改用手动登录。"
+#endif
+        }
     }
 }

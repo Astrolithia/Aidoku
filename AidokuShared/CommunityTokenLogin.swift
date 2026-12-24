@@ -174,10 +174,13 @@ struct CommunityTokenVault {
 
     init(_ kind: CommunityTokenLogin) {
         self.kind = kind
-        let bundle = Bundle.main.bundleIdentifier ?? "com.astrolithia.AidokuMac"
+        let bundle = CommunityAppIdentity.bundleIdentifier
         key = "community.rememberedToken.\(kind.rawValue)"
-        keychain = LocalKeychainStore(service: bundle + ".source.\(kind.rawValue).session", label: "AidokuMac · \(kind.name)")
-#if DEBUG
+        keychain = LocalKeychainStore(
+            service: bundle + ".source.\(kind.rawValue).session",
+            label: "\(CommunityAppIdentity.displayName) · \(kind.name)"
+        )
+#if os(macOS) && DEBUG
         disabled = CommunityShelfFixture.isActive
 #else
         disabled = false

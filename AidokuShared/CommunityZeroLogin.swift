@@ -76,12 +76,15 @@ nonisolated enum CommunityZeroLogin {
 enum CommunityZeroSessionVault {
     private static let idKey = "community.zero.rememberedSessionID"
     private static let vault: LocalKeychainStore = {
-        let bundle = Bundle.main.bundleIdentifier ?? "com.astrolithia.AidokuMac"
-        return LocalKeychainStore(service: bundle + ".source.zero.session", label: "AidokuMac · Zero 搬运网")
+        let bundle = CommunityAppIdentity.bundleIdentifier
+        return LocalKeychainStore(
+            service: bundle + ".source.zero.session",
+            label: "\(CommunityAppIdentity.displayName) · Zero 搬运网"
+        )
     }()
 
     private static var canUseVault: Bool {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return false }
 #endif
         return true

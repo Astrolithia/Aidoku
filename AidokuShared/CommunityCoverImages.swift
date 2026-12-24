@@ -4,13 +4,19 @@ import ImageIO
 
 @MainActor
 enum CommunityCoverImages {
+#if os(iOS)
+    static let shared = CommunityCoverLoading<CGImage>(byteLimit: 48 * 1024 * 1024) { url in
+        await fetch(url, using: session)
+    }
+#else
     static let shared = CommunityCoverLoading<CGImage>(byteLimit: 96 * 1024 * 1024) { url in
         await fetch(url, using: session)
     }
+#endif
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
-        let directory = URL.cachesDirectory.appending(path: "AidokuMac/CommunityCovers", directoryHint: .isDirectory)
+        let directory = CommunityAppStorage.coverCacheDirectory
         configuration.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 150 * 1024 * 1024, directory: directory)
         configuration.requestCachePolicy = .useProtocolCachePolicy
         configuration.httpShouldSetCookies = false
@@ -48,7 +54,7 @@ enum CommunityCoverImages {
         if url.isFileURL { return try CommunityCoverAsset(data: CommunityCoverAsset.readFile(url)) }
         guard CommunityImageURL.coverAddress(url.absoluteString) != nil else { throw CommunityCoverAsset.Failure.unavailable }
         let request = URLRequest(url: url)
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive {
             let (data, _) = try CommunityShelfFixture.response(for: request)
             return try CommunityCoverAsset(data: data)
@@ -82,7 +88,7 @@ enum CommunityCoverImages {
 
     @concurrent
     private static func response(for request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
-#if DEBUG
+#if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfFixture.response(for: request) }
 #endif
         return try await session.data(for: request)

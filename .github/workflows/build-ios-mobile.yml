@@ -1,0 +1,159 @@
+name: Build iOS Mobile IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['aidokumobile-v*']
+    paths:
+      - '.github/workflows/build-ios-mobile.yml'
+      - 'AidokuMobile/**'
+      - 'AidokuShared/**'
+      - 'AidokuMobile-Info.plist'
+      - 'Aidoku.xcodeproj/**'
+      - 'scripts/build-ios-mobile-ipa.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-mobile-ipa-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    outputs:
+      artifact_name: ${{ steps.package.outputs.name }}
+      commit: ${{ steps.package.outputs.commit }}
+    env:
+      AIDOKU_CI_PACKAGING: '1'
+    steps:
+      - name: Check out the build revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^aidokumobile-v[0-9]+[.][0-9]+([.][0-9]+)?(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo '::error::Use a tag such as aidokumobile-v0.1 or aidokumobile-v1.0.0-rc.1.'
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo '::error::The release tag must point to a commit on main.'
+            exit 1
+          fi
+
+      - name: Select Xcode 27
+        shell: bash
+        run: |
+          set -euo pipefail
+          preferred=/Applications/Xcode_27.app/Contents/Developer
+          if [[ -d "$preferred" ]]; then
+            export DEVELOPER_DIR="$preferred"
+            printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf 'iOS SDK: %s\n' "$sdk"
+          if [[ ${sdk%%.*} -lt 26 ]]; then
+            echo '::error::AidokuMobile requires the iOS 26 SDK or later.'
+            exit 1
+          fi
+
+      - name: Build Release and package unsigned IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/aidoku-mobile-ipa"
+          export AIDOKU_MOBILE_CACHE_DIR="$RUNNER_TEMP/aidoku-mobile-cache"
+          ./scripts/build-ios-mobile-ipa.sh "$output"
+          cd "$output"
+          shopt -s nullglob
+          archives=(AidokuMobile-*-arm64.ipa)
+          if [[ ${#archives[@]} -ne 1 ]]; then
+            echo '::error::Expected one AidokuMobile IPA.'
+            exit 1
+          fi
+          revision=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            app_version=${archives[0]#AidokuMobile-}
+            app_version=${app_version%-${revision:0:8}-arm64.ipa}
+            release_version=${GITHUB_REF_NAME#aidokumobile-v}
+            release_version=${release_version%%-*}
+            if [[ "$app_version" != "$release_version" && "$app_version.0" != "$release_version" && "$app_version" != "$release_version.0" ]]; then
+              echo '::error::The iOS release tag must match the packaged app version (ignoring a trailing .0).'
+              exit 1
+            fi
+          fi
+          /usr/bin/shasum -a 256 "${archives[0]}" > SHA256SUMS.txt
+          printf 'name=%s\ncommit=%s\n' "${archives[0]%.ipa}" "$revision" >> "$GITHUB_OUTPUT"
+          printf '### Verified iOS Mobile build (Aidoku+)\n\n`%s`\n\nUnsigned IPA for sideloading (iOS 26+).\n' "${archives[0]}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            ${{ runner.temp }}/aidoku-mobile-ipa/*.ipa
+            ${{ runner.temp }}/aidoku-mobile-ipa/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  draft-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/aidokumobile-v')
+    needs: ipa
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified IPA
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.ipa.outputs.artifact_name }}
+          path: ipa
+
+      - name: Create a draft iOS release
+        shell: bash
+        working-directory: ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_COMMIT: ${{ needs.ipa.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          shopt -s nullglob
+          archives=(AidokuMobile-*-arm64.ipa)
+          if [[ ${#archives[@]} -ne 1 || ! -f SHA256SUMS.txt ]]; then
+            echo '::error::Expected one IPA and its checksum from the build job.'
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS.txt
+
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object | [.type, .sha] | @tsv')
+          read -r type object_sha <<< "$object"
+          for ((depth = 0; depth < 4; depth++)); do
+            [[ "$type" == tag ]] || break
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha" --jq '.object | [.type, .sha] | @tsv')
+            read -r type object_sha <<< "$object"
+          done
+          if [[ "$type" != commit || "$object_sha" != "$BUILT_COMMIT" ]]; then
+            echo '::error::The release tag no longer points to the verified commit.'
+            exit 1
+          fi
+
+          release_version=${tag#aidokumobile-}
+          release_options=(--draft --verify-tag --latest=false --title "Aidoku+ $release_version")
+          if [[ "$release_version" == *-* ]]; then release_options+=(--prerelease); fi
+          release_url=$(gh release create "$tag" "${archives[0]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            "${release_options[@]}" --notes 'Aidoku+ (AidokuMobile) for iOS 26+. Unsigned IPA for sideloading. Verify with SHA256SUMS.txt before installing.')
+          printf '### Draft iOS release\n\n%s\n\nNothing has been published.\n' "$release_url" >> "$GITHUB_STEP_SUMMARY"

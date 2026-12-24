@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/build-mac-dmg.yml'
       - 'AidokuMac/**'
+      - 'AidokuShared/**'
       - 'AidokuMac-Info.plist'
       - 'AidokuMac.entitlements'
       - 'Aidoku.xcodeproj/**'

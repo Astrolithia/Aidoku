@@ -13,12 +13,16 @@ final class OPDSServerStore: ObservableObject {
 
     init() {
         var fixture = false
-#if DEBUG
+#if os(macOS) && DEBUG
         fixture = CommunityShelfFixture.isActive
 #endif
         isFixture = fixture
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.astrolithia.AidokuMac"
-        passwords = LocalKeychainStore(service: bundleID + ".opds-password", label: "AidokuMac · OPDS", inMemoryOnly: fixture)
+        let bundleID = CommunityAppIdentity.bundleIdentifier
+        passwords = LocalKeychainStore(
+            service: bundleID + ".opds-password",
+            label: "\(CommunityAppIdentity.displayName) · OPDS",
+            inMemoryOnly: fixture
+        )
         do {
             servers = try JSONDecoder().decode([OPDSSavedServer].self, from: Data(contentsOf: Self.location()))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {

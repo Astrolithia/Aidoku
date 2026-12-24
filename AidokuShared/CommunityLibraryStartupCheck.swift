@@ -35,7 +35,7 @@ nonisolated enum CommunityLibraryStartupCheck {
     }
 
     private static func markerURL() throws -> URL {
-#if DEBUG
+#if os(macOS) && DEBUG
         // The fixture's books reset on restart. Give the date marker a separate persistent location
         // under the fixture sandbox so the same-day relaunch rule can be inspected without real data.
         if CommunityShelfFixture.isActive {
@@ -48,7 +48,7 @@ nonisolated enum CommunityLibraryStartupCheck {
         return try CommunityMacStorage.root().appendingPathComponent("StartupShelfCheck.json")
     }
 
-#if DEBUG
+#if os(macOS) && DEBUG
     static func resetFixtureMarker() {
         guard CommunityShelfFixture.isActive, let file = try? markerURL() else { return }
         try? FileManager.default.removeItem(at: file)
