@@ -134,6 +134,14 @@ private struct MobileSettingsView: View {
                 Text("开启后，每天最多在后台自动检查一次已收藏作品的新章节，不自动下载也不标记已读。")
             }
 
+            Section("阅读器") {
+                NavigationLink {
+                    MobileReaderSettingsView(scope: .global)
+                } label: {
+                    Label("阅读与排版设置", systemImage: "book.pages")
+                }
+            }
+
             Section("应用信息") {
                 LabeledContent("名称", value: CommunityAppIdentity.displayName)
                 LabeledContent("标识", value: CommunityAppIdentity.bundleIdentifier)
@@ -144,7 +152,7 @@ private struct MobileSettingsView: View {
             Section("功能进度") {
                 LabeledContent("M1 共享核与 CI 骨架", value: "已完成")
                 LabeledContent("M2 书库 / 社区图源 / 登录与文库验证", value: "已完成")
-                LabeledContent("M3 原生阅读器（漫画 / 条漫 / 小说）", value: "待接入")
+                LabeledContent("M3 原生阅读器（漫画 / 条漫 / 小说）", value: "已完成")
                 LabeledContent("M4 离线下载清理与 .aib 备份互通", value: "待接入")
             }
         }

@@ -1,0 +1,349 @@
+import AidokuMacRunner
+import SwiftUI
+import UIKit
+
+struct MobileNovelReader: View {
+    let sourceID: String
+    let mangaKey: String
+    let chapter: AidokuMacRunner.Chapter
+    let rawText: String
+    let onToggleTools: () -> Void
+    let onNextChapter: () -> Void
+    let onPreviousChapter: () -> Void
+
+    private var prefs = MobileNovelPreferences()
+    @State private var currentOffset: Int = 0
+    @State private var pageRanges: [NSRange] = []
+    @State private var currentPageIndex: Int = 0
+    @State private var lastLayoutSize: CGSize = .zero
+
+    private var progress: CommunityChapterProgress {
+        CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapter.key)
+    }
+
+    var body: some View {
+        let attributed = makeAttributedText()
+        let theme = prefs.theme
+
+        ZStack {
+            Color(uiColor: theme.paperColor)
+                .ignoresSafeArea()
+
+            if prefs.layout == .scroll {
+                MobileNovelScrollTextView(
+                    chapterKey: chapter.key,
+                    attributedText: attributed,
+                    paperColor: theme.paperColor,
+                    horizontalPadding: prefs.typography.horizontalPadding,
+                    initialUTF16Offset: currentOffset,
+                    onProgress: { offset, reachedEnd in
+                        currentOffset = offset
+                        progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+                    },
+                    onToggleTools: onToggleTools
+                )
+                .ignoresSafeArea(edges: .bottom)
+            } else {
+                GeometryReader { proxy in
+                    let contentSize = CGSize(
+                        width: max(120, proxy.size.width - prefs.typography.horizontalPadding * 2),
+                        height: max(180, proxy.size.height - 96)
+                    )
+                    VStack(spacing: 0) {
+                        if pageRanges.indices.contains(currentPageIndex) {
+                            let slice = attributed.attributedSubstring(from: pageRanges[currentPageIndex])
+                            MobileNovelPageSliceView(
+                                attributedText: slice,
+                                paperColor: theme.paperColor
+                            )
+                            .padding(.horizontal, prefs.typography.horizontalPadding)
+                            .padding(.top, 20)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+
+                        HStack {
+                            Text(chapter.communityDisplayTitle)
+                                .lineLimit(1)
+                            Spacer()
+                            if !pageRanges.isEmpty {
+                                Text("\(currentPageIndex + 1) / \(pageRanges.count)")
+                                    .monospacedDigit()
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(Color(uiColor: theme.inkColor).opacity(0.6))
+                        .padding(.horizontal, prefs.typography.horizontalPadding)
+                        .padding(.bottom, 16)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in
+                        let normalizedX = proxy.size.width > 0 ? location.x / proxy.size.width : 0.5
+                        handlePagedTap(normalizedX)
+                    }
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 28)
+                            .onEnded { value in
+                                guard abs(value.translation.width) > 48,
+                                      abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
+                                let swipedLeft = value.translation.width < 0
+                                let rtl = prefs.direction == .rightToLeft
+                                let goForward = rtl ? !swipedLeft : swipedLeft
+                                if goForward { advancePage() } else { retreatPage() }
+                            }
+                    )
+                    .onAppear {
+                        repaginate(attributed: attributed, size: contentSize)
+                    }
+                    .onChange(of: contentSize) { _, newSize in
+                        repaginate(attributed: attributed, size: newSize)
+                    }
+                    .onChange(of: prefs.typography) { _, _ in
+                        repaginate(attributed: attributed, size: contentSize)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            currentOffset = max(0, min(progress.savedTextOffset, rawText.utf16.count))
+        }
+    }
+
+    private func makeAttributedText() -> NSAttributedString {
+        let typography = prefs.typography
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = typography.lineHeight
+        paragraph.paragraphSpacing = CGFloat(typography.paragraphSpacing)
+        paragraph.lineBreakMode = .byWordWrapping
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: typography.font,
+            .foregroundColor: prefs.theme.inkColor,
+            .paragraphStyle: paragraph
+        ]
+        return NSAttributedString(string: rawText, attributes: attributes)
+    }
+
+    private func repaginate(attributed: NSAttributedString, size: CGSize) {
+        guard size.width > 40, size.height > 40 else { return }
+        lastLayoutSize = size
+        let ranges = Self.paginate(attributed, in: size)
+        pageRanges = ranges
+        guard !ranges.isEmpty else {
+            currentPageIndex = 0
+            return
+        }
+        if let match = ranges.firstIndex(where: { NSLocationInRange(currentOffset, $0) }) {
+            currentPageIndex = match
+        } else {
+            currentPageIndex = min(currentPageIndex, ranges.count - 1)
+        }
+        savePagedOffset()
+    }
+
+    private func handlePagedTap(_ normalizedX: CGFloat) {
+        let rtl = prefs.direction == .rightToLeft
+        if normalizedX < 0.28 {
+            if rtl { advancePage() } else { retreatPage() }
+        } else if normalizedX > 0.72 {
+            if rtl { retreatPage() } else { advancePage() }
+        } else {
+            onToggleTools()
+        }
+    }
+
+    private func advancePage() {
+        if currentPageIndex + 1 < pageRanges.count {
+            currentPageIndex += 1
+            savePagedOffset()
+        } else {
+            onNextChapter()
+        }
+    }
+
+    private func retreatPage() {
+        if currentPageIndex > 0 {
+            currentPageIndex -= 1
+            savePagedOffset()
+        } else {
+            onPreviousChapter()
+        }
+    }
+
+    private func savePagedOffset() {
+        guard pageRanges.indices.contains(currentPageIndex) else { return }
+        let offset = pageRanges[currentPageIndex].location
+        currentOffset = offset
+        progress.recordTextPosition(offset, reachedEnd: currentPageIndex == pageRanges.count - 1)
+    }
+
+    private static func paginate(_ attributed: NSAttributedString, in pageSize: CGSize) -> [NSRange] {
+        guard attributed.length > 0 else { return [NSRange(location: 0, length: 0)] }
+        let storage = NSTextStorage(attributedString: attributed)
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+
+        var ranges: [NSRange] = []
+        var glyphIndex = 0
+        let totalGlyphs = layoutManager.numberOfGlyphs
+        while glyphIndex < totalGlyphs {
+            let container = NSTextContainer(size: pageSize)
+            container.lineFragmentPadding = 0
+            layoutManager.addTextContainer(container)
+            let glyphRange = layoutManager.glyphRange(for: container)
+            guard glyphRange.length > 0 else { break }
+            let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            ranges.append(charRange)
+            glyphIndex = NSMaxRange(glyphRange)
+        }
+        return ranges.isEmpty ? [NSRange(location: 0, length: attributed.length)] : ranges
+    }
+}
+
+private struct MobileNovelPageSliceView: UIViewRepresentable {
+    let attributedText: NSAttributedString
+    let paperColor: UIColor
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = false
+        view.isScrollEnabled = false
+        view.backgroundColor = paperColor
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.attributedText = attributedText
+        return view
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        uiView.backgroundColor = paperColor
+        uiView.attributedText = attributedText
+    }
+}
+
+private struct MobileNovelScrollTextView: UIViewRepresentable {
+    let chapterKey: String
+    let attributedText: NSAttributedString
+    let paperColor: UIColor
+    let horizontalPadding: CGFloat
+    let initialUTF16Offset: Int
+    let onProgress: (Int, Bool) -> Void
+    let onToggleTools: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onProgress: onProgress, onToggleTools: onToggleTools)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.alwaysBounceVertical = true
+        view.backgroundColor = paperColor
+        view.textContainer.lineFragmentPadding = 0
+        view.textContainerInset = UIEdgeInsets(top: 24, left: horizontalPadding, bottom: 72, right: horizontalPadding)
+        view.attributedText = attributedText
+        view.delegate = context.coordinator
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
+
+        context.coordinator.chapterKey = chapterKey
+        context.coordinator.applyInitialOffset(initialUTF16Offset, in: view)
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.onProgress = onProgress
+        context.coordinator.onToggleTools = onToggleTools
+        view.backgroundColor = paperColor
+        let targetInset = UIEdgeInsets(top: 24, left: horizontalPadding, bottom: 72, right: horizontalPadding)
+        if view.textContainerInset != targetInset {
+            view.textContainerInset = targetInset
+        }
+        if view.attributedText != attributedText {
+            let offset = context.coordinator.currentTopCharacterOffset(in: view)
+            view.attributedText = attributedText
+            context.coordinator.scrollToCharacterOffset(offset, in: view)
+        }
+        if context.coordinator.chapterKey != chapterKey {
+            context.coordinator.chapterKey = chapterKey
+            context.coordinator.hasRestoredOffset = false
+            context.coordinator.applyInitialOffset(initialUTF16Offset, in: view)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
+        var onProgress: (Int, Bool) -> Void
+        var onToggleTools: () -> Void
+        var chapterKey = ""
+        var hasRestoredOffset = false
+
+        init(onProgress: @escaping (Int, Bool) -> Void, onToggleTools: @escaping () -> Void) {
+            self.onProgress = onProgress
+            self.onToggleTools = onToggleTools
+        }
+
+        func applyInitialOffset(_ offset: Int, in textView: UITextView) {
+            guard !hasRestoredOffset else { return }
+            hasRestoredOffset = true
+            guard offset > 0 else { return }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                self.scrollToCharacterOffset(offset, in: textView)
+            }
+        }
+
+        func scrollToCharacterOffset(_ offset: Int, in textView: UITextView) {
+            let clamped = min(max(offset, 0), max(0, textView.attributedText.length - 1))
+            guard textView.attributedText.length > 0 else { return }
+            let range = NSRange(location: clamped, length: 1)
+            textView.layoutManager.ensureLayout(for: textView.textContainer)
+            let glyphRange = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rect = textView.layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer)
+            let targetY = max(0, rect.minY + textView.textContainerInset.top - 12)
+            let maxY = max(0, textView.contentSize.height - textView.bounds.height)
+            textView.setContentOffset(CGPoint(x: 0, y: min(targetY, maxY)), animated: false)
+        }
+
+        func currentTopCharacterOffset(in textView: UITextView) -> Int {
+            let point = CGPoint(x: textView.textContainerInset.left + 8, y: max(0, textView.contentOffset.y + 12))
+            guard let position = textView.closestPosition(to: point) else { return 0 }
+            return textView.offset(from: textView.beginningOfDocument, to: position)
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate, let textView = scrollView as? UITextView {
+                reportProgress(in: textView)
+            }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            if let textView = scrollView as? UITextView {
+                reportProgress(in: textView)
+            }
+        }
+
+        private func reportProgress(in textView: UITextView) {
+            let offset = currentTopCharacterOffset(in: textView)
+            let maxY = max(0, textView.contentSize.height - textView.bounds.height)
+            let reachedEnd = textView.contentSize.height > 0 && textView.contentOffset.y >= maxY - 24
+            onProgress(offset, reachedEnd)
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard let textView = recognizer.view as? UITextView, textView.selectedRange.length == 0 else { return }
+            onToggleTools()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}

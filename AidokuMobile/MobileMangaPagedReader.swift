@@ -1,0 +1,283 @@
+import AidokuMacRunner
+import SwiftUI
+import UIKit
+
+struct MobileMangaPagedReader: View {
+    let source: AidokuMacRunner.Source
+    let manga: AidokuMacRunner.Manga
+    let chapter: AidokuMacRunner.Chapter
+    let nextChapter: AidokuMacRunner.Chapter?
+    let pages: [AidokuMacRunner.Page]
+    let preloader: CommunityReaderPreloader
+    let rightToLeft: Bool
+    let pagedLayout: CommunityMangaPreferences.PagedLayout
+    let firstPageAlone: Bool
+    let preloadCount: Int
+    let animateTurns: Bool
+    @Binding var currentIndex: Int
+    @Binding var rotations: [Int: CommunityPageRotation]
+    let onCurrentImageChange: (UIImage?) -> Void
+    let onToggleTools: () -> Void
+    let onNextChapter: () -> Void
+    let onPreviousChapter: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var loadedImages: [Int: UIImage] = [:]
+    @State private var orientedImages: [Int: UIImage] = [:]
+    @State private var loadErrors: [Int: String] = [:]
+    @State private var singlePages: Set<Int> = []
+    @State private var isZoomed = false
+    @State private var retryNonce = 0
+    @State private var swipeOffset: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let pairPages = shouldPairPages(for: proxy.size)
+            let spread = CommunityMangaLayoutRules.spread(
+                containing: min(max(currentIndex, 0), max(pages.count - 1, 0)),
+                pageCount: pages.count,
+                pairPages: pairPages,
+                singlePages: singlePages,
+                firstPageAlone: firstPageAlone
+            )
+            let ordered = rightToLeft ? Array(spread.reversed()) : Array(spread)
+
+            ZStack {
+                if ordered.count == 1, let pageIndex = ordered.first {
+                    singlePageSlot(pageIndex)
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(ordered, id: \.self) { pageIndex in
+                            singlePageSlot(pageIndex)
+                        }
+                    }
+                }
+            }
+            .offset(x: swipeOffset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 28)
+                    .onChanged { value in
+                        guard !isZoomed, abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
+                        if animateTurns && !reduceMotion {
+                            swipeOffset = value.translation.width * 0.35
+                        }
+                    }
+                    .onEnded { value in
+                        defer {
+                            withAnimation(.easeOut(duration: 0.16)) { swipeOffset = 0 }
+                        }
+                        guard !isZoomed,
+                              abs(value.translation.width) > 48,
+                              abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
+                        let swipedLeft = value.translation.width < 0
+                        let goForward = rightToLeft ? !swipedLeft : swipedLeft
+                        if goForward {
+                            advance(from: spread)
+                        } else {
+                            retreat(from: spread)
+                        }
+                    }
+            )
+            .task(id: LoadKey(spread: spread, retry: retryNonce, rotations: spreadRotations(spread))) {
+                await loadSpread(spread)
+            }
+            .onChange(of: spread) { _, nextSpread in
+                updatePreload(for: nextSpread)
+                recordProgress(for: nextSpread)
+            }
+            .onAppear {
+                updatePreload(for: spread)
+                recordProgress(for: spread)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func singlePageSlot(_ index: Int) -> some View {
+        if let image = orientedImages[index] ?? loadedImages[index] {
+            let turn = rotations[index] ?? .original
+            MobileZoomablePageView(
+                pageID: "\(chapter.key)-\(index)-\(turn.rawValue)",
+                image: image,
+                onTap: { normalizedX in handleTap(normalizedX) },
+                onZoomChange: { zoomed in isZoomed = zoomed }
+            )
+            .onAppear { onCurrentImageChange(image) }
+            .onChange(of: image) { _, latest in onCurrentImageChange(latest) }
+        } else if let error = loadErrors[index] {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text("第 \(index + 1) 页加载失败")
+                    .font(.headline)
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                Button("重试") {
+                    loadErrors[index] = nil
+                    retryNonce &+= 1
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onTapGesture(perform: onToggleTools)
+        } else {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("正在加载第 \(index + 1) / \(pages.count) 页…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onTapGesture(perform: onToggleTools)
+        }
+    }
+
+    private func shouldPairPages(for size: CGSize) -> Bool {
+        switch pagedLayout {
+        case .single: false
+        case .double: true
+        case .automatic: size.width > size.height && size.width >= 700
+        }
+    }
+
+    private func handleTap(_ normalizedX: CGFloat) {
+        if normalizedX < 0.28 {
+            if rightToLeft { advanceFromCurrent() } else { retreatFromCurrent() }
+        } else if normalizedX > 0.72 {
+            if rightToLeft { retreatFromCurrent() } else { advanceFromCurrent() }
+        } else {
+            onToggleTools()
+        }
+    }
+
+    private func advanceFromCurrent() {
+        let spread = CommunityMangaLayoutRules.spread(
+            containing: currentIndex,
+            pageCount: pages.count,
+            pairPages: false,
+            singlePages: singlePages,
+            firstPageAlone: firstPageAlone
+        )
+        advance(from: spread)
+    }
+
+    private func retreatFromCurrent() {
+        let spread = CommunityMangaLayoutRules.spread(
+            containing: currentIndex,
+            pageCount: pages.count,
+            pairPages: false,
+            singlePages: singlePages,
+            firstPageAlone: firstPageAlone
+        )
+        retreat(from: spread)
+    }
+
+    private func advance(from spread: ClosedRange<Int>) {
+        if spread.upperBound + 1 < pages.count {
+            setIndex(spread.upperBound + 1)
+        } else {
+            // Final page edge advances directly to the next chapter, matching AidokuMac.
+            onNextChapter()
+        }
+    }
+
+    private func retreat(from spread: ClosedRange<Int>) {
+        if spread.lowerBound > 0 {
+            setIndex(spread.lowerBound - 1)
+        } else {
+            onPreviousChapter()
+        }
+    }
+
+    private func setIndex(_ next: Int) {
+        if animateTurns && !reduceMotion {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                currentIndex = next
+            }
+        } else {
+            currentIndex = next
+        }
+    }
+
+    private func spreadRotations(_ spread: ClosedRange<Int>) -> [Int: CommunityPageRotation] {
+        var subset: [Int: CommunityPageRotation] = [:]
+        for index in spread {
+            if let rotation = rotations[index], rotation != .original {
+                subset[index] = rotation
+            }
+        }
+        return subset
+    }
+
+    private func loadSpread(_ spread: ClosedRange<Int>) async {
+        for index in spread {
+            guard pages.indices.contains(index) else { continue }
+            if loadedImages[index] == nil {
+                do {
+                    let loaded = try await preloader.page(pages[index], at: index, chapterKey: chapter.key, source: source)
+                    try Task.checkCancellation()
+                    if case .image(let image) = loaded {
+                        loadedImages[index] = image
+                        loadErrors[index] = nil
+                        if CommunityMangaLayoutRules.isWidePage(image.pixelSize) {
+                            singlePages.insert(index)
+                        }
+                    } else {
+                        loadErrors[index] = "该页面不是图片格式。"
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    loadErrors[index] = error.localizedDescription
+                }
+            }
+
+            guard let base = loadedImages[index] else { continue }
+            let rotation = rotations[index] ?? .original
+            if rotation == .original {
+                orientedImages.removeValue(forKey: index)
+            } else if let cg = base.cgImageRepresentation, let rotatedCG = await rotation.pixels(from: cg) {
+                guard !Task.isCancelled else { return }
+                orientedImages[index] = UIImage(cgImage: rotatedCG)
+            }
+        }
+
+        if let first = spread.first {
+            onCurrentImageChange(orientedImages[first] ?? loadedImages[first])
+        }
+
+        // Release distant decoded UIImages in this view's local dictionary; preloader owns the byte-budgeted cache.
+        let keep = max(0, spread.lowerBound - 2)...min(max(pages.count - 1, 0), spread.upperBound + 2)
+        loadedImages = loadedImages.filter { keep.contains($0.key) }
+        orientedImages = orientedImages.filter { keep.contains($0.key) }
+    }
+
+    private func updatePreload(for spread: ClosedRange<Int>) {
+        guard !pages.isEmpty else { return }
+        preloader.updateWindow(
+            .init(visible: spread, count: max(1, preloadCount)),
+            source: source,
+            manga: manga,
+            chapterKey: chapter.key,
+            next: nextChapter
+        )
+    }
+
+    private func recordProgress(for spread: ClosedRange<Int>) {
+        guard !pages.isEmpty else { return }
+        let progress = CommunityChapterProgress(sourceID: source.key, mangaKey: manga.key, chapterKey: chapter.key)
+        progress.recordDisplayedPage(spread.upperBound, pageCount: pages.count, marksCompletion: true, isImageChapter: true)
+    }
+
+    private struct LoadKey: Equatable {
+        let spread: ClosedRange<Int>
+        let retry: Int
+        let rotations: [Int: CommunityPageRotation]
+    }
+}

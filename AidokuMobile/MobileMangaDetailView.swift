@@ -23,7 +23,7 @@ struct MobileMangaDetailView: View {
     @State private var onlyUnread = false
     @State private var showsCategorySheet = false
     @State private var progressRevision = 0
-    @State private var selectedChapterPreview: AidokuMacRunner.Chapter?
+    @State private var readingChapter: AidokuMacRunner.Chapter?
 
     private var workID: CommunityLibraryEntry.ID {
         .init(sourceID: sourceID, mangaKey: manga.key)
@@ -128,39 +128,18 @@ struct MobileMangaDetailView: View {
                 MobileCategoryAssignmentSheet(entry: entry)
             }
         }
-        .sheet(item: Binding(
-            get: { selectedChapterPreview.map(MobileChapterPreviewItem.init) },
-            set: { if $0 == nil { selectedChapterPreview = nil } }
+        .fullScreenCover(item: Binding(
+            get: { readingChapter.map(MobileChapterPreviewItem.init) },
+            set: { if $0 == nil { readingChapter = nil; progressRevision &+= 1 } }
         )) { item in
-            NavigationStack {
-                VStack(spacing: 16) {
-                    Image(systemName: "book.pages")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.tint)
-                    Text(item.chapter.communityDisplayTitle)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                    Text("原生移动端阅读器（漫画分页 / 条漫 / 小说）将在下一步 M3 接入此入口。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                    Button("标记为已读并记录历史") {
-                        markChapterRead(item.chapter)
-                        selectedChapterPreview = nil
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .padding()
-                .navigationTitle(displayTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { selectedChapterPreview = nil }
-                    }
-                }
+            if let loadedSource {
+                MobileImmersiveReader(
+                    loaded: loadedSource,
+                    manga: manga,
+                    initialChapter: item.chapter,
+                    chapters: chapters
+                )
             }
-            .presentationDetents([.medium])
         }
     }
 
@@ -236,7 +215,7 @@ struct MobileMangaDetailView: View {
 
             if let primaryChapter = nextReadableChapter() {
                 Button {
-                    selectedChapterPreview = primaryChapter
+                    readingChapter = primaryChapter
                 } label: {
                     HStack {
                         Image(systemName: "play.fill")
@@ -288,7 +267,7 @@ struct MobileMangaDetailView: View {
 
         return Button {
             guard !chapter.locked else { return }
-            selectedChapterPreview = chapter
+            readingChapter = chapter
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {

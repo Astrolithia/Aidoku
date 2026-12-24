@@ -1,5 +1,4 @@
 import AidokuMacRunner
-import AppKit
 import SwiftUI
 
 struct CommunityWebtoonOpening {
@@ -10,7 +9,7 @@ struct CommunityWebtoonOpening {
 
     let chapterKey: String
     let location: Location
-    let image: NSImage
+    let image: ReaderPlatformImage
 
     var ratio: CGFloat { image.size.height / image.size.width }
 }
@@ -50,7 +49,7 @@ struct CommunityWebtoonChapterBridge: View {
 
             if let opening {
                 let imageHeight = width * opening.ratio
-                Image(nsImage: opening.image)
+                Image(platformImage: opening.image)
                     .resizable()
                     .frame(width: width, height: imageHeight)
                     .accessibilityLabel(Text("\(nextTitle)开头"))

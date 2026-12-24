@@ -1,5 +1,6 @@
 import AidokuMacRunner
-import AppKit
+import CoreGraphics
+import Foundation
 
 /// Session-scoped: the visible chapter and its preloaded successor share the same requests and cache.
 @MainActor
@@ -31,11 +32,25 @@ final class CommunityReaderPreloader {
     private let listsInFlight = SharedLoads<String, [AidokuMacRunner.Page]>()
     private let pagesInFlight = SharedLoads<PageKey, CommunityReaderPage>()
     private var lists: [String: [AidokuMacRunner.Page]] = [:]
+#if os(iOS)
+    private var cache = CommunityReaderImageCache<PageKey, CommunityReaderPage>(byteLimit: 128 * 1024 * 1024)
+#else
     private var cache = CommunityReaderImageCache<PageKey, CommunityReaderPage>(byteLimit: CommunityReaderCacheLimit.mib512.bytes)
+#endif
 
     init(chapterKey: String) { activeChapter = chapterKey }
 
     func setCacheLimit(_ limit: CommunityReaderCacheLimit) { cache.setByteLimit(limit.bytes) }
+
+    func setByteLimit(_ bytes: Int) { cache.setByteLimit(bytes) }
+
+    func trimForMemoryPressure(keeping visible: ClosedRange<Int>?) {
+        let current = activeChapter
+        cache.retain { key in
+            guard key.chapter == current, let visible else { return false }
+            return visible.contains(key.index)
+        }
+    }
 
     func enterChapter(_ key: String) {
         guard activeChapter != key else { return }
@@ -201,9 +216,8 @@ final class CommunityReaderPreloader {
     private func store(_ page: CommunityReaderPage, at key: PageKey) {
         guard case .image(let image) = page else { return }
         // Estimate decoded RGBA cost, using pixel dimensions rather than point size when available.
-        let pixels = image.representations.reduce(image.size.width * image.size.height) { existing, rep in
-            max(existing, CGFloat(rep.pixelsWide) * CGFloat(rep.pixelsHigh))
-        }
+        let size = image.pixelSize
+        let pixels = size.width * size.height
         guard pixels.isFinite, pixels > 0, pixels <= CGFloat(cache.byteLimit / 4) else { return }
         cache.insert(page, for: key, bytes: Int(pixels.rounded(.up)) * 4)
     }

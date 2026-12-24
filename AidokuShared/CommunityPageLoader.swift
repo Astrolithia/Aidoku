@@ -1,9 +1,8 @@
 import AidokuMacRunner
-import AppKit
 import Foundation
 
 enum CommunityReaderPage {
-    case image(NSImage)
+    case image(ReaderPlatformImage)
     case text(String)
 }
 
@@ -31,7 +30,7 @@ enum CommunityPageLoader {
         source: AidokuMacRunner.Source,
         url: URL,
         context: PageContext?
-    ) async throws -> NSImage {
+    ) async throws -> ReaderPlatformImage {
         var request: URLRequest
         if source.features.providesImageRequests {
             request = try await source.getImageRequest(
