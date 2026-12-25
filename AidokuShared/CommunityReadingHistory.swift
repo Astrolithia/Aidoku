@@ -95,6 +95,19 @@ final class CommunityReadingHistory: ObservableObject {
         return result.added
     }
 
+    func installSyncedHistory(_ rows: [CommunityMacBackup.Recent], library: [CommunityLibraryEntry]) throws {
+        guard canSaveHistory, storageError == nil else { throw DAVFailure.localData }
+        let books = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0) })
+        // A sync must not evict unrelated, non-library history from this device.
+        let other = entries.filter { books[$0.manga.id] == nil }
+        let synced = rows.prefix(max(0, Self.maximumEntries - other.count)).compactMap { item -> CommunityHistoryEntry? in
+            guard let book = books[item.work] else { return nil }
+            return .init(manga: book, chapterKey: item.chapterKey, chapterTitle: item.title, lastReadAt: item.date)
+        }
+        save((other + synced).sorted { $0.lastReadAt > $1.lastReadAt })
+        guard storageError == nil else { throw DAVFailure.localData }
+    }
+
     private func save(_ updated: [CommunityHistoryEntry]) {
         // Never overwrite existing history data we could not decode.
         guard canSaveHistory else { return }

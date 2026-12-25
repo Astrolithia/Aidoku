@@ -67,6 +67,7 @@ struct AidokuMacApp: App {
 
     private var mainContent: some View {
         ContentView()
+            .modifier(DAVTriggers())
             .environmentObject(library)
             .environmentObject(history)
             .environmentObject(libraryUpdates)

@@ -100,7 +100,7 @@ struct CommunityNovelPreferences: DynamicProperty {
 
 struct CommunityReadingSettingsView: View {
     private enum SettingsSheet: String, Identifiable {
-        case fonts
+        case fonts, webDAV
         var id: String { rawValue }
     }
 
@@ -249,6 +249,10 @@ struct CommunityReadingSettingsView: View {
                 }
             }
 
+            Section("跨设备同步") {
+                Button("WebDAV 同步…", systemImage: "arrow.triangle.2.circlepath.icloud") { activeSheet = .webDAV }
+            }
+
             Section {
                 CommunityMacBackupControls()
             } header: {
@@ -265,6 +269,7 @@ struct CommunityReadingSettingsView: View {
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .fonts: NovelFontPicker(selection: preferences.$fontName)
+            case .webDAV: WebDAVSettingsView()
             }
         }
     }

@@ -14,6 +14,7 @@ struct AidokuMobileApp: App {
     var body: some Scene {
         WindowGroup {
             MobileRootView()
+                .modifier(DAVTriggers())
                 .environmentObject(library)
                 .environmentObject(history)
                 .environmentObject(libraryUpdates)

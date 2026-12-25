@@ -13,20 +13,20 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
 
     typealias Work = CommunityLibraryCategories.WorkID
 
-    struct Book: Codable, Sendable, Identifiable {
+    struct Book: Codable, Equatable, Sendable, Identifiable {
         let id: Work
         let title: String
         let sourceName: String
         let viewer: Int
     }
 
-    struct Category: Codable, Sendable, Identifiable {
+    struct Category: Codable, Equatable, Sendable, Identifiable {
         let id: UUID
         let name: String
         let members: [Work]
     }
 
-    struct Progress: Codable, Sendable {
+    struct Progress: Codable, Equatable, Sendable {
         let work: Work
         let chapterKey: String
         let completed: Bool
@@ -40,7 +40,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         }
     }
 
-    struct Recent: Codable, Sendable {
+    struct Recent: Codable, Equatable, Sendable {
         let work: Work
         let chapterKey: String
         let title: String

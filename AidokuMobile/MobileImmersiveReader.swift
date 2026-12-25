@@ -120,6 +120,7 @@ struct MobileImmersiveReader: View {
                 .transition(.opacity)
             }
         }
+        .modifier(DAVReaderTrigger())
         .preferredColorScheme(preferredScheme(for: mode))
         .statusBarHidden(!showsTools)
         .persistentSystemOverlays(showsTools ? .automatic : .hidden)

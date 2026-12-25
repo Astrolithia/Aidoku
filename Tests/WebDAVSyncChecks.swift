@@ -1,0 +1,190 @@
+import Foundation
+
+/// In-memory WebDAV resource. No URLSession, real credentials, home directory or application defaults.
+private actor TestDAV: DAVTransport {
+    enum Mode { case normal, ignoreConditions, ignoreMatch, weakTag, offline, redirect, unauthorized, lostAck }
+    private var resources: [URL: DAVResponse] = [:]
+    private var number = 0
+    private var mode = Mode.normal
+    private(set) var writes = 0
+    private(set) var requests = 0
+    var count: Int { resources.count }
+    func setMode(_ mode: Mode) { self.mode = mode }
+
+    func send(_ request: URLRequest) throws -> DAVResponse {
+        requests += 1
+        let url = request.url!
+        precondition(url.host == "example.invalid" && (url.path == "/dav/private" || url.path.hasPrefix("/dav/private/")))
+        precondition(request.value(forHTTPHeaderField: "Authorization") == "Basic " + Data("test:fixture".utf8).base64EncodedString())
+        func status(_ code: Int) -> DAVResponse { .init(status: code, tag: nil, data: Data()) }
+        switch mode {
+        case .offline: throw URLError(.notConnectedToInternet)
+        case .redirect: return status(307)
+        case .unauthorized: return status(401)
+        default: break
+        }
+        let previous = resources[url]
+        switch request.httpMethod {
+        case "PROPFIND":
+            precondition(request.value(forHTTPHeaderField: "Depth") == "0")
+            return status(207)
+        case "GET": return previous ?? status(404)
+        case "PUT", "DELETE":
+            let match = request.value(forHTTPHeaderField: "If-Match")
+            let create = request.value(forHTTPHeaderField: "If-None-Match") == "*"
+            precondition(create != (match != nil))
+            if mode != .ignoreConditions && (create ? previous != nil : mode != .ignoreMatch && previous?.tag != match) { return status(412) }
+            if request.httpMethod == "DELETE" {
+                precondition(url.lastPathComponent.hasPrefix("AidokuProbe-"))
+                resources[url] = nil
+                return status(204)
+            }
+            if url.lastPathComponent == DAVEndpoint.filename { writes += 1 }
+            number += 1
+            let tag = (mode == .weakTag ? "W/" : "") + "\"v\(number)\""
+            resources[url] = .init(status: 200, tag: tag, data: request.httpBody!)
+            if mode == .lostAck && url.lastPathComponent == DAVEndpoint.filename { throw URLError(.timedOut) }
+            return status(previous == nil ? 201 : 204)
+        default: fatalError("Unexpected method")
+        }
+    }
+}
+
+@main
+struct WebDAVSyncChecks {
+    typealias Backup = CommunityMacBackup
+    static let a = Backup.Work(sourceID: "zh.test", mangaKey: "a")
+    static let b = Backup.Work(sourceID: "zh.test", mangaKey: "b")
+    static let date = Date(timeIntervalSince1970: 1_800_000_000)
+    static func book(_ work: Backup.Work) -> Backup.Book {
+        .init(id: work, title: work.mangaKey, sourceName: "Test", viewer: 1)
+    }
+    static func page(_ index: Int, time: Double) -> Backup.Progress {
+        .init(work: a, chapterKey: "1", completed: index == 9, pageIndex: index, pageCount: 10,
+              textOffset: nil, dateRead: date.addingTimeInterval(time))
+    }
+    static func main() async throws {
+        for address in ["http://example.invalid", "https://user@example.invalid", "https://example.invalid/dav?key=1", "https://example.invalid/#x"] {
+            do { _ = try DAVEndpoint(address: address, username: "test"); fatalError("unsafe endpoint") }
+            catch DAVFailure.address {}
+        }
+        let endpoint = try DAVEndpoint(address: "https://example.invalid/dav/private", username: "test")
+        let server = TestDAV()
+        let mac = try DAVClient(endpoint, password: "fixture", transport: server)
+        let phone = try DAVClient(endpoint, password: "fixture", transport: server)
+        try await phone.test()
+        let initialWrites = await server.writes
+        precondition(initialWrites == 0)
+        let category = UUID()
+        let text = Backup.Progress(work: a, chapterKey: "2", completed: false, pageIndex: nil, pageCount: nil,
+                                   textOffset: 990, dateRead: date)
+        let record = Backup.Recent(work: a, chapterKey: "2", title: "阅读", date: date)
+        let shelf = DAVShelf(books: [book(a)], categories: [.init(id: category, name: "书架", members: [a])],
+                             progress: [page(2, time: 0), text], recent: [record])
+        let suite = "AidokuDAVTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for row in shelf.progress {
+            let chapter = CommunityChapterProgress(sourceID: a.sourceID, mangaKey: a.mangaKey, chapterKey: row.chapterKey)
+            let applied = try chapter.restoreMacProgress(row, in: defaults)
+            precondition(applied)
+        }
+        precondition(CommunityChapterProgress.macBackupProgress(for: [a], in: defaults) == shelf.progress)
+        let image = CommunityChapterProgress(sourceID: a.sourceID, mangaKey: a.mangaKey, chapterKey: "1")
+        precondition(image.resumePageIndex(pageCount: 10, allowsImportedResume: true, in: defaults) == 2)
+        precondition(image.resumePageIndex(pageCount: 12, allowsImportedResume: true, in: defaults) == 0)
+        image.markUnread(in: defaults)
+        precondition(CommunityChapterProgress.macBackupProgress(for: [a], in: defaults) == [text])
+        image.markRead(in: defaults)
+        precondition(CommunityChapterProgress.macBackupProgress(for: [a], in: defaults).first?.completed == true)
+        let first = try DAVPlan(local: shelf, base: nil, remote: nil)
+        precondition(first.needsReview && first.changes.count == 3)
+        try await mac.publish(first, against: nil)
+        let rev1 = try await phone.read()!
+        precondition(rev1.document.shelf == shelf)
+        let other = DAVShelf(books: [book(b)], categories: [.init(id: UUID(), name: "书架", members: [b])])
+        let union = try DAVPlan(local: other, base: nil, remote: rev1.document)
+        precondition(union.target.shelf.ids == [a,b] && union.target.shelf.categories.count == 1)
+        precondition(union.target.shelf.categories[0].members == [a,b])
+        try await phone.publish(union, against: rev1)
+        let rev2 = try await mac.read()!
+        let pull = try DAVPlan(local: shelf, base: rev1.document, remote: rev2.document)
+        precondition(!pull.uploads && pull.downloads)
+        try await mac.publish(pull, against: rev2)
+        let both = rev2.document.shelf
+        var offline = both
+        offline.progress[0] = page(5, time: 2)
+        let stale = try DAVPlan(local: offline, base: rev2.document, remote: rev2.document)
+        var newer = both
+        newer.progress[0] = page(9, time: 5)
+        newer.categories = [.init(id: category, name: "新名称", members: [a])]
+        let newPlan = try DAVPlan(local: newer, base: rev2.document, remote: rev2.document)
+        try await mac.publish(newPlan, against: rev2)
+        do { try await phone.publish(stale, against: rev2); fatalError("stale overwrite") } catch DAVFailure.changed {}
+        let rev3 = try await phone.read()!
+        let olderImport = try DAVPlan(local: offline, base: rev3.document, remote: rev3.document)
+        precondition(olderImport.target.shelf.progress == newer.progress)
+        let simultaneous = try DAVPlan(local: DAVShelf(), base: rev2.document, remote: rev3.document)
+        precondition(simultaneous.needsReview && simultaneous.conflicts > 0)
+        var malformed = rev3.document
+        malformed.shelf.progress = []
+        do { _ = try DAVPlan(local: both, base: rev2.document, remote: malformed); fatalError("missing tombstone") }
+        catch DAVFailure.invalid {}
+        let recovered = try DAVPlan(local: offline, base: rev2.document, remote: rev3.document)
+        precondition(recovered.conflicts == 1 && recovered.target.shelf == newer && !recovered.uploads)
+        var reduced = newer
+        reduced.books = [book(a)]
+        reduced.progress.removeFirst()
+        reduced.categories = []
+        reduced.recent = []
+        let remove = try DAVPlan(local: reduced, base: rev3.document, remote: rev3.document)
+        try await phone.publish(remove, against: rev3)
+        let rev4 = try await mac.read()!
+        let unmodified = try DAVPlan(local: newer, base: rev3.document, remote: rev4.document)
+        precondition(unmodified.target.shelf == reduced && unmodified.removed.map(\.id) == [b])
+        let fresh = try DAVPlan(local: newer, base: nil, remote: rev4.document)
+        precondition(fresh.target.shelf == reduced && !fresh.uploads)
+        let repeatPlan = try DAVPlan(local: reduced, base: rev4.document, remote: rev4.document)
+        precondition(!repeatPlan.uploads && !repeatPlan.downloads)
+        let readd = try DAVPlan(local: newer, base: rev4.document, remote: rev4.document)
+        precondition(readd.target.shelf.books.count == 2 && readd.target.shelf.progress.count == 2)
+        do { _ = try DAVPlan(local: reduced, base: rev4.document, remote: nil); fatalError("missing resource") }
+        catch DAVFailure.replaced {}
+        do { _ = try DAVPlan(local: reduced, base: rev4.document, remote: rev1.document); fatalError("rollback") }
+        catch DAVFailure.replaced {}
+        do { _ = try DAVDocument.decode(Data("invalid".utf8)); fatalError("bad payload") } catch DAVFailure.invalid {}
+        var duplicate = rev4.document
+        duplicate.shelf.books.append(book(a))
+        do { _ = try DAVDocument.decode(duplicate.encoded()); fatalError("duplicate identity") } catch Backup.Failure.invalid {}
+        let resources = await server.count
+        precondition(resources == 1)
+        let timeout = TestDAV()
+        let reconnect = try DAVClient(endpoint, password: "fixture", transport: timeout)
+        await timeout.setMode(.lostAck)
+        do { try await reconnect.publish(first, against: nil); fatalError("lost acknowledgement") } catch is URLError {}
+        await timeout.setMode(.normal)
+        let retryRevision = try await reconnect.read()!
+        let retry = try DAVPlan(local: shelf, base: nil, remote: retryRevision.document)
+        try await reconnect.publish(retry, against: retryRevision)
+        let attempts = await timeout.writes
+        precondition(attempts == 1 && !retry.uploads)
+        for mode in [TestDAV.Mode.ignoreConditions, .ignoreMatch, .weakTag] {
+            let unsafe = TestDAV()
+            await unsafe.setMode(mode)
+            let client = try DAVClient(endpoint, password: "fixture", transport: unsafe)
+            do { try await client.publish(first, against: nil); fatalError("unsafe server") } catch DAVFailure.unsafe {}
+            let writes = await unsafe.writes
+            precondition(writes == 0)
+        }
+        await server.setMode(.offline)
+        do { _ = try await phone.read(); fatalError("offline") } catch is URLError {}
+        await server.setMode(.redirect)
+        do { _ = try await phone.read(); fatalError("redirect") } catch DAVFailure.redirect {}
+        await server.setMode(.unauthorized)
+        do { _ = try await phone.read(); fatalError("auth") } catch DAVFailure.auth {}
+        await server.setMode(.normal)
+        let final = try await phone.read()
+        precondition(final == rev4)
+        print("WebDAV checks passed: first union, categories, manga/novel, history, concurrent 412, deletion, replay, rollback, bad data, unsafe servers, network errors")
+    }
+}

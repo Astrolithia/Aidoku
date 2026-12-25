@@ -1,6 +1,7 @@
 import Foundation
 
 nonisolated struct CommunityChapterProgress {
+    static let marksChanged = Notification.Name("community.chapter.marksChanged")
     private static let storagePrefix = "reader.community.page."
     let pageKey: String
 
@@ -199,6 +200,7 @@ nonisolated struct CommunityChapterProgress {
     @MainActor
     func markRead(in defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: completedKey)
+        if defaults === UserDefaults.standard { NotificationCenter.default.post(name: Self.marksChanged, object: nil) }
         if defaults.data(forKey: importedResumeKey)?.isEmpty == false {
             defaults.removeObject(forKey: importedResumeKey)
         }
@@ -212,6 +214,7 @@ nonisolated struct CommunityChapterProgress {
         defaults.removeObject(forKey: textOffsetKey)
         defaults.removeObject(forKey: importedResumeKey)
         defaults.removeObject(forKey: imagePositionKey)
+        if defaults === UserDefaults.standard { NotificationCenter.default.post(name: Self.marksChanged, object: nil) }
     }
 }
 

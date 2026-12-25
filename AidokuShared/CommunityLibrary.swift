@@ -250,6 +250,36 @@ final class CommunityLibrary: ObservableObject {
         return report
     }
 
+    /// Retain metadata and order for works already on this device. Only identity and
+    /// display fields cross devices; never replace a local URL with a remote value.
+    func installSyncedShelf(_ shelf: DAVShelf) throws {
+        let state = try macBackupState()
+        let allowed = shelf.ids
+        let existing = Set(state.entries.map(\.id))
+        var next = state.entries.filter { allowed.contains($0.id) }
+        for book in shelf.books where !existing.contains(book.id) {
+            guard let id = CommunityBackupReconciliation.WorkID(sourceID: book.id.sourceID, mangaKey: book.id.mangaKey)
+            else { throw DAVFailure.invalid }
+            let item = CommunityBackupLibraryMerge.Book(id: id, title: book.title, url: nil, cover: nil, viewer: book.viewer)
+            next.append(.init(backupBook: item, sourceName: book.sourceName))
+        }
+        let order = Dictionary(uniqueKeysWithValues: state.categories.categories.enumerated().map { ($0.element.id, $0.offset) })
+        let categories = shelf.categories.sorted { (order[$0.id] ?? Int.max) < (order[$1.id] ?? Int.max) }
+        var index = CommunityLibraryCategories()
+        _ = index.restoreMissingCategories(categories.map {
+            .init(id: $0.id, name: $0.name, canCreate: true, members: Set($0.members))
+        }, allowing: allowed)
+        let changed = index != state.categories
+        if changed { try index.write(to: Self.fileURL(.categories)) }
+        do {
+            if existing != allowed { try save(next) } else { entries = state.entries }
+            categoryIndex = index
+        } catch {
+            if changed { try state.categories.write(to: Self.fileURL(.categories)) }
+            throw error
+        }
+    }
+
     private static func readEntries(from url: URL) throws -> [CommunityLibraryEntry] {
         try JSONDecoder().decode([CommunityLibraryEntry].self, from: Data(contentsOf: url))
     }

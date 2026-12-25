@@ -117,6 +117,7 @@ struct CommunityImmersiveReader: View {
         .navigationTitle(CommunityMangaTitle.cleaned(session.manga.title, sourceID: session.origin.sourceID))
         .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
         .onExitCommand(perform: onClose)
+        .modifier(DAVReaderTrigger())
         .onChange(of: currentCopyID, initial: true) { _, id in downloads.trackReader(session.id, folderID: id) }
         .onDisappear { downloads.trackReader(session.id, folderID: nil) }
     }

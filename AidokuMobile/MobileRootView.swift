@@ -137,6 +137,12 @@ private struct MobileSettingsView: View {
                 }
 
                 NavigationLink {
+                    WebDAVSettingsView()
+                } label: {
+                    Label("WebDAV 同步", systemImage: "arrow.triangle.2.circlepath.icloud")
+                }
+
+                NavigationLink {
                     MobileBackupView()
                 } label: {
                     Label("备份与恢复（.aib）", systemImage: "externaldrive.badge.timemachine")
