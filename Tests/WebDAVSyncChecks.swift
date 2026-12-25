@@ -55,11 +55,21 @@ private actor LockDAV: DAVTransport {
     enum Mode {
         case normal, conditionalCreate, ignoreLock, invalidToken, unsafeReplay, noNewLock, noLocks, busy, expired, denied, limited
         case createdOnUpdate, falseSuccess, droppedLock, falseReject
+        case existingOnly, ignoresOverwrite, falseMoveReject, fakeMove, badStaging, existingLock404, moveDenied, lostMoveAck
     }
     var mode: Mode = .normal
     private var files: [URL: Data] = [:]
     private var locks: [URL: String] = [:]
     private var race: Data?
+    private var moveRace: Data?
+    func replaceOnMove(_ data: Data) { moveRace = data }
+    private var existingOnly: Bool {
+        [.existingOnly, .ignoresOverwrite, .falseMoveReject, .fakeMove, .badStaging, .moveDenied, .lostMoveAck].contains(mode)
+    }
+    func uploadSeed(_ data: Data) {
+        precondition(files.isEmpty)
+        files[URL(string: "https://dav.jianguoyun.com/dav/aidoku/AidokuSync-v1.plist")!] = data
+    }
     private(set) var writes = 0
     var count: Int { files.count }
     var held: Int { locks.count }
@@ -79,6 +89,7 @@ private actor LockDAV: DAVTransport {
         case "LOCK":
             precondition(request.value(forHTTPHeaderField: "Depth") == "0")
             precondition(String(decoding: request.httpBody!, as: UTF8.self).contains("exclusive"))
+            if mode == .existingLock404 || (existingOnly && previous == nil) { return response(404) }
             if mode == .noLocks || (mode == .noNewLock && previous == nil) { return response(405) }
             if mode == .busy && isDocument || locks[url] != nil { return response(423) }
             if mode == .invalidToken { return response(200, token: "<opaque:test> (<opaque:injected>)") }
@@ -95,6 +106,28 @@ private actor LockDAV: DAVTransport {
             guard let token = locks[url], request.value(forHTTPHeaderField: "Lock-Token") == token else { return response(409) }
             locks[url] = nil
             return response(204)
+        case "MOVE":
+            precondition(!isDocument && locks[url] == nil && existingOnly)
+            precondition(request.value(forHTTPHeaderField: "Overwrite") == "F")
+            let destination = URL(string: request.value(forHTTPHeaderField: "Destination")!)!
+            precondition(destination.deletingLastPathComponent() == url.deletingLastPathComponent())
+            if mode == .moveDenied { return response(403) }
+            let creatingDocument = destination.lastPathComponent == DAVEndpoint.filename
+            if creatingDocument, let competing = moveRace {
+                files[destination] = competing
+                moveRace = nil
+            }
+            guard let previous else { return response(404) }
+            if files[destination] != nil && mode != .ignoresOverwrite {
+                if mode == .falseMoveReject { files[destination] = previous }
+                return response(412)
+            }
+            if creatingDocument { writes += 1 }
+            if mode == .fakeMove { return response(201) }
+            files[destination] = previous
+            files[url] = nil
+            if creatingDocument && mode == .lostMoveAck { throw URLError(.timedOut) }
+            return response(201)
         case "DELETE":
             precondition(!isDocument && locks[url] == nil)
             files[url] = nil
@@ -119,8 +152,9 @@ private actor LockDAV: DAVTransport {
             // Jianguoyun trace: duplicate If-None-Match and a valid locked PUT both report 201.
             if mode == .falseSuccess && locks[url] != nil { return response(201) }
             if mode == .droppedLock && locks[url] != nil { locks[url] = nil }
+            if mode == .badStaging && url.lastPathComponent.hasPrefix("AidokuStage-") { return response(201) }
             files[url] = request.httpBody!
-            return response(previous == nil || mode == .createdOnUpdate || mode == .unsafeReplay ? 201 : 204)
+            return response(previous == nil || existingOnly || mode == .createdOnUpdate || mode == .unsafeReplay ? 201 : 204)
         default: fatalError("Unexpected method")
         }
     }
@@ -139,16 +173,69 @@ struct WebDAVSyncChecks {
         .init(work: a, chapterKey: "1", completed: index == 9, pageIndex: index, pageCount: 10,
               textOffset: nil, dateRead: date.addingTimeInterval(time))
     }
+    static func checkMoveCreation(_ first: DAVPlan, endpoint: DAVEndpoint) async throws {
+        let seed = try DAVDocument.initializationFile()
+        let empty = try DAVDocument.decode(seed)
+        let another = try DAVDocument.decode(DAVDocument.initializationFile())
+        precondition(empty.shelf == DAVShelf() && empty.libraryID != another.libraryID && empty.generation == 1)
+        for mode in [LockDAV.Mode.ignoresOverwrite, .falseMoveReject, .fakeMove, .moveDenied, .badStaging, .existingLock404] {
+            let service = LockDAV()
+            await service.setMode(mode)
+            let client = try DAVClient(endpoint, password: "fixture", transport: service)
+            do { try await client.publish(first, against: nil); fatalError("unsafe first creation") }
+            catch DAVWriteFailure.initialization(let reason) {
+                precondition([.ignoresOverwrite, .falseMoveReject, .fakeMove, .moveDenied].contains(mode))
+                precondition(reason.contains("MOVE"))
+            } catch DAVFailure.unsafe(let reason) {
+                precondition(mode == .badStaging && reason.contains("暂存") || mode == .existingLock404 && reason.contains("已有测试文件"))
+            }
+            let writes = await service.writes
+            let files = await service.count
+            let held = await service.held
+            precondition(writes == 0 && files == 0 && held == 0)
+            if mode == .moveDenied {
+                await service.uploadSeed(seed)
+                let current = try await client.read()!
+                let upload = try DAVPlan(local: first.local, base: nil, remote: current.document)
+                precondition(upload.needsReview && upload.target.libraryID == empty.libraryID)
+                try await client.publish(upload, against: current)
+                let result = try await client.read()!
+                precondition(result.document.shelf == first.local)
+            }
+        }
+        let racing = LockDAV()
+        await racing.setMode(.existingOnly)
+        await racing.replaceOnMove(seed)
+        let contender = try DAVClient(endpoint, password: "fixture", transport: racing)
+        do { try await contender.publish(first, against: nil); fatalError("overwrote a competing first sync") }
+        catch DAVFailure.changed {}
+        let preserved = try await contender.read()!
+        let writes = await racing.writes
+        let remaining = await racing.count
+        precondition(preserved.document == empty && writes == 0 && remaining == 1)
+        let timeout = LockDAV()
+        await timeout.setMode(.lostMoveAck)
+        let original = try DAVClient(endpoint, password: "fixture", transport: timeout)
+        do { try await original.publish(first, against: nil); fatalError("missing MOVE acknowledgement") } catch is URLError {}
+        let stored = try await original.read()!
+        let retry = try DAVPlan(local: first.local, base: nil, remote: stored.document)
+        try await original.publish(retry, against: stored)
+        let commits = await timeout.writes
+        precondition(stored.document == first.target && !retry.uploads && commits == 1)
+        print("LOCK 404 checks passed: no-overwrite MOVE, races, lost acknowledgement, unsafe servers, manual initialization")
+    }
+
     static func checkLocks(_ first: DAVPlan, other: DAVShelf) async throws {
         let url = try DAVEndpoint(address: "https://dav.jianguoyun.com/dav/aidoku/", username: "test")
-        for mode in [LockDAV.Mode.createdOnUpdate, .normal, .conditionalCreate] {
+        try await checkMoveCreation(first, endpoint: url)
+        for mode in [LockDAV.Mode.existingOnly, .createdOnUpdate, .normal, .conditionalCreate] {
             let service = LockDAV()
             await service.setMode(mode)
             let mac = try DAVClient(url, password: "fixture", transport: service)
             let phone = try DAVClient(url, password: "fixture", transport: service)
             let result = try await mac.testWrite()
             switch (mode, result) {
-            case (.createdOnUpdate, .lock), (.normal, .lock), (.conditionalCreate, .conditionalCreate): break
+            case (.existingOnly, .moveCreate), (.createdOnUpdate, .lock), (.normal, .lock), (.conditionalCreate, .conditionalCreate): break
             default: fatalError("incorrect compatibility strategy")
             }
             let probes = await service.count

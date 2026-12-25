@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DAVTriggers: ViewModifier {
     @Environment(\.scenePhase) private var phase
@@ -34,6 +35,38 @@ struct DAVReaderTrigger: ViewModifier {
                 WebDAVSync.shared.reader(id, active: false)
                 WebDAVSync.shared.schedule(.init(library: library, history: history, covers: covers))
             }
+    }
+}
+
+private nonisolated struct DAVInitializationFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.propertyList] }
+    init() {}
+    init(configuration: ReadConfiguration) throws { throw DAVFailure.invalid }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        guard configuration.existingFile == nil else { throw DAVFailure.changed }
+        return try FileWrapper(regularFileWithContents: DAVDocument.initializationFile())
+    }
+}
+
+private struct DAVInitializationExport: View {
+    @State private var exporting = false
+    @State private var status: String?
+
+    var body: some View {
+        Section("手动初始化（仅限全新目录）") {
+            Text("仅在一台设备上操作。先导出到本机，再通过坚果云网页将 AidokuSync-v1.plist 上传到全新的空目录。若已有同名文件，请停止，切勿覆盖。")
+                .fixedSize(horizontal: false, vertical: true)
+            Button("导出空白初始化文件…") { exporting = true }
+                .fileExporter(isPresented: $exporting, document: DAVInitializationFile(),
+                              contentType: .propertyList, defaultFilename: DAVEndpoint.filename) { result in
+                    switch result {
+                    case .success: status = "已导出，不含个人数据。上传完成后请重新检测安全写入。"
+                    case .failure: status = "未导出，请选择没有同名文件的本机目录。"
+                    }
+                }
+            if let status { Text(status).foregroundStyle(.secondary) }
+        }
     }
 }
 
@@ -80,6 +113,7 @@ struct WebDAVSettingsView: View {
                     }
                 }
             }
+            if sync.offersInitialization { DAVInitializationExport() }
             if let plan = sync.preview { preview(plan) }
             if let account = sync.account {
                 Section {

@@ -67,6 +67,11 @@ nonisolated struct DAVDocument: Codable, Equatable, Sendable {
     var format = "com.astrolithia.aidoku.sync.v1"
     var libraryID = UUID()
     var generation = 0
+
+    /// Fresh identity for each manual bootstrap. Contains no account, credentials or local rows.
+    static func initializationFile() throws -> Data {
+        try Self(generation: 1).encoded()
+    }
     var shelf = DAVShelf()
     var removedBooks: Set<DAVShelf.Work> = []
     var removedCategories: Set<UUID> = []

@@ -18,6 +18,7 @@ final class WebDAVSync: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var message: String?
     @Published private(set) var failed = false
+    @Published private(set) var offersInitialization = false
     @Published private var pending: Pending?
     var preview: DAVPlan? { pending?.plan }
     private var readers: Set<UUID> = []
@@ -81,6 +82,7 @@ final class WebDAVSync: ObservableObject {
             case .conditions: "强 ETag 和条件写入"
             case .lock: "WebDAV 排他锁"
             case .conditionalCreate: "条件新建和排他锁更新"
+            case .moveCreate: "防覆盖改名新建和排他锁更新"
             }
             self.message = "临时文件测试通过：\(label)。未上传书库，请预览后确认同步。"
         }
@@ -206,6 +208,7 @@ final class WebDAVSync: ObservableObject {
         busy = true
         message = nil
         failed = false
+        offersInitialization = false
         Task {
             defer { busy = false }
             do { try await operation() } catch { report(error) }
@@ -217,7 +220,9 @@ final class WebDAVSync: ObservableObject {
         // Never display transport errors verbatim: they can contain a private server address.
         switch error {
         case let known as DAVFailure: message = known.localizedDescription
-        case let known as DAVWriteFailure: message = known.localizedDescription
+        case let known as DAVWriteFailure:
+            if case .initialization = known, let account, account.lastSync == nil { offersInitialization = true }
+            message = known.localizedDescription
         case let known as LocalKeychainStore.Failure: message = known.localizedDescription
         case let known as CommunityLocalBackups.Failure: message = known.localizedDescription
         case is URLError: message = "无法连接 WebDAV，请检查网络、证书和服务器地址后重试。"

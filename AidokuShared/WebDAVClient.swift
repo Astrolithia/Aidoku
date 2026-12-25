@@ -75,11 +75,12 @@ nonisolated struct DAVHTTP: DAVTransport {
 }
 
 nonisolated enum DAVWriteFailure: LocalizedError {
-    case denied(String), rateLimit, locked, release(Int), empty
+    case denied(String), rateLimit, locked, release(Int), empty, initialization(String)
 
     var errorDescription: String? {
         switch self {
         case .denied(let method): "服务器拒绝 \(method)（HTTP 403），请检查目录权限、应用授权和流量配额。"
+        case .initialization(let reason): "已有文件的排他锁检测通过，但无法安全自动新建。\(reason)"
         case .empty: "云端同步文件为空，可能正在首次同步。请稍后重新预览；若仍为空，请先检查坚果云文件版本，切勿覆盖原记录。"
         case .rateLimit: "服务器限制请求频率（HTTP 429），请稍后重试。"
         case .locked: "文件正在被锁定（HTTP 423）。请等待其他设备完成或锁过期后重新预览。"
@@ -106,11 +107,17 @@ nonisolated struct DAVClient: Sendable {
     }
 
     private func request(_ method: String, _ file: String? = nil, body: Data? = nil, condition: String? = nil,
-                         token: String? = nil) async throws -> DAVResponse {
+                         token: String? = nil, moveTo destination: String? = nil) async throws -> DAVResponse {
         let url = file.map { endpoint.directory.appendingPathComponent($0, isDirectory: false) } ?? endpoint.directory
         guard url.scheme?.lowercased() == "https" else { throw DAVFailure.address }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
+        if let destination {
+            // Only caller-generated file names within the same authenticated directory.
+            let target = endpoint.directory.appendingPathComponent(destination, isDirectory: false)
+            request.setValue(target.absoluteString, forHTTPHeaderField: "Destination")
+            request.setValue("F", forHTTPHeaderField: "Overwrite")
+        }
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
         request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
         if method == "PROPFIND" || method == "LOCK" { request.setValue("0", forHTTPHeaderField: "Depth") }
@@ -155,7 +162,8 @@ nonisolated struct DAVClient: Sendable {
     }
 
     /// Never switch strategies after sending user data. A late failure can mean a committed PUT.
-    enum Method: Sendable { case conditions, lock, conditionalCreate }
+    enum Method: Sendable { case conditions, lock, conditionalCreate, moveCreate }
+    private struct MissingLockTarget: Error {}
 
     /// Explicit diagnostics use only a fresh random probe. Never write to the sync document.
     @concurrent func testWrite() async throws -> Method {
@@ -170,7 +178,7 @@ nonisolated struct DAVClient: Sendable {
         var create = try await request("PUT", name, body: nonce, condition: "*")
         let refusedConditional = supportsLockFallback && [400, 403, 501].contains(create.status)
         if refusedConditional {
-            // The only unconditional PUT allowed here targets our fresh random probe.
+            // A plain PUT here targets only the fresh random probe, never a shared path.
             create = try await request("PUT", name, body: nonce)
         }
         guard create.acceptedWrite else {
@@ -210,12 +218,22 @@ nonisolated struct DAVClient: Sendable {
                     throw DAVFailure.unsafe("\(detail)；坚果云排他锁检查：\(reason)")
                 }
             }
-            let deleted = try await request("DELETE", name)
-            guard [200, 204].contains(deleted.status) else {
-                throw DAVFailure.unsafe("清理临时文件返回 HTTP \(deleted.status)")
-            }
+            try await deleteProbe(name)
             if case .lock = method, revision == nil {
-                try await verifyLockedCreation(name, nonce: nonce)
+                do {
+                    try await verifyLockedCreation(name, nonce: nonce)
+                } catch is MissingLockTarget {
+                    // We already proved exclusive locks on existing resources. Only
+                    // the initial create needs an alternative to locking an absent URL.
+                    do {
+                        try await verifyMoveCreation()
+                        return .moveCreate
+                    } catch DAVFailure.unsafe(let reason) {
+                        throw DAVWriteFailure.initialization(reason)
+                    } catch DAVWriteFailure.denied("MOVE") {
+                        throw DAVWriteFailure.initialization("服务器拒绝 MOVE（HTTP 403）。")
+                    }
+                }
             }
             return method
         } catch {
@@ -236,9 +254,15 @@ nonisolated struct DAVClient: Sendable {
     """.utf8)
 
     /// RFC 4918 §9.10. The token is an opaque URI, never a URL to visit or a string to log.
-    private func withLock(_ name: String, operation: (String, Bool) async throws -> Void) async throws {
+    private func withLock(_ name: String, newFileProbe: Bool = false,
+                          operation: (String, Bool) async throws -> Void) async throws {
         let response = try await request("LOCK", name, body: Self.lockBody)
         if response.status == 423 { throw DAVWriteFailure.locked }
+        if response.status == 404 {
+            if newFileProbe { throw MissingLockTarget() }
+            if name == DAVEndpoint.filename { throw DAVFailure.changed }
+            throw DAVFailure.unsafe("已有测试文件 LOCK 返回 HTTP 404")
+        }
         guard [200, 201].contains(response.status) else {
             throw DAVFailure.unsafe("LOCK 返回 HTTP \(response.status)")
         }
@@ -294,10 +318,10 @@ nonisolated struct DAVClient: Sendable {
         guard check.status == 200, check.data == replacement else { throw DAVFailure.unsafe("释放锁后回读不一致") }
     }
 
-    /// Only locks with RFC 4918 new-resource semantics can replace If-None-Match: *.
+    /// A successful LOCK on a missing URL must provide RFC 4918 creation semantics.
     /// This is still the same random probe, already deleted by the previous test.
     private func verifyLockedCreation(_ name: String, nonce: Data) async throws {
-        try await withLock(name) { token, created in
+        try await withLock(name, newFileProbe: true) { token, created in
             guard created else { throw DAVFailure.unsafe("锁定新测试文件未返回 HTTP 201") }
             let empty = try await request("GET", name)
             guard empty.status == 200, empty.data.isEmpty else {
@@ -310,6 +334,77 @@ nonisolated struct DAVClient: Sendable {
         guard check.status == 200, check.data == nonce else { throw DAVFailure.unsafe("锁定新建回读不一致") }
         let delete = try await request("DELETE", name)
         guard [200, 204].contains(delete.status) else { throw DAVFailure.unsafe("清理新建测试文件返回 HTTP \(delete.status)") }
+    }
+
+    /// RFC 4918 §10.6: test both directions. A successful rename alone says nothing
+    /// about a server's behaviour if another device creates the destination first.
+    private func verifyMoveCreation() async throws {
+        let source = "AidokuProbe-\(UUID().uuidString).tmp"
+        let target = "AidokuProbe-\(UUID().uuidString).tmp"
+        let a = Data(UUID().uuidString.utf8)
+        let b = Data(UUID().uuidString.utf8)
+        do {
+            for (name, value) in [(source, a), (target, b)] {
+                let put = try await request("PUT", name, body: value)
+                guard put.acceptedWrite else { throw DAVFailure.unsafe("准备改名测试文件返回 HTTP \(put.status)") }
+            }
+            let collision = try await request("MOVE", source, moveTo: target)
+            guard collision.status == 412 else {
+                throw DAVFailure.unsafe("新文件 LOCK 返回 404；MOVE 防覆盖检查返回 HTTP \(collision.status)，预期 412")
+            }
+            let kept = try await request("GET", target)
+            let original = try await request("GET", source)
+            guard kept.status == 200, kept.data == b, original.status == 200, original.data == a else {
+                throw DAVFailure.unsafe("MOVE 请求被拒绝，但测试文件内容发生变化")
+            }
+            try await deleteProbe(target)
+            let created = try await request("MOVE", source, moveTo: target)
+            guard created.status == 201 else { throw DAVFailure.unsafe("MOVE 首次创建返回 HTTP \(created.status)，预期 201") }
+            let moved = try await request("GET", target)
+            let old = try await request("GET", source)
+            guard moved.status == 200, moved.data == a, old.status == 404 else {
+                throw DAVFailure.unsafe("MOVE 首次创建回读不一致")
+            }
+            try await deleteProbe(target)
+        } catch {
+            for name in [source, target] {
+                if let copy = try? await request("GET", name), copy.status == 200, copy.data == a || copy.data == b {
+                    try? await deleteProbe(name)
+                }
+            }
+            throw error
+        }
+    }
+
+    private func deleteProbe(_ name: String) async throws {
+        guard name.hasPrefix("AidokuProbe-") else { throw DAVFailure.invalid }
+        let deleted = try await request("DELETE", name)
+        guard [200, 204].contains(deleted.status) else {
+            throw DAVFailure.unsafe("清理临时文件返回 HTTP \(deleted.status)")
+        }
+    }
+
+    /// Upload only after explicit confirmation. Never PUT or DELETE the live path.
+    /// There is no retry or fallback after a MOVE with an ambiguous outcome.
+    private func createByMove(_ data: Data, document: DAVDocument) async throws {
+        guard try await read() == nil else { throw DAVFailure.changed }
+        let stage = "AidokuStage-\(UUID().uuidString).plist"
+        do {
+            let upload = try await request("PUT", stage, body: data)
+            guard upload.acceptedWrite else { throw DAVFailure.status(upload.status) }
+            let copy = try await request("GET", stage)
+            guard copy.status == 200, copy.data == data else { throw DAVFailure.unsafe("首次同步暂存文件回读不一致") }
+            try Task.checkCancellation()
+            let moved = try await request("MOVE", stage, moveTo: DAVEndpoint.filename)
+            if [409, 412, 423].contains(moved.status) { throw DAVFailure.changed }
+            guard moved.status == 201 else { throw DAVFailure.status(moved.status) }
+            guard try await read()?.document == document else { throw DAVFailure.changed }
+        } catch {
+            if let copy = try? await request("GET", stage), copy.status == 200, copy.data == data {
+                _ = try? await request("DELETE", stage)
+            }
+            throw error
+        }
     }
 
     private func lockedPublish(_ data: Data, document: DAVDocument, against revision: Revision?) async throws {
@@ -346,6 +441,11 @@ nonisolated struct DAVClient: Sendable {
         guard try DAVDocument.decode(data) == plan.target else { throw DAVFailure.invalid }
         let method = try await verifyConditions(for: revision)
         try Task.checkCancellation()
+        if case .moveCreate = method {
+            guard revision == nil else { throw DAVFailure.changed }
+            try await createByMove(data, document: plan.target)
+            return
+        }
         if case .lock = method {
             try await lockedPublish(data, document: plan.target, against: revision)
             return
