@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum DAVFailure: Error, LocalizedError {
-    case address, auth, redirect, status(Int), tooLarge, invalid, unsafe, changed, replaced, localChanged, localData, categoryConflict, busy
+    case address, auth, redirect, status(Int), tooLarge, invalid, unsafe(String), changed, replaced, localChanged, localData, categoryConflict, busy
 
     var errorDescription: String? {
         switch self {
@@ -11,7 +11,7 @@ nonisolated enum DAVFailure: Error, LocalizedError {
         case .status(let code): "WebDAV 返回 HTTP \(code)，请检查目录及读写权限。"
         case .tooLarge: "同步数据超过 16 MiB，已停止处理。"
         case .invalid: "同步文件格式或内容异常，未使用此文件。"
-        case .unsafe: "服务器无法提供可靠的 ETag 或条件写入，已停止同步。"
+        case .unsafe(let detail): "\(detail)。无法保证安全写入，已停止同步。"
         case .changed: "云端在同步期间发生变化，请重新预览后重试。"
         case .replaced: "云端文件丢失、回退或已更换。请检查服务器，确认后再重新连接。"
         case .localChanged: "本机在同步期间发生变化，已保留本机修改。请重新预览。"

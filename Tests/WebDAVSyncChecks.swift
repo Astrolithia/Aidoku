@@ -50,6 +50,73 @@ private actor TestDAV: DAVTransport {
     }
 }
 
+/// Simulates the vendor hostname with no network access. No strong GET ETags.
+private actor LockDAV: DAVTransport {
+    enum Mode { case normal, conditionalCreate, ignoreLock, invalidToken, unsafeReplay, noNewLock, noLocks, busy, expired, denied, limited }
+    var mode: Mode = .normal
+    private var files: [URL: Data] = [:]
+    private var locks: [URL: String] = [:]
+    private var race: Data?
+    private(set) var writes = 0
+    var count: Int { files.count }
+    var held: Int { locks.count }
+    func setMode(_ value: Mode) { mode = value }
+    func replaceOnLock(_ data: Data) { race = data }
+
+    func send(_ request: URLRequest) throws -> DAVResponse {
+        let url = request.url!
+        precondition(url.host == "dav.jianguoyun.com" && url.path.hasPrefix("/dav/aidoku/"))
+        let isDocument = url.lastPathComponent == DAVEndpoint.filename
+        let previous = files[url]
+        func response(_ status: Int, _ data: Data = Data(), token: String? = nil) -> DAVResponse {
+            .init(status: status, tag: nil, data: data, lockToken: token)
+        }
+        switch request.httpMethod {
+        case "GET": return response(previous == nil ? 404 : 200, previous ?? Data())
+        case "LOCK":
+            precondition(request.value(forHTTPHeaderField: "Depth") == "0")
+            precondition(String(decoding: request.httpBody!, as: UTF8.self).contains("exclusive"))
+            if mode == .noLocks || (mode == .noNewLock && previous == nil) { return response(405) }
+            if mode == .busy && isDocument || locks[url] != nil { return response(423) }
+            if mode == .invalidToken { return response(200, token: "<opaque:test> (<opaque:injected>)") }
+            if isDocument, let replacement = race {
+                files[url] = replacement
+                race = nil
+            }
+            let created = files[url] == nil
+            if created { files[url] = Data() }
+            let token = "<opaquelocktoken:\(UUID().uuidString)>"
+            locks[url] = token
+            return response(created ? 201 : 200, token: token)
+        case "UNLOCK":
+            guard let token = locks[url], request.value(forHTTPHeaderField: "Lock-Token") == token else { return response(409) }
+            locks[url] = nil
+            return response(204)
+        case "DELETE":
+            precondition(!isDocument && locks[url] == nil)
+            files[url] = nil
+            return response(204)
+        case "PUT":
+            if mode == .denied { return response(403) }
+            if mode == .limited { return response(429) }
+            let conditionalCreate = request.value(forHTTPHeaderField: "If-None-Match") == "*"
+            if mode == .conditionalCreate && conditionalCreate && previous != nil { return response(412) }
+            let condition = request.value(forHTTPHeaderField: "If")
+            if mode == .expired && isDocument { locks[url] = nil }
+            if let token = locks[url] {
+                if mode != .ignoreLock && condition != "(\(token))" { return response(423) }
+            } else if condition != nil && mode != .unsafeReplay { return response(412) }
+            if isDocument {
+                precondition(locks[url] != nil || (mode == .conditionalCreate && conditionalCreate && previous == nil))
+                writes += 1
+            }
+            files[url] = request.httpBody!
+            return response(previous == nil ? 201 : 204)
+        default: fatalError("Unexpected method")
+        }
+    }
+}
+
 @main
 struct WebDAVSyncChecks {
     typealias Backup = CommunityMacBackup
@@ -63,6 +130,64 @@ struct WebDAVSyncChecks {
         .init(work: a, chapterKey: "1", completed: index == 9, pageIndex: index, pageCount: 10,
               textOffset: nil, dateRead: date.addingTimeInterval(time))
     }
+    static func checkLocks(_ first: DAVPlan, other: DAVShelf) async throws {
+        let url = try DAVEndpoint(address: "https://dav.jianguoyun.com/dav/aidoku/", username: "test")
+        for mode in [LockDAV.Mode.normal, .conditionalCreate] {
+            let service = LockDAV()
+            await service.setMode(mode)
+            let mac = try DAVClient(url, password: "fixture", transport: service)
+            let phone = try DAVClient(url, password: "fixture", transport: service)
+            let result = try await mac.testWrite()
+            switch (mode, result) {
+            case (.normal, .lock), (.conditionalCreate, .conditionalCreate): break
+            default: fatalError("incorrect compatibility strategy")
+            }
+            let probes = await service.count
+            let testedWrites = await service.writes
+            precondition(probes == 0 && testedWrites == 0)
+            try await mac.publish(first, against: nil)
+            let current = try await phone.read()!
+            precondition(current.tag == nil && current.document == first.target)
+            let next = try DAVPlan(local: other, base: nil, remote: current.document)
+            try await phone.publish(next, against: current)
+            do { try await mac.publish(next, against: current); fatalError("stale preview") } catch DAVFailure.changed {}
+            let final = try await mac.read()!
+            let writes = await service.writes
+            let held = await service.held
+            let files = await service.count
+            precondition(final.document == next.target && writes == 2 && held == 0 && files == 1)
+        }
+        for mode in [LockDAV.Mode.ignoreLock, .invalidToken, .unsafeReplay, .noNewLock, .noLocks, .busy, .denied, .limited] {
+            let service = LockDAV()
+            await service.setMode(mode)
+            let client = try DAVClient(url, password: "fixture", transport: service)
+            do { try await client.publish(first, against: nil); fatalError("accepted unsafe locks") }
+            catch DAVFailure.unsafe(let detail) { precondition(detail.contains("排他锁") || detail.contains("405")) }
+            catch DAVWriteFailure.locked where mode == .busy {}
+            catch DAVWriteFailure.denied(let method) where mode == .denied { precondition(method == "PUT") }
+            catch DAVWriteFailure.rateLimit where mode == .limited {}
+            let writes = await service.writes
+            precondition(writes == 0)
+        }
+        let service = LockDAV()
+        let client = try DAVClient(url, password: "fixture", transport: service)
+        try await client.publish(first, against: nil)
+        let rev = try await client.read()!
+        let next = try DAVPlan(local: other, base: nil, remote: rev.document)
+        await service.setMode(.expired)
+        do { try await client.publish(next, against: rev); fatalError("expired lock") } catch DAVFailure.changed {}
+        await service.setMode(.normal)
+        var competing = rev.document
+        competing.generation += 1
+        await service.replaceOnLock(try competing.encoded())
+        do { try await client.publish(next, against: rev); fatalError("racing update") } catch DAVFailure.changed {}
+        let survived = try await client.read()!
+        let writes = await service.writes
+        let held = await service.held
+        precondition(survived.document == competing && writes == 1 && held == 0)
+        print("Lock checks passed: probe-only diagnostics, conditional and locked creation, token enforcement, expiry, concurrent edits and cleanup")
+    }
+
     static func main() async throws {
         for address in ["http://example.invalid", "https://user@example.invalid", "https://example.invalid/dav?key=1", "https://example.invalid/#x"] {
             do { _ = try DAVEndpoint(address: address, username: "test"); fatalError("unsafe endpoint") }
@@ -103,6 +228,7 @@ struct WebDAVSyncChecks {
         let rev1 = try await phone.read()!
         precondition(rev1.document.shelf == shelf)
         let other = DAVShelf(books: [book(b)], categories: [.init(id: UUID(), name: "书架", members: [b])])
+        try await checkLocks(first, other: other)
         let union = try DAVPlan(local: other, base: nil, remote: rev1.document)
         precondition(union.target.shelf.ids == [a,b] && union.target.shelf.categories.count == 1)
         precondition(union.target.shelf.categories[0].members == [a,b])

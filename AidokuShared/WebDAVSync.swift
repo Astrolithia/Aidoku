@@ -72,6 +72,20 @@ final class WebDAVSync: ObservableObject {
         }
     }
 
+    func testWrite() {
+        guard let account else { return }
+        perform {
+            let client = try await self.client(account)
+            let method = try await client.testWrite()
+            let label = switch method {
+            case .conditions: "强 ETag 和条件写入"
+            case .lock: "WebDAV 排他锁"
+            case .conditionalCreate: "条件新建和排他锁更新"
+            }
+            self.message = "临时文件测试通过：\(label)。未上传书库，请预览后确认同步。"
+        }
+    }
+
     func disconnect() {
         guard let account else { return }
         perform {
@@ -203,6 +217,7 @@ final class WebDAVSync: ObservableObject {
         // Never display transport errors verbatim: they can contain a private server address.
         switch error {
         case let known as DAVFailure: message = known.localizedDescription
+        case let known as DAVWriteFailure: message = known.localizedDescription
         case let known as LocalKeychainStore.Failure: message = known.localizedDescription
         case let known as CommunityLocalBackups.Failure: message = known.localizedDescription
         case is URLError: message = "无法连接 WebDAV，请检查网络、证书和服务器地址后重试。"

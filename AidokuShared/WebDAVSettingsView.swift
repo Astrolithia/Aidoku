@@ -74,6 +74,8 @@ struct WebDAVSettingsView: View {
                     if sync.busy { ProgressView("正在处理…") }
                     if let message = sync.message {
                         Label(message, systemImage: sync.failed ? "exclamationmark.triangle" : "info.circle")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                             .foregroundStyle(sync.failed ? Color.orange : Color.secondary)
                     }
                 }
@@ -141,10 +143,12 @@ struct WebDAVSettingsView: View {
             }
             .disabled(sync.account == nil && (address.isEmpty || username.isEmpty || password.isEmpty))
             if sync.account != nil {
+                Button("检测安全写入（仅临时文件）") { sync.testWrite() }
+                    .disabled(sync.preview != nil)
                 Button("断开连接…", role: .destructive) { disconnecting = true }
             }
         } header: { Text("WebDAV 服务器") } footer: {
-            Text("仅支持 HTTPS 与 Basic 认证，密码存入本机钥匙串。测试只读取目录与同步文件。写入前通过临时文件检查条件请求，正式文件为 AidokuSync-v1.plist。")
+            Text("仅支持 HTTPS 与 Basic 认证，密码存入本机钥匙串。测试只读取目录与同步文件。写入前用临时文件检查条件请求。坚果云若无可靠的条件写入，将先验证排他锁；无法防止覆盖时停止。正式文件为 AidokuSync-v1.plist。")
         }
     }
 
