@@ -52,7 +52,10 @@ private actor TestDAV: DAVTransport {
 
 /// Simulates the vendor hostname with no network access. No strong GET ETags.
 private actor LockDAV: DAVTransport {
-    enum Mode { case normal, conditionalCreate, ignoreLock, invalidToken, unsafeReplay, noNewLock, noLocks, busy, expired, denied, limited }
+    enum Mode {
+        case normal, conditionalCreate, ignoreLock, invalidToken, unsafeReplay, noNewLock, noLocks, busy, expired, denied, limited
+        case createdOnUpdate, falseSuccess, droppedLock, falseReject
+    }
     var mode: Mode = .normal
     private var files: [URL: Data] = [:]
     private var locks: [URL: String] = [:]
@@ -105,13 +108,19 @@ private actor LockDAV: DAVTransport {
             if mode == .expired && isDocument { locks[url] = nil }
             if let token = locks[url] {
                 if mode != .ignoreLock && condition != "(\(token))" { return response(423) }
-            } else if condition != nil && mode != .unsafeReplay { return response(412) }
+            } else if condition != nil && mode != .unsafeReplay {
+                if mode == .falseReject { files[url] = request.httpBody! }
+                return response(412)
+            }
             if isDocument {
                 precondition(locks[url] != nil || (mode == .conditionalCreate && conditionalCreate && previous == nil))
                 writes += 1
             }
+            // Jianguoyun trace: duplicate If-None-Match and a valid locked PUT both report 201.
+            if mode == .falseSuccess && locks[url] != nil { return response(201) }
+            if mode == .droppedLock && locks[url] != nil { locks[url] = nil }
             files[url] = request.httpBody!
-            return response(previous == nil ? 201 : 204)
+            return response(previous == nil || mode == .createdOnUpdate || mode == .unsafeReplay ? 201 : 204)
         default: fatalError("Unexpected method")
         }
     }
@@ -132,14 +141,14 @@ struct WebDAVSyncChecks {
     }
     static func checkLocks(_ first: DAVPlan, other: DAVShelf) async throws {
         let url = try DAVEndpoint(address: "https://dav.jianguoyun.com/dav/aidoku/", username: "test")
-        for mode in [LockDAV.Mode.normal, .conditionalCreate] {
+        for mode in [LockDAV.Mode.createdOnUpdate, .normal, .conditionalCreate] {
             let service = LockDAV()
             await service.setMode(mode)
             let mac = try DAVClient(url, password: "fixture", transport: service)
             let phone = try DAVClient(url, password: "fixture", transport: service)
             let result = try await mac.testWrite()
             switch (mode, result) {
-            case (.normal, .lock), (.conditionalCreate, .conditionalCreate): break
+            case (.createdOnUpdate, .lock), (.normal, .lock), (.conditionalCreate, .conditionalCreate): break
             default: fatalError("incorrect compatibility strategy")
             }
             let probes = await service.count
@@ -157,12 +166,18 @@ struct WebDAVSyncChecks {
             let files = await service.count
             precondition(final.document == next.target && writes == 2 && held == 0 && files == 1)
         }
-        for mode in [LockDAV.Mode.ignoreLock, .invalidToken, .unsafeReplay, .noNewLock, .noLocks, .busy, .denied, .limited] {
+        for mode in [LockDAV.Mode.ignoreLock, .invalidToken, .unsafeReplay, .noNewLock, .noLocks, .busy, .denied, .limited,
+                     .falseSuccess, .droppedLock, .falseReject] {
             let service = LockDAV()
             await service.setMode(mode)
             let client = try DAVClient(url, password: "fixture", transport: service)
             do { try await client.publish(first, against: nil); fatalError("accepted unsafe locks") }
-            catch DAVFailure.unsafe(let detail) { precondition(detail.contains("排他锁") || detail.contains("405")) }
+            catch DAVFailure.unsafe(let detail) {
+                precondition(detail.contains("排他锁") || detail.contains("405"))
+                if mode == .unsafeReplay { precondition(detail.contains("已释放锁的 PUT 返回 HTTP 201")) }
+                if mode == .falseSuccess || mode == .falseReject { precondition(detail.contains("回读")) }
+                if mode == .droppedLock { precondition(detail.contains("写入后")) }
+            }
             catch DAVWriteFailure.locked where mode == .busy {}
             catch DAVWriteFailure.denied(let method) where mode == .denied { precondition(method == "PUT") }
             catch DAVWriteFailure.rateLimit where mode == .limited {}

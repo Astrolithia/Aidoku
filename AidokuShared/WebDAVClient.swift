@@ -25,6 +25,9 @@ nonisolated struct DAVResponse: Sendable {
     let data: Data
     var lockToken: String? = nil
 
+    // Only for a PUT expected to succeed, never for a negative precondition probe.
+    var acceptedWrite: Bool { [200, 201, 204].contains(status) }
+
     func strongTag() throws -> String {
         guard let tag, tag.count > 2, tag.count <= 512, tag.first == "\"", tag.last == "\"",
               tag.dropFirst().dropLast().utf8.allSatisfy({ $0 == 33 || (35...126).contains($0) }) else {
@@ -163,13 +166,14 @@ nonisolated struct DAVClient: Sendable {
     private func verifyConditions(for revision: Revision?) async throws -> Method {
         let name = "AidokuProbe-\(UUID().uuidString).tmp"
         let nonce = Data(UUID().uuidString.utf8)
+        let replacement = Data(UUID().uuidString.utf8)
         var create = try await request("PUT", name, body: nonce, condition: "*")
         let refusedConditional = supportsLockFallback && [400, 403, 501].contains(create.status)
         if refusedConditional {
             // The only unconditional PUT allowed here targets our fresh random probe.
             create = try await request("PUT", name, body: nonce)
         }
-        guard [200, 201, 204].contains(create.status) else {
+        guard create.acceptedWrite else {
             throw DAVFailure.unsafe("创建测试文件 PUT 返回 HTTP \(create.status)")
         }
         do {
@@ -200,7 +204,7 @@ nonisolated struct DAVClient: Sendable {
                 return .conditions
             } catch DAVFailure.unsafe(let detail) where supportsLockFallback {
                 do {
-                    try await verifyLock(name, nonce: nonce)
+                    try await verifyLock(name, nonce: nonce, replacement: replacement)
                     method = canCreate && revision == nil ? .conditionalCreate : .lock
                 } catch DAVFailure.unsafe(let reason) {
                     throw DAVFailure.unsafe("\(detail)；坚果云排他锁检查：\(reason)")
@@ -215,8 +219,9 @@ nonisolated struct DAVClient: Sendable {
             }
             return method
         } catch {
-            // Only the random probe is disposable, and only if it still holds our nonce.
-            if let copy = try? await request("GET", name), copy.data == nonce {
+            // Only clean up the random probe when it still contains one of our test values.
+            if let copy = try? await request("GET", name), copy.status == 200,
+               copy.data == nonce || copy.data == replacement {
                 if let tag = try? copy.strongTag() { _ = try? await request("DELETE", name, condition: tag) }
                 else if supportsLockFallback { _ = try? await request("DELETE", name) }
             }
@@ -251,7 +256,7 @@ nonisolated struct DAVClient: Sendable {
         guard [200, 204].contains(release.status) else { throw DAVWriteFailure.release(release.status) }
     }
 
-    private func verifyLock(_ name: String, nonce: Data) async throws {
+    private func verifyLock(_ name: String, nonce: Data, replacement: Data) async throws {
         var expired = ""
         try await withLock(name) { token, created in
             guard !created else { throw DAVFailure.unsafe("已有测试文件被当作新文件") }
@@ -264,9 +269,19 @@ nonisolated struct DAVClient: Sendable {
             guard [412, 423].contains(wrong.status) else {
                 throw DAVFailure.unsafe("错误锁令牌 PUT 返回 HTTP \(wrong.status)，预期 412 或 423")
             }
-            let valid = try await request("PUT", name, body: nonce, token: token)
-            guard [200, 204].contains(valid.status) else {
+            // Some servers report 201 even for an update. Prove it replaced the
+            // contents without breaking the lock, rather than trusting any 2xx alone.
+            let valid = try await request("PUT", name, body: replacement, token: token)
+            guard valid.acceptedWrite else {
                 throw DAVFailure.unsafe("带锁 PUT 返回 HTTP \(valid.status)")
+            }
+            let bypass = try await request("PUT", name, body: nonce)
+            guard [412, 423].contains(bypass.status) else {
+                throw DAVFailure.unsafe("写入后未带锁的 PUT 返回 HTTP \(bypass.status)，预期 412 或 423")
+            }
+            let updated = try await request("GET", name)
+            guard updated.status == 200, updated.data == replacement else {
+                throw DAVFailure.unsafe("带锁写入回读不一致（PUT HTTP \(valid.status)，GET HTTP \(updated.status)）")
             }
         }
         // Reject a server that only checks whether a lock currently exists. A lock can
@@ -276,7 +291,7 @@ nonisolated struct DAVClient: Sendable {
             throw DAVFailure.unsafe("已释放锁的 PUT 返回 HTTP \(replay.status)，预期 412")
         }
         let check = try await request("GET", name)
-        guard check.status == 200, check.data == nonce else { throw DAVFailure.unsafe("锁测试回读不一致") }
+        guard check.status == 200, check.data == replacement else { throw DAVFailure.unsafe("释放锁后回读不一致") }
     }
 
     /// Only locks with RFC 4918 new-resource semantics can replace If-None-Match: *.
@@ -289,7 +304,7 @@ nonisolated struct DAVClient: Sendable {
                 throw DAVFailure.unsafe("锁定新文件后未读到空文件（HTTP \(empty.status)）")
             }
             let write = try await request("PUT", name, body: nonce, token: token)
-            guard [200, 204].contains(write.status) else { throw DAVFailure.unsafe("锁定新建 PUT 返回 HTTP \(write.status)") }
+            guard write.acceptedWrite else { throw DAVFailure.unsafe("锁定新建 PUT 返回 HTTP \(write.status)") }
         }
         let check = try await request("GET", name)
         guard check.status == 200, check.data == nonce else { throw DAVFailure.unsafe("锁定新建回读不一致") }
@@ -313,7 +328,7 @@ nonisolated struct DAVClient: Sendable {
             }
             try Task.checkCancellation()
             let result = try await request("PUT", name, body: data, token: token)
-            guard [200, 201, 204].contains(result.status) else {
+            guard result.acceptedWrite else {
                 if [409, 412, 423].contains(result.status) { throw DAVFailure.changed }
                 throw DAVFailure.status(result.status)
             }
@@ -338,7 +353,7 @@ nonisolated struct DAVClient: Sendable {
         if let revision, revision.tag == nil { throw DAVFailure.unsafe("原文件缺少强 ETag") }
         let result = try await request("PUT", DAVEndpoint.filename, body: data, condition: revision?.tag ?? "*")
         if result.status == 412 || result.status == 409 { throw DAVFailure.changed }
-        guard [200, 201, 204].contains(result.status) else { throw DAVFailure.status(result.status) }
+        guard result.acceptedWrite else { throw DAVFailure.status(result.status) }
         guard let stored = try await read(), stored.document == plan.target else { throw DAVFailure.changed }
         if let revision, stored.tag == revision.tag { throw DAVFailure.changed }
     }
