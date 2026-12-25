@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum MobileReaderCacheLimit: Int, CaseIterable, Identifiable {
     case mib64 = 64
@@ -67,6 +68,7 @@ struct MobileNovelPreferences: DynamicProperty {
     }
 
     struct Typography: Equatable {
+        let customFontID: String
         let fontName: String
         let fontSize: CGFloat
         let lineHeight: CGFloat
@@ -74,10 +76,11 @@ struct MobileNovelPreferences: DynamicProperty {
         let horizontalPadding: CGFloat
 
         var font: UIFont {
-            if !fontName.isEmpty, let custom = UIFont(name: fontName, size: fontSize) {
-                return custom
-            }
-            return .systemFont(ofSize: fontSize)
+            CommunityNovelFontStore.shared.resolveFont(
+                customFontID: customFontID,
+                fontName: fontName,
+                size: fontSize
+            )
         }
     }
 
@@ -85,6 +88,7 @@ struct MobileNovelPreferences: DynamicProperty {
     @AppStorage("reader.community.novelLayout") var layout = Layout.scroll
     @AppStorage("reader.community.novelTheme") var theme = Theme.system
     @AppStorage("reader.community.novelDirection") var direction = Direction.leftToRight
+    @AppStorage("reader.mobile.novelCustomFontID") var customFontID = ""
     @AppStorage("reader.community.novelFontName") var fontName = ""
     @AppStorage("reader.community.novelFontSize") var fontSize = 18
     @AppStorage("reader.community.novelLineHeight") var lineHeight = 1.4
@@ -93,6 +97,7 @@ struct MobileNovelPreferences: DynamicProperty {
 
     var typography: Typography {
         Typography(
+            customFontID: customFontID,
             fontName: fontName,
             fontSize: CGFloat(min(max(fontSize, 12), 40)),
             lineHeight: CGFloat(min(max(lineHeight, 1), 2.5)),
@@ -112,7 +117,10 @@ struct MobileReaderSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("reader.mobile.imageCacheLimitMiB") private var mobileCacheLimit = MobileReaderCacheLimit.mib128
     @AppStorage("reader.mobile.keepScreenAwake") private var keepScreenAwake = true
-    @State private var showsFontPicker = false
+    @ObservedObject private var fontStore = CommunityNovelFontStore.shared
+    @State private var showsFontImporter = false
+    @State private var isImportingFont = false
+    @State private var fontErrorMessage: String?
 
     private var manga = CommunityMangaPreferences()
     private var webtoon = CommunityWebtoonPreferences()
@@ -215,13 +223,6 @@ struct MobileReaderSettingsView: View {
                                 Text(theme.title).tag(theme)
                             }
                         }
-                        Button {
-                            showsFontPicker = true
-                        } label: {
-                            LabeledContent("字体", value: novel.fontName.isEmpty ? "系统字体" : novel.fontName)
-                        }
-                        .foregroundStyle(.primary)
-
                         Stepper("字号：\(novel.fontSize) pt", value: novel.$fontSize, in: 12...36)
                         Stepper(
                             String(format: "行高：%.1f 倍", novel.lineHeight),
@@ -232,13 +233,139 @@ struct MobileReaderSettingsView: View {
                         Stepper("段距：\(novel.paragraphSpacing) pt", value: novel.$paragraphSpacing, in: 0...24, step: 2)
                         Stepper("左右边距：\(novel.horizontalPadding) pt", value: novel.$horizontalPadding, in: 8...48, step: 4)
                     }
+
+                    Section {
+                        LabeledContent("当前字体") {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(fontStore.displayName(customFontID: novel.customFontID, fontName: novel.fontName))
+                                    .foregroundStyle(.primary)
+                                if let activeRecord = activeCustomFont {
+                                    Text(activeRecord.originalFileName)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
+                        Button {
+                            showsFontImporter = true
+                        } label: {
+                            HStack {
+                                Label(isImportingFont ? "正在载入字体…" : "载入字体文件（.otf）", systemImage: "doc.badge.plus")
+                                if isImportingFont {
+                                    Spacer()
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+                        .disabled(isImportingFont)
+
+                        if !novel.customFontID.isEmpty || !novel.fontName.isEmpty {
+                            Button("恢复系统默认字体", role: .destructive) {
+                                novel.customFontID = ""
+                                novel.fontName = ""
+                            }
+                        }
+
+                        ForEach(fontStore.fonts) { record in
+                            let selected = isActiveFont(record)
+                            Button {
+                                novel.customFontID = record.id
+                                novel.fontName = record.postScriptName
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(record.displayName)
+                                            .font(Font(fontStore.resolveFont(
+                                                customFontID: record.id,
+                                                fontName: record.postScriptName,
+                                                size: 16
+                                            )))
+                                            .foregroundStyle(.primary)
+                                        Text(record.originalFileName)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button("删除", role: .destructive) {
+                                    deleteCustomFont(record)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("小说字体")
+                    } footer: {
+                        Text("从「文件」或 iCloud 云盘直接载入 .otf（兼容 .ttf / .ttc）字体文件，载入后立即生效并在重启后保留。")
+                    }
                 }
             }
             .navigationTitle("阅读设置")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showsFontPicker) {
-                MobileNovelFontPicker(selection: novel.$fontName)
+            .fileImporter(
+                isPresented: $showsFontImporter,
+                allowedContentTypes: UTType.communityNovelFontTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    Task { await importCustomFont(from: url) }
+                case .failure(let error):
+                    fontErrorMessage = "无法打开所选字体文件：\(error.localizedDescription)"
+                }
             }
+            .alert("字体载入失败", isPresented: Binding(
+                get: { fontErrorMessage != nil },
+                set: { if !$0 { fontErrorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { fontErrorMessage = nil }
+            } message: {
+                Text(fontErrorMessage ?? "")
+            }
+    }
+
+    private var activeCustomFont: CommunityNovelFontRecord? {
+        fontStore.record(customFontID: novel.customFontID, fontName: novel.fontName)
+    }
+
+    private func isActiveFont(_ record: CommunityNovelFontRecord) -> Bool {
+        if !novel.customFontID.isEmpty {
+            return novel.customFontID == record.id
+        }
+        return !novel.fontName.isEmpty && novel.fontName == record.postScriptName
+    }
+
+    private func importCustomFont(from url: URL) async {
+        isImportingFont = true
+        defer { isImportingFont = false }
+        do {
+            let record = try await fontStore.importFont(from: url)
+            novel.customFontID = record.id
+            novel.fontName = record.postScriptName
+        } catch {
+            fontErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteCustomFont(_ record: CommunityNovelFontRecord) {
+        let wasActive = isActiveFont(record)
+        do {
+            try fontStore.removeFont(id: record.id)
+            if wasActive {
+                novel.customFontID = ""
+                novel.fontName = ""
+            }
+        } catch {
+            fontErrorMessage = "删除字体失败：\(error.localizedDescription)"
+        }
     }
 
     private var showsMangaSettings: Bool {
@@ -284,58 +411,6 @@ private struct MobileMangaOverrideSection: View {
             }
         } header: {
             Text("当前作品独立设置")
-        }
-    }
-}
-
-private struct MobileNovelFontPicker: View {
-    @Binding var selection: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-
-    private var allFamilies: [String] {
-        UIFont.familyNames.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
-    var body: some View {
-        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = keyword.isEmpty ? allFamilies : allFamilies.filter { $0.localizedCaseInsensitiveContains(keyword) }
-
-        NavigationStack {
-            List {
-                if keyword.isEmpty {
-                    fontRow(title: "系统字体", id: "")
-                }
-                ForEach(filtered, id: \.self) { family in
-                    fontRow(title: family, id: family)
-                }
-            }
-            .navigationTitle("选择小说字体")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "搜索字体")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func fontRow(title: String, id: String) -> some View {
-        Button {
-            selection = id
-            dismiss()
-        } label: {
-            HStack {
-                Text(title)
-                    .font(id.isEmpty ? .body : .custom(id, size: 16))
-                    .foregroundStyle(.primary)
-                Spacer()
-                if selection == id {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
-                }
-            }
         }
     }
 }
