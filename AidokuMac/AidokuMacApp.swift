@@ -72,9 +72,15 @@ struct AidokuMacApp: App {
             .environmentObject(libraryUpdates)
             .environmentObject(downloads)
             .environmentObject(coverOverrides)
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in coverOverrides.reload() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                coverOverrides.reload()
+                CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
+            }
             .environmentObject(localShelf)
             .environmentObject(opdsServers)
-            .onAppear { libraryUpdates.scheduleStartupCheck(in: library) }
+            .onAppear {
+                libraryUpdates.scheduleStartupCheck(in: library)
+                CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
+            }
     }
 }

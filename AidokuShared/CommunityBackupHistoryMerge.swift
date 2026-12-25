@@ -1,6 +1,6 @@
 import Foundation
 
-/// Preview and in-memory merge only. Import never makes room by removing local history.
+/// Import never makes room by removing local history.
 nonisolated struct CommunityBackupHistoryMerge: Sendable {
     static let capacity = 100
 

@@ -53,7 +53,9 @@ struct MobileBackupView: View {
     @State private var showsImporter = false
     @State private var restoreStage: RestoreStage = .idle
     @State private var isApplyingRestore = false
-    @State private var upstreamAppliedSections: Set<String> = []
+    @State private var upstreamAppliedSections: Set<CommunityBackupImport.Kind> = []
+    @State private var reading = false
+    @State private var pendingImport: CommunityBackupImport?
     @State private var upstreamFeedback: String?
 
     var body: some View {
@@ -85,13 +87,29 @@ struct MobileBackupView: View {
             } header: {
                 Text("Aidoku+ ↔ AidokuMac 统一备份")
             } footer: {
-                Text("导出的 .aib 包含书库、分类、章节进度（含小说 UTF-16 偏移）与自定义封面，不包含账号密码或离线章节。恢复始终采用无损合并，本机已有数据优先，绝不清空现有书库。")
+                Text("导出的 .aib 包含书库、分类、章节进度（含小说 UTF-16 偏移）、收藏作品的阅读历史与自定义封面，不包含账号密码或离线章节。恢复始终采用无损合并，本机已有数据优先，绝不清空现有书库。")
             }
 
             restoreSection
+            Section("本地备份") {
+                CommunityLocalBackupControls { url in
+                    Task { await inspectBackup(url) }
+                } export: { data, name in
+                    exportDocument = .init(data: data)
+                    exportFilename = name
+                    showsExporter = true
+                }
+                .disabled(isExporting)
+            }
         }
+        .disabled(reading || isApplyingRestore)
         .navigationTitle("备份与恢复")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("确认导入？", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }),
+               presenting: pendingImport) { action in
+            Button("取消", role: .cancel) {}
+            Button("确认导入") { applyUpstream(action) }
+        } message: { action in Text(action.confirmation) }
         .fileExporter(
             isPresented: $showsExporter,
             document: exportDocument,
@@ -147,6 +165,7 @@ struct MobileBackupView: View {
                 LabeledContent("将新增分类", value: "\(plan.categories.filter(\.canCreate).count)")
                 LabeledContent("将补回作品归类", value: "\(plan.categories.reduce(0) { $0 + $1.members.count })")
                 LabeledContent("将补回章节进度", value: "\(plan.progress.count)")
+                LabeledContent("将补回阅读历史", value: plan.recent.additions.count.formatted())
                 LabeledContent("将补回自定义封面", value: "\(plan.covers.count)")
 
                 if plan.keptProgress > 0 || plan.keptCovers > 0 {
@@ -155,7 +174,7 @@ struct MobileBackupView: View {
                         .foregroundStyle(.secondary)
                 }
                 if plan.historyUnavailable {
-                    Text("本机历史记录暂不可读，为保护现有进度，本次不会写入章节进度。")
+                    Text("本机历史不可读，无法创建安全副本，暂不能恢复。")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -174,7 +193,7 @@ struct MobileBackupView: View {
                         Spacer()
                     }
                 }
-                .disabled(!plan.hasChanges || isApplyingRestore)
+                .disabled(!plan.hasChanges || isApplyingRestore || plan.historyUnavailable)
             }
 
             if !plan.books.isEmpty {
@@ -197,6 +216,7 @@ struct MobileBackupView: View {
                 LabeledContent("新增分类", value: "\(report.categories)")
                 LabeledContent("补回作品归类", value: "\(report.memberships)")
                 LabeledContent("补回章节进度", value: "\(report.progress)")
+                LabeledContent("补回阅读历史", value: report.recent.formatted())
                 LabeledContent("补回自定义封面", value: "\(report.covers)")
                 if !report.failures.isEmpty {
                     ForEach(report.failures, id: \.self) { failure in
@@ -212,28 +232,30 @@ struct MobileBackupView: View {
                 LabeledContent("备份时间", value: preview.date.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("书库作品数", value: "\(preview.counts.library)")
                 LabeledContent("历史记录数", value: "\(preview.counts.history)")
+                if !preview.categories.isEmpty {
+                    DisclosureGroup("普通分类（\(preview.categories.count)）") {
+                        ForEach(preview.categories, id: \.name) { item in
+                            LabeledContent(item.name, value: "\(item.members.count) 部")
+                        }
+                    }
+                }
                 LabeledContent("涉及图源", value: "\(preview.sourceCount)")
             }
 
             if let reconciliation = preview.reconciliation {
                 Section("按需无损导入") {
-                    let newBooks = reconciliation.libraryMerge.additions.count
-                    Button("导入缺失的书库作品（\(newBooks) 部）") {
-                        applyUpstreamLibrary(reconciliation.libraryMerge)
+                    let actions: [CommunityBackupImport] = [
+                        .library(reconciliation.libraryMerge), .categories(preview.categories),
+                        .readMarks(reconciliation.readMarks),
+                        .resumePages(reconciliation.resumePages), .history(reconciliation.historyMerge)
+                    ]
+                    ForEach(actions, id: \.kind) { action in
+                        Button("导入\(action.kind.name)（\(action.count)）") { pendingImport = action }
+                            .disabled(action.count == 0 || upstreamAppliedSections.contains(action.kind))
                     }
-                    .disabled(newBooks == 0 || upstreamAppliedSections.contains("library"))
-
-                    let newReadMarks = reconciliation.readMarks.chapters.count
-                    Button("补回已读章节标记（\(newReadMarks) 话）") {
-                        applyUpstreamReadMarks(reconciliation.readMarks)
-                    }
-                    .disabled(newReadMarks == 0 || upstreamAppliedSections.contains("readMarks"))
-
-                    let newResumes = reconciliation.resumePages.entries.count
-                    Button("补回漫画续读页码（\(newResumes) 话）") {
-                        applyUpstreamResumePages(reconciliation.resumePages)
-                    }
-                    .disabled(newResumes == 0 || upstreamAppliedSections.contains("resumePages"))
+                    Text("先导入书库，再导入分类。同名分类复用，不修改已有归类。如需补回进度，请先导入已读标记和续读页码，最后再导入历史。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if isApplyingRestore { ProgressView("正在导入…") }
 
                     if let upstreamFeedback {
                         Text(upstreamFeedback)
@@ -243,6 +265,12 @@ struct MobileBackupView: View {
                 }
             }
 
+            if !preview.unsupportedSourceIDs.isEmpty || !preview.unsupportedSections.isEmpty {
+                Section("暂不导入") {
+                    ForEach(preview.unsupportedSections, id: \.self) { Text($0) }
+                    ForEach(preview.unsupportedSourceIDs, id: \.self) { Text("内置或自定义服务：\($0)") }
+                }
+            }
             if let missing = preview.missingSourceIDs, !missing.isEmpty {
                 Section("本机尚未安装的图源") {
                     ForEach(missing, id: \.self) { id in
@@ -262,33 +290,7 @@ struct MobileBackupView: View {
         Task {
             defer { isExporting = false }
             do {
-                let state = try library.macBackupState()
-                let books = state.entries.map {
-                    CommunityMacBackup.Book(
-                        id: $0.id,
-                        title: $0.title,
-                        sourceName: $0.sourceName,
-                        viewer: Int($0.viewer.rawValue)
-                    )
-                }
-                let ids = Set(books.map(\.id))
-                let categories = state.categories.categories.map {
-                    CommunityMacBackup.Category(id: $0.id, name: $0.name, members: Array($0.members.intersection(ids)))
-                }
-                let progress = CommunityChapterProgress.macBackupProgress(for: ids)
-                covers.reload()
-                var customFiles: [CommunityMacBackup.Work: URL] = [:]
-                for id in ids {
-                    if let file = covers.customURL(for: id) { customFiles[id] = file }
-                }
-                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-                let data = try await CommunityMacBackup.encode(
-                    books: books,
-                    categories: categories,
-                    progress: progress,
-                    coverURLs: customFiles,
-                    appVersion: version
-                )
+                let data = try await CommunityLocalBackups.shared.export(library: library, history: history, covers: covers)
                 let formatter = DateFormatter()
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
@@ -303,6 +305,9 @@ struct MobileBackupView: View {
     }
 
     private func inspectBackup(_ url: URL) async {
+        guard !reading, !isApplyingRestore else { return }
+        reading = true
+        defer { reading = false }
         restoreStage = .reading
         upstreamAppliedSections.removeAll()
         upstreamFeedback = nil
@@ -347,35 +352,16 @@ struct MobileBackupView: View {
         }
     }
 
-    private func applyUpstreamLibrary(_ plan: CommunityBackupLibraryMerge) {
-        do {
-            let added = try library.importBackup(plan)
-            upstreamAppliedSections.insert("library")
-            upstreamFeedback = "已无损新增 \(added) 部作品到书库。"
-        } catch {
-            upstreamFeedback = "导入书库失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func applyUpstreamReadMarks(_ plan: CommunityBackupReadMarks) {
-        do {
-            let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
-            let added = try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
-            upstreamAppliedSections.insert("readMarks")
-            upstreamFeedback = "已补回 \(added) 话已读标记。"
-        } catch {
-            upstreamFeedback = "导入已读标记失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func applyUpstreamResumePages(_ plan: CommunityBackupResumePages) {
-        do {
-            let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
-            let added = try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
-            upstreamAppliedSections.insert("resumePages")
-            upstreamFeedback = "已补回 \(added) 话续读页码。"
-        } catch {
-            upstreamFeedback = "导入续读页码失败：\(error.localizedDescription)"
+    private func applyUpstream(_ action: CommunityBackupImport) {
+        guard !isApplyingRestore, !upstreamAppliedSections.contains(action.kind) else { return }
+        isApplyingRestore = true
+        Task {
+            defer { isApplyingRestore = false }
+            do {
+                let added = try await action.apply(library: library, history: history, covers: covers)
+                upstreamAppliedSections.insert(action.kind)
+                upstreamFeedback = "已导入 \(added) \(action.kind.unit)。"
+            } catch { upstreamFeedback = "导入失败：\(error.localizedDescription)" }
         }
     }
 }

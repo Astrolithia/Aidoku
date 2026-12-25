@@ -67,6 +67,34 @@ final class CommunityReadingHistory: ObservableObject {
         save(entries.filter { $0.manga.id != id })
     }
 
+    /// Recheck identities, available space and sources at apply time, not just at preview.
+    func importHistory(_ plan: CommunityBackupHistoryMerge, library: [CommunityLibraryEntry]? = nil) throws -> Int {
+        guard canSaveHistory, storageError == nil else { throw CommunityMacBackup.Failure.unreadableLocalData }
+        let books = Dictionary((library ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let names: [String: String]
+        if library != nil {
+            names = Dictionary(books.values.map { ($0.sourceID, $0.sourceName) }, uniquingKeysWith: { first, _ in first })
+        } else {
+            names = Dictionary(try CommunitySourceLoader.installedSources().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        }
+        let available = plan.additions.filter { entry in
+            library == nil || books[.init(sourceID: entry.id.work.sourceID, mangaKey: entry.id.work.mangaKey)] != nil
+        }
+        let eligible = CommunityBackupHistoryMerge(additions: available)
+        let result = eligible.merge(into: entries, installedSources: Set(names.keys), identity: { entry in
+            .init(work: .init(sourceID: entry.manga.sourceID, mangaKey: entry.manga.mangaKey), chapterKey: entry.chapterKey)
+        }, dateRead: \.lastReadAt) { item in
+            let work = item.id.work
+            let book = books[.init(sourceID: work.sourceID, mangaKey: work.mangaKey)]
+                ?? CommunityLibraryEntry(backupBook: item.book, sourceName: names[work.sourceID] ?? work.sourceID)
+            return CommunityHistoryEntry(manga: book, chapterKey: item.id.chapterKey, chapterTitle: item.chapterTitle, lastReadAt: item.dateRead)
+        }
+        guard let result, result.added > 0 else { return 0 }
+        save(result.entries)
+        guard storageError == nil else { throw CocoaError(.fileWriteUnknown) }
+        return result.added
+    }
+
     private func save(_ updated: [CommunityHistoryEntry]) {
         // Never overwrite existing history data we could not decode.
         guard canSaveHistory else { return }

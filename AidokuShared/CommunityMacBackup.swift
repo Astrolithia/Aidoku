@@ -40,6 +40,17 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         }
     }
 
+    struct Recent: Codable, Sendable {
+        let work: Work
+        let chapterKey: String
+        let title: String
+        let date: Date
+
+        var chapterID: CommunityBackupReconciliation.ChapterID? {
+            .init(work: .init(sourceID: work.sourceID, mangaKey: work.mangaKey), chapterKey: chapterKey)
+        }
+    }
+
     struct Cover: Codable, Sendable {
         let work: Work
         let bytes: Data
@@ -57,6 +68,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     let categories: [Category]
     let progress: [Progress]
     let covers: [Cover]
+    var recent: [Recent]? = nil
 
     enum Failure: LocalizedError {
         case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData
@@ -68,13 +80,14 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
             case .invalid: "这不是有效的 Aidoku .aib 备份，或 Mac 扩展与书库记录不一致。"
             case .unsupportedVersion: "此 Mac 备份使用了不支持的版本，请先更新应用。"
             case .invalidCover: "至少有一张自定义封面无法读取，未继续处理备份。"
-            case .unreadableLocalData: "无法完整读取本机书库或分类，未继续处理备份。"
+            case .unreadableLocalData: "无法完整读取本机书库、分类或历史，未继续处理备份。"
             }
         }
     }
 
     @concurrent static func encode(
-        books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL], appVersion: String? = nil
+        books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL],
+        recent: [Recent] = [], appVersion: String? = nil
     ) async throws -> Data {
         guard !books.isEmpty || !categories.isEmpty else { throw Failure.empty }
         guard coverURLs.count <= 1_000 else { throw Failure.tooLarge }
@@ -91,7 +104,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
             covers.append(.init(work: book.id, bytes: bytes))
         }
         let snapshot = Self(format: identifier, version: currentVersion, createdAt: .now,
-                            books: books, categories: categories, progress: progress, covers: covers)
+                            books: books, categories: categories, progress: progress, covers: covers, recent: recent.isEmpty ? nil : recent)
         do { return try snapshot.encodeAIB(appVersion: appVersion) }
         catch CommunityBackupExport.ExportError.tooLarge { throw Failure.tooLarge }
     }
@@ -115,7 +128,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     static func decodeIfSupported(_ bytes: Data) throws -> Self? {
         guard bytes.count <= maxFileBytes else { throw Failure.tooLarge }
         // Both binary and XML .aib plists may contain the Mac extension; legacy JSON uses the old importer.
-        guard (try? PropertyListSerialization.propertyList(from: bytes, options: 0, format: nil)) != nil else { return nil }
+        guard (try? PropertyListSerialization.propertyList(from: bytes, options: .init(), format: nil)) != nil else { return nil }
         let decoder = PropertyListDecoder()
         if let header = try? decoder.decode(Header.self, from: bytes), header.format == identifier {
             guard header.version == currentVersion else { throw Failure.unsupportedVersion }
@@ -138,6 +151,15 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
             guard Self.isSourceID(book.id.sourceID), Self.isText(book.id.mangaKey, maxBytes: 4096),
                   Self.isText(book.title, maxBytes: 4096), Self.isText(book.sourceName, maxBytes: 1024), (0...4).contains(book.viewer),
                   works.insert(book.id).inserted else { throw Failure.invalid }
+        }
+        if let recent {
+            guard recent.count <= CommunityBackupHistoryMerge.capacity else { throw Failure.tooLarge }
+            var seen = Set<CommunityBackupReconciliation.ChapterID>()
+            for entry in recent {
+                guard works.contains(entry.work), let id = entry.chapterID, seen.insert(id).inserted,
+                      Self.isText(entry.chapterKey, maxBytes: 4096), entry.title.utf8.count <= 4096,
+                      entry.date.timeIntervalSinceReferenceDate.isFinite, entry.date > .distantPast else { throw Failure.invalid }
+            }
         }
         var categoryIDs = Set<UUID>()
         var memberCount = 0

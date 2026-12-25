@@ -26,6 +26,8 @@ private nonisolated struct CommunityMacBackupDocument: FileDocument {
 struct CommunityMacBackupControls: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var history: CommunityReadingHistory
+    @State private var selectedCopy: CommunityBackupArchive.Item?
     @State private var isPreparing = false
     @State private var showsExporter = false
     @State private var showsRestore = false
@@ -45,8 +47,17 @@ struct CommunityMacBackupControls: View {
             }
             .onChange(of: showsExporter) { _, showing in if !showing { document = nil } }
             .sheet(isPresented: $showsRestore) { CommunityMacBackupRestoreView() }
+        .sheet(item: $selectedCopy) { item in CommunityMacBackupRestoreView(initialURL: item.url) }
         Button("预览并恢复 Aidoku 备份…", systemImage: "arrow.counterclockwise") { showsRestore = true }
             .disabled(isPreparing)
+        CommunityLocalBackupControls { url in
+            selectedCopy = CommunityLocalBackups.shared.items.first { $0.url == url }
+        } export: { data, name in
+            document = .init(data: data)
+            filename = name
+            showsExporter = true
+        }
+        .disabled(isPreparing)
         if isPreparing { ProgressView("正在准备备份…").controlSize(.small) }
         if let message { Text(message).font(.caption).foregroundStyle(failed ? Color.red : Color.secondary) }
 #if DEBUG
@@ -64,22 +75,7 @@ struct CommunityMacBackupControls: View {
         Task {
             defer { isPreparing = false }
             do {
-                let state = try library.macBackupState()
-                let books = state.entries.map {
-                    CommunityMacBackup.Book(id: $0.id, title: $0.title, sourceName: $0.sourceName, viewer: Int($0.viewer.rawValue))
-                }
-                let ids = Set(books.map(\.id))
-                let categories = state.categories.categories.map {
-                    CommunityMacBackup.Category(id: $0.id, name: $0.name, members: Array($0.members.intersection(ids)))
-                }
-                let progress = CommunityChapterProgress.macBackupProgress(for: ids)
-                covers.reload()
-                var customFiles: [CommunityMacBackup.Work: URL] = [:]
-                for id in ids {
-                    if let file = covers.customURL(for: id) { customFiles[id] = file }
-                }
-                let data = try await CommunityMacBackup.encode(books: books, categories: categories, progress: progress, coverURLs: customFiles,
-                                                               appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+                let data = try await CommunityLocalBackups.shared.export(library: library, history: history, covers: covers)
                 if let fixtureURL {
                     try data.write(to: fixtureURL, options: .atomic)
                     feedback("已将 Mac 备份写入验收沙盒。")
@@ -92,7 +88,7 @@ struct CommunityMacBackupControls: View {
                     showsExporter = true
                 }
             } catch {
-                feedback((error as? CommunityMacBackup.Failure)?.localizedDescription ?? "备份失败，未更改书库。", failed: true)
+                feedback((error as? LocalizedError)?.errorDescription ?? "备份失败，未更改书库。", failed: true)
             }
         }
     }
@@ -120,6 +116,7 @@ struct CommunityMacBackupControls: View {
 }
 
 private struct CommunityMacBackupRestoreView: View {
+    var initialURL: URL? = nil
     private struct Request: Identifiable { let id = UUID(); let url: URL }
     private enum Stage {
         case empty, reading, upstream(URL), preview(CommunityMacBackupRestore), finished(CommunityMacBackupRestore.Summary), failed(String)
@@ -171,6 +168,7 @@ private struct CommunityMacBackupRestoreView: View {
                         LabeledContent("分类", value: report.categories.formatted())
                         LabeledContent("作品归类", value: report.memberships.formatted())
                         LabeledContent("章节进度", value: report.progress.formatted())
+                    LabeledContent("阅读历史", value: report.recent.formatted())
                         LabeledContent("自定义封面", value: report.covers.formatted())
                     }
                     if !report.failures.isEmpty {
@@ -194,7 +192,7 @@ private struct CommunityMacBackupRestoreView: View {
                 if case .preview(let plan) = stage {
                     Button("恢复缺失项", systemImage: "arrow.down.to.line") { restore(plan) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(isRestoring || !plan.hasChanges)
+                        .disabled(isRestoring || !plan.hasChanges || plan.historyUnavailable)
                 }
             }
         }
@@ -207,6 +205,7 @@ private struct CommunityMacBackupRestoreView: View {
             case .failure: stage = .failed("无法打开所选文件。")
             }
         }
+        .onAppear { if let initialURL, request == nil { select(initialURL) } }
         .task(id: request?.id) { if let request { await inspect(request.url) } }
     }
 
@@ -218,13 +217,14 @@ private struct CommunityMacBackupRestoreView: View {
                 LabeledContent("将新增分类", value: plan.categories.filter(\.canCreate).count.formatted())
                 LabeledContent("将补回作品归类", value: plan.categories.reduce(0) { $0 + $1.members.count }.formatted())
                 LabeledContent("将补回章节进度", value: plan.progress.count.formatted())
+                LabeledContent("将补回阅读历史", value: plan.recent.additions.count.formatted())
                 LabeledContent("将补回自定义封面", value: plan.covers.count.formatted())
                 if plan.keptProgress > 0 || plan.keptCovers > 0 {
                     Text("不会恢复 \(plan.keptProgress.formatted()) 条受保护的进度和 \(plan.keptCovers.formatted()) 张已有封面。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if plan.historyUnavailable {
-                    Text("本机历史不可读，为保护现有阅读状态，章节进度不会恢复。")
+                    Text("本机历史不可读，无法创建安全副本，暂不能恢复。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -268,7 +268,7 @@ private struct CommunityMacBackupRestoreView: View {
         Task {
             defer { isRestoring = false }
             do { stage = .finished(try await plan.apply(library: library, history: history, covers: covers)) }
-            catch { stage = .failed((error as? CommunityMacBackup.Failure)?.localizedDescription ?? "无法写入本机书库，请检查存储后重试。") }
+            catch { stage = .failed(error.localizedDescription) }
         }
     }
 }

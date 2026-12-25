@@ -23,9 +23,11 @@ struct AidokuMobileApp: App {
                 .environmentObject(opdsServers)
                 .onAppear {
                     libraryUpdates.scheduleStartupCheck(in: library)
+                    CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                     coverOverrides.reload()
+                    CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
         }
     }

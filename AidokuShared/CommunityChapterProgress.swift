@@ -216,7 +216,7 @@ nonisolated struct CommunityChapterProgress {
 }
 
 extension CommunityChapterProgress {
-    static func macBackupProgress(
+    nonisolated static func macBackupProgress(
         for works: Set<CommunityMacBackup.Work>, in defaults: UserDefaults = .standard
     ) -> [CommunityMacBackup.Progress] {
         guard !works.isEmpty else { return [] }

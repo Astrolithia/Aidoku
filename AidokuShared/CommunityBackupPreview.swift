@@ -23,6 +23,7 @@ nonisolated struct CommunityBackupPreview: Sendable {
     let unsupportedSourceIDs: [String]
     let unsupportedSections: [String]
     let reconciliation: CommunityBackupReconciliation?
+    let categories: [CommunityLibraryCategories.UpstreamCategory]
 
     enum ReadError: LocalizedError {
         case notAFile
@@ -103,7 +104,12 @@ nonisolated struct CommunityBackupPreview: Sendable {
             missingSourceIDs: installedSourceIDs.map { external.subtracting($0).sorted() },
             unsupportedSourceIDs: builtIn.sorted(),
             unsupportedSections: document.unsupportedSections,
-            reconciliation: reconciliation
+            reconciliation: reconciliation,
+            categories: document.categories.map { category in
+                var row = category
+                row.members = row.members.filter { !builtIn.contains($0.sourceID) && installedSourceIDs?.contains($0.sourceID) == true }
+                return row
+            }
         )
     }
 }
@@ -117,6 +123,7 @@ nonisolated private extension CommunityBackupPreview {
         let sourceIDs: Set<String>
         let configuredSourceIDs: Set<String>
         let unsupportedSections: [String]
+        let categories: [CommunityLibraryCategories.UpstreamCategory]
         let libraryCandidates: [CommunityBackupReconciliation.WorkID?]
         let workMetadata: [CommunityBackupReconciliation.WorkID: CommunityBackupLibraryMerge.Book]
         let progressCandidates: [CommunityBackupReconciliation.ChapterID?]
@@ -162,6 +169,7 @@ nonisolated private extension CommunityBackupPreview {
             let sourceId: String?
             let mangaId: String?
 
+            let categories: [String]?
             var workID: CommunityBackupReconciliation.WorkID? { .init(sourceID: sourceId, mangaKey: mangaId) }
         }
         private struct Manga: Decodable {
@@ -244,11 +252,18 @@ nonisolated private extension CommunityBackupPreview {
 
         // Accept both the original string arrays and newer object-based categories.
         private struct Category: Decodable {
-            private enum Key: String, CodingKey { case title }
+            let title: String?
+            private enum Key: String, CodingKey { case title, group, data }
 
             init(from decoder: any Decoder) throws {
-                if (try? decoder.singleValueContainer().decode(String.self)) != nil { return }
-                _ = try decoder.container(keyedBy: Key.self).decodeIfPresent(String.self, forKey: .title)
+                if let name = try? decoder.singleValueContainer().decode(String.self) {
+                    title = name
+                } else {
+                    let row = try decoder.container(keyedBy: Key.self)
+                    let grouped = try row.decodeIfPresent(Bool.self, forKey: .group) ?? false
+                    let hasRules = row.contains(.data) && (try? row.decodeNil(forKey: .data)) != true
+                    title = grouped || hasRules ? nil : try row.decodeIfPresent(String.self, forKey: .title)
+                }
             }
         }
 
@@ -272,6 +287,29 @@ nonisolated private extension CommunityBackupPreview {
             let categories = try root.decodeIfPresent([Category].self, forKey: .categories) ?? []
             let history = try root.decodeIfPresent([History].self, forKey: .history) ?? []
             let sources = try root.decodeIfPresent([Source].self, forKey: .sources) ?? []
+            guard categories.count <= 1_000 else { throw ReadError.tooLarge }
+            var indexes: [String: Int] = [:]
+            var rows: [CommunityLibraryCategories.UpstreamCategory] = []
+            for category in categories {
+                guard let name = category.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty, name.count <= 40, name.utf8.count <= 1024, !name.contains("\0") else { continue }
+                let key = CommunityLibraryCategories.nameKey(name)
+                guard indexes[key] == nil else { continue }
+                indexes[key] = rows.count
+                rows.append(.init(name: name))
+            }
+            var remaining = 100_000
+            for entry in library {
+                guard let work = entry.workID, let names = entry.categories else { continue }
+                guard names.count <= remaining else { throw ReadError.tooLarge }
+                remaining -= names.count
+                for name in names {
+                    let key = CommunityLibraryCategories.nameKey(name.trimmingCharacters(in: .whitespacesAndNewlines))
+                    guard let index = indexes[key] else { continue }
+                    rows[index].members.insert(.init(sourceID: work.sourceID, mangaKey: work.mangaKey))
+                }
+            }
+            self.categories = rows
             libraryCandidates = library.map(\.workID)
             // Preserve the first usable metadata record when the backup repeats a work.
             workMetadata = Dictionary(
@@ -309,6 +347,7 @@ nonisolated private extension CommunityBackupPreview {
                 let count = (try? root.nestedUnkeyedContainer(forKey: key))?.count
                 return count == 0 ? nil : title
             }
+            if rows.count < categories.count { sections.append("分组、规则分类或无效／重复分类") }
             if root.contains(.settings), (try? root.decodeNil(forKey: .settings)) != true {
                 let settings = try? root.nestedContainer(keyedBy: AnyKey.self, forKey: .settings)
                 if settings?.allKeys.isEmpty != true { sections.append("App／图源设置") }

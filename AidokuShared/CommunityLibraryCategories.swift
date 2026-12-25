@@ -13,6 +13,21 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
         fileprivate(set) var members: Set<WorkID> = []
     }
 
+    struct UpstreamCategory: Sendable {
+        let name: String
+        var members: Set<WorkID> = []
+    }
+
+    /// Upstream categories have titles rather than UUIDs. Resolve them against the live index
+    /// each time so that importing the same file twice never makes duplicate categories.
+    func upstreamActions(_ categories: [UpstreamCategory]) -> [MissingCategory] {
+        let existing = Dictionary(uniqueKeysWithValues: self.categories.map { (Self.nameKey($0.name), $0.id) })
+        return categories.map { row in
+            let id = existing[Self.nameKey(row.name)]
+            return MissingCategory(id: id ?? UUID(), name: row.name, canCreate: id == nil, members: row.members)
+        }
+    }
+
     struct MissingCategory: Sendable {
         let id: UUID
         let name: String
@@ -141,7 +156,7 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
         return name
     }
 
-    private static func nameKey(_ name: String) -> String {
+    static func nameKey(_ name: String) -> String {
         name.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 }

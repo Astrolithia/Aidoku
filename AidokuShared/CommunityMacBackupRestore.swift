@@ -8,6 +8,7 @@ struct CommunityMacBackupRestore {
         var categories = 0
         var memberships = 0
         var progress = 0
+        var recent = 0
         var covers = 0
         var failures: [String] = []
     }
@@ -17,11 +18,12 @@ struct CommunityMacBackupRestore {
     let categories: [CommunityLibraryCategories.MissingCategory]
     let progress: [CommunityMacBackup.Progress]
     let covers: [CommunityMacBackup.Cover]
+    let recent: CommunityBackupHistoryMerge
     let historyUnavailable: Bool
     let keptProgress: Int
     let keptCovers: Int
 
-    var hasChanges: Bool { !books.isEmpty || !categories.isEmpty || !progress.isEmpty || !covers.isEmpty }
+    var hasChanges: Bool { !books.isEmpty || !categories.isEmpty || !progress.isEmpty || !covers.isEmpty || !recent.additions.isEmpty }
 
     init(_ backup: CommunityMacBackup, library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) throws {
         let state = try library.macBackupState()
@@ -43,12 +45,27 @@ struct CommunityMacBackupRestore {
             return !Self.chapterState(record).hasSavedProgress()
         }
         self.covers = backup.covers.filter { !covers.hasCoverFile(for: $0.work) }
+        let available = max(0, CommunityBackupHistoryMerge.capacity - history.entries.count)
+        let metadata = Dictionary(backup.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let candidates = (backup.recent ?? []).sorted { $0.date > $1.date }
+        let additions = candidates.compactMap { item -> CommunityBackupHistoryMerge.Entry? in
+            guard let id = item.chapterID, let localHistory, !localHistory.contains(id), let book = metadata[item.work] else { return nil }
+            return .init(id: id, book: .init(id: id.work, title: book.title, url: nil, cover: nil, viewer: book.viewer),
+                         chapterTitle: item.title, dateRead: item.date)
+        }
+        recent = .init(additions: Array(additions.prefix(available)))
         historyUnavailable = localHistory == nil
         keptProgress = backup.progress.count - progress.count
         keptCovers = backup.covers.count - self.covers.count
     }
 
     func apply(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Summary {
+        try await CommunityLocalBackups.shared.protect(library: library, history: history, covers: covers) {
+            try await merge(library: library, history: history, covers: covers)
+        }
+    }
+
+    private func merge(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Summary {
         var result = try library.applyMacBackup(books: books, categories: categories)
         var works = Set(library.entries.map(\.id))
         var localHistory = history.backupChapterIDs
@@ -66,6 +83,11 @@ struct CommunityMacBackupRestore {
                     result.failures.append("有章节进度无法保存，可重新预览后重试。")
                 }
             }
+        }
+        // Progress must be restored first: an existing history row protects its chapter.
+        if result.failures.isEmpty && !recent.additions.isEmpty {
+            do { result.recent = try history.importHistory(recent, library: library.entries) }
+            catch { result.failures.append("阅读历史未能保存，请重新预览后重试。") }
         }
         var failedCovers = 0
         for cover in self.covers {
