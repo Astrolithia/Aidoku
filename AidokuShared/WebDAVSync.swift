@@ -9,6 +9,7 @@ final class WebDAVSync: ObservableObject {
         let endpoint: DAVEndpoint
         var automatic = false
         var lastSync: Date?
+        var verification: DAVClient.Verification?
     }
     private struct Pending {
         let revision: DAVClient.Revision?
@@ -17,6 +18,7 @@ final class WebDAVSync: ObservableObject {
     @Published private(set) var account: Account?
     @Published private(set) var busy = false
     @Published private(set) var message: String?
+    @Published private(set) var diagnostics: String?
     @Published private(set) var failed = false
     @Published private(set) var offersInitialization = false
     @Published private var pending: Pending?
@@ -53,38 +55,51 @@ final class WebDAVSync: ObservableObject {
     func connect(address: String, username: String, password: String) {
         perform {
             let endpoint = try DAVEndpoint(address: address, username: username)
-            // Editing the server or user always requires disconnecting and re-entering credentials.
-            if let current = self.account {
-                guard endpoint == current.endpoint else { throw DAVFailure.address }
-                if password.isEmpty {
-                    try await self.client(current).test()
-                } else {
-                    try await DAVClient(endpoint, password: password).test()
-                    try await self.vault.save(password, for: current.id)
-                }
-            } else {
-                try await DAVClient(endpoint, password: password).test()
-                let link = Account(id: UUID(), endpoint: endpoint)
-                try await self.vault.save(password, for: link.id)
-                do { try self.save(link) }
-                catch { try? await self.vault.forget(link.id); throw error }
+            if let current = self.account, current.endpoint != endpoint { throw DAVFailure.address }
+            let previous = self.account
+            var link = previous ?? Account(id: UUID(), endpoint: endpoint)
+            let client: DAVClient
+            if password.isEmpty { client = try await self.client(link) }
+            else { client = try DAVClient(endpoint, password: password) }
+            // Check credentials before replacing a working password. Keep the link if
+            // only the write test fails, so diagnostics/manual initialization are available.
+            let revision = try await client.test()
+            if !password.isEmpty { try await self.vault.save(password, for: link.id) }
+            link.verification = nil
+            do { try self.save(link) }
+            catch {
+                if previous == nil { try? await self.vault.forget(link.id) }
+                throw error
             }
-            self.message = "连接成功，已保存到钥匙串。测试未写入云端。"
+            if endpoint.isJianguoyun { try await self.diagnose(client, account: link, after: revision) }
+            else { self.message = "连接成功，已保存到钥匙串。测试未写入云端。" }
         }
     }
 
     func testWrite() {
-        guard let account else { return }
+        guard let account, pending == nil else { return }
         perform {
             let client = try await self.client(account)
-            let method = try await client.testWrite()
-            let label = switch method {
-            case .conditions: "强 ETag 和条件写入"
-            case .lock: "WebDAV 排他锁"
-            case .conditionalCreate: "条件新建和排他锁更新"
-            case .moveCreate: "防覆盖改名新建和排他锁更新"
+            let revision = try await client.test()
+            try await self.diagnose(client, account: account, after: revision)
+        }
+    }
+
+    private func diagnose(_ client: DAVClient, account: Account, after revision: DAVClient.Revision?) async throws {
+        var report = DAVClient.Diagnostics()
+        defer { diagnostics = report.text }
+        do {
+            var updated = account
+            updated.verification = try await client.diagnose(&report, after: revision)
+            try save(updated)
+            if updated.verification?.creation == false {
+                message = "已有文件可用排他锁更新，自动首建未通过。未上传书库。"
+            } else {
+                message = "安全写入检测通过。未上传书库，请预览后确认同步。"
             }
-            self.message = "临时文件测试通过：\(label)。未上传书库，请预览后确认同步。"
+        } catch {
+            report.failure(error)
+            throw error
         }
     }
 
@@ -179,7 +194,19 @@ final class WebDAVSync: ObservableObject {
         try FileManager.default.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
         let apply: @MainActor () async throws -> Void = {
             guard self.readers.isEmpty, try device.capture() == plan.local else { throw DAVFailure.localChanged }
-            try await connection.publish(plan, against: attempt.revision)
+            let verification: DAVClient.Verification?
+            do {
+                verification = try await connection.publish(plan, against: attempt.revision, verified: account.verification)
+            } catch DAVFailure.changed where account.endpoint.isJianguoyun && attempt.revision == nil && account.lastSync == nil {
+                // Another device may have won the initial MOVE. Never replay the
+                // previous confirmation against a newly discovered library.
+                guard let latest = try await connection.read() else { throw DAVFailure.changed }
+                guard self.readers.isEmpty, try device.capture() == plan.local else { throw DAVFailure.localChanged }
+                let merged = try DAVPlan(local: plan.local, base: nil, remote: latest.document)
+                self.pending = Pending(revision: latest, plan: merged)
+                self.message = "云端已有新的同步文件，已重新合并。请检查最新预览并再次确认。"
+                return
+            }
             // While PUT was in flight the reader, another window, or an import could have changed the device.
             guard self.readers.isEmpty, try device.capture() == plan.local else { throw DAVFailure.localChanged }
             if plan.downloads { try device.install(plan) }
@@ -190,6 +217,7 @@ final class WebDAVSync: ObservableObject {
             baseline.shelf.recent.removeAll { !visible.contains($0.syncID) }
             try baseline.encoded().write(to: archive, options: .atomic)
             var saved = account
+            saved.verification = verification
             saved.lastSync = .now
             try self.save(saved)
             self.message = "同步完成 · \(plan.target.shelf.books.count) 部作品，\(plan.target.shelf.categories.count) 个分类。"
@@ -209,6 +237,7 @@ final class WebDAVSync: ObservableObject {
         message = nil
         failed = false
         offersInitialization = false
+        diagnostics = nil
         Task {
             defer { busy = false }
             do { try await operation() } catch { report(error) }
@@ -217,6 +246,10 @@ final class WebDAVSync: ObservableObject {
 
     private func report(_ error: Error) {
         failed = true
+        if var updated = account, updated.verification != nil {
+            updated.verification = nil
+            try? save(updated)
+        }
         // Never display transport errors verbatim: they can contain a private server address.
         switch error {
         case let known as DAVFailure: message = known.localizedDescription

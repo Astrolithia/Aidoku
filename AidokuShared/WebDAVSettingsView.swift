@@ -1,6 +1,11 @@
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct DAVTriggers: ViewModifier {
     @Environment(\.scenePhase) private var phase
@@ -81,6 +86,7 @@ struct WebDAVSettingsView: View {
     @State private var password = ""
     @State private var disconnecting = false
     @State private var confirming = false
+    @State private var copied = false
 
     private var device: DAVDevice { .init(library: library, history: history, covers: covers) }
 
@@ -113,6 +119,20 @@ struct WebDAVSettingsView: View {
                     }
                 }
             }
+            if let report = sync.diagnostics {
+                Section("安全写入诊断") {
+                    Text(report).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Button(copied ? "已复制诊断报告" : "复制诊断报告", systemImage: copied ? "checkmark" : "doc.on.doc") {
+#if os(macOS)
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(report, forType: .string)
+#else
+                        UIPasteboard.general.string = report
+                        copied = true
+#endif
+                    }
+                }
+            }
             if sync.offersInitialization { DAVInitializationExport() }
             if let plan = sync.preview { preview(plan) }
             if let account = sync.account {
@@ -138,6 +158,7 @@ struct WebDAVSettingsView: View {
         .formStyle(.grouped)
         .disabled(sync.busy)
         .onDisappear { password = "" }
+        .onChange(of: sync.diagnostics) { _, _ in copied = false }
         .confirmationDialog("断开 WebDAV？", isPresented: $disconnecting, titleVisibility: .visible) {
             Button("断开并清除凭据", role: .destructive) {
                 password = ""
@@ -155,6 +176,12 @@ struct WebDAVSettingsView: View {
     private var connection: some View {
         Section {
             if let account = sync.account {
+                if account.endpoint.isJianguoyun {
+                    LabeledContent("写入策略", value: "坚果云 · 防覆盖改名与排他锁")
+                    if let proof = account.verification, proof.valid(for: account.endpoint, creating: false) {
+                        LabeledContent("最近验证", value: proof.checked.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
                 LabeledContent("目录", value: account.endpoint.directory.absoluteString)
                 LabeledContent("账号", value: account.endpoint.username)
             } else {
@@ -182,7 +209,7 @@ struct WebDAVSettingsView: View {
                 Button("断开连接…", role: .destructive) { disconnecting = true }
             }
         } header: { Text("WebDAV 服务器") } footer: {
-            Text("仅支持 HTTPS 与 Basic 认证，密码存入本机钥匙串。测试只读取目录与同步文件。写入前用临时文件检查条件请求。坚果云若无可靠的条件写入，将先验证排他锁；无法防止覆盖时停止。正式文件为 AidokuSync-v1.plist。")
+            Text("仅支持 HTTPS 与 Basic 认证，密码存入本机钥匙串。坚果云连接时会自动写入并清理随机测试文件，验证结果最多复用 24 小时。其他服务器连接测试只读。正式同步前请先预览。")
         }
     }
 

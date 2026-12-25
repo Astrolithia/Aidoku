@@ -3,6 +3,7 @@ import Foundation
 nonisolated struct DAVEndpoint: Codable, Equatable, Sendable {
     let directory: URL
     let username: String
+    var isJianguoyun: Bool { directory.host?.lowercased() == "dav.jianguoyun.com" }
     static let filename = "AidokuSync-v1.plist"
 
     init(address: String, username: String) throws {
@@ -94,7 +95,6 @@ nonisolated struct DAVClient: Sendable {
         let document: DAVDocument
         let tag: String?
     }
-    private var supportsLockFallback: Bool { endpoint.directory.host?.lowercased() == "dav.jianguoyun.com" }
     private let endpoint: DAVEndpoint
     private let authorization: String
     private let transport: any DAVTransport
@@ -136,113 +136,152 @@ nonisolated struct DAVClient: Sendable {
         switch response.status {
         case 300..<400: throw DAVFailure.redirect
         case 401: throw DAVFailure.auth
-        case 403 where supportsLockFallback && condition != nil && file?.hasPrefix("AidokuProbe-") == true:
-            return response
         case 403: throw DAVWriteFailure.denied(method)
         case 429: throw DAVWriteFailure.rateLimit
         default: return response
         }
     }
 
-    func test() async throws {
+    @discardableResult
+    func test() async throws -> Revision? {
         let response = try await request("PROPFIND")
         guard response.status == 207 else { throw DAVFailure.status(response.status) }
-        _ = try await read()
+        return try await read()
     }
 
     @concurrent func read() async throws -> Revision? {
         let result = try await request("GET", DAVEndpoint.filename)
         if result.status == 404 { return nil }
         guard result.status == 200 else { throw DAVFailure.status(result.status) }
-        if result.data.isEmpty && supportsLockFallback { throw DAVWriteFailure.empty }
+        if result.data.isEmpty && endpoint.isJianguoyun { throw DAVWriteFailure.empty }
         let document = try DAVDocument.decode(result.data)
         // A GET without a validator is usable only for a read or a subsequent locked comparison.
-        let tag = try supportsLockFallback ? (try? result.strongTag()) : result.strongTag()
+        let tag = try endpoint.isJianguoyun ? (try? result.strongTag()) : result.strongTag()
         return Revision(document: document, tag: tag)
     }
 
-    /// Never switch strategies after sending user data. A late failure can mean a committed PUT.
-    enum Method: Sendable { case conditions, lock, conditionalCreate, moveCreate }
-    private struct MissingLockTarget: Error {}
+    // Stored inside a single connection, never shared between devices or users.
+    struct Verification: Codable, Sendable {
+        let endpoint: DAVEndpoint
+        let checked: Date
+        let creation: Bool
 
-    /// Explicit diagnostics use only a fresh random probe. Never write to the sync document.
-    @concurrent func testWrite() async throws -> Method {
-        let current = try await read()
-        return try await verifyConditions(for: current)
+        func valid(for target: DAVEndpoint, creating: Bool, now: Date = .now) -> Bool {
+            target.isJianguoyun && target == endpoint && (!creating || creation)
+                && (0..<86_400).contains(now.timeIntervalSince(checked))
+        }
     }
 
-    private func verifyConditions(for revision: Revision?) async throws -> Method {
+    struct Diagnostics: Sendable {
+        var lines: [String] = []
+        var text: String { lines.joined(separator: "\n") }
+
+        mutating func failure(_ error: Error) {
+            // Do not include transport errors, response bodies, account data or lock tokens.
+            switch error {
+            case DAVFailure.unsafe(let reason): lines.append("未通过：" + reason)
+            case let known as DAVFailure: lines.append(known.localizedDescription)
+            case let known as DAVWriteFailure: lines.append(known.localizedDescription)
+            default: lines.append("检测中断，请检查网络后重试。")
+            }
+        }
+    }
+
+    func diagnose(_ report: inout Diagnostics) async throws -> Verification? {
+        let revision = try await test()
+        return try await diagnose(&report, after: revision)
+    }
+
+    func diagnose(_ report: inout Diagnostics, after revision: Revision?) async throws -> Verification? {
+        report.lines.append(endpoint.isJianguoyun ? "坚果云 · 安全写入检测" : "标准 WebDAV · 安全写入检测")
+        report.lines.append("目录访问通过 · " + (revision == nil ? "尚未初始化" : "同步文件可读"))
+        if !endpoint.isJianguoyun {
+            try await verifyConditions()
+            report.lines.append("强 ETag、条件新建和旧版本保护通过")
+            return nil
+        }
+        return try await verifyCompatibility(creating: revision == nil, full: true, report: &report)
+    }
+
+    private func verifyCompatibility(creating: Bool, full: Bool, report: inout Diagnostics) async throws -> Verification {
+        report.lines.append("不使用条件新建或裸 ETag 更新")
+        var lockError: Error?
+        do {
+            try await verifyUpdate()
+            report.lines.append("排他锁通过 · 无令牌、错误令牌和释放后重放均被拒绝")
+            report.lines.append("带锁更新、写后回读与解锁通过")
+        } catch DAVFailure.unsafe(let reason) {
+            let failure = DAVFailure.unsafe("排他锁：" + reason)
+            lockError = failure
+        } catch DAVWriteFailure.denied("LOCK") {
+            lockError = DAVWriteFailure.denied("LOCK")
+        }
+        // A failed lock probe must not hide independent MOVE results. Stop on
+        // transport/auth/rate errors rather than issuing more diagnostic traffic.
+        var creation = false
+        if full || (creating && lockError == nil) {
+            do {
+                try await verifyMoveCreation(report: &report)
+                creation = true
+            } catch DAVFailure.unsafe(let reason) {
+                if creating && lockError == nil { throw DAVWriteFailure.initialization(reason) }
+                report.lines.append("首建未通过：" + reason)
+            } catch DAVWriteFailure.denied("MOVE") {
+                if creating && lockError == nil { throw DAVWriteFailure.initialization("服务器拒绝 MOVE（HTTP 403）。") }
+                report.lines.append("首建未通过：MOVE 被拒绝（HTTP 403）")
+            }
+        }
+        if let lockError { throw lockError }
+        return Verification(endpoint: endpoint, checked: .now, creation: creation)
+    }
+
+    private func verifyUpdate() async throws {
         let name = "AidokuProbe-\(UUID().uuidString).tmp"
         let nonce = Data(UUID().uuidString.utf8)
         let replacement = Data(UUID().uuidString.utf8)
-        var create = try await request("PUT", name, body: nonce, condition: "*")
-        let refusedConditional = supportsLockFallback && [400, 403, 501].contains(create.status)
-        if refusedConditional {
-            // A plain PUT here targets only the fresh random probe, never a shared path.
-            create = try await request("PUT", name, body: nonce)
+        do {
+            let create = try await request("PUT", name, body: nonce)
+            guard create.acceptedWrite else { throw DAVFailure.unsafe("临时文件 PUT 返回 HTTP \(create.status)") }
+            try await checkProbe(name, expected: nonce)
+            try await verifyLock(name, nonce: nonce, replacement: replacement)
+            try await deleteProbe(name)
+        } catch {
+            await cleanProbe(name, values: [nonce, replacement])
+            throw error
         }
-        guard create.acceptedWrite else {
-            throw DAVFailure.unsafe("创建测试文件 PUT 返回 HTTP \(create.status)")
+    }
+
+    private func checkProbe(_ name: String, expected: Data) async throws {
+        let copy = try await request("GET", name)
+        guard copy.status == 200, copy.data == expected else { throw DAVFailure.unsafe("临时文件回读不一致") }
+    }
+
+    private func cleanProbe(_ name: String, values: [Data]) async {
+        if let copy = try? await request("GET", name), copy.status == 200, values.contains(copy.data) {
+            try? await deleteProbe(name)
         }
+    }
+
+    private func verifyConditions() async throws {
+        let name = "AidokuProbe-\(UUID().uuidString).tmp"
+        let nonce = Data(UUID().uuidString.utf8)
+        let create = try await request("PUT", name, body: nonce, condition: "*")
+        guard create.status == 201 else { throw DAVFailure.unsafe("新建测试文件返回 HTTP \(create.status)，预期 201") }
         do {
             let copy = try await request("GET", name)
-            guard copy.status == 200, copy.data == nonce else {
-                throw DAVFailure.unsafe("测试文件回读不一致（GET HTTP \(copy.status)）")
+            guard copy.status == 200, copy.data == nonce else { throw DAVFailure.unsafe("测试文件回读不一致") }
+            let tag = try copy.strongTag()
+            let duplicate = try await request("PUT", name, body: nonce, condition: "*")
+            guard duplicate.status == 412 else {
+                throw DAVFailure.unsafe("If-None-Match 防重复创建检查返回 HTTP \(duplicate.status)，预期 412")
             }
-            let method: Method
-            var canCreate = false
-            do {
-                if refusedConditional { throw DAVFailure.unsafe("服务器拒绝带 If-None-Match 的测试写入") }
-                guard create.status == 201 else { throw DAVFailure.unsafe("新建测试文件返回 HTTP \(create.status)，预期 201") }
-                let duplicate = try await request("PUT", name, body: nonce, condition: "*")
-                guard duplicate.status == 412 else {
-                    throw DAVFailure.unsafe("If-None-Match 防重复创建检查返回 HTTP \(duplicate.status)，预期 412")
-                }
-                canCreate = true
-                let tag = try copy.strongTag()
-                if let revision, revision.tag == nil { throw DAVFailure.unsafe("同步文件缺少强 ETag") }
-                let stale = try await request("PUT", name, body: nonce, condition: "\"\(UUID().uuidString)\"")
-                guard stale.status == 412 else {
-                    throw DAVFailure.unsafe("If-Match 旧版本检查返回 HTTP \(stale.status)，预期 412")
-                }
-                let delete = try await request("DELETE", name, condition: tag)
-                guard [200, 204].contains(delete.status) else {
-                    throw DAVFailure.unsafe("删除测试文件 DELETE 返回 HTTP \(delete.status)")
-                }
-                return .conditions
-            } catch DAVFailure.unsafe(let detail) where supportsLockFallback {
-                do {
-                    try await verifyLock(name, nonce: nonce, replacement: replacement)
-                    method = canCreate && revision == nil ? .conditionalCreate : .lock
-                } catch DAVFailure.unsafe(let reason) {
-                    throw DAVFailure.unsafe("\(detail)；坚果云排他锁检查：\(reason)")
-                }
-            }
-            try await deleteProbe(name)
-            if case .lock = method, revision == nil {
-                do {
-                    try await verifyLockedCreation(name, nonce: nonce)
-                } catch is MissingLockTarget {
-                    // We already proved exclusive locks on existing resources. Only
-                    // the initial create needs an alternative to locking an absent URL.
-                    do {
-                        try await verifyMoveCreation()
-                        return .moveCreate
-                    } catch DAVFailure.unsafe(let reason) {
-                        throw DAVWriteFailure.initialization(reason)
-                    } catch DAVWriteFailure.denied("MOVE") {
-                        throw DAVWriteFailure.initialization("服务器拒绝 MOVE（HTTP 403）。")
-                    }
-                }
-            }
-            return method
+            let stale = try await request("PUT", name, body: nonce, condition: "\"\(UUID().uuidString)\"")
+            guard stale.status == 412 else { throw DAVFailure.unsafe("If-Match 旧版本检查返回 HTTP \(stale.status)，预期 412") }
+            let delete = try await request("DELETE", name, condition: tag)
+            guard [200, 204].contains(delete.status) else { throw DAVFailure.unsafe("删除测试文件 DELETE 返回 HTTP \(delete.status)") }
         } catch {
-            // Only clean up the random probe when it still contains one of our test values.
-            if let copy = try? await request("GET", name), copy.status == 200,
-               copy.data == nonce || copy.data == replacement {
-                if let tag = try? copy.strongTag() { _ = try? await request("DELETE", name, condition: tag) }
-                else if supportsLockFallback { _ = try? await request("DELETE", name) }
-            }
+            if let copy = try? await request("GET", name), copy.status == 200, copy.data == nonce,
+               let tag = try? copy.strongTag() { _ = try? await request("DELETE", name, condition: tag) }
             throw error
         }
     }
@@ -254,12 +293,11 @@ nonisolated struct DAVClient: Sendable {
     """.utf8)
 
     /// RFC 4918 §9.10. The token is an opaque URI, never a URL to visit or a string to log.
-    private func withLock(_ name: String, newFileProbe: Bool = false,
+    private func withLock(_ name: String,
                           operation: (String, Bool) async throws -> Void) async throws {
         let response = try await request("LOCK", name, body: Self.lockBody)
         if response.status == 423 { throw DAVWriteFailure.locked }
         if response.status == 404 {
-            if newFileProbe { throw MissingLockTarget() }
             if name == DAVEndpoint.filename { throw DAVFailure.changed }
             throw DAVFailure.unsafe("已有测试文件 LOCK 返回 HTTP 404")
         }
@@ -285,14 +323,16 @@ nonisolated struct DAVClient: Sendable {
         try await withLock(name) { token, created in
             guard !created else { throw DAVFailure.unsafe("已有测试文件被当作新文件") }
             expired = token
-            let unguarded = try await request("PUT", name, body: nonce)
+            let unguarded = try await request("PUT", name, body: replacement)
             guard [412, 423].contains(unguarded.status) else {
                 throw DAVFailure.unsafe("未带锁的 PUT 返回 HTTP \(unguarded.status)，预期 412 或 423")
             }
-            let wrong = try await request("PUT", name, body: nonce, token: "<urn:uuid:\(UUID().uuidString)>")
+            try await checkProbe(name, expected: nonce)
+            let wrong = try await request("PUT", name, body: replacement, token: "<urn:uuid:\(UUID().uuidString)>")
             guard [412, 423].contains(wrong.status) else {
                 throw DAVFailure.unsafe("错误锁令牌 PUT 返回 HTTP \(wrong.status)，预期 412 或 423")
             }
+            try await checkProbe(name, expected: nonce)
             // Some servers report 201 even for an update. Prove it replaced the
             // contents without breaking the lock, rather than trusting any 2xx alone.
             let valid = try await request("PUT", name, body: replacement, token: token)
@@ -318,60 +358,45 @@ nonisolated struct DAVClient: Sendable {
         guard check.status == 200, check.data == replacement else { throw DAVFailure.unsafe("释放锁后回读不一致") }
     }
 
-    /// A successful LOCK on a missing URL must provide RFC 4918 creation semantics.
-    /// This is still the same random probe, already deleted by the previous test.
-    private func verifyLockedCreation(_ name: String, nonce: Data) async throws {
-        try await withLock(name, newFileProbe: true) { token, created in
-            guard created else { throw DAVFailure.unsafe("锁定新测试文件未返回 HTTP 201") }
-            let empty = try await request("GET", name)
-            guard empty.status == 200, empty.data.isEmpty else {
-                throw DAVFailure.unsafe("锁定新文件后未读到空文件（HTTP \(empty.status)）")
-            }
-            let write = try await request("PUT", name, body: nonce, token: token)
-            guard write.acceptedWrite else { throw DAVFailure.unsafe("锁定新建 PUT 返回 HTTP \(write.status)") }
-        }
-        let check = try await request("GET", name)
-        guard check.status == 200, check.data == nonce else { throw DAVFailure.unsafe("锁定新建回读不一致") }
-        let delete = try await request("DELETE", name)
-        guard [200, 204].contains(delete.status) else { throw DAVFailure.unsafe("清理新建测试文件返回 HTTP \(delete.status)") }
-    }
-
-    /// RFC 4918 §10.6: test both directions. A successful rename alone says nothing
-    /// about a server's behaviour if another device creates the destination first.
-    private func verifyMoveCreation() async throws {
+    // Jianguoyun uses 409 for an occupied destination. Prove both postconditions,
+    // then race two independent source files against a fresh third name.
+    private func verifyMoveCreation(report: inout Diagnostics) async throws {
         let source = "AidokuProbe-\(UUID().uuidString).tmp"
         let target = "AidokuProbe-\(UUID().uuidString).tmp"
+        let destination = "AidokuProbe-\(UUID().uuidString).tmp"
         let a = Data(UUID().uuidString.utf8)
         let b = Data(UUID().uuidString.utf8)
         do {
             for (name, value) in [(source, a), (target, b)] {
                 let put = try await request("PUT", name, body: value)
-                guard put.acceptedWrite else { throw DAVFailure.unsafe("准备改名测试文件返回 HTTP \(put.status)") }
+                guard put.acceptedWrite else { throw DAVFailure.unsafe("准备 MOVE 测试文件返回 HTTP \(put.status)") }
+                try await checkProbe(name, expected: value)
             }
             let collision = try await request("MOVE", source, moveTo: target)
-            guard collision.status == 412 else {
-                throw DAVFailure.unsafe("新文件 LOCK 返回 404；MOVE 防覆盖检查返回 HTTP \(collision.status)，预期 412")
+            guard [409, 412].contains(collision.status) else {
+                throw DAVFailure.unsafe("MOVE 防覆盖返回 HTTP \(collision.status)，预期 409 或 412")
             }
-            let kept = try await request("GET", target)
-            let original = try await request("GET", source)
-            guard kept.status == 200, kept.data == b, original.status == 200, original.data == a else {
-                throw DAVFailure.unsafe("MOVE 请求被拒绝，但测试文件内容发生变化")
+            try await checkProbe(target, expected: b)
+            try await checkProbe(source, expected: a)
+            report.lines.append("防覆盖通过 · MOVE \(collision.status)，两份原文均保留")
+            async let first = request("MOVE", source, moveTo: destination)
+            async let second = request("MOVE", target, moveTo: destination)
+            let (left, right) = try await (first.status, second.status)
+            let won = left == 201
+            let rejected = won ? right : left
+            guard (won || right == 201), [409, 412].contains(rejected) else {
+                throw DAVFailure.unsafe("MOVE 并发首建返回 HTTP \(left) / \(right)，应只有一方成功")
             }
-            try await deleteProbe(target)
-            let created = try await request("MOVE", source, moveTo: target)
-            guard created.status == 201 else { throw DAVFailure.unsafe("MOVE 首次创建返回 HTTP \(created.status)，预期 201") }
-            let moved = try await request("GET", target)
-            let old = try await request("GET", source)
-            guard moved.status == 200, moved.data == a, old.status == 404 else {
-                throw DAVFailure.unsafe("MOVE 首次创建回读不一致")
+            try await checkProbe(destination, expected: won ? a : b)
+            try await checkProbe(won ? target : source, expected: won ? b : a)
+            guard try await request("GET", won ? source : target).status == 404 else {
+                throw DAVFailure.unsafe("MOVE 后源文件未消失")
             }
-            try await deleteProbe(target)
+            report.lines.append("并发首建通过 · 201 / \(rejected)，胜者内容正确，另一份暂存仍在")
+            try await deleteProbe(destination)
+            try await deleteProbe(won ? target : source)
         } catch {
-            for name in [source, target] {
-                if let copy = try? await request("GET", name), copy.status == 200, copy.data == a || copy.data == b {
-                    try? await deleteProbe(name)
-                }
-            }
+            for name in [source, target, destination] { await cleanProbe(name, values: [a, b]) }
             throw error
         }
     }
@@ -396,7 +421,11 @@ nonisolated struct DAVClient: Sendable {
             guard copy.status == 200, copy.data == data else { throw DAVFailure.unsafe("首次同步暂存文件回读不一致") }
             try Task.checkCancellation()
             let moved = try await request("MOVE", stage, moveTo: DAVEndpoint.filename)
-            if [409, 412, 423].contains(moved.status) { throw DAVFailure.changed }
+            if moved.status == 423 { throw DAVWriteFailure.locked }
+            if [409, 412].contains(moved.status) {
+                guard try await read() != nil else { throw DAVFailure.status(moved.status) }
+                throw DAVFailure.changed
+            }
             guard moved.status == 201 else { throw DAVFailure.status(moved.status) }
             guard try await read()?.document == document else { throw DAVFailure.changed }
         } catch {
@@ -407,20 +436,11 @@ nonisolated struct DAVClient: Sendable {
         }
     }
 
-    private func lockedPublish(_ data: Data, document: DAVDocument, against revision: Revision?) async throws {
+    private func lockedPublish(_ data: Data, document: DAVDocument, against revision: Revision) async throws {
         let name = DAVEndpoint.filename
-        guard try await read()?.document == revision?.document else { throw DAVFailure.changed }
+        guard try await read()?.document == revision.document else { throw DAVFailure.changed }
         try await withLock(name) { token, created in
-            let current = try await request("GET", name)
-            if let revision {
-                guard !created, current.status == 200, try DAVDocument.decode(current.data) == revision.document else {
-                    throw DAVFailure.changed
-                }
-            } else {
-                // On first creation accept only our own new empty resource, never an
-                // existing (even empty) file from a different client or a failed restore.
-                guard created, current.status == 200, current.data.isEmpty else { throw DAVFailure.changed }
-            }
+            guard !created, try await read()?.document == revision.document else { throw DAVFailure.changed }
             try Task.checkCancellation()
             let result = try await request("PUT", name, body: data, token: token)
             guard result.acceptedWrite else {
@@ -431,30 +451,36 @@ nonisolated struct DAVClient: Sendable {
         }
     }
 
-    @concurrent func publish(_ plan: DAVPlan, against revision: Revision?) async throws {
+    @discardableResult
+    @concurrent func publish(_ plan: DAVPlan, against revision: Revision?, verified: Verification? = nil) async throws -> Verification? {
         guard revision?.document == plan.remote else { throw DAVFailure.changed }
         guard plan.uploads else {
             guard try await read() == revision else { throw DAVFailure.changed }
-            return
+            return verified
         }
         let data = try plan.target.encoded()
         guard try DAVDocument.decode(data) == plan.target else { throw DAVFailure.invalid }
-        let method = try await verifyConditions(for: revision)
+        if endpoint.isJianguoyun {
+            let proof: Verification
+            if let verified, verified.valid(for: endpoint, creating: revision == nil) {
+                proof = verified
+            } else {
+                var report = Diagnostics()
+                proof = try await verifyCompatibility(creating: revision == nil, full: false, report: &report)
+            }
+            try Task.checkCancellation()
+            if let revision { try await lockedPublish(data, document: plan.target, against: revision) }
+            else { try await createByMove(data, document: plan.target) }
+            return proof
+        }
+        try await verifyConditions()
         try Task.checkCancellation()
-        if case .moveCreate = method {
-            guard revision == nil else { throw DAVFailure.changed }
-            try await createByMove(data, document: plan.target)
-            return
-        }
-        if case .lock = method {
-            try await lockedPublish(data, document: plan.target, against: revision)
-            return
-        }
         if let revision, revision.tag == nil { throw DAVFailure.unsafe("原文件缺少强 ETag") }
         let result = try await request("PUT", DAVEndpoint.filename, body: data, condition: revision?.tag ?? "*")
         if result.status == 412 || result.status == 409 { throw DAVFailure.changed }
         guard result.acceptedWrite else { throw DAVFailure.status(result.status) }
         guard let stored = try await read(), stored.document == plan.target else { throw DAVFailure.changed }
         if let revision, stored.tag == revision.tag { throw DAVFailure.changed }
+        return nil
     }
 }
