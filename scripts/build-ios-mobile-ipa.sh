@@ -77,7 +77,8 @@ printf 'Packaging %s…\n' "$name"
 
 # Verify archive structure before publishing.
 /usr/bin/unzip -tqq "$archive" || fail 'IPA zip integrity check failed'
-/usr/bin/unzip -l "$archive" | grep -q 'Payload/AidokuMobile\.app/Info\.plist' || fail 'missing Info.plist inside IPA'
+# Check the exact entry directly: an early grep -q exit can give unzip SIGPIPE under pipefail.
+/usr/bin/unzip -tqq "$archive" 'Payload/AidokuMobile.app/Info.plist' || fail 'missing or invalid Info.plist inside IPA'
 
 pending_output=$(mktemp "$output/.aidoku-ipa.XXXXXX")
 cp -- "$archive" "$pending_output"
