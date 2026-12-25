@@ -315,7 +315,9 @@ struct MobileLibraryView: View {
             uniquingKeysWith: { first, _ in first }
         )
         let membership = library.categoryIndex.membershipByWork
-        let updatedWorks = Set(libraryUpdates.latestChapterCheck?.newChaptersByWork.keys ?? [])
+        let updatedWorks: Set<CommunityLibraryEntry.ID> = libraryUpdates.latestChapterCheck.map {
+            Set($0.newChaptersByWork.keys)
+        } ?? []
         let items = library.entries.map { entry in
             CommunityLibraryQuery.Item(
                 title: entry.title,

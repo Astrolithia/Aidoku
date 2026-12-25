@@ -309,7 +309,7 @@ struct MobileSourceContentView: View {
         if index == defaultIndex && ascending == defaultAscending {
             filterOverrides[id] = nil
         } else {
-            filterOverrides[id] = .sort(SortFilterValue(id: id, index: Int32(index), ascending: ascending))
+            filterOverrides[id] = .sort(SortFilterValue(id: id, index: index, ascending: ascending))
         }
         Task { await reloadResults() }
     }

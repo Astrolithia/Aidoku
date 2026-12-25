@@ -560,12 +560,6 @@ struct CommunityChaptersView: View {
     }
 }
 
-extension AidokuMacRunner.Chapter {
-    var communityDisplayTitle: String {
-        CommunityChapterTitle.display(name: title, chapterNumber: chapterNumber, volumeNumber: volumeNumber)
-    }
-}
-
 private struct CommunityChapterRow: View {
     let chapter: AidokuMacRunner.Chapter
     let isDownloaded: Bool

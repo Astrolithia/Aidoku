@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(AidokuMacRunner)
+import AidokuMacRunner
+#endif
 
 nonisolated enum CommunityChapterTitle {
     static func display(name: String?, chapterNumber: Float?, volumeNumber: Float?) -> String {
@@ -14,3 +17,11 @@ nonisolated enum CommunityChapterTitle {
         return name.isEmpty ? prefix : "\(prefix) · \(name)"
     }
 }
+
+#if canImport(AidokuMacRunner)
+extension AidokuMacRunner.Chapter {
+    var communityDisplayTitle: String {
+        CommunityChapterTitle.display(name: title, chapterNumber: chapterNumber, volumeNumber: volumeNumber)
+    }
+}
+#endif

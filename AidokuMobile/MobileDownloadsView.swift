@@ -402,22 +402,7 @@ private struct MobileDownloadCleanupSheet: View {
                         ForEach(CommunityDownloadWork.grouped(candidates)) { work in
                             Section("\(work.entry.title) · \(work.entry.sourceName)") {
                                 ForEach(work.copies, id: \.folderID) { copy in
-                                    Button {
-                                        toggle(copy.folderID)
-                                    } label: {
-                                        HStack {
-                                            Image(systemName: selected.contains(copy.folderID) ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(selected.contains(copy.folderID) ? Color.accentColor : Color.secondary)
-                                            Text(copy.chapter.communityDisplayTitle)
-                                                .foregroundStyle(.primary)
-                                            Spacer()
-                                            Text(sizes[copy.folderID]?.label ?? "统计中")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .monospacedDigit()
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
+                                    cleanupRow(copy)
                                 }
                             }
                         }
@@ -476,6 +461,27 @@ private struct MobileDownloadCleanupSheet: View {
                 selected = allIDs
             }
         }
+    }
+
+    private func cleanupRow(_ copy: CommunityChapterDownload) -> some View {
+        let isSelected = selected.contains(copy.folderID)
+        let sizeText = sizes[copy.folderID]?.label ?? "统计中"
+        return Button {
+            toggle(copy.folderID)
+        } label: {
+            HStack {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                Text(copy.chapter.communityDisplayTitle)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(sizeText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func toggle(_ id: UUID) {

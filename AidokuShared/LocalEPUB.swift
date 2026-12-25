@@ -20,33 +20,35 @@ nonisolated struct LocalEPUB {
     }
 
     static func load(_ archive: Archive, coverOnly: Bool) throws -> Self {
-        let container = try xml(read("META-INF/container.xml", from: archive, limit: 128 * 1024))
-        let root = try nodes("//*[local-name()='rootfile']", in: container)
-            .first { $0.attribute(forName: "media-type")?.stringValue == "application/oebps-package+xml" }
-        guard let raw = root?.attribute(forName: "full-path")?.stringValue,
+        let container = try XMLDoc(read("META-INF/container.xml", from: archive, limit: 128 * 1024))
+        let root = try container.nodes(localName: "rootfile")
+            .first { $0.attribute("media-type") == "application/oebps-package+xml" }
+        guard let raw = root?.attribute("full-path"),
               let packagePath = path(raw, relativeTo: "") else { throw Failure.package }
-        let package = try xml(read(packagePath, from: archive, limit: 2 * 1024 * 1024))
-        let title = try package.nodes(forXPath: "//*[local-name()='metadata']/*[local-name()='title']").first?.stringValue?
+        let package = try XMLDoc(read(packagePath, from: archive, limit: 2 * 1024 * 1024))
+        let title = try package.nodes(parentLocalName: "metadata", localName: "title").first?.text?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let fixedLayout = try nodes("//*[local-name()='metadata']/*[local-name()='meta'][@property='rendition:layout']", in: package)
-            .contains { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == "pre-paginated" }
-        let manifest = try nodes("//*[local-name()='manifest']/*[local-name()='item']", in: package)
+        let fixedLayout = try package.nodes(parentLocalName: "metadata", localName: "meta")
+            .filter { $0.attribute("property") == "rendition:layout" }
+            .contains { $0.text?.trimmingCharacters(in: .whitespacesAndNewlines) == "pre-paginated" }
+        let manifest = try package.nodes(parentLocalName: "manifest", localName: "item")
         guard manifest.count <= 10_000 else { throw Failure.tooLarge }
         var items: [String: Item] = [:]
         var cover: String?
         for node in manifest {
-            guard let id = node.attribute(forName: "id")?.stringValue, items[id] == nil,
-                  let href = node.attribute(forName: "href")?.stringValue, let itemPath = path(href, relativeTo: packagePath) else { continue }
-            let properties = Set((node.attribute(forName: "properties")?.stringValue ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
-            let item = Item(path: itemPath, mime: node.attribute(forName: "media-type")?.stringValue ?? "", properties: properties)
+            guard let id = node.attribute("id"), items[id] == nil,
+                  let href = node.attribute("href"), let itemPath = path(href, relativeTo: packagePath) else { continue }
+            let properties = Set((node.attribute("properties") ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
+            let item = Item(path: itemPath, mime: node.attribute("media-type") ?? "", properties: properties)
             items[id] = item
             if cover == nil, item.isImage, properties.contains("cover-image") { cover = item.path }
         }
-        if cover == nil, let id = try nodes("//*[local-name()='metadata']/*[local-name()='meta'][@name='cover']", in: package)
-            .first?.attribute(forName: "content")?.stringValue, let item = items[id], item.isImage { cover = item.path }
+        if cover == nil, let id = try package.nodes(parentLocalName: "metadata", localName: "meta")
+            .first(where: { $0.attribute("name") == "cover" })?.attribute("content"),
+           let item = items[id], item.isImage { cover = item.path }
         if coverOnly, let cover { return Self(title: title, cover: cover, pages: [], text: nil) }
 
-        let spine = try nodes("//*[local-name()='spine']/*[local-name()='itemref']", in: package)
+        let spine = try package.nodes(parentLocalName: "spine", localName: "itemref")
         guard spine.count <= 4_000 else { throw Failure.tooLarge }
         let allowedImages = Set(items.values.filter(\.isImage).map(\.path))
         var pages: [String] = []
@@ -55,9 +57,9 @@ nonisolated struct LocalEPUB {
         var markupBytes = 0
         var hasTextOnlySection = false
         let selected = coverOnly ? Array(spine.prefix(3)) : spine
-        for node in selected where node.attribute(forName: "linear")?.stringValue != "no" {
+        for node in selected where node.attribute("linear") != "no" {
             try Task.checkCancellation()
-            guard let id = node.attribute(forName: "idref")?.stringValue, let item = items[id] else { continue }
+            guard let id = node.attribute("idref"), let item = items[id] else { continue }
             if item.properties.contains("nav") { continue }
             if item.isImage {
                 if archive[item.path]?.type == .file { pages.append(item.path) }
@@ -101,13 +103,84 @@ nonisolated struct LocalEPUB {
         return data
     }
 
-    private static func xml(_ data: Data) throws -> XMLDocument {
-        guard let string = String(data: data, encoding: .utf8), !string.contains("\0"), !string.contains("<!DOCTYPE") else { throw Failure.package }
-        return try XMLDocument(xmlString: string, options: [.nodeLoadExternalEntitiesNever])
+    private struct XMLTag {
+#if os(macOS)
+        let element: XMLElement
+
+        func attribute(_ name: String) -> String? {
+            element.attribute(forName: name)?.stringValue
+        }
+
+        var text: String? {
+            element.stringValue
+        }
+#else
+        let element: Element
+
+        func attribute(_ name: String) -> String? {
+            guard element.hasAttr(name) else { return nil }
+            return try? element.attr(name)
+        }
+
+        var text: String? {
+            try? element.text()
+        }
+#endif
     }
 
-    private static func nodes(_ query: String, in xml: XMLDocument) throws -> [XMLElement] {
-        try xml.nodes(forXPath: query).compactMap { $0 as? XMLElement }
+    private struct XMLDoc {
+#if os(macOS)
+        let document: XMLDocument
+
+        init(_ data: Data) throws {
+            guard let string = String(data: data, encoding: .utf8), !string.contains("\0"), !string.contains("<!DOCTYPE") else {
+                throw Failure.package
+            }
+            document = try XMLDocument(xmlString: string, options: [.nodeLoadExternalEntitiesNever])
+        }
+
+        func nodes(localName: String) throws -> [XMLTag] {
+            try document.nodes(forXPath: "//*[local-name()='\(localName)']")
+                .compactMap { ($0 as? XMLElement).map(XMLTag.init) }
+        }
+
+        func nodes(parentLocalName: String, localName: String) throws -> [XMLTag] {
+            try document.nodes(forXPath: "//*[local-name()='\(parentLocalName)']/*[local-name()='\(localName)']")
+                .compactMap { ($0 as? XMLElement).map(XMLTag.init) }
+        }
+#else
+        let document: Document
+
+        init(_ data: Data) throws {
+            guard let string = String(data: data, encoding: .utf8), !string.contains("\0"), !string.contains("<!DOCTYPE") else {
+                throw Failure.package
+            }
+            document = try SwiftSoup.parse(string, "", Parser.xmlParser())
+        }
+
+        func nodes(localName: String) throws -> [XMLTag] {
+            try document.getAllElements().array()
+                .filter { Self.localTagName($0) == localName }
+                .map(XMLTag.init)
+        }
+
+        func nodes(parentLocalName: String, localName: String) throws -> [XMLTag] {
+            try document.getAllElements().array()
+                .filter { element in
+                    Self.localTagName(element) == localName
+                        && element.parent().map(Self.localTagName) == parentLocalName
+                }
+                .map(XMLTag.init)
+        }
+
+        private static func localTagName(_ element: Element) -> String {
+            let name = element.tagName()
+            if let colon = name.lastIndex(of: ":") {
+                return String(name[name.index(after: colon)...]).lowercased()
+            }
+            return name.lowercased()
+        }
+#endif
     }
 
     private static func path(_ reference: String, relativeTo document: String) -> String? {
