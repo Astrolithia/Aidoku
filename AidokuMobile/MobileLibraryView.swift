@@ -2,12 +2,28 @@ import AidokuMacRunner
 import SwiftUI
 
 struct MobileLibraryView: View {
-    private enum SmartScope: Hashable {
+    enum SmartScope: Hashable {
         case all
         case updates
         case local
         case history
         case category(UUID)
+    }
+
+    private enum PadFilter: String, CaseIterable {
+        case all = "全部作品"
+        case reading = "阅读中"
+        case unread = "有未读章节"
+        case downloaded = "已下载"
+        case updates = "本次有新章"
+
+        var chapterFilter: CommunityLibraryQuery.ChapterFilter {
+            switch self {
+            case .unread: .unread
+            case .updates: .latestUpdates
+            default: .all
+            }
+        }
     }
 
     private struct QuickReadLaunch: Identifiable {
@@ -24,13 +40,21 @@ struct MobileLibraryView: View {
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var localShelf: LocalComicShelf
 
-    @State private var smartScope: SmartScope = .all
+    @State private var smartScope: SmartScope
+    @AppStorage("shiori.pad.library.list") private var padList = false
+    private let initialScope: SmartScope
+
+    init(initialScope: SmartScope = .all) {
+        self.initialScope = initialScope
+        _smartScope = State(initialValue: initialScope)
+    }
     @State private var showsSearchField = false
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
     @State private var selectedSourceID: String?
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.recentRead
     @State private var downloadScope: CommunityLatestDownloadSelectionView.Scope?
+    @State private var padFilter = PadFilter.all
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var showsCategoryManager = false
     @State private var assigningEntry: CommunityLibraryEntry?
@@ -61,56 +85,62 @@ struct MobileLibraryView: View {
             uniquingKeysWith: { first, _ in first }
         )
 
-        ZStack {
-            ShioriTheme.canvas.ignoresSafeArea()
+        Group {
+            if ShioriTheme.isPad {
+                padShelf(displayedEntries, counts: unreadCounts, historyByWork: latestHistoryByWork)
+            } else {
+                ZStack {
+                    ShioriTheme.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                headerBar
+                    VStack(spacing: 0) {
+                        headerBar
 
-                if showsSearchField {
-                    ShioriInlineSearchField(
-                        text: $searchText,
-                        placeholder: smartScope == .local ? "搜索本地漫画或 EPUB" : "筛选书库作品",
-                        isFocused: $isSearchFocused
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
+                        if showsSearchField {
+                            ShioriInlineSearchField(
+                                text: $searchText,
+                                placeholder: smartScope == .local ? "搜索本地漫画或 EPUB" : "筛选书库作品",
+                                isFocused: $isSearchFocused
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
 
-                smartPillStrip
-                    .padding(.vertical, 8)
+                        smartPillStrip
+                            .padding(.vertical, 8)
 
-                Group {
-                    switch smartScope {
-                    case .local:
-                        MobileLocalShelfView(searchText: $searchText)
-                    case .history:
-                        MobileHistoryView(embedded: true, filterText: searchText)
-                    case .all, .updates, .category:
-                        communityShelfContent(
-                            displayedEntries: displayedEntries,
-                            unreadCounts: unreadCounts,
-                            latestHistoryByWork: latestHistoryByWork
-                        )
-                    }
-                }
-                .overlay {
-                    if isSearchFocused {
-                        Color.black.opacity(0.001)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                isSearchFocused = false
-                                MobileKeyboard.dismiss()
+                        Group {
+                            switch smartScope {
+                            case .local:
+                                MobileLocalShelfView(searchText: $searchText)
+                            case .history:
+                                MobileHistoryView(embedded: true, filterText: searchText)
+                            case .all, .updates, .category:
+                                communityShelfContent(
+                                    displayedEntries: displayedEntries,
+                                    unreadCounts: unreadCounts,
+                                    latestHistoryByWork: latestHistoryByWork
+                                )
                             }
+                        }
+                        .overlay {
+                            if isSearchFocused {
+                                Color.black.opacity(0.001)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        isSearchFocused = false
+                                        MobileKeyboard.dismiss()
+                                    }
+                            }
+                        }
                     }
                 }
+                .toolbar(.hidden, for: .navigationBar)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
         .onChange(of: updatedWorksCount) { _, count in
-            if count == 0, smartScope == .updates {
+            if initialScope == .all, count == 0, smartScope == .updates {
                 smartScope = .all
             }
         }
@@ -159,6 +189,102 @@ struct MobileLibraryView: View {
         }
     }
 
+    private var scopeTitle: String {
+        switch smartScope {
+        case .all: "书库"
+        case .updates: "有新章"
+        case .history: "阅读历史"
+        case .local: "本地书架"
+        case .category(let id): library.categoryIndex.categories.first { $0.id == id }?.name ?? "书库"
+        }
+    }
+
+    private func padShelf(
+        _ entries: [CommunityLibraryEntry], counts: [CommunityLibraryEntry.ID: Int],
+        historyByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry]
+    ) -> some View {
+        Group {
+            switch smartScope {
+            case .history: MobileHistoryView(embedded: false, filterText: searchText)
+            case .local: MobileLocalShelfView(searchText: $searchText)
+            default:
+                communityShelfContent(displayedEntries: entries, unreadCounts: counts, latestHistoryByWork: historyByWork)
+            }
+        }
+        .navigationTitle(scopeTitle)
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar(.visible, for: .navigationBar)
+        .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if smartScope != .local && smartScope != .history {
+                    Button("检查更新", systemImage: "arrow.clockwise") {
+                        Task { await libraryUpdates.refresh(library) }
+                    }.disabled(!libraryUpdates.canRefresh || library.entries.isEmpty)
+                    Button(padList ? "宫格视图" : "列表视图", systemImage: padList ? "square.grid.2x2" : "list.bullet") {
+                        padList.toggle()
+                    }
+                }
+                filterAndMoreMenu
+            }
+        }
+    }
+
+    private var padShelfControls: some View {
+        HStack {
+            Picker(selection: $padFilter) {
+                ForEach(PadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            } label: { Text("章节筛选") }
+            .pickerStyle(.menu).buttonStyle(.glass)
+            Spacer()
+            Menu {
+                Picker("排序方式", selection: $sortOrder) {
+                    ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            } label: {
+                Label(sortOrder.title, systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium))
+            }
+        }.padding(.horizontal, 24).padding(.vertical, 6)
+    }
+
+    private func padBook(
+        _ entry: CommunityLibraryEntry, unreadCount: Int?, newCount: Int,
+        isUnavailable: Bool, latestHistory: CommunityHistoryEntry?
+    ) -> some View {
+        let progress = latestHistory?.chapterTitle ?? progressLabel(
+            unreadCount: unreadCount, newCount: newCount, latestHistory: latestHistory
+        )
+        let subtitle = isUnavailable ? "原作品失效" : newCount > 0 ? "新增 \(newCount) 话" : progress
+        let layout = padList ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        return layout {
+            NavigationLink {
+                MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
+            } label: {
+                CommunityLibraryCover(entry: entry, cornerRadius: 6, placeholderFont: .title2)
+                    .frame(width: padList ? 52 : nil)
+                    .shadow(color: .black.opacity(0.14), radius: 4, y: 3)
+            }.buttonStyle(.plain).accessibilityLabel(entry.title)
+            HStack(alignment: .top, spacing: 4) {
+                NavigationLink {
+                    MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.title).font(padList ? .headline : .subheadline.weight(.semibold)).lineLimit(padList ? 2 : 1)
+                        Text("\(entry.sourceName) · \(subtitle)")
+                            .font(padList ? .subheadline : .caption).foregroundStyle(.secondary).lineLimit(1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain)
+                if resumingWorkID == entry.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Menu { bookActions(entry, latestHistory: latestHistory) } label: {
+                        Label("作品操作", systemImage: "ellipsis").labelStyle(.iconOnly).fontWeight(.bold)
+                    }.tint(.secondary)
+                }
+            }
+        }.contextMenu { bookActions(entry, latestHistory: latestHistory) }
+    }
+
     private var headerBar: some View {
         ShioriPageHeader(title: "书库") {
             ShioriCircleIconButton(
@@ -197,15 +323,28 @@ struct MobileLibraryView: View {
 
     private var filterAndMoreMenu: some View {
         Menu {
-            Picker("排序方式", selection: $sortOrder) {
-                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
-                    Text(order.title).tag(order)
+            if ShioriTheme.isPad && initialScope == .all {
+                Picker("书架", selection: $smartScope) {
+                    Text("全部作品").tag(SmartScope.all)
+                    Text("阅读历史").tag(SmartScope.history)
+                    Text("本地书架").tag(SmartScope.local)
+                    Text("有新章").tag(SmartScope.updates)
+                    ForEach(library.categoryIndex.categories, id: \.id) { category in
+                        Text(category.name).tag(SmartScope.category(category.id))
+                    }
                 }
             }
+            if !ShioriTheme.isPad {
+                Picker("排序方式", selection: $sortOrder) {
+                    ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
+                        Text(order.title).tag(order)
+                    }
+                }
 
-            Picker("章节筛选", selection: $chapterFilter) {
-                ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
-                    Text(filter.title).tag(filter)
+                Picker("章节筛选", selection: $chapterFilter) {
+                    ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
+                        Text(filter.title).tag(filter)
+                    }
                 }
             }
 
@@ -245,7 +384,11 @@ struct MobileLibraryView: View {
                 }
             }
         } label: {
-            ShioriCircleMenuLabel(systemImage: "line.3.horizontal.decrease")
+            if ShioriTheme.isPad {
+                Label("更多", systemImage: "ellipsis")
+            } else {
+                ShioriCircleMenuLabel(systemImage: "line.3.horizontal.decrease")
+            }
         }
         .accessibilityLabel("书库筛选与分类管理")
     }
@@ -318,6 +461,7 @@ struct MobileLibraryView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if ShioriTheme.isPad { padShelfControls }
                     statusBanner
 
                     if activeFilterSummary != nil {
@@ -328,22 +472,34 @@ struct MobileLibraryView: View {
                         ContentUnavailableView(
                             "没有符合条件的作品",
                             systemImage: "line.3.horizontal.decrease.circle",
-                            description: Text("尝试切换顶部视图胶囊、清空来源筛选或搜索关键词。")
+                            description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
                         )
                         .padding(.top, 44)
                     } else {
-                        LazyVGrid(columns: gridColumns, spacing: 14) {
-                            ForEach(displayedEntries) { entry in
-                                libraryCardTray(
-                                    entry,
-                                    unreadCount: unreadCounts[entry.id],
-                                    newCount: libraryUpdates.newChapterCount(for: entry.id),
-                                    isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
-                                    latestHistory: latestHistoryByWork[entry.id]
-                                )
+                        if ShioriTheme.isPad {
+                            let grid = padList ? [GridItem(.flexible())] : ShioriTheme.padBookColumns
+                            LazyVGrid(columns: grid, spacing: padList ? 18 : 28) {
+                                ForEach(displayedEntries) { entry in
+                                    padBook(entry, unreadCount: unreadCounts[entry.id],
+                                            newCount: libraryUpdates.newChapterCount(for: entry.id),
+                                            isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
+                                            latestHistory: latestHistoryByWork[entry.id])
+                                }
+                            }.padding(.horizontal, 24)
+                        } else {
+                            LazyVGrid(columns: gridColumns, spacing: 14) {
+                                ForEach(displayedEntries) { entry in
+                                    libraryCardTray(
+                                        entry,
+                                        unreadCount: unreadCounts[entry.id],
+                                        newCount: libraryUpdates.newChapterCount(for: entry.id),
+                                        isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
+                                        latestHistory: latestHistoryByWork[entry.id]
+                                    )
+                                }
                             }
+                            .padding(.horizontal, 16)
                         }
-                        .padding(.horizontal, 16)
                     }
                 }
                 .padding(.top, 4)
@@ -500,17 +656,19 @@ struct MobileLibraryView: View {
         }
         .padding(8)
         .shioriCardTray(cornerRadius: 18)
-        .contextMenu {
-            Button("继续阅读", systemImage: "play.fill") {
-                guard resumingWorkID == nil else { return }
-                Task { await quickRead(entry, latestHistory: latestHistory) }
-            }
-            Button("设置分类", systemImage: "folder") {
-                assigningEntry = entry
-            }
-            Button("移出书库", systemImage: "trash", role: .destructive) {
-                removeFromLibrary(entry)
-            }
+        .contextMenu { bookActions(entry, latestHistory: latestHistory) }
+    }
+
+    @ViewBuilder private func bookActions(_ entry: CommunityLibraryEntry, latestHistory: CommunityHistoryEntry?) -> some View {
+        Button("继续阅读", systemImage: "play.fill") {
+            guard resumingWorkID == nil else { return }
+            Task { await quickRead(entry, latestHistory: latestHistory) }
+        }
+        Button("设置分类", systemImage: "folder") {
+            assigningEntry = entry
+        }
+        Button("移出书库", systemImage: "trash", role: .destructive) {
+            removeFromLibrary(entry)
         }
     }
 
@@ -556,7 +714,7 @@ struct MobileLibraryView: View {
             sourceID: selectedSourceID,
             order: sortOrder,
             categoryID: activeCategoryID,
-            chapterFilter: chapterFilter
+            chapterFilter: ShioriTheme.isPad ? padFilter.chapterFilter : chapterFilter
         )
         let indices = query.matchingIndices(in: items) { index in
             let id = library.entries[index].id
@@ -564,6 +722,12 @@ struct MobileLibraryView: View {
             return count > 0 ? .hasUnread : .noUnread
         }
         var results = indices.map { library.entries[$0] }
+        if padFilter == .downloaded {
+            let offline = Set(downloads.entries.map { $0.manga.id })
+            results.removeAll { !offline.contains($0.id) }
+        } else if padFilter == .reading {
+            results.removeAll { latestReadByWork[$0.id] == nil || unreadCounts[$0.id] == 0 }
+        }
         if smartScope == .updates {
             results = results.filter { libraryUpdates.newChapterCount(for: $0.id) > 0 }
         }

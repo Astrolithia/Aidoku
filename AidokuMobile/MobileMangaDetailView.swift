@@ -32,7 +32,7 @@ struct MobileMangaDetailView: View {
     @State private var collapsed = false
     @State private var sortAscending = true
     @State private var filter: Filter = .all
-    @State private var listLayout = false
+    @State private var listLayout = ShioriTheme.isPad
     @State private var isSelecting = false
     @State private var selection = Set<String>()
     @State private var showsCategorySheet = false
@@ -69,42 +69,48 @@ struct MobileMangaDetailView: View {
 
     var body: some View {
         let primary = primaryChapter
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    hero(primary)
-                    VStack(spacing: 12) {
-                        if hasSynopsisOrTags {
-                            synopsisAndTagsView
-                                .padding(16)
-                                .shioriCardTray(cornerRadius: 20)
+        Group {
+            if ShioriTheme.isPad {
+                padDetail
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            hero(primary)
+                            VStack(spacing: 12) {
+                                if hasSynopsisOrTags {
+                                    synopsisAndTagsView
+                                        .padding(16)
+                                        .shioriCardTray(cornerRadius: 20)
+                                }
+                                detailNotices
+                                catalogue(primary: primary, proxy: proxy)
+                            }
+                            .padding(14)
+                            .padding(.bottom, 88)
+                            .background(ShioriTheme.canvas, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26))
+                            .padding(.top, -26)
                         }
-                        detailNotices
-                        catalogue(primary: primary, proxy: proxy)
                     }
-                    .padding(14)
-                    .padding(.bottom, 88)
-                    .background(ShioriTheme.canvas, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26))
-                    .padding(.top, -26)
+                    .background(ShioriTheme.canvas)
+                    .overlay(alignment: .bottom) {
+                        if collapsed, !isSelecting, let primary {
+                            readingDock(primary)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
                 }
-            }
-            .background(ShioriTheme.canvas)
-            .overlay(alignment: .bottom) {
-                if collapsed, !isSelecting, let primary {
-                    readingDock(primary)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                .navigationTitle(collapsed ? displayTitle : "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                .toolbar(.hidden, for: .tabBar)
+                .toolbarBackground(collapsed ? .automatic : .hidden, for: .navigationBar)
+                .toolbarColorScheme(collapsed ? nil : .dark, for: .navigationBar)
+                .toolbar { detailToolbar }
             }
         }
-        .navigationTitle(collapsed ? displayTitle : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbarBackground(collapsed ? .automatic : .hidden, for: .navigationBar)
-        .toolbarColorScheme(collapsed ? nil : .dark, for: .navigationBar)
-        .toolbar { detailToolbar }
         .refreshable { await loadDetails() }
         .onChange(of: progressRevision) { primaryChapter = preferredChapter }
         .alert("下载提示", isPresented: Binding(
@@ -150,6 +156,265 @@ struct MobileMangaDetailView: View {
         }
     }
 
+    // Use the destination's actual width: the sidebar, Stage Manager and Split View all change it.
+    private var padDetail: some View {
+        GeometryReader { space in
+            let wide = space.size.width >= 860 && !dynamicTypeSize.isAccessibilitySize
+            HStack(alignment: .top, spacing: 36) {
+                if wide {
+                    ScrollView {
+                        padBookInfo(horizontal: false)
+                            .padding(.vertical, 12)
+                    }
+                    .frame(width: min(440, space.size.width * 0.35))
+                }
+                ScrollViewReader { proxy in
+                    padCatalogue(visibleChapters(), proxy: proxy, width: space.size.width, wide: wide)
+                }
+            }
+            .padding(.horizontal, wide ? 36 : 0)
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar { detailToolbar }
+    }
+
+    private func padBookInfo(horizontal: Bool) -> some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 30)) : AnyLayout(VStackLayout(spacing: 20))
+        let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
+        let tags = CommunityMangaTags.displayNames(manga.tags)
+        return layout {
+            Button { showsCoverEditor = true } label: {
+                artwork(radius: 7).frame(width: horizontal ? 182 : 226)
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 4)
+            }.buttonStyle(.plain).accessibilityLabel("预览或替换封面")
+            VStack(alignment: horizontal ? .leading : .center, spacing: 10) {
+                Text(displayTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                if let first = creators.first {
+                    if creators.count == 1 {
+                        Button(first) { globalSearch.open(first) }.font(.title3.weight(.medium))
+                    } else {
+                        Menu(creators.joined(separator: " · ")) {
+                            ForEach(creators, id: \.self) { name in Button(name) { globalSearch.open(name) } }
+                        }.font(.title3.weight(.medium))
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text(sourceName)
+                    if let publicationStatus { Text("· \(publicationStatus)") }
+                    if let first = tags.first {
+                        Text("·")
+                        Menu(first) {
+                            ForEach(tags, id: \.self) { tag in Button(tag) { globalSearch.open(tag) } }
+                        }
+                    }
+                }.font(.subheadline).foregroundStyle(.secondary)
+                Button { readingChapter = primaryChapter } label: {
+                    Group {
+                        if let primaryChapter {
+                            Label("\(readAction(primaryChapter)) · \(shortTitle(primaryChapter))", systemImage: "play.fill")
+                        } else {
+                            Text(isLoading ? "加载中…" : "暂无可读章节")
+                        }
+                    }
+                    .font(.headline).lineLimit(2).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent).controlSize(.large)
+                .disabled(primaryChapter == nil).padding(.vertical, 6)
+                if let description = compactedDescription {
+                    Text(description).foregroundStyle(.secondary).lineSpacing(4)
+                        .lineLimit(showsFullDescription ? nil : 4).fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    if description.count > 44 || description.contains("\n") || dynamicTypeSize.isAccessibilitySize {
+                        Button(showsFullDescription ? "收起" : "展开简介") { showsFullDescription.toggle() }.font(.subheadline)
+                    }
+                }
+                detailNotices
+            }
+            .multilineTextAlignment(horizontal ? .leading : .center)
+            .frame(maxWidth: 420)
+            .buttonStyle(.borderless)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func padCatalogue(_ rows: [Chapter], proxy: ScrollViewProxy, width: CGFloat, wide: Bool) -> some View {
+        // List can only scroll to its own rows. Group the grid into addressable rows
+        // instead of nesting a second lazy scroll layout inside a single List cell.
+        let available = wide ? width - min(440, width * 0.35) - 108 : width
+        let columnCount = usesList ? 1 : max(1, Int((available - 38) / 86))
+        return List {
+            if !wide {
+                padBookInfo(horizontal: width >= 680 && !dynamicTypeSize.isAccessibilitySize)
+                    .listRowSeparator(.hidden)
+                    .padding(.vertical, 12)
+            }
+            Section {
+                if rows.isEmpty {
+                    if isLoading { ProgressView("正在加载章节目录…") }
+                    else { Text(emptyMessage).foregroundStyle(.secondary) }
+                } else if usesList {
+                    ForEach(rows, id: \.key) { chapter in
+                        padChapter(chapter).id(chapter.key)
+                    }
+                } else {
+                    ForEach(Array(stride(from: 0, to: rows.count, by: columnCount)), id: \.self) { start in
+                        HStack(spacing: 10) {
+                            ForEach(0..<columnCount, id: \.self) { offset in
+                                if start + offset < rows.count {
+                                    padChapter(rows[start + offset])
+                                } else {
+                                    Color.clear
+                                }
+                            }
+                        }
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(.init(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        .id(rows[start].key)
+                    }
+                }
+            } header: {
+                VStack(spacing: 12) {
+                    if isSelecting {
+                        chapterTools(rows)
+                    } else {
+                        HStack {
+                            Text("章节").font(.title2.bold()).foregroundStyle(Color.primary)
+                            if width >= 420 { Text("\(chapters.count) 话").foregroundStyle(Color.secondary).font(.body) }
+                            Spacer()
+                            if width >= 550 { locationButton(rows, primary: primaryChapter, proxy: proxy, columnCount: columnCount) }
+                            HStack(spacing: 6) {
+                                Button(sortAscending ? "切换至倒序" : "切换至正序", systemImage: "arrow.up.arrow.down") { sortAscending.toggle() }
+                                if !dynamicTypeSize.isAccessibilitySize {
+                                    Button(usesList ? "显示宫格" : "显示列表", systemImage: usesList ? "square.grid.2x2" : "list.bullet") { listLayout.toggle() }
+                                }
+                                Button("批量选择", systemImage: "checkmark.circle") { isSelecting = true }.disabled(rows.isEmpty)
+                            }.labelStyle(.iconOnly).buttonStyle(.glass).fixedSize()
+                        }
+                    }
+                    HStack {
+                        chapterPicker
+                        if width < 550 { locationButton(rows, primary: primaryChapter, proxy: proxy, columnCount: columnCount) }
+                    }
+                }
+                .textCase(nil).padding(.vertical, 6)
+                .background(Color(uiColor: .systemBackground).padding(.horizontal, -24).padding(.vertical, -6))
+            }
+        }
+        .listStyle(.plain)
+        .onChange(of: filter) {
+            selection.removeAll()
+            if let key = pendingLocation {
+                pendingLocation = nil
+                locate(key, with: proxy, in: rows, columnCount: columnCount)
+            } else {
+                if let first = rows.first { proxy.scrollTo(first.key, anchor: .top) }
+            }
+        }
+        .onChange(of: sortAscending) {
+            if let first = rows.first { proxy.scrollTo(first.key, anchor: .top) }
+        }
+    }
+
+    private func padChapter(_ chapter: Chapter) -> some View {
+        let state = progress(chapter)
+        let current = chapter.key == primaryChapter?.key
+        let selected = selection.contains(chapter.key)
+        let downloaded = downloads.completed(for: workID, chapterKey: chapter.key) != nil
+        let scheduled = downloads.scheduledIDs.contains(.init(manga: workID, chapterKey: chapter.key))
+        let highlighted = isSelecting ? selected : current
+        let color: Color = highlighted ? .accentColor : state.isCompleted || chapter.locked ? .secondary : .primary
+        return Group {
+            if usesList {
+                HStack(spacing: 12) {
+                    Button { activate(chapter) } label: {
+                        HStack(spacing: 14) {
+                            if let number = chapter.chapterNumber, number.isFinite {
+                                Text(gridLabel(chapter)).monospacedDigit().foregroundStyle(highlighted ? Color.accentColor : .secondary)
+                                    .frame(minWidth: 36)
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                let title = chapter.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                Text(title.isEmpty ? chapter.communityDisplayTitle : title).font(.headline).foregroundStyle(color)
+                                if let page = state.displayedImagePage(), !state.isCompleted {
+                                    Text("第 \(page.number) / \(page.total) 页 · \(page.number * 100 / page.total)%")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                } else {
+                                    let metadata = [chapter.dateUploaded?.formatted(date: .abbreviated, time: .omitted),
+                                                    chapter.scanlators?.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
+                                    if !metadata.isEmpty { Text(metadata).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if chapter.locked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
+                            else if isSelecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint) }
+                            else if downloaded { Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary).accessibilityLabel("已下载") }
+                            else if scheduled { ProgressView().controlSize(.small) }
+                        }.frame(minHeight: 48).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(chapter.locked)
+                    if !chapter.locked && !isSelecting {
+                        if !downloaded && !scheduled, let loadedSource {
+                            Button("下载", systemImage: "arrow.down.circle") { enqueueDownloads([chapter], from: loadedSource.source) }
+                                .buttonStyle(.borderless).labelStyle(.iconOnly)
+                        }
+                        Menu { chapterActions(chapter) } label: { Label("章节操作", systemImage: "ellipsis").labelStyle(.iconOnly) }
+                            .tint(.secondary)
+                    }
+                }
+            } else {
+                Button { activate(chapter) } label: {
+                    HStack(spacing: 3) {
+                        if chapter.locked { Image(systemName: "lock.fill") }
+                        else if isSelecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }
+                        else if downloaded { Image(systemName: "checkmark.circle") }
+                        else if scheduled { Image(systemName: "clock") }
+                        Text(gridLabel(chapter)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.75)
+                    }.font(.subheadline).frame(maxWidth: .infinity, minHeight: 34).foregroundStyle(color)
+                }
+                .disabled(chapter.locked).buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 12))
+                .tint(highlighted ? Color.accentColor : .secondary)
+                .accessibilityLabel(chapter.communityDisplayTitle)
+            }
+        }
+        .contextMenu { if !chapter.locked && !isSelecting { chapterActions(chapter) } }
+    }
+
+    private var chapterPicker: some View {
+        Picker("章节筛选", selection: $filter) {
+            ForEach(Filter.allCases, id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }.pickerStyle(.segmented)
+    }
+
+    private func locationButton(
+        _ displayed: [Chapter], primary: Chapter?, proxy: ScrollViewProxy, columnCount: Int = 1
+    ) -> some View {
+        Button {
+            guard let primary else { return }
+            if displayed.contains(where: { $0.key == primary.key }) {
+                locate(primary.key, with: proxy, in: displayed, columnCount: columnCount)
+            } else {
+                pendingLocation = primary.key
+                filter = .all
+            }
+        } label: {
+            Label("定位", systemImage: "scope").font(.subheadline.weight(.semibold))
+                .fixedSize().foregroundStyle(.tint)
+        }
+        .buttonStyle(.glass).disabled(primary == nil)
+        .accessibilityLabel("定位到续读章节")
+    }
+
+    private func activate(_ chapter: Chapter) {
+        if isSelecting {
+            if !selection.insert(chapter.key).inserted { selection.remove(chapter.key) }
+        } else {
+            readingChapter = chapter
+        }
+    }
+
     private var compactedDescription: String? {
         guard let raw = manga.description?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
@@ -171,6 +436,11 @@ struct MobileMangaDetailView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if ShioriTheme.isPad {
+                bookmarkButton
+                Menu { downloadOptions } label: { Label("批量下载", systemImage: "arrow.down.to.line") }
+                    .disabled(loadedSource == nil || chapters.isEmpty)
+            }
             if let url = manga.url, let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) {
                 ShareLink(item: url, subject: Text(displayTitle))
             } else {
@@ -444,25 +714,8 @@ struct MobileMangaDetailView: View {
                 VStack(spacing: 12) {
                     chapterTools(displayed)
                     HStack(spacing: 10) {
-                        Picker("章节筛选", selection: $filter) {
-                            ForEach(Filter.allCases, id: \.self) { item in
-                                Text(item.rawValue).tag(item)
-                            }
-                        }.pickerStyle(.segmented)
-                        Button {
-                            guard let primary else { return }
-                            if displayed.contains(where: { $0.key == primary.key }) {
-                                locate(primary.key, with: proxy)
-                            } else {
-                                pendingLocation = primary.key
-                                filter = .all
-                            }
-                        } label: {
-                            Label("定位", systemImage: "scope").font(.subheadline.weight(.semibold))
-                                .fixedSize().foregroundStyle(.tint)
-                        }
-                        .buttonStyle(.glass).disabled(primary == nil)
-                        .accessibilityLabel("定位到续读章节")
+                        chapterPicker
+                        locationButton(displayed, primary: primary, proxy: proxy)
                     }
                     if displayed.isEmpty {
                         if isLoading && chapters.isEmpty {
@@ -493,8 +746,16 @@ struct MobileMangaDetailView: View {
         }
     }
 
-    private func locate(_ key: String, with proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(key, anchor: .center) }
+    private func locate(
+        _ key: String, with proxy: ScrollViewProxy, in rows: [Chapter] = [], columnCount: Int = 1
+    ) {
+        let anchor: String
+        if columnCount > 1, let index = rows.firstIndex(where: { $0.key == key }) {
+            anchor = rows[index - index % columnCount].key
+        } else {
+            anchor = key
+        }
+        withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(anchor, anchor: .center) }
     }
 
     private var emptyMessage: String {
@@ -576,11 +837,7 @@ struct MobileMangaDetailView: View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return HStack(spacing: 0) {
             Button {
-                if isSelecting {
-                    if !selection.insert(chapter.key).inserted { selection.remove(chapter.key) }
-                } else {
-                    readingChapter = chapter
-                }
+                activate(chapter)
             } label: {
                 HStack {
                     if usesList {

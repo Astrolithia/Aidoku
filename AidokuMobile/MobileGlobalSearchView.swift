@@ -59,51 +59,66 @@ struct MobileGlobalSearchView: View {
     }
 
     var body: some View {
-        ZStack {
-            ShioriTheme.canvas.ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                headerBar
-
-                if activeRequest != nil && !groups.isEmpty {
-                    sourceFilterPillStrip
-                        .padding(.vertical, 8)
+        Group {
+            if ShioriTheme.isPad {
+                VStack(spacing: 0) {
+                    if activeRequest != nil && !groups.isEmpty { sourceFilterPillStrip.padding(.vertical, 8) }
+                    contentBody.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .navigationTitle("搜索")
+                .navigationBarTitleDisplayMode(.large)
+                .searchable(text: $searchText, prompt: "搜索漫画、小说或作者")
+                .searchFocused($isSearchFocused)
+                .onSubmit(of: .search) { submitCurrentQuery() }
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { statusPill } }
+            } else {
+                ZStack {
+                    ShioriTheme.canvas.ignoresSafeArea()
 
-                contentBody
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        isSearchFocused = true
-                    }
-                    .overlay {
-                        // Single-tap anywhere on screen dismisses the keyboard when active
-                        if isSearchFocused {
-                            Color.black.opacity(0.001)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    dismissKeyboard()
-                                }
+                    VStack(spacing: 0) {
+                        headerBar
+
+                        if activeRequest != nil && !groups.isEmpty {
+                            sourceFilterPillStrip
+                                .padding(.vertical, 8)
                         }
+
+                        contentBody
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                isSearchFocused = true
+                            }
+                            .overlay {
+                                // Single-tap anywhere on screen dismisses the keyboard when active
+                                if isSearchFocused {
+                                    Color.black.opacity(0.001)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            dismissKeyboard()
+                                        }
+                                }
+                            }
                     }
-            }
-        }
-        .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .bottom) {
-            ShioriFloatingSearchCapsule(
-                text: $searchText,
-                placeholder: "搜索漫画、小说或作者",
-                isFocused: $isSearchFocused,
-                onDoubleTap: {
-                    isSearchFocused = true
-                },
-                onSubmit: {
-                    submitCurrentQuery()
                 }
-            )
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+                .toolbar(.hidden, for: .navigationBar)
+                .safeAreaInset(edge: .bottom) {
+                    ShioriFloatingSearchCapsule(
+                        text: $searchText,
+                        placeholder: "搜索漫画、小说或作者",
+                        isFocused: $isSearchFocused,
+                        onDoubleTap: {
+                            isSearchFocused = true
+                        },
+                        onSubmit: {
+                            submitCurrentQuery()
+                        }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                }
+            }
         }
         .onAppear {
             refreshInstalledCount()
@@ -284,7 +299,7 @@ struct MobileGlobalSearchView: View {
                         .padding(.top, 36)
                     }
                 } else {
-                    LazyVGrid(columns: gridColumns, spacing: 14) {
+                    LazyVGrid(columns: ShioriTheme.isPad ? ShioriTheme.padBookColumns : gridColumns, spacing: 14) {
                         ForEach(hits) { hit in
                             searchHitCardTray(hit)
                         }

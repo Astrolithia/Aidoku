@@ -32,6 +32,8 @@ struct MobileRootView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var sync = WebDAVSync.shared
+    @EnvironmentObject private var library: CommunityLibrary
+    @State private var padSelection = PadDestination.main(.library)
     @State private var selectedTab: Destination = .library
     @State private var sidebarSelection: Destination? = .library
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
@@ -39,7 +41,9 @@ struct MobileRootView: View {
 
     var body: some View {
         Group {
-            if horizontalSizeClass == .regular {
+            if ShioriTheme.isPad {
+                padTabs
+            } else if horizontalSizeClass == .regular {
                 NavigationSplitView {
                     List(Destination.allCases, id: \.self, selection: $sidebarSelection) { destination in
                         Label(destination.title, systemImage: destination.icon)
@@ -81,6 +85,74 @@ struct MobileRootView: View {
             guard id != nil else { return }
             selectedTab = .search
             sidebarSelection = .search
+            padSelection = .main(.search)
+        }
+    }
+
+    private enum PadDestination: Hashable {
+        case main(Destination)
+        case shelf(MobileLibraryView.SmartScope)
+
+        var isCategory: Bool {
+            if case .shelf(.category) = self { return true }
+            return false
+        }
+
+        var isShortcut: Bool {
+            if case .shelf = self { return !isCategory }
+            return false
+        }
+    }
+
+    private var padTabs: some View {
+        GeometryReader { window in
+            TabView(selection: $padSelection) {
+                ForEach(Destination.allCases.filter { $0 != .search }, id: \.self) { destination in
+                    Tab(destination.title, systemImage: destination == .downloads ? "arrow.down.circle" : destination.icon,
+                        value: PadDestination.main(destination)) {
+                        destinationView(for: destination)
+                    }
+                    .badge(destination == .settings && sync.preview != nil ? 1 : 0)
+                }
+                TabSection("快捷访问") {
+                    Tab("阅读历史", systemImage: "clock", value: PadDestination.shelf(.history)) {
+                        NavigationStack { MobileLibraryView(initialScope: .history) }
+                    }
+                    Tab("本地书架", systemImage: "folder", value: PadDestination.shelf(.local)) {
+                        NavigationStack { MobileLibraryView(initialScope: .local) }
+                    }
+                    Tab("有新章", systemImage: "sparkles", value: PadDestination.shelf(.updates)) {
+                        NavigationStack { MobileLibraryView(initialScope: .updates) }
+                    }
+                }
+                .defaultVisibility(.hidden, for: .tabBar)
+                .hidden(horizontalSizeClass == .compact && !padSelection.isShortcut)
+                if !library.categoryIndex.categories.isEmpty {
+                    TabSection("我的分类") {
+                        ForEach(library.categoryIndex.categories, id: \.id) { category in
+                            Tab(category.name, systemImage: "bookmark", value: PadDestination.shelf(.category(category.id))) {
+                                NavigationStack { MobileLibraryView(initialScope: .category(category.id)) }
+                            }
+                        }
+                    }
+                    .defaultVisibility(.hidden, for: .tabBar)
+                    .hidden(horizontalSizeClass == .compact && !padSelection.isCategory)
+                }
+                Tab("搜索", systemImage: "magnifyingglass", value: PadDestination.main(.search), role: .search) {
+                    destinationView(for: .search)
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+            .defaultAdaptableTabBarPlacement(window.size.width >= 1000 ? .sidebar : .tabBar)
+            .tabViewSidebarHeader {
+                Text(CommunityAppIdentity.displayName).font(.title.bold())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: library.categoryIndex.categories.map(\.id)) { _, ids in
+                if case .shelf(.category(let id)) = padSelection, !ids.contains(id) {
+                    padSelection = .main(.library)
+                }
+            }
         }
     }
 
@@ -144,38 +216,98 @@ private struct MobileSettingsView: View {
     ]
 
     var body: some View {
-        ZStack {
-            ShioriTheme.canvas.ignoresSafeArea()
+        Group {
+            if ShioriTheme.isPad {
+                padSettings
+            } else {
+                ZStack {
+                    ShioriTheme.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                ShioriPageHeader(title: "设置") {
-                    brandVersionPill
-                }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        LazyVGrid(columns: bentoColumns, spacing: 12) {
-                            readerBentoCard
-                            webdavBentoCard
-                            backupBentoCard
-                            downloadsBentoCard
+                    VStack(spacing: 0) {
+                        ShioriPageHeader(title: "设置") {
+                            brandVersionPill
                         }
 
-                        preferencesTraySection
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 20) {
+                                LazyVGrid(columns: bentoColumns, spacing: 12) {
+                                    readerBentoCard
+                                    webdavBentoCard
+                                    backupBentoCard
+                                    downloadsBentoCard
+                                }
+
+                                preferencesTraySection
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                            .padding(.bottom, 28)
+                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .padding(.bottom, 28)
                 }
+                .toolbar(.hidden, for: .navigationBar)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
         .task {
             await backups.refresh()
         }
         .task(id: downloads.entries.map(\.folderID)) {
             await measureDownloads()
         }
+    }
+
+    private var padSettings: some View {
+        Form {
+            Section("书库与阅读") {
+                Picker(selection: $order) {
+                    ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Label("书库默认排序", systemImage: "arrow.up.arrow.down")
+                }
+                Toggle(isOn: $checksLibraryOnLaunch) {
+                    Label("启动时自动检查新章", systemImage: "arrow.clockwise")
+                    Text("每天最多检查一次已收藏作品")
+                }
+                NavigationLink {
+                    MobileReaderSettingsView(scope: .global)
+                        .navigationTitle("漫画与小说排版").navigationBarTitleDisplayMode(.inline)
+                } label: { Label("阅读与排版", systemImage: "book.pages") }
+            }
+            Section {
+                NavigationLink { WebDAVSettingsView() } label: {
+                    LabeledContent { Text(webdavStatusTag.text) } label: {
+                        Label("WebDAV 同步", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                if sync.account != nil {
+                    Button {
+                        sync.sync(.init(library: library, history: history, covers: coverOverrides))
+                    } label: {
+                        if sync.busy { ProgressView() } else { Label("立即同步", systemImage: "arrow.clockwise") }
+                    }.disabled(sync.busy || sync.preview != nil)
+                }
+                NavigationLink { MobileBackupView() } label: {
+                    LabeledContent { Text(backupStatusText) } label: {
+                        Label("备份与恢复", systemImage: "externaldrive")
+                    }
+                }
+                NavigationLink { MobileDownloadsView(isPushedFromSettings: true) } label: {
+                    LabeledContent { Text(isMeasuringDownloads ? "计算中…" : formattedBytes(measuredDownloadBytes)) } label: {
+                        Label("离线与清理", systemImage: "internaldrive")
+                    }
+                }
+            } header: { Text("数据与存储") } footer: {
+                Text("同步会合并设备间的书库和进度；备份用于无损补回缺失记录；离线章节仅保存在本机。")
+            }
+            Section("关于") {
+                LabeledContent(CommunityAppIdentity.displayName, value: CommunityAppIdentity.version)
+                NavigationLink { MobileAboutDetailView() } label: {
+                    Label("项目主页与开源致谢", systemImage: "info.circle")
+                }
+            }
+        }
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.large)
     }
 
     private var brandVersionPill: some View {

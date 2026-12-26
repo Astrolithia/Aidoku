@@ -107,7 +107,7 @@ struct MobileLocalShelfView: View {
                             .padding(.horizontal, 16)
                         }
 
-                        LazyVGrid(columns: gridColumns, spacing: 14) {
+                        LazyVGrid(columns: ShioriTheme.isPad ? ShioriTheme.padBookColumns : gridColumns, spacing: 14) {
                             ForEach(tiles) { tile in
                                 tileView(tile)
                             }

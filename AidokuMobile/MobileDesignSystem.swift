@@ -17,6 +17,9 @@ enum MobileKeyboard {
 // MARK: - Concept C Theme & Pastel Palette
 
 enum ShioriTheme {
+    static let padBookColumns = [GridItem(.adaptive(minimum: 145), spacing: 22, alignment: .top)]
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     static var canvas: Color {
         Color(uiColor: .systemGroupedBackground)
     }

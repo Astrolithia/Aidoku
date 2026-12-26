@@ -594,7 +594,7 @@ struct MobileSourceContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVGrid(columns: gridColumns, spacing: 14) {
+                LazyVGrid(columns: ShioriTheme.isPad ? ShioriTheme.padBookColumns : gridColumns, spacing: 14) {
                     ForEach(entries.indices, id: \.self) { index in
                         let manga = entries[index]
                         let workID = CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: manga.key)

@@ -47,82 +47,89 @@ struct MobileDownloadsView: View {
         let cleanableSize = CommunityDownloadStorage.estimate(for: cleanableCopies.map(\.folderID), in: sizes)
         let unreadCount = downloads.entries.filter { !$0.isRead }.count
 
-        ZStack {
-            ShioriTheme.canvas.ignoresSafeArea()
+        Group {
+            if ShioriTheme.isPad {
+                padDownloads(works, readDates: readDates, totalSize: totalSize,
+                             cleanableCount: cleanableCount, cleanableSize: cleanableSize)
+            } else {
+                ZStack {
+                    ShioriTheme.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if !isPushedFromSettings {
-                    headerBar(cleanableCount: cleanableCount)
-                }
-
-                if showsSearchField {
-                    ShioriInlineSearchField(
-                        text: $query,
-                        placeholder: "搜索已下载的作品",
-                        isFocused: $isSearchFocused
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
-                smartPillStrip(
-                    unreadCount: unreadCount,
-                    cleanableCount: cleanableCount
-                )
-                .padding(.vertical, 8)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        errorBanners
-
-                        bentoDashboardRow(
-                            totalSize: totalSize,
-                            cleanableCount: cleanableCount,
-                            cleanableSize: cleanableSize
-                        )
-
-                        if filter == .queue || !downloads.pending.isEmpty || !downloads.failures.isEmpty || downloads.showsResume {
-                            queueDetailTray
+                    VStack(spacing: 0) {
+                        if !isPushedFromSettings {
+                            headerBar(cleanableCount: cleanableCount)
                         }
 
-                        if filter != .queue {
-                            if works.isEmpty {
-                                emptyStateCard
-                            } else {
-                                LazyVStack(spacing: 12) {
-                                    ForEach(works) { work in
-                                        workTrayCard(work, readDates: readDates[work.id] ?? [:])
+                        if showsSearchField {
+                            ShioriInlineSearchField(
+                                text: $query,
+                                placeholder: "搜索已下载的作品",
+                                isFocused: $isSearchFocused
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+
+                        smartPillStrip(
+                            unreadCount: unreadCount,
+                            cleanableCount: cleanableCount
+                        )
+                        .padding(.vertical, 8)
+
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                errorBanners
+
+                                bentoDashboardRow(
+                                    totalSize: totalSize,
+                                    cleanableCount: cleanableCount,
+                                    cleanableSize: cleanableSize
+                                )
+
+                                if filter == .queue || !downloads.pending.isEmpty || !downloads.failures.isEmpty || downloads.showsResume {
+                                    queueDetailTray
+                                }
+
+                                if filter != .queue {
+                                    if works.isEmpty {
+                                        emptyStateCard
+                                    } else {
+                                        LazyVStack(spacing: 12) {
+                                            ForEach(works) { work in
+                                                workTrayCard(work, readDates: readDates[work.id] ?? [:])
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 24)
+                        }
+                        .overlay {
+                            if isSearchFocused {
+                                Color.black.opacity(0.001)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        isSearchFocused = false
+                                        MobileKeyboard.dismiss()
+                                    }
+                            }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 24)
                 }
-                .overlay {
-                    if isSearchFocused {
-                        Color.black.opacity(0.001)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                isSearchFocused = false
-                                MobileKeyboard.dismiss()
+                .navigationTitle(isPushedFromSettings ? "离线与清理" : "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(isPushedFromSettings ? .visible : .hidden, for: .navigationBar)
+                .toolbar {
+                    if isPushedFromSettings && cleanableCount > 0 {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("清理已读") {
+                                showsCleanupSheet = true
                             }
-                    }
-                }
-            }
-        }
-        .navigationTitle(isPushedFromSettings ? "离线与清理" : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(isPushedFromSettings ? .visible : .hidden, for: .navigationBar)
-        .toolbar {
-            if isPushedFromSettings && cleanableCount > 0 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("清理已读") {
-                        showsCleanupSheet = true
+                        }
                     }
                 }
             }
@@ -183,6 +190,122 @@ struct MobileDownloadsView: View {
             Button("好", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
+        }
+    }
+
+    private func padDownloads(
+        _ works: [CommunityDownloadWork], readDates: [CommunityLibraryEntry.ID: [String: Date]],
+        totalSize: CommunityDownloadStorage.Size, cleanableCount: Int, cleanableSize: CommunityDownloadStorage.Size
+    ) -> some View {
+        List {
+            errorBanners
+            if hasQueueActivity { padQueue }
+            if filter != .queue {
+                Section {
+                    if works.isEmpty {
+                        ContentUnavailableView(downloads.entries.isEmpty ? "暂无离线章节" : "未找到匹配的下载",
+                                               systemImage: "arrow.down.circle")
+                    } else {
+                        ForEach(works) { work in
+                            padWorkRow(work, readDates: readDates[work.id] ?? [:])
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text(filter == .unread ? "未读" : filter == .cleanable ? "可清理" : "已下载")
+                        Spacer()
+                        Text("共 \(downloads.entries.count) 话 · \(compactSizeLabel(totalSize))")
+                    }
+                } footer: {
+                    if cleanableCount > 0 { Text("已读可清理 \(cleanableCount) 话 · \(compactSizeLabel(cleanableSize))") }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(isPushedFromSettings ? "离线与清理" : "下载")
+        .navigationBarTitleDisplayMode(isPushedFromSettings ? .inline : .large)
+        .toolbar(.visible, for: .navigationBar)
+        .searchable(text: $query, prompt: "搜索已下载的作品")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("清理已读") { showsCleanupSheet = true }.disabled(cleanableCount == 0)
+                Menu {
+                    Picker("筛选", selection: $filter) {
+                        Text("全部下载").tag(SmartFilter.all)
+                        if hasQueueActivity { Text("传输队列").tag(SmartFilter.queue) }
+                        Text("未读").tag(SmartFilter.unread)
+                        Text("可清理").tag(SmartFilter.cleanable)
+                    }
+                } label: { Label("筛选", systemImage: "line.3.horizontal.decrease") }
+            }
+        }
+    }
+
+    private var padQueue: some View {
+        Section("传输队列") {
+            if let active = downloads.active {
+                HStack(spacing: 14) {
+                    CommunityMangaCover(cover: active.item.cover, cornerRadius: 4, placeholderFont: .headline,
+                                        workID: active.item.id.manga).frame(width: 50)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(active.item.mangaTitle).font(.headline)
+                        Text(active.item.chapterTitle).foregroundStyle(.secondary)
+                        if let total = active.totalPages, total > 0 {
+                            ProgressView(value: Double(min(active.savedPages, total)), total: Double(total))
+                            Text("\(active.savedPages) / \(total) 页").font(.caption).foregroundStyle(.secondary)
+                        } else { ProgressView() }
+                    }
+                    Spacer()
+                    Button("取消下载", systemImage: "xmark.circle") { downloads.cancel(active.item.id) }
+                        .labelStyle(.iconOnly).disabled(active.isCancelling)
+                }
+            } else if downloads.showsResume {
+                Button(downloads.pauseReason ?? "继续未完成的下载", systemImage: "play.circle") { downloads.resume() }
+            }
+            ForEach(downloads.pending) { item in
+                HStack {
+                    Text("\(item.mangaTitle) · \(item.chapterTitle)")
+                    Spacer()
+                    Button("取消下载", systemImage: "xmark.circle") { downloads.cancel(item.id) }.labelStyle(.iconOnly)
+                }
+            }
+            ForEach(downloads.failures) { failure in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("\(failure.item.mangaTitle) · \(failure.item.chapterTitle)")
+                        Text(failure.reason).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("重试") { downloads.retry(failure.id) }
+                }
+            }
+        }.buttonStyle(.borderless)
+    }
+
+    private func padWorkRow(_ work: CommunityDownloadWork, readDates: [String: Date]) -> some View {
+        let fullWork = CommunityDownloadWork(id: work.id, copies: downloads.completed(for: work.id))
+        let continuation = CommunityDownloadContinuation.make(
+            work: fullWork, dates: readDates, history: history.entries, historyReadable: history.storageError == nil
+        )
+        let size = CommunityDownloadStorage.estimate(for: work.copies.map(\.folderID), in: sizes)
+        return HStack(spacing: 14) {
+            Button { expandedWork = fullWork } label: {
+                HStack(spacing: 14) {
+                    CommunityLibraryCover(entry: work.entry, cornerRadius: 4, placeholderFont: .headline).frame(width: 48)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(work.entry.title).font(.headline).lineLimit(2)
+                        Text("\(work.entry.sourceName) · \(work.copies.count) 话 · \(compactSizeLabel(size))")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if let target = resumeTarget(for: continuation, in: work) {
+                Button(target.caption, systemImage: "play.circle.fill") { openOffline(target.copy, allCopies: fullWork.copies) }
+                    .labelStyle(.iconOnly).font(.title2).buttonStyle(.borderless)
+            }
+            Button("章节管理", systemImage: "ellipsis") { expandedWork = fullWork }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }
 

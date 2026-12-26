@@ -44,49 +44,55 @@ struct MobileSourcesView: View {
     }
 
     var body: some View {
-        ZStack {
-            ShioriTheme.canvas.ignoresSafeArea()
+        Group {
+            if ShioriTheme.isPad {
+                padBrowse
+            } else {
+                ZStack {
+                    ShioriTheme.canvas.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                headerBar
+                    VStack(spacing: 0) {
+                        headerBar
 
-                if showsSearchField && filter != .opds {
-                    ShioriInlineSearchField(
-                        text: $searchText,
-                        placeholder: "搜索图源名称或语言",
-                        isFocused: $isSearchFocused
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
+                        if showsSearchField && filter != .opds {
+                            ShioriInlineSearchField(
+                                text: $searchText,
+                                placeholder: "搜索图源名称或语言",
+                                isFocused: $isSearchFocused
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
 
-                smartPillStrip
-                    .padding(.vertical, 8)
+                        smartPillStrip
+                            .padding(.vertical, 8)
 
-                Group {
-                    if filter == .opds {
-                        MobileOPDSView()
-                            .scrollContentBackground(.hidden)
-                            .background(ShioriTheme.canvas)
-                    } else {
-                        sourcesGalleryContent
-                    }
-                }
-                .overlay {
-                    if isSearchFocused {
-                        Color.black.opacity(0.001)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                isSearchFocused = false
-                                MobileKeyboard.dismiss()
+                        Group {
+                            if filter == .opds {
+                                MobileOPDSView()
+                                    .scrollContentBackground(.hidden)
+                                    .background(ShioriTheme.canvas)
+                            } else {
+                                sourcesGalleryContent
                             }
+                        }
+                        .overlay {
+                            if isSearchFocused {
+                                Color.black.opacity(0.001)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        isSearchFocused = false
+                                        MobileKeyboard.dismiss()
+                                    }
+                            }
+                        }
                     }
                 }
+                .toolbar(.hidden, for: .navigationBar)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: Binding(
             get: { openingSource.map(MobileOpenedSourceRoute.init) },
             set: { if $0 == nil { openingSource = nil } }
@@ -121,6 +127,126 @@ struct MobileSourcesView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    private var padBrowse: some View {
+        Group {
+            if filter == .opds {
+                MobileOPDSView()
+            } else {
+                padGallery
+                    .searchable(text: $searchText, prompt: "查找图源名称或语言")
+                    .refreshable { await refreshAll() }
+            }
+        }
+        .navigationTitle(filter == .opds ? "OPDS 书库" : "浏览")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if filter != .opds {
+                    Button("刷新", systemImage: "arrow.clockwise") { triggerCatalogFetch(force: true) }
+                        .disabled(isLoadingCatalog || isUpdatingAll)
+                }
+                Menu {
+                    Picker("筛选", selection: $filter) {
+                        Text("全部图源").tag(BrowseFilter.all)
+                        Text("可更新 (\(updatableEntries.count))").tag(BrowseFilter.updates)
+                        Text("中文").tag(BrowseFilter.chinese)
+                        Text("多语言").tag(BrowseFilter.multilingual)
+                        Text("OPDS 书库").tag(BrowseFilter.opds)
+                    }
+                    if !updatableEntries.isEmpty {
+                        Button("全部更新", systemImage: "arrow.down.circle") { Task { await updateAllSources() } }
+                            .disabled(isUpdatingAll)
+                    }
+                } label: { Label("图源与筛选", systemImage: "line.3.horizontal.decrease") }
+            }
+        }
+    }
+
+    private var padGallery: some View {
+        let sources = filteredInstalled().filter { source in
+            filter != .updates || (catalogByID[source.id]?.version ?? 0) > source.version
+        }
+        let entries = filteredDiscoveryCatalog()
+        return List {
+            if !sources.isEmpty {
+                Section {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 22)], spacing: 22) {
+                        ForEach(sources, id: \.id) { source in
+                            padInstalledSource(source)
+                        }
+                    }.padding(.vertical, 12)
+                } header: {
+                    Text(filter == .updates ? "可更新" : "我的图源").font(.title2.bold()).foregroundStyle(.primary)
+                }
+            }
+            if filter != .updates || sources.isEmpty {
+                Section {
+                    if isLoadingCatalog && catalogEntries.isEmpty {
+                        ProgressView("正在加载社区图源索引…")
+                    } else if catalogLoadFailed && catalogEntries.isEmpty {
+                        Button("重新加载图源目录", systemImage: "arrow.clockwise") { triggerCatalogFetch(force: true) }
+                    } else if filter == .updates || entries.isEmpty {
+                        Text(filter == .updates ? "暂无匹配的更新" : "没有更多匹配的图源").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(entries, id: \.id) { entry in
+                            padCatalogRow(entry)
+                        }
+                    }
+                } header: {
+                    if filter != .updates { Text("社区目录").font(.title2.bold()).foregroundStyle(.primary) }
+                }
+            }
+        }.listStyle(.plain)
+    }
+
+    private func padInstalledSource(_ source: InstalledCommunitySource) -> some View {
+        let entry = catalogByID[source.id]
+        return VStack(spacing: 6) {
+            Button { Task { await openInstalled(source.id) } } label: {
+                VStack(spacing: 8) {
+                    sourceIcon(url: source.iconURL, size: 88)
+                    Text(source.name).font(.headline).lineLimit(1)
+                }
+            }.buttonStyle(.plain)
+            if activeSourceIDs.contains(source.id) {
+                ProgressView().controlSize(.small)
+            } else {
+                Menu {
+                    if let entry, entry.version > source.version {
+                        Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") { Task { await updateSource(entry) } }
+                    }
+                    Button("卸载图源", systemImage: "trash", role: .destructive) { removing = source }
+                } label: {
+                    Text((entry?.version ?? 0) > source.version ? "可更新" : "v\(source.version)")
+                    Image(systemName: "ellipsis")
+                }.font(.subheadline).buttonStyle(.borderless)
+            }
+        }.disabled(activeSourceIDs.contains(source.id))
+    }
+
+    private func padCatalogRow(_ entry: CommunitySourceCatalog.Entry) -> some View {
+        let local = installed.first { $0.id == entry.id }
+        return HStack(spacing: 14) {
+            sourceIcon(url: entry.iconAddress(relativeTo: CommunitySourceLoader.catalogURL), size: 54)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.name).font(.headline)
+                Text("v\(entry.version) · \(languageDisplay(entry.languages))").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if activeSourceIDs.contains(entry.id) {
+                ProgressView()
+            } else if let local {
+                if entry.version > local.version {
+                    Button("更新") { Task { await updateSource(entry) } }
+                } else {
+                    Button("打开") { Task { await openInstalled(entry.id) } }
+                }
+            } else {
+                Button("获取") { Task { await installSource(entry) } }
+            }
+        }.buttonStyle(.bordered).buttonBorderShape(.capsule).padding(.vertical, 3)
     }
 
     private var headerBar: some View {
