@@ -93,17 +93,12 @@ struct MobileLocalShelfView: View {
                 }
             }
         }
-        .fileImporter(
+        .mobileDocumentCopyImporter(
             isPresented: $showsImporter,
             allowedContentTypes: [.mobileCBZArchive, .zip, .mobileEPUBBook],
             allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                Task { await importURLs(urls) }
-            case .failure(let error):
-                feedback = "无法打开所选文件：\(error.localizedDescription)"
-            }
+        ) { urls in
+            Task { await importURLs(urls) }
         }
         .sheet(isPresented: $showsGroupingSheet) {
             MobileLocalGroupingSheet()

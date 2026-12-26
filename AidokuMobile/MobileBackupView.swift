@@ -126,16 +126,13 @@ struct MobileBackupView: View {
             }
             exportDocument = nil
         }
-        .fileImporter(
+        .mobileDocumentCopyImporter(
             isPresented: $showsImporter,
-            allowedContentTypes: [.mobileAidokuBackup, .mobileAidokuMacBackup]
-        ) { result in
-            switch result {
-            case .success(let url):
-                Task { await inspectBackup(url) }
-            case .failure(let error):
-                restoreStage = .failed("无法打开备份文件：\(error.localizedDescription)")
-            }
+            allowedContentTypes: [.mobileAidokuBackup, .mobileAidokuMacBackup],
+            allowsMultipleSelection: false
+        ) { urls in
+            guard let url = urls.first else { return }
+            Task { await inspectBackup(url) }
         }
     }
 

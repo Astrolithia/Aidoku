@@ -143,6 +143,7 @@ struct MobileReaderSettingsView: View {
     @State private var showsFontImporter = false
     @State private var isImportingFont = false
     @State private var fontErrorMessage: String?
+    @State private var fontNoticeMessage: String?
 
     private var manga = CommunityMangaPreferences()
     private var webtoon = CommunityWebtoonPreferences()
@@ -284,6 +285,19 @@ struct MobileReaderSettingsView: View {
                         }
                         .disabled(isImportingFont)
 
+                        Button {
+                            Task { await importFontsFromDropInFolder() }
+                        } label: {
+                            Label("从 Shiori/Fonts 文件夹导入", systemImage: "folder.badge.plus")
+                        }
+                        .disabled(isImportingFont)
+
+                        if let fontNoticeMessage {
+                            Text(fontNoticeMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+
                         if !novel.customFontID.isEmpty || !novel.fontName.isEmpty {
                             Button("恢复系统默认字体", role: .destructive) {
                                 novel.customFontID = ""
@@ -326,24 +340,24 @@ struct MobileReaderSettingsView: View {
                     } header: {
                         Text("小说字体")
                     } footer: {
-                        Text("从「文件」或 iCloud 云盘选择 .otf、.ttf 字体或 .ttc、.otc 字体集。载入后立即生效，重启后保留。")
+                        Text("支持 .otf、.ttf 字体及 .ttc、.otc 字体集。也可将字体放入「文件 → 我的 iPhone → Shiori → Fonts」后点击文件夹导入，或在「文件」中共享到 Shiori。")
                     }
                 }
             }
             .navigationTitle("阅读设置")
             .navigationBarTitleDisplayMode(.inline)
-            .fileImporter(
+            .onAppear {
+                if showsNovelSettings {
+                    CommunityNovelFontStore.ensureDropInFontsDirectory()
+                }
+            }
+            .mobileDocumentCopyImporter(
                 isPresented: $showsFontImporter,
                 allowedContentTypes: UTType.communityNovelFontTypes,
                 allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    Task { await importCustomFont(from: url) }
-                case .failure(let error):
-                    fontErrorMessage = "无法打开所选字体文件：\(error.localizedDescription)"
-                }
+            ) { urls in
+                guard let url = urls.first else { return }
+                Task { await importCustomFont(from: url) }
             }
             .alert("字体载入失败", isPresented: Binding(
                 get: { fontErrorMessage != nil },
@@ -368,13 +382,53 @@ struct MobileReaderSettingsView: View {
 
     private func importCustomFont(from url: URL) async {
         isImportingFont = true
+        fontNoticeMessage = nil
         defer { isImportingFont = false }
         do {
             let record = try await fontStore.importFont(from: url)
             novel.customFontID = record.id
             novel.fontName = record.postScriptName
+            fontNoticeMessage = "已载入并启用：\(record.displayName)（\(record.originalFileName)）"
         } catch {
             fontErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func importFontsFromDropInFolder() async {
+        isImportingFont = true
+        fontNoticeMessage = nil
+        defer { isImportingFont = false }
+        let directories = CommunityNovelFontStore.dropInSearchDirectories
+        let files = CommunityNovelFontStore.discoverFontFiles(in: directories)
+        guard !files.isEmpty else {
+            fontNoticeMessage = "在「文件 → 我的 iPhone → Shiori → Fonts」中未发现 .otf / .ttf / .ttc / .otc 字体文件。"
+            return
+        }
+        var importedRecords: [CommunityNovelFontRecord] = []
+        var firstError: String?
+        for url in files {
+            do {
+                let record = try await fontStore.importFont(from: url)
+                importedRecords.append(record)
+            } catch {
+                if firstError == nil {
+                    firstError = "\(url.lastPathComponent)：\(error.localizedDescription)"
+                }
+            }
+        }
+        if let active = importedRecords.first {
+            novel.customFontID = active.id
+            novel.fontName = active.postScriptName
+            if importedRecords.count == 1 {
+                fontNoticeMessage = "已从文件夹导入并启用：\(active.displayName)（\(active.originalFileName)）"
+            } else {
+                fontNoticeMessage = "已从文件夹导入 \(importedRecords.count) 个字体，当前启用：\(active.displayName)"
+            }
+            if let firstError {
+                fontErrorMessage = "部分字体未能载入：\(firstError)"
+            }
+        } else if let firstError {
+            fontErrorMessage = firstError
         }
     }
 

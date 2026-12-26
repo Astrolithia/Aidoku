@@ -110,13 +110,13 @@ struct MobileCoverEditorSheet: View {
                 guard let item else { return }
                 Task { await replaceWithPhoto(item) }
             }
-            .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: [.image]) { result in
-                switch result {
-                case .success(let url):
-                    Task { await replaceWithFile(url) }
-                case .failure(let error):
-                    setFeedback("无法打开图片文件：\(error.localizedDescription)", error: true)
-                }
+            .mobileDocumentCopyImporter(
+                isPresented: $showsFileImporter,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { urls in
+                guard let url = urls.first else { return }
+                Task { await replaceWithFile(url) }
             }
         }
     }

@@ -105,6 +105,21 @@ struct CommunityNovelFontStoreChecks {
             "failed imports clean up temporary staging files"
         )
 
+        // 6b. Drop-in folder discovery finds supported fonts, ignores non-font files and duplicates.
+        let dropInDir = tempRoot.appendingPathComponent("DropInFonts", isDirectory: true)
+        try fm.createDirectory(at: dropInDir, withIntermediateDirectories: true)
+        try Data("readme".utf8).write(to: dropInDir.appendingPathComponent("README.txt"))
+        try Data("woff".utf8).write(to: dropInDir.appendingPathComponent("ignored.woff"))
+        let dropOTF = dropInDir.appendingPathComponent("b-sample.otf")
+        let dropTTF = dropInDir.appendingPathComponent("a-sample.TTF")
+        try fm.copyItem(at: sampleOTF, to: dropOTF)
+        try fm.copyItem(at: sampleTTF, to: dropTTF)
+        let discovered = CommunityNovelFontStore.discoverFontFiles(in: [dropInDir, dropInDir])
+        try expect(
+            discovered.map(\.lastPathComponent) == ["a-sample.TTF", "b-sample.otf"],
+            "discoverFontFiles returns sorted unique font files and ignores README.txt / .woff"
+        )
+
         // 7. Remove the imported font and verify fallback to system font.
         try reloadedStore.removeFont(id: imported.id)
         try expect(reloadedStore.fonts.isEmpty, "removeFont clears record")

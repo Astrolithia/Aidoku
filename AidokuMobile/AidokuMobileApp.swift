@@ -10,6 +10,8 @@ struct AidokuMobileApp: App {
     @StateObject private var coverOverrides = CommunityCoverOverrides()
     @StateObject private var localShelf = LocalComicShelf()
     @StateObject private var opdsServers = OPDSServerStore()
+    @State private var incomingFontAlertTitle = ""
+    @State private var incomingFontAlertMessage: String?
 
     var body: some Scene {
         WindowGroup {
@@ -23,6 +25,7 @@ struct AidokuMobileApp: App {
                 .environmentObject(localShelf)
                 .environmentObject(opdsServers)
                 .onAppear {
+                    CommunityNovelFontStore.ensureDropInFontsDirectory()
                     libraryUpdates.scheduleStartupCheck(in: library)
                     CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
@@ -30,6 +33,42 @@ struct AidokuMobileApp: App {
                     coverOverrides.reload()
                     CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
+                .onOpenURL { url in
+                    Task { await handleIncomingURL(url) }
+                }
+                .alert(incomingFontAlertTitle, isPresented: Binding(
+                    get: { incomingFontAlertMessage != nil },
+                    set: { if !$0 { incomingFontAlertMessage = nil } }
+                )) {
+                    Button("好", role: .cancel) { incomingFontAlertMessage = nil }
+                } message: {
+                    Text(incomingFontAlertMessage ?? "")
+                }
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) async {
+        guard url.isFileURL else { return }
+        let ext = url.pathExtension.lowercased()
+        guard CommunityNovelFontStore.supportedExtensions.contains(ext) else { return }
+        defer { cleanupInboxCopyIfNeeded(url) }
+        do {
+            let record = try await CommunityNovelFontStore.shared.importFont(from: url)
+            UserDefaults.standard.set(record.id, forKey: "reader.mobile.novelCustomFontID")
+            UserDefaults.standard.set(record.postScriptName, forKey: "reader.community.novelFontName")
+            incomingFontAlertTitle = "小说字体已导入"
+            incomingFontAlertMessage = "已载入并启用「\(record.displayName)」（\(record.originalFileName)）。"
+        } catch {
+            incomingFontAlertTitle = "字体载入失败"
+            incomingFontAlertMessage = error.localizedDescription
+        }
+    }
+
+    private func cleanupInboxCopyIfNeeded(_ url: URL) {
+        guard let docs = try? CommunityAppStorage.documentsRoot() else { return }
+        let inboxPath = docs.appendingPathComponent("Inbox", isDirectory: true).standardizedFileURL.path + "/"
+        if url.standardizedFileURL.path.hasPrefix(inboxPath) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 }

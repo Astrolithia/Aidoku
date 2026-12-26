@@ -147,11 +147,15 @@ final class CommunityNovelFontStore: ObservableObject {
     func resolveFont(customFontID: String, fontName: String, size: CGFloat) -> PlatformFont {
         if let record = record(customFontID: customFontID, fontName: fontName) {
             ensureRegistered(record)
-            if let font = PlatformFont(name: record.postScriptName, size: size) {
+            if registeredFileNames.contains(record.fileName),
+               let font = PlatformFont(name: record.postScriptName, size: size) {
                 return font
             }
             if let fallback = fallbackFont(for: record, size: size) {
                 return fallback
+            }
+            if let font = PlatformFont(name: record.postScriptName, size: size) {
+                return font
             }
         }
         if !fontName.isEmpty, let font = PlatformFont(name: fontName, size: size) {
@@ -192,8 +196,9 @@ final class CommunityNovelFontStore: ObservableObject {
         try FileManager.default.moveItem(at: staged.tempURL, to: destination)
         shouldCleanupTemp = false
 
+        let registeredInProcess: Bool
         do {
-            try Self.registerFontURL(destination)
+            registeredInProcess = try Self.registerFontURL(destination)
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error
@@ -208,7 +213,9 @@ final class CommunityNovelFontStore: ObservableObject {
             sha256: staged.sha256,
             importedAt: Date()
         )
-        registeredFileNames.insert(fileName)
+        if registeredInProcess {
+            registeredFileNames.insert(fileName)
+        }
         descriptorCache[id] = try? Self.loadPrimaryDescriptor(at: destination)
         fonts.insert(record, at: 0)
         try saveManifest()
@@ -223,6 +230,56 @@ final class CommunityNovelFontStore: ObservableObject {
         try saveManifest()
     }
 
+    nonisolated static func discoverFontFiles(in directories: [URL]) -> [URL] {
+        let fm = FileManager.default
+        var seenPaths: Set<String> = []
+        var found: [URL] = []
+        for directory in directories {
+            guard let items = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for url in items {
+                let ext = url.pathExtension.lowercased()
+                guard supportedExtensions.contains(ext) else { continue }
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+                guard values?.isRegularFile != false else { continue }
+                let canonical = url.standardizedFileURL.path
+                if seenPaths.insert(canonical).inserted {
+                    found.append(url)
+                }
+            }
+        }
+        return found.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+#if os(iOS)
+    @discardableResult
+    static func ensureDropInFontsDirectory() -> URL? {
+        guard let docs = try? CommunityAppStorage.documentsRoot() else { return nil }
+        let fontsDir = docs.appendingPathComponent("Fonts", isDirectory: true)
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: fontsDir, withIntermediateDirectories: true)
+            let readmeURL = fontsDir.appendingPathComponent("README.txt", isDirectory: false)
+            if !fm.fileExists(atPath: readmeURL.path) {
+                let note = "将 .otf、.ttf、.ttc 或 .otc 字体文件放到此目录，然后在 Shiori 的「阅读设置 → 小说字体」中点击「从 Shiori/Fonts 文件夹导入」。\n"
+                try? Data(note.utf8).write(to: readmeURL, options: .atomic)
+            }
+            return fontsDir
+        } catch {
+            return nil
+        }
+    }
+
+    static var dropInSearchDirectories: [URL] {
+        guard let docs = try? CommunityAppStorage.documentsRoot() else { return [] }
+        let fontsDir = ensureDropInFontsDirectory() ?? docs.appendingPathComponent("Fonts", isDirectory: true)
+        return [fontsDir, docs]
+    }
+#endif
+
     private func unregisterAndRemoveFiles(for record: CommunityNovelFontRecord) {
         let url = fontURL(for: record)
         Self.unregisterFontURL(url)
@@ -235,7 +292,7 @@ final class CommunityNovelFontStore: ObservableObject {
         guard !registeredFileNames.contains(record.fileName) else { return }
         let url = fontURL(for: record)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
-        if (try? Self.registerFontURL(url)) != nil {
+        if (try? Self.registerFontURL(url)) == true {
             registeredFileNames.insert(record.fileName)
         }
     }
@@ -427,17 +484,21 @@ final class CommunityNovelFontStore: ObservableObject {
         return !symbolic.contains(.traitBold) && !symbolic.contains(.traitItalic)
     }
 
-    nonisolated private static func registerFontURL(_ url: URL) throws {
+    nonisolated private static func registerFontURL(_ url: URL) throws -> Bool {
         var cfError: Unmanaged<CFError>?
         if CTFontManagerRegisterFontsForURL(url as CFURL, .process, &cfError) {
-            return
+            return true
         }
         if let error = cfError?.takeRetainedValue() {
             let domain = CFErrorGetDomain(error) as String
             let code = CFErrorGetCode(error)
-            if domain == (kCTFontManagerErrorDomain as String),
-               code == CTFontManagerError.alreadyRegistered.rawValue {
-                return
+            if domain == (kCTFontManagerErrorDomain as String) {
+                if code == CTFontManagerError.alreadyRegistered.rawValue {
+                    return true
+                }
+                if code == CTFontManagerError.duplicatedName.rawValue {
+                    return false
+                }
             }
             throw Failure.registrationFailed((error as Error).localizedDescription)
         }
