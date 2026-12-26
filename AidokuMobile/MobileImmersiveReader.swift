@@ -230,7 +230,8 @@ struct MobileImmersiveReader: View {
                         pagedLayout: overrides.layout ?? mangaPrefs.layout,
                         firstPageAlone: overrides.firstPageAlone ?? mangaPrefs.firstPageAlone,
                         preloadCount: mangaPrefs.pagesToPreload,
-                        animateTurns: mangaPrefs.turnAnimationEnabled,
+                        turnStyle: mangaPrefs.turnAnimationEnabled ? mangaPrefs.turnAnimationStyle : nil,
+                        paper: readerBackground(for: mode),
                         currentIndex: $currentIndex,
                         rotations: $rotations,
                         onCurrentImageChange: { currentPageImage = $0 },
@@ -238,6 +239,7 @@ struct MobileImmersiveReader: View {
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一话") }
                     )
+                    .id(activeChapter.key)
                 }
             }
         }

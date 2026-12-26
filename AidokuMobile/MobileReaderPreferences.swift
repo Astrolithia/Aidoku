@@ -87,6 +87,8 @@ struct MobileNovelPreferences: DynamicProperty {
     // Use the exact same UserDefaults keys as AidokuMac for consistent preferences.
     @AppStorage("reader.community.novelLayout") var layout = Layout.scroll
     @AppStorage("reader.community.novelTheme") var theme = Theme.system
+    @AppStorage("reader.mobile.novelTurnEnabled") var turnAnimationEnabled = false
+    @AppStorage("reader.mobile.novelTurnStyle") var turnAnimationStyle = CommunityMangaTurn.Style.slide
     @AppStorage("reader.community.novelDirection") var direction = Direction.leftToRight
     @AppStorage("reader.mobile.novelCustomFontID") var customFontID = ""
     @AppStorage("reader.community.novelFontName") var fontName = ""
@@ -104,6 +106,26 @@ struct MobileNovelPreferences: DynamicProperty {
             paragraphSpacing: min(max(paragraphSpacing, 0), 24),
             horizontalPadding: CGFloat(min(max(horizontalPadding, 8), 64))
         )
+    }
+}
+
+private struct MobileTurnSettings: View {
+    @Binding var enabled: Bool
+    @Binding var style: CommunityMangaTurn.Style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Toggle("翻页过渡动画", isOn: $enabled)
+        if enabled {
+            Picker("动画样式", selection: $style) {
+                ForEach(CommunityMangaTurn.Style.allCases, id: \.self) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            Text(reduceMotion ? "系统已开启「减少动态效果」，翻页动画已暂停。" : "仅在分页模式下点击或滑动翻页时播放。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -173,7 +195,7 @@ struct MobileReaderSettingsView: View {
                             }
                         }
                         Toggle("双页模式首页单独展示", isOn: manga.$firstPageAlone)
-                        Toggle("翻页过渡动画", isOn: manga.$turnAnimationEnabled)
+                        MobileTurnSettings(enabled: manga.$turnAnimationEnabled, style: manga.$turnAnimationStyle)
                         Stepper("预加载页数：\(manga.pagesToPreload) 页", value: manga.$pagesToPreload, in: 1...8)
                         Picker("移动端图片缓存上限", selection: $mobileCacheLimit) {
                             ForEach(MobileReaderCacheLimit.allCases) { limit in
@@ -217,6 +239,7 @@ struct MobileReaderSettingsView: View {
                                     Text(direction.title).tag(direction)
                                 }
                             }
+                            MobileTurnSettings(enabled: novel.$turnAnimationEnabled, style: novel.$turnAnimationStyle)
                         }
                         Picker("主题配色", selection: novel.$theme) {
                             ForEach(MobileNovelPreferences.Theme.allCases, id: \.self) { theme in

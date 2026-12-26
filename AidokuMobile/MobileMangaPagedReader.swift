@@ -70,7 +70,8 @@ struct MobileMangaPagedReader: View {
     let pagedLayout: CommunityMangaPreferences.PagedLayout
     let firstPageAlone: Bool
     let preloadCount: Int
-    let animateTurns: Bool
+    let turnStyle: CommunityMangaTurn.Style?
+    let paper: Color
     @Binding var currentIndex: Int
     @Binding var rotations: [Int: CommunityPageRotation]
     let onCurrentImageChange: (UIImage?) -> Void
@@ -86,63 +87,71 @@ struct MobileMangaPagedReader: View {
     @State private var isZoomed = false
     @State private var retryNonce = 0
     @State private var swipeOffset: CGFloat = 0
+    @State private var turn: CommunityMangaTurn?
+
+    private var animationStyle: CommunityMangaTurn.Style? { reduceMotion ? nil : turnStyle }
 
     private var pageCount: Int { pageSource.count }
 
     var body: some View {
         GeometryReader { proxy in
             let pairPages = shouldPairPages(for: proxy.size)
-            let spread = CommunityMangaLayoutRules.spread(
-                containing: min(max(currentIndex, 0), max(pageCount - 1, 0)),
-                pageCount: pageCount,
-                pairPages: pairPages,
-                singlePages: singlePages,
-                firstPageAlone: firstPageAlone
-            )
+            let spread = spread(containing: currentIndex, pairPages: pairPages)
             let ordered = rightToLeft ? Array(spread.reversed()) : Array(spread)
+            let failed = spread.contains { loadErrors[$0] != nil }
 
-            ZStack {
-                if ordered.count == 1, let pageIndex = ordered.first {
-                    singlePageSlot(pageIndex)
-                } else {
-                    HStack(spacing: 4) {
-                        ForEach(ordered, id: \.self) { pageIndex in
-                            singlePageSlot(pageIndex)
-                        }
+            HStack(spacing: 4) {
+                ForEach(ordered, id: \.self) { index in
+                    singlePageSlot(index) { x in
+                        let slot: CGFloat = index == ordered.first ? 0 : 1
+                        handleTap((slot + x) / CGFloat(ordered.count), from: spread, pairPages: pairPages)
                     }
                 }
             }
-            .offset(x: swipeOffset)
+            .modifier(MobilePageTransition(
+                turn: $turn, ready: spread.allSatisfy { loadedImages[$0] != nil }, paper: paper, dragOffset: swipeOffset
+            ) { old in
+                HStack(spacing: 4) {
+                    ForEach(rightToLeft ? Array(old.reversed()) : Array(old), id: \.self) { index in
+                        if let image = orientedImages[index] ?? loadedImages[index] {
+                            Image(uiImage: image).resizable().scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                }
+            })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 28)
                     .onChanged { value in
                         guard !isZoomed, abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
-                        if animateTurns && !reduceMotion {
+                        if animationStyle == .slide, turn == nil {
                             swipeOffset = value.translation.width * 0.35
                         }
                     }
                     .onEnded { value in
                         defer {
-                            withAnimation(.easeOut(duration: 0.16)) { swipeOffset = 0 }
+                            if turn == nil {
+                                withAnimation(.easeOut(duration: 0.16)) { swipeOffset = 0 }
+                            }
                         }
                         guard !isZoomed,
                               abs(value.translation.width) > 48,
                               abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
-                        let swipedLeft = value.translation.width < 0
-                        let goForward = rightToLeft ? !swipedLeft : swipedLeft
-                        if goForward {
-                            advance(from: spread)
-                        } else {
-                            retreat(from: spread)
-                        }
+                        navigate(forward: (value.translation.width < 0) != rightToLeft, from: spread, pairPages: pairPages)
                     }
             )
             .task(id: LoadKey(spread: spread, retry: retryNonce, rotations: spreadRotations(spread))) {
                 await loadSpread(spread)
             }
+            .onChange(of: turn) { if turn == nil { swipeOffset = 0 } }
+            .onChange(of: failed) { if failed { turn = nil } }
+            .onChange(of: animationStyle) { turn = nil }
+            .onChange(of: proxy.size) { turn = nil }
             .onChange(of: spread) { _, nextSpread in
+                isZoomed = false
+                if turn?.to.contains(currentIndex) != true || failed { turn = nil }
                 updatePreload(for: nextSpread)
                 recordProgress(for: nextSpread)
             }
@@ -154,13 +163,13 @@ struct MobileMangaPagedReader: View {
     }
 
     @ViewBuilder
-    private func singlePageSlot(_ index: Int) -> some View {
+    private func singlePageSlot(_ index: Int, onTap: @escaping (CGFloat) -> Void) -> some View {
         if let image = orientedImages[index] ?? loadedImages[index] {
             let turn = rotations[index] ?? .original
             MobileZoomablePageView(
                 pageID: "\(chapter.key)-\(index)-\(turn.rawValue)",
                 image: image,
-                onTap: { normalizedX in handleTap(normalizedX) },
+                onTap: onTap,
                 onZoomChange: { zoomed in isZoomed = zoomed }
             )
             .onAppear { onCurrentImageChange(image) }
@@ -205,62 +214,31 @@ struct MobileMangaPagedReader: View {
         }
     }
 
-    private func handleTap(_ normalizedX: CGFloat) {
-        if normalizedX < 0.28 {
-            if rightToLeft { advanceFromCurrent() } else { retreatFromCurrent() }
-        } else if normalizedX > 0.72 {
-            if rightToLeft { retreatFromCurrent() } else { advanceFromCurrent() }
-        } else {
-            onToggleTools()
-        }
-    }
-
-    private func advanceFromCurrent() {
-        let spread = CommunityMangaLayoutRules.spread(
-            containing: currentIndex,
-            pageCount: pageCount,
-            pairPages: false,
-            singlePages: singlePages,
-            firstPageAlone: firstPageAlone
+    private func spread(containing index: Int, pairPages: Bool) -> ClosedRange<Int> {
+        CommunityMangaLayoutRules.spread(
+            containing: min(max(index, 0), max(pageCount - 1, 0)), pageCount: pageCount,
+            pairPages: pairPages, singlePages: singlePages, firstPageAlone: firstPageAlone
         )
-        advance(from: spread)
     }
 
-    private func retreatFromCurrent() {
-        let spread = CommunityMangaLayoutRules.spread(
-            containing: currentIndex,
-            pageCount: pageCount,
-            pairPages: false,
-            singlePages: singlePages,
-            firstPageAlone: firstPageAlone
-        )
-        retreat(from: spread)
+    private func handleTap(_ x: CGFloat, from spread: ClosedRange<Int>, pairPages: Bool) {
+        guard x < 0.28 || x > 0.72 else { return onToggleTools() }
+        navigate(forward: (x > 0.72) != rightToLeft, from: spread, pairPages: pairPages)
     }
 
-    private func advance(from spread: ClosedRange<Int>) {
-        if spread.upperBound + 1 < pageCount {
-            setIndex(spread.upperBound + 1)
+    private func navigate(forward: Bool, from visible: ClosedRange<Int>, pairPages: Bool) {
+        let next = forward ? visible.upperBound + 1 : visible.lowerBound - 1
+        guard next >= 0 else { return onPreviousChapter() }
+        guard next < pageCount else { return onNextChapter() }
+        if let style = animationStyle, !isZoomed, visible.allSatisfy({ loadedImages[$0] != nil }) {
+            turn = CommunityMangaTurn(
+                from: visible, to: spread(containing: next, pairPages: pairPages),
+                rightToLeft: rightToLeft, style: style
+            )
         } else {
-            onNextChapter()
+            turn = nil
         }
-    }
-
-    private func retreat(from spread: ClosedRange<Int>) {
-        if spread.lowerBound > 0 {
-            setIndex(spread.lowerBound - 1)
-        } else {
-            onPreviousChapter()
-        }
-    }
-
-    private func setIndex(_ next: Int) {
-        if animateTurns && !reduceMotion {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                currentIndex = next
-            }
-        } else {
-            currentIndex = next
-        }
+        currentIndex = next
     }
 
     private func spreadRotations(_ spread: ClosedRange<Int>) -> [Int: CommunityPageRotation] {
