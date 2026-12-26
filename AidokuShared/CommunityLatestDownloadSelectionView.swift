@@ -30,9 +30,14 @@ struct CommunityLatestDownloadSelectionView: View {
         let chosen = rows.filter { selected.contains($0.id) }
         let chapterCount = chosen.reduce(0) { $0 + $1.chapters.count }
         VStack(alignment: .leading, spacing: 12) {
+#if os(iOS)
+            Text("批量下载本次新章").font(.headline)
+#endif
             HStack {
+#if os(macOS)
                 Text("批量下载本次新章").font(.headline)
                 Spacer()
+#endif
                 Button("全选") { selected = eligible }
                     .keyboardShortcut("a", modifiers: .command)
                     .disabled(eligible.isSubset(of: selected))
@@ -65,7 +70,9 @@ struct CommunityLatestDownloadSelectionView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+#if os(macOS)
                     .toggleStyle(.checkbox)
+#endif
                 }
                 .listStyle(.inset)
             }
@@ -81,7 +88,9 @@ struct CommunityLatestDownloadSelectionView: View {
             }
         }
         .padding()
+#if os(macOS)
         .frame(minWidth: 450, minHeight: 340)
+#endif
         .onChange(of: eligible) { _, keys in selected.formIntersection(keys) }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
             .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in progressRevision &+= 1 }

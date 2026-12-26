@@ -735,6 +735,7 @@ struct CommunityPageView: View {
     }
 
     private func turnPage(from visibleSpread: ClosedRange<Int>, pairPages: Bool, by offset: Int) {
+        guard pendingTurn == nil, activeTurn == nil else { return }
         let index = destination(from: visibleSpread, by: offset)
         guard pages.indices.contains(index) else {
             advanceFromPagedEnd(visibleSpread, by: offset)
@@ -946,6 +947,7 @@ struct CommunityPageView: View {
 
     private func contentClicked(at x: CGFloat, viewport: CGSize, indices: ClosedRange<Int>, pairPages: Bool) {
         guard viewport.width > 0, pageDrag == nil else { return }
+        guard imageZooms.isEmpty else { onToggleTools(); return }
         let matching = displayedSpread?.indices == indices ? displayedSpread : nil
         let bounds = readingBounds(for: matching, viewport: viewport)
         pagedFocusRequest &+= 1

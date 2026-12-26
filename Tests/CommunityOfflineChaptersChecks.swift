@@ -5,6 +5,10 @@ struct CommunityOfflineChaptersChecks {
     static func main() throws {
         try checkResume()
         try checkFiles()
+        try expect(CommunityOfflineChapters.pauseReason(for: URLError(.notConnectedToInternet)) != nil, "offline pauses queue")
+        let wrapped = NSError(domain: "Fixture", code: 1, userInfo: [NSUnderlyingErrorKey: CocoaError(.fileWriteOutOfSpace)])
+        try expect(CommunityOfflineChapters.pauseReason(for: wrapped) != nil, "nested full disk pauses queue")
+        try expect(CommunityOfflineChapters.pauseReason(for: URLError(.badURL)) == nil, "isolated failures continue")
         print("Community offline chapter checks passed")
     }
 
@@ -56,6 +60,12 @@ struct CommunityOfflineChaptersChecks {
         try fm.removeItem(at: first)
         try fm.createDirectory(at: first, withIntermediateDirectories: false)
         try expect(!complete(), "a directory in place of a page is not a saved page")
+        try fm.removeItem(at: first)
+        try Data([4]).write(to: first)
+        try expect(complete(), "a repaired page is visible without restarting")
+        try fm.removeItem(at: second)
+        try fm.createSymbolicLink(at: second, withDestinationURL: first)
+        try expect(!complete(), "linked files are not downloaded pages")
     }
 
     private static func expect(_ condition: Bool, _ message: String) throws {

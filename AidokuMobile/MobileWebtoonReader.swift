@@ -30,6 +30,7 @@ struct MobileWebtoonReader: View {
     @State private var bridgeResult: Result<CommunityWebtoonPreview, Error>?
     @State private var bridgeTask: Task<Void, Never>?
     @State private var hasScrolledToInitial = false
+    @State private var lastRecorded: Int?
     @State private var retryNonce = 0
 
     private var pageCount: Int { pageSource.count }
@@ -44,12 +45,10 @@ struct MobileWebtoonReader: View {
                         ForEach(0..<pageCount, id: \.self) { index in
                             webtoonPageSlot(index, width: pageWidth)
                                 .id(index)
-                                .onAppear {
-                                    visibleIndices.insert(index)
+                                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                    if visible { visibleIndices.insert(index) }
+                                    else { visibleIndices.remove(index) }
                                     handleVisibleChange()
-                                }
-                                .onDisappear {
-                                    visibleIndices.remove(index)
                                 }
                         }
 
@@ -146,7 +145,6 @@ struct MobileWebtoonReader: View {
             }
             .onAppear {
                 if !hasScrolledToInitial && currentIndex > 0 && (0..<pageCount).contains(currentIndex) {
-                    hasScrolledToInitial = true
                     scrollPosition.scrollTo(id: currentIndex, anchor: .top)
                 }
             }
@@ -212,7 +210,9 @@ struct MobileWebtoonReader: View {
                     .frame(width: width, height: estimatedHeight)
             }
         }
-        .task(id: "\(chapter.key)-\(index)-\(retryNonce)") {
+        // LazyVStack may keep the row alive after its decoded image leaves the retention window.
+        .task(id: "\(chapter.key)-\(index)-\(retryNonce)-\(visibleIndices.contains(index))") {
+            guard errors[index] == nil else { return }
             await loadPage(at: index)
         }
     }
@@ -243,24 +243,30 @@ struct MobileWebtoonReader: View {
                 if image.size.width > 0 {
                     ratios[index] = image.size.height / image.size.width
                 }
-                if index == currentIndex {
-                    onCurrentImageChange(image)
-                }
+                if visibleIndices.contains(index) { handleVisibleChange() }
+            } else {
+                errors[index] = "该页面不是图片，请切换阅读模式。"
             }
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled else { return }
             errors[index] = error.localizedDescription
         }
     }
 
     private func handleVisibleChange() {
         guard let low = visibleIndices.min(), let high = visibleIndices.max(), pageCount > 0 else { return }
-        if currentIndex != high {
-            currentIndex = high
-            onCurrentImageChange(images[high])
+        if !hasScrolledToInitial {
+            guard currentIndex == 0 || visibleIndices.contains(currentIndex) || isUserDragging else { return }
+            hasScrolledToInitial = true
         }
-        pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapterKey: chapter.key)
+        if currentIndex != high { currentIndex = high }
+        onCurrentImageChange(images[high])
+        if images[high] != nil, lastRecorded != high {
+            lastRecorded = high
+            pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapterKey: chapter.key)
+        }
 
         if let source = pageSource.onlineSource {
             preloader.updateWindow(
@@ -276,7 +282,8 @@ struct MobileWebtoonReader: View {
             prepareNextChapterPreview(force: false)
         }
 
-        let retainWindow = max(0, low - 4)...min(pageCount - 1, high + 4)
+        let radius = max(1, min(preloadCount, 4))
+        let retainWindow = max(0, low - radius)...min(pageCount - 1, high + radius)
         images = images.filter { retainWindow.contains($0.key) }
     }
 

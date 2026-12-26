@@ -35,6 +35,7 @@ struct ContentView: View {
         }
     }
 
+    @ObservedObject private var sync = WebDAVSync.shared
     @State private var selection: Destination? = .library
     @State private var shelfScope = CommunityLibraryView.ShelfScope.community
     @State private var reader = CommunityReaderPresentation()
@@ -91,7 +92,7 @@ struct ContentView: View {
                     sidebarRow(.opds)
                 }
                 Section("应用") {
-                    sidebarRow(.settings)
+                    sidebarRow(.settings).badge(sync.preview == nil ? 0 : 1)
                 }
             }
             .listStyle(.sidebar)
@@ -116,7 +117,7 @@ struct ContentView: View {
                     selection = .library
                 }
             case .settings:
-                CommunityReadingSettingsView()
+                CommunityReadingSettingsView { selection = .downloads }
             }
         }
     }

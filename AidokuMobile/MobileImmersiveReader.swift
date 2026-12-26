@@ -100,6 +100,7 @@ struct MobileImmersiveReader: View {
                 .ignoresSafeArea()
 
             readerContent(for: mode)
+                .id(activeChapter.key)
 
             if showsTools {
                 chromeOverlay(for: mode)
@@ -197,7 +198,7 @@ struct MobileImmersiveReader: View {
                         chapter: activeChapter,
                         rawText: text,
                         initialOffsetOverride: localInitialTextOffset,
-                        onTextOffsetChange: recordLocalTextOffsetIfNeeded,
+                        onTextOffsetChange: localOffsetWriter,
                         onToggleTools: toggleTools,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最新一章") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一章") }
@@ -239,7 +240,6 @@ struct MobileImmersiveReader: View {
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一话") }
                     )
-                    .id(activeChapter.key)
                 }
             }
         }
@@ -495,6 +495,8 @@ struct MobileImmersiveReader: View {
             showEdgeNotice("该章节没有可用的离线副本，且图源未打开。")
             return
         }
+        guard !target.locked else { showEdgeNotice("该章节已锁定"); return }
+        isLoadingChapter = true
         preloader.enterChapter(target.key)
         currentPageImage = nil
         activeOrigin = nextOrigin
@@ -516,9 +518,12 @@ struct MobileImmersiveReader: View {
         return LocalComicReadingPosition.textOffset(url: document.url, shelfID: shelfID)
     }
 
-    private func recordLocalTextOffsetIfNeeded(_ offset: Int) {
-        guard case .local(let document, let shelfID, let groupID) = activeOrigin else { return }
-        LocalComicReadingPosition.recordText(offset, url: document.url, shelfID: shelfID, groupID: groupID)
+    // A non-nil callback replaces community progress persistence. Supply it only for local books.
+    private var localOffsetWriter: ((Int) -> Void)? {
+        guard case .local(let document, let shelfID, let groupID) = activeOrigin else { return nil }
+        return { offset in
+            LocalComicReadingPosition.recordText(offset, url: document.url, shelfID: shelfID, groupID: groupID)
+        }
     }
 
     private func loadActiveChapter() async {
@@ -549,7 +554,6 @@ struct MobileImmersiveReader: View {
             isLoadingChapter = false
 
         case .downloaded(let copy):
-            history.record(manga: copy.manga, chapter: activeChapter)
             do {
                 let verified = try downloads.readableCopy(folderID: copy.folderID)
                 let folder = try CommunityDownloads.folder(for: verified.folderID)
@@ -560,10 +564,12 @@ struct MobileImmersiveReader: View {
                             .joined(separator: "\n\n")
                     }.value
                     try Task.checkCancellation()
+                    history.record(manga: verified.manga, chapter: activeChapter)
                     novelText = text
                     isLoadingChapter = false
                     return
                 }
+                history.record(manga: verified.manga, chapter: activeChapter)
                 let offlineSource = MobileReaderPageSource.downloaded(copy: verified, folder: folder)
                 pageSource = offlineSource
                 currentIndex = progress.resumePageIndex(pageCount: verified.pageKinds.count, allowsImportedResume: true)
@@ -581,10 +587,6 @@ struct MobileImmersiveReader: View {
             }
 
         case .online(let loaded):
-            history.record(
-                manga: CommunityLibraryEntry(source: loaded.source, manga: manga),
-                chapter: activeChapter
-            )
             do {
                 let fetched = try await preloader.chapterPages(source: loaded.source, manga: manga, chapter: activeChapter)
                 try Task.checkCancellation()
@@ -594,6 +596,7 @@ struct MobileImmersiveReader: View {
                     return
                 }
 
+                history.record(manga: CommunityLibraryEntry(source: loaded.source, manga: manga), chapter: activeChapter)
                 let textParts = fetched.compactMap { page -> String? in
                     if case .text(let value) = page.content { return value }
                     return nil

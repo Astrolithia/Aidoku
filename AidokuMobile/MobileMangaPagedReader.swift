@@ -84,7 +84,9 @@ struct MobileMangaPagedReader: View {
     @State private var orientedImages: [Int: UIImage] = [:]
     @State private var loadErrors: [Int: String] = [:]
     @State private var singlePages: Set<Int> = []
-    @State private var isZoomed = false
+    @State private var zoomedPages: Set<Int> = []
+    @GestureState private var dragging = false
+    private var isZoomed: Bool { !zoomedPages.isEmpty }
     @State private var retryNonce = 0
     @State private var swipeOffset: CGFloat = 0
     @State private var turn: CommunityMangaTurn?
@@ -99,6 +101,8 @@ struct MobileMangaPagedReader: View {
             let spread = spread(containing: currentIndex, pairPages: pairPages)
             let ordered = rightToLeft ? Array(spread.reversed()) : Array(spread)
             let failed = spread.contains { loadErrors[$0] != nil }
+            let ready = spread.allSatisfy { loadedImages[$0] != nil }
+            let displayed = ready && turn == nil ? spread : nil
 
             HStack(spacing: 4) {
                 ForEach(ordered, id: \.self) { index in
@@ -109,7 +113,7 @@ struct MobileMangaPagedReader: View {
                 }
             }
             .modifier(MobilePageTransition(
-                turn: $turn, ready: spread.allSatisfy { loadedImages[$0] != nil }, paper: paper, dragOffset: swipeOffset
+                turn: $turn, ready: ready, paper: paper, dragOffset: swipeOffset
             ) { old in
                 HStack(spacing: 4) {
                     ForEach(rightToLeft ? Array(old.reversed()) : Array(old), id: \.self) { index in
@@ -124,10 +128,12 @@ struct MobileMangaPagedReader: View {
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 28)
+                    .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
                         guard !isZoomed, abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
                         if animationStyle == .slide, turn == nil {
-                            swipeOffset = value.translation.width * 0.35
+                            let limit = proxy.size.width * 0.32
+                            swipeOffset = max(-limit, min(limit, value.translation.width * 0.55))
                         }
                     }
                     .onEnded { value in
@@ -140,24 +146,32 @@ struct MobileMangaPagedReader: View {
                               abs(value.translation.width) > 48,
                               abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
                         navigate(forward: (value.translation.width < 0) != rightToLeft, from: spread, pairPages: pairPages)
-                    }
+                    },
+                including: isZoomed ? .subviews : .all
             )
+            .onChange(of: dragging) {
+                if !dragging && turn == nil && swipeOffset != 0 {
+                    withAnimation(.easeOut(duration: 0.16)) { swipeOffset = 0 }
+                }
+            }
+            .onChange(of: displayed, initial: true) { _, visible in
+                if let visible { recordProgress(for: visible) }
+            }
             .task(id: LoadKey(spread: spread, retry: retryNonce, rotations: spreadRotations(spread))) {
                 await loadSpread(spread)
             }
             .onChange(of: turn) { if turn == nil { swipeOffset = 0 } }
             .onChange(of: failed) { if failed { turn = nil } }
             .onChange(of: animationStyle) { turn = nil }
-            .onChange(of: proxy.size) { turn = nil }
+            .onChange(of: proxy.size) { turn = nil; swipeOffset = 0 }
+            .onChange(of: rightToLeft) { turn = nil; swipeOffset = 0 }
             .onChange(of: spread) { _, nextSpread in
-                isZoomed = false
+                zoomedPages = zoomedPages.filter { nextSpread.contains($0) }
                 if turn?.to.contains(currentIndex) != true || failed { turn = nil }
                 updatePreload(for: nextSpread)
-                recordProgress(for: nextSpread)
             }
             .onAppear {
                 updatePreload(for: spread)
-                recordProgress(for: spread)
             }
         }
     }
@@ -170,7 +184,10 @@ struct MobileMangaPagedReader: View {
                 pageID: "\(chapter.key)-\(index)-\(turn.rawValue)",
                 image: image,
                 onTap: onTap,
-                onZoomChange: { zoomed in isZoomed = zoomed }
+                onZoomChange: { zoomed in
+                    if zoomed { zoomedPages.insert(index); swipeOffset = 0 }
+                    else { zoomedPages.remove(index) }
+                }
             )
             .onAppear { onCurrentImageChange(image) }
             .onChange(of: image) { _, latest in onCurrentImageChange(latest) }
@@ -222,12 +239,17 @@ struct MobileMangaPagedReader: View {
     }
 
     private func handleTap(_ x: CGFloat, from spread: ClosedRange<Int>, pairPages: Bool) {
-        guard x < 0.28 || x > 0.72 else { return onToggleTools() }
+        guard !isZoomed, x < 0.28 || x > 0.72 else { return onToggleTools() }
         navigate(forward: (x > 0.72) != rightToLeft, from: spread, pairPages: pairPages)
     }
 
     private func navigate(forward: Bool, from visible: ClosedRange<Int>, pairPages: Bool) {
+        guard turn == nil, !isZoomed else { return }
+        // A second tap while waiting for the next image must not skip a page or chapter.
         let next = forward ? visible.upperBound + 1 : visible.lowerBound - 1
+        if !visible.allSatisfy({ loadedImages[$0] != nil }) {
+            guard visible.contains(where: { loadErrors[$0] != nil }), (0..<pageCount).contains(next) else { return }
+        }
         guard next >= 0 else { return onPreviousChapter() }
         guard next < pageCount else { return onNextChapter() }
         if let style = animationStyle, !isZoomed, visible.allSatisfy({ loadedImages[$0] != nil }) {
@@ -270,6 +292,7 @@ struct MobileMangaPagedReader: View {
                 } catch is CancellationError {
                     return
                 } catch {
+                    guard !Task.isCancelled else { return }
                     loadErrors[index] = error.localizedDescription
                 }
             }
@@ -289,6 +312,7 @@ struct MobileMangaPagedReader: View {
         }
 
         let keep = max(0, spread.lowerBound - 2)...min(max(pageCount - 1, 0), spread.upperBound + 2)
+        loadErrors = loadErrors.filter { keep.contains($0.key) }
         loadedImages = loadedImages.filter { keep.contains($0.key) }
         orientedImages = orientedImages.filter { keep.contains($0.key) }
     }

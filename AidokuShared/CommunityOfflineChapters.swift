@@ -32,10 +32,33 @@ nonisolated enum CommunityOfflineChapters {
         return ambiguous ? .ambiguous : .chapter(latest.key)
     }
 
+    /// Pause only for queue-wide problems. A timeout or a bad URL can be source-specific.
+    static func pauseReason(for error: Error) -> String? {
+        var cause = error as NSError
+        for _ in 0..<4 {
+            if cause.domain == NSURLErrorDomain,
+               [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains(cause.code) {
+                return "网络连接中断，已保留队列。联网后请继续下载。"
+            }
+            if (cause.domain == NSCocoaErrorDomain && cause.code == CocoaError.fileWriteOutOfSpace.rawValue) ||
+                (cause.domain == NSPOSIXErrorDomain && cause.code == POSIXErrorCode.ENOSPC.rawValue) {
+                return "存储空间不足，已保留队列。请释放空间后继续下载。"
+            }
+            guard let next = cause.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            cause = next
+        }
+        return nil
+    }
+
     /// A published manifest is not enough if the files were removed or only partly copied.
     static func containsEveryPage(_ files: [URL]) -> Bool {
         !files.isEmpty && files.allSatisfy { file in
-            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey]),
+            // URL resources can outlive the file they described (e.g. a replaced page).
+            var file = file
+            file.removeAllCachedResourceValues()
+            guard file.isFileURL,
+                  let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink == false,
                   values.isRegularFile == true, values.isReadable == true, let size = values.fileSize else { return false }
             // Empty text pages are supported; an empty PNG cannot be a saved image.
             return size > 0 || file.pathExtension == "txt"

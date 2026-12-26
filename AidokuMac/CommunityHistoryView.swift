@@ -84,7 +84,13 @@ struct CommunityHistoryView: View {
     private func open(_ entry: CommunityHistoryEntry) async {
         guard openingID == nil else { return }
         openError = nil
-        if let download = downloads.entries.first(where: { $0.id == entry.id }) {
+        guard CommunityDownloadContinuation.canResume(entry, in: history) else {
+            openError = "续读位置已清除或存在多条记录，请在作品详情中手动选话。"
+            return
+        }
+        if let download = downloads.completed(for: entry.manga.id, chapterKey: entry.chapterKey) {
+            do { _ = try downloads.readableCopy(folderID: download.folderID) }
+            catch { openError = error.localizedDescription; return }
             reader.open(
                 .downloaded(download), manga: entry.manga.manga, chapter: download.chapter,
                 chapters: [download.chapter]
@@ -118,6 +124,7 @@ struct CommunityHistoryView: View {
                 return
             }
 
+            guard !Task.isCancelled, CommunityDownloadContinuation.canResume(entry, in: history) else { return }
             reader.open(.online(loaded), manga: manga, chapter: chapter, chapters: chapters)
         } catch {
             openError = "打开历史章节失败：\(error.localizedDescription)"

@@ -116,6 +116,7 @@ private struct CommunityNovelPagedView: View {
 
     @State private var spreads: [CommunityNovelSpread] = []
     @State private var pageCount = 0
+    @State private var didReportOpening = false
     @State private var pageTurn: CommunityNovelPageTurn?
     @State private var edgeDrag: CommunityNovelEdgeDrag?
     @GestureState private var isDraggingEdge = false
@@ -133,7 +134,10 @@ private struct CommunityNovelPagedView: View {
                     pageCount = pages.count
                     spreads = CommunityNovelSpread.group(pages, columns: layout.book.columns)
                     // Layout changes never move the saved UTF-16 character offset.
-                    reportPage()
+                    if !didReportOpening, !spreads.isEmpty {
+                        didReportOpening = true
+                        reportPage()
+                    }
                 }
         }
         .onChange(of: animates) { _, _ in cancelTurns() }

@@ -12,6 +12,8 @@ struct MobileDownloadsView: View {
     @EnvironmentObject private var history: CommunityReadingHistory
 
     @State private var filter: Filter = .all
+    @State private var query = ""
+    private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var sizes: [UUID: CommunityDownloadStorage.Size] = [:]
     @State private var showsCleanupSheet = false
     @State private var cleanupReportMessage: String?
@@ -73,14 +75,18 @@ struct MobileDownloadsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                if !searchTerm.isEmpty || filter != .all {
+                    Text("筛选仅影响已下载列表。已读清理会列出所有作品的候选章节。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             if works.isEmpty {
                 Section {
                     ContentUnavailableView(
-                        downloads.entries.isEmpty ? "暂无离线章节" : "当前筛选下无离线章节",
+                        downloads.entries.isEmpty ? "暂无离线章节" : (searchTerm.isEmpty ? "当前筛选下无离线章节" : "未找到匹配的下载"),
                         systemImage: "arrow.down.circle",
-                        description: Text(downloads.entries.isEmpty ? "在作品详情页可下载单个或全部未读章节。" : "切换筛选条件查看其他已下载章节。")
+                        description: Text(downloads.entries.isEmpty ? "在作品详情页可下载单个或全部未读章节。" : "清除搜索或切换筛选条件查看其他已下载章节。")
                     )
                 }
             } else {
@@ -91,6 +97,7 @@ struct MobileDownloadsView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("下载")
+        .searchable(text: $query, prompt: "搜索已下载的作品")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if cleanableCount > 0 {
@@ -148,7 +155,9 @@ struct MobileDownloadsView: View {
     private var queueSection: some View {
         Section("下载队列") {
             if downloads.showsResume {
-                Button("恢复暂停的下载队列", systemImage: "play.fill") {
+                Text(downloads.pauseReason ?? "上次下载尚未完成。继续后将从未完成的章节重新下载。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button(downloads.pending.isEmpty ? "重试保存队列" : "继续下载", systemImage: "play.fill") {
                     downloads.resume()
                 }
             }
@@ -331,7 +340,9 @@ struct MobileDownloadsView: View {
         case .unread: downloads.entries.filter { !$0.isRead }
         case .read: downloads.entries.filter(\.isRead)
         }
-        return CommunityDownloadWork.grouped(filteredEntries)
+        return CommunityDownloadWork.grouped(filteredEntries.filter {
+            searchTerm.isEmpty || $0.manga.title.localizedStandardContains(searchTerm)
+        })
     }
 
     private func openOffline(_ copy: CommunityChapterDownload, allCopies: [CommunityChapterDownload]) {

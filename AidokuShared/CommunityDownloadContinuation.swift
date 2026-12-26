@@ -6,6 +6,20 @@ enum CommunityDownloadContinuation {
     case none, ambiguous, historyUnavailable
     case missing(String), positionCleared(String), ready(CommunityChapterDownload)
 
+    /// A history row can be older than local progress (e.g. after restoring a backup).
+    static func canResume(_ entry: CommunityHistoryEntry, in history: CommunityReadingHistory) -> Bool {
+        let work = entry.manga.id
+        guard history.storageError == nil, history.latestWorks.contains(where: { $0.id == entry.id }) else { return false }
+        var dates = CommunityChapterProgress.lastReadDates(for: [work])[work] ?? [:]
+        for visit in history.entries where visit.manga.id == work {
+            dates[visit.chapterKey] = max(dates[visit.chapterKey] ?? .distantPast, visit.lastReadAt)
+        }
+        guard case .chapter(let key) = CommunityOfflineChapters.latestReading(
+            in: Set(dates.keys), lastReadAt: { dates[$0] }
+        ), key == entry.chapterKey else { return false }
+        return CommunityChapterProgress(sourceID: work.sourceID, mangaKey: work.mangaKey, chapterKey: key).hasSavedProgress()
+    }
+
     static func make(
         work: CommunityDownloadWork, dates: [String: Date], history: [CommunityHistoryEntry], historyReadable: Bool
     ) -> Self {

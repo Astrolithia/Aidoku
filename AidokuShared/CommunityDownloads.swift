@@ -6,15 +6,15 @@ import UIKit
 #endif
 
 struct CommunityChapterDownload: Codable, Identifiable {
-    enum PageKind: String, Codable {
+    nonisolated enum PageKind: String, Codable, Sendable {
         case png
         case txt
 
-        func file(in folder: URL, at index: Int) -> URL {
+        nonisolated func file(in folder: URL, at index: Int) -> URL {
             folder.appendingPathComponent("\(index).\(rawValue)")
         }
 
-        func read(from file: URL) throws -> CommunityReaderPage {
+        nonisolated func read(from file: URL) throws -> CommunityReaderPage {
             switch self {
             case .png:
                 guard let image = ReaderPlatformImage(imageData: try Data(contentsOf: file)) else {
@@ -39,7 +39,7 @@ struct CommunityChapterDownload: Codable, Identifiable {
         CommunityChapterProgress(sourceID: manga.sourceID, mangaKey: manga.mangaKey, chapterKey: chapter.key).isCompleted
     }
 
-    func pageFiles(in folder: URL) -> [URL] {
+    nonisolated func pageFiles(in folder: URL) -> [URL] {
         pageKinds.enumerated().map { $0.element.file(in: folder, at: $0.offset) }
     }
 }
@@ -116,6 +116,7 @@ final class CommunityDownloads: ObservableObject {
     @Published private var openReaderCopies: [UUID: UUID] = [:]
     @Published private var queue = QueueState()
     private var activeTask: Task<Void, Never>?
+    private(set) var pauseReason: String?
     private var queueLoadFailed = false
     private var hasUnsavedQueue = false
 
@@ -178,7 +179,7 @@ final class CommunityDownloads: ObservableObject {
         var updated = queue
         updated.jobs.removeAll { $0.id == id }
         guard saveQueue(updated) else { return }
-        if updated.jobs.isEmpty { isPaused = false }
+        if updated.jobs.isEmpty { isPaused = false; pauseReason = nil }
 
         if active?.item.id == id {
             active?.isCancelling = true
@@ -201,6 +202,7 @@ final class CommunityDownloads: ObservableObject {
     func resume() {
         guard canSchedule, isPaused else { return }
         if hasUnsavedQueue, !saveQueue(queue) { return }
+        pauseReason = nil
         isPaused = false
         startNextIfIdle()
     }
@@ -261,7 +263,7 @@ final class CommunityDownloads: ObservableObject {
 
     private enum CopyReadError: LocalizedError {
         case incomplete
-        var errorDescription: String? { "这话没有完整的离线副本，请重新下载。不会自动打开其他章节。" }
+        var errorDescription: String? { "离线副本缺页或已损坏。请在下载页移除此话的副本后重新下载，阅读进度会保留。" }
     }
 
     func deleteDownload(folderID: UUID) throws {
@@ -399,7 +401,19 @@ final class CommunityDownloads: ObservableObject {
             try await download(job)
         } catch {
             if !Task.isCancelled {
-                failure = FailedDownload(job: job, reason: error.localizedDescription)
+                if let reason = CommunityOfflineChapters.pauseReason(for: error) {
+                    // The active job is still persisted at the head; do not drain the queue.
+                    pauseReason = reason
+                    isPaused = true
+                    return
+                }
+                let message: String
+                if let network = error as? URLError {
+                    message = "网络请求失败：\(network.localizedDescription) 请检查网络或图源后重试。"
+                } else {
+                    message = error.localizedDescription
+                }
+                failure = FailedDownload(job: job, reason: message)
             }
         }
         // A cancelled job has already been removed and saved by cancel(_:).
@@ -447,6 +461,9 @@ final class CommunityDownloads: ObservableObject {
             pageKinds: kinds,
             downloadedAt: Date()
         )
+        guard CommunityOfflineChapters.containsEveryPage(completed.pageFiles(in: staging)) else {
+            throw CopyReadError.incomplete
+        }
         let manifest = staging.appendingPathComponent("chapter.json")
         try JSONEncoder().encode(completed).write(to: manifest, options: .atomic)
         try Task.checkCancellation()
@@ -476,7 +493,7 @@ final class CommunityDownloads: ObservableObject {
         switch page {
         case .image(let image):
             return try autoreleasepool {
-                guard let data = image.pngEncodedData() else {
+                guard let data = image.pngEncodedData(), !data.isEmpty else {
                     throw DownloadError.invalidImage
                 }
                 let kind = CommunityChapterDownload.PageKind.png

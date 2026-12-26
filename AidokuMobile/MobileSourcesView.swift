@@ -10,6 +10,7 @@ struct MobileSourcesView: View {
 
     @State private var scope: Scope = .installed
     @State private var installed: [InstalledCommunitySource] = []
+    @State private var removing: InstalledCommunitySource?
     @State private var catalogEntries: [CommunitySourceCatalog.Entry] = []
     @State private var searchText = ""
     @State private var isLoadingCatalog = false
@@ -66,6 +67,15 @@ struct MobileSourcesView: View {
             if catalogEntries.isEmpty {
                 await fetchCatalog()
             }
+        }
+        .alert("卸载图源？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { source in
+            Button("取消", role: .cancel) {}
+            Button("卸载", role: .destructive) {
+                guard !activeSourceIDs.contains(source.id) else { return }
+                uninstall(source.id)
+            }
+        } message: { source in
+            Text("将移除「\(source.name)」。收藏、历史、阅读进度和已下载章节会保留。重新安装前无法在线阅读或检查新章。")
         }
         .alert("图源操作失败", isPresented: Binding(
             get: { errorMessage != nil },
@@ -138,8 +148,9 @@ struct MobileSourcesView: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("卸载", role: .destructive) {
-                            uninstall(source.id)
+                            removing = source
                         }
+                        .disabled(isBusy)
                     }
                 }
             }

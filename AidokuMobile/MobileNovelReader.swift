@@ -21,10 +21,14 @@ struct MobileNovelReader: View {
         prefs.turnAnimationStyle.effective(enabled: prefs.turnAnimationEnabled, isPaged: prefs.layout == .paged, reduceMotion: reduceMotion)
     }
 
-    @State private var currentOffset: Int = 0
+    @State private var readingAnchor: Int?
+    private var currentOffset: Int {
+        let saved = readingAnchor ?? initialOffsetOverride ?? progress.savedTextOffset
+        return min(max(0, saved), max(0, rawText.utf16.count - 1))
+    }
     @State private var pageRanges: [NSRange] = []
     @State private var currentPageIndex: Int = 0
-    @State private var lastLayoutSize: CGSize = .zero
+    @State private var hasOpened = false
 
     private var progress: CommunityChapterProgress {
         CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapter.key)
@@ -46,7 +50,7 @@ struct MobileNovelReader: View {
                     horizontalPadding: prefs.typography.horizontalPadding,
                     initialUTF16Offset: currentOffset,
                     onProgress: { offset, reachedEnd in
-                        currentOffset = offset
+                        readingAnchor = offset
                         if let onTextOffsetChange {
                             onTextOffsetChange(offset)
                         } else {
@@ -119,9 +123,15 @@ struct MobileNovelReader: View {
         }
         .onChange(of: animationStyle) { turn = nil }
         .onChange(of: prefs.direction) { turn = nil }
+        .onChange(of: prefs.layout) { turn = nil }
         .onAppear {
-            let saved = initialOffsetOverride ?? progress.savedTextOffset
-            currentOffset = max(0, min(saved, rawText.utf16.count))
+            guard !hasOpened else { return }
+            hasOpened = true
+            let anchor = currentOffset
+            readingAnchor = anchor
+            if onTextOffsetChange == nil && !rawText.isEmpty {
+                progress.recordTextPosition(anchor, reachedEnd: false)
+            }
         }
     }
 
@@ -143,7 +153,6 @@ struct MobileNovelReader: View {
     private func repaginate(attributed: NSAttributedString, size: CGSize) {
         guard size.width > 40, size.height > 40 else { return }
         turn = nil
-        lastLayoutSize = size
         let ranges = Self.paginate(attributed, in: size)
         pageRanges = ranges
         guard !ranges.isEmpty else {
@@ -155,7 +164,7 @@ struct MobileNovelReader: View {
         } else {
             currentPageIndex = min(currentPageIndex, ranges.count - 1)
         }
-        savePagedOffset()
+        // Reflow only changes the visible range. Never round the saved anchor down to its start.
     }
 
     private func page(_ index: Int, in attributed: NSAttributedString) -> some View {
@@ -174,9 +183,13 @@ struct MobileNovelReader: View {
     }
 
     private func navigate(forward: Bool) {
+        guard turn == nil, !pageRanges.isEmpty else { return }
         let next = currentPageIndex + (forward ? 1 : -1)
         guard next >= 0 else { return onPreviousChapter() }
-        guard next < pageRanges.count else { return onNextChapter() }
+        guard next < pageRanges.count else {
+            if onTextOffsetChange == nil { progress.recordTextPosition(currentOffset, reachedEnd: true) }
+            return onNextChapter()
+        }
         turn = animationStyle.flatMap {
             CommunityMangaTurn(from: currentPageIndex...currentPageIndex, to: next...next,
                                rightToLeft: prefs.direction == .rightToLeft, style: $0)
@@ -188,7 +201,7 @@ struct MobileNovelReader: View {
     private func savePagedOffset() {
         guard pageRanges.indices.contains(currentPageIndex) else { return }
         let offset = pageRanges[currentPageIndex].location
-        currentOffset = offset
+        readingAnchor = offset
         if let onTextOffsetChange {
             onTextOffsetChange(offset)
         } else {
@@ -286,13 +299,10 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
         context.coordinator.onToggleTools = onToggleTools
         view.backgroundColor = paperColor
         let targetInset = UIEdgeInsets(top: 24, left: horizontalPadding, bottom: 72, right: horizontalPadding)
-        if view.textContainerInset != targetInset {
+        if view.textContainerInset != targetInset || view.attributedText != attributedText {
             view.textContainerInset = targetInset
-        }
-        if view.attributedText != attributedText {
-            let offset = context.coordinator.currentTopCharacterOffset(in: view)
             view.attributedText = attributedText
-            context.coordinator.scrollToCharacterOffset(offset, in: view)
+            context.coordinator.scrollToCharacterOffset(initialUTF16Offset, in: view)
         }
         if context.coordinator.chapterKey != chapterKey {
             context.coordinator.chapterKey = chapterKey

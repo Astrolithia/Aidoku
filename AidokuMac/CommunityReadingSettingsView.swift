@@ -104,6 +104,9 @@ struct CommunityReadingSettingsView: View {
         var id: String { rawValue }
     }
 
+    var showDownloads: () -> Void
+    @EnvironmentObject private var downloads: CommunityDownloads
+    @AppStorage("library.community.sortOrder") private var order = CommunityLibraryQuery.Order.libraryOrder
     @State private var activeSheet: SettingsSheet?
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @AppStorage(CommunityLibraryStartupCheck.enabledKey) private var checksLibraryOnLaunch = false
@@ -114,12 +117,15 @@ struct CommunityReadingSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("启动时检查书架更新", isOn: $checksLibraryOnLaunch)
+                Picker("书库排序", selection: $order) {
+                    ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Toggle("启动时检查新章", isOn: $checksLibraryOnLaunch)
                     .onChange(of: checksLibraryOnLaunch) { _, enabled in
                         if !enabled { libraryUpdates.cancelStartupCheck() }
                     }
             } header: {
-                Text("书库更新")
+                Text("书库")
             } footer: {
                 Text("开启后，从下次启动起每天最多在后台检查一次已收藏的图源作品。不自动下载，也不标记已读。")
             }
@@ -249,7 +255,14 @@ struct CommunityReadingSettingsView: View {
                 }
             }
 
+            Section("下载与存储") {
+                Button("管理离线章节与清理（\(downloads.entries.count) 话）", systemImage: "arrow.down.circle", action: showDownloads)
+                Text("离线章节只在本机保存，不随书库同步或备份。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("跨设备同步") {
+                CommunitySyncStatusRows()
                 Button("WebDAV 同步…", systemImage: "arrow.triangle.2.circlepath.icloud") { activeSheet = .webDAV }
             }
 
@@ -261,10 +274,7 @@ struct CommunityReadingSettingsView: View {
                 Text("统一导出 .aib：书架、分类和漫画进度使用 Aidoku 标准字段；小说位置、收藏作品的阅读历史和自定义封面保存在可选扩展。恢复先预览，只补缺失项。不含本地书架、下载、未收藏作品的历史或登录资料。")
             }
 
-            Section("关于") {
-                LabeledContent("名称", value: CommunityAppIdentity.displayName)
-                LabeledContent("版本", value: CommunityAppIdentity.version)
-            }
+            CommunityAboutSection()
         }
         .formStyle(.grouped)
         .frame(maxWidth: 680)

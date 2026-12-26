@@ -17,7 +17,8 @@ struct MobileLibraryView: View {
     @State private var searchText = ""
     @State private var selectedCategoryID: UUID?
     @State private var selectedSourceID: String?
-    @State private var sortOrder: CommunityLibraryQuery.Order = .recentRead
+    @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.recentRead
+    @State private var downloadScope: CommunityLatestDownloadSelectionView.Scope?
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var showsCategoryManager = false
     @State private var assigningEntry: CommunityLibraryEntry?
@@ -174,7 +175,7 @@ struct MobileLibraryView: View {
 
                     if let report = libraryUpdates.latestChapterCheck, !report.newChaptersByWork.isEmpty {
                         Button("批量下载本次新未读章节", systemImage: "arrow.down.circle") {
-                            enqueueLatestNewChapters()
+                            downloadScope = .init(checkID: libraryUpdates.latestChapterCheckID, workIDs: displayedEntries.map(\.id))
                         }
                     }
 
@@ -194,7 +195,12 @@ struct MobileLibraryView: View {
         .sheet(item: $assigningEntry) { entry in
             MobileCategoryAssignmentSheet(entry: entry)
         }
-        .alert("操作失败", isPresented: Binding(
+        .sheet(item: $downloadScope) { scope in
+            CommunityLatestDownloadSelectionView(scope: scope) { count in
+                feedback = "已将 \(count) 话新未读章节加入下载队列。"
+            }
+        }
+        .alert("书库提示", isPresented: Binding(
             get: { feedback != nil },
             set: { if !$0 { feedback = nil } }
         )) {
@@ -343,27 +349,6 @@ struct MobileLibraryView: View {
             try library.remove(entry.id)
         } catch {
             feedback = error.localizedDescription
-        }
-    }
-
-    private func enqueueLatestNewChapters() {
-        var batches: [CommunityDownloads.Chapters] = []
-        for entry in library.entries {
-            let newChapters = libraryUpdates.latestReadableNewChapters(for: entry.id).filter { chapter in
-                !CommunityChapterProgress(sourceID: entry.sourceID, mangaKey: entry.mangaKey, chapterKey: chapter.key).isCompleted
-            }
-            if !newChapters.isEmpty {
-                batches.append(.init(entry: entry, chapters: newChapters))
-            }
-        }
-        guard !batches.isEmpty else {
-            feedback = "本次检查出的新章节均已读或暂无可下载章节。"
-            return
-        }
-        if let added = downloads.enqueue(batches) {
-            feedback = added > 0 ? "已将 \(added) 话新未读章节加入离线下载队列。" : "新章节均已离线或在下载队列中。"
-        } else {
-            feedback = "无法写入下载队列，请检查存储后重试。"
         }
     }
 }

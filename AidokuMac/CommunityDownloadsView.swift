@@ -115,7 +115,7 @@ struct CommunityDownloadsView: View {
             if let error = downloads.queueError { Text(error).foregroundStyle(.red) }
             if downloads.showsResume {
                 HStack {
-                    if !downloads.pending.isEmpty { Text("下载队列已暂停。").foregroundStyle(.secondary) }
+                    if !downloads.pending.isEmpty { Text(downloads.pauseReason ?? "上次下载尚未完成，将从未完成的章节重新下载。").foregroundStyle(.secondary) }
                     Spacer()
                     Button(downloads.pending.isEmpty ? "重试保存队列" : "继续下载", action: downloads.resume)
                         .buttonStyle(.borderedProminent)
