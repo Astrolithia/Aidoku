@@ -61,8 +61,17 @@ struct MobileMangaDetailView: View {
 
         List {
             Section {
-                headerView
-                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                heroAndActionsView
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            if hasSynopsisOrTags {
+                Section {
+                    synopsisAndTagsView
+                        .listRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
+                }
             }
 
             if isMissingOriginal {
@@ -103,22 +112,9 @@ struct MobileMangaDetailView: View {
                     }
                 }
             } header: {
-                HStack(spacing: 10) {
-                    Text("章节（\(chapters.count)）")
-                    Spacer()
-                    Button(onlyOffline ? "全部" : "仅离线") {
-                        onlyOffline.toggle()
-                    }
-                    .font(.caption)
-                    Button(onlyUnread ? "含已读" : "仅未读") {
-                        onlyUnread.toggle()
-                    }
-                    .font(.caption)
-                    Button(sortAscending ? "正序" : "倒序") {
-                        sortAscending.toggle()
-                    }
-                    .font(.caption)
-                }
+                chapterSectionHeader
+                    .textCase(nil)
+                    .padding(.bottom, 4)
             }
         }
         .listStyle(.insetGrouped)
@@ -192,43 +188,51 @@ struct MobileMangaDetailView: View {
         }
     }
 
-    private var headerView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 14) {
+    private var compactedDescription: String? {
+        guard let raw = manga.description?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let lines = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let joined = lines.joined(separator: "\n")
+        return joined.isEmpty ? nil : joined
+    }
+
+    private var hasSynopsisOrTags: Bool {
+        compactedDescription != nil || !CommunityMangaTags.displayNames(manga.tags).isEmpty
+    }
+
+    private var heroAndActionsView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 15) {
                 Button {
                     showsCoverEditor = true
                 } label: {
                     CommunityMangaCover(
                         cover: manga.cover,
-                        cornerRadius: 10,
+                        cornerRadius: 12,
                         placeholderFont: .title2,
                         workID: workID,
                         fallbackCover: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString
                     )
-                    .frame(width: 104, height: 156)
+                    .frame(width: 108, height: 162)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 5)
                 }
                 .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(displayTitle)
-                        .font(.headline)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
                         .lineLimit(3)
-
-                    let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
-                    if !creators.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(creators, id: \.self) { creator in
-                                    Button(creator) {
-                                        globalSearch.open(creator)
-                                    }
-                                    .font(.caption)
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                }
-                            }
-                        }
-                    }
 
                     HStack(spacing: 6) {
                         Text(sourceName)
@@ -237,81 +241,221 @@ struct MobileMangaDetailView: View {
                             Text(statusText)
                         }
                     }
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                    Spacer(minLength: 4)
+                    let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
+                    if !creators.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            GlassEffectContainer(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    ForEach(creators, id: \.self) { creator in
+                                        Button {
+                                            globalSearch.open(creator)
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "pencil")
+                                                    .font(.caption2)
+                                                Text(creator)
+                                                    .font(.caption.weight(.medium))
+                                                    .lineLimit(1)
+                                            }
+                                            .foregroundStyle(.tint)
+                                            .padding(.horizontal, 11)
+                                            .frame(height: 28)
+                                            .contentShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .glassEffect(.regular.interactive(), in: .capsule)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 8) {
+            GlassEffectContainer(spacing: 10) {
+                VStack(spacing: 10) {
+                    if let primaryChapter = nextReadableChapter() {
+                        Button {
+                            readingChapter = primaryChapter
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "play.fill")
+                                    .font(.subheadline)
+                                Text(primaryReadButtonTitle(for: primaryChapter))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(.accentColor).interactive(), in: .capsule)
+                    }
+
+                    HStack(spacing: 10) {
                         Button {
                             toggleLibrary()
                         } label: {
-                            Label(isSaved ? "已在书库" : "加入书库", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                                .font(.subheadline.weight(.medium))
+                            HStack(spacing: 6) {
+                                Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                                    .foregroundStyle(.tint)
+                                Text(isSaved ? "已在书库" : "加入书库")
+                                    .lineLimit(1)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(isSaved ? .secondary : .accentColor)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
 
                         if isSaved {
                             Button {
                                 showsCategorySheet = true
                             } label: {
-                                Image(systemName: "folder")
+                                HStack(spacing: 6) {
+                                    Image(systemName: "folder")
+                                        .foregroundStyle(.tint)
+                                    Text("分类管理")
+                                        .lineLimit(1)
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 14)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .contentShape(Capsule())
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .capsule)
                             .accessibilityLabel("设置分类")
                         }
                     }
                 }
             }
+        }
+    }
 
-            if let primaryChapter = nextReadableChapter() {
-                Button {
-                    readingChapter = primaryChapter
-                } label: {
-                    HStack {
-                        Image(systemName: "play.fill")
-                        Text("阅读：\(primaryChapter.communityDisplayTitle)")
-                            .lineLimit(1)
+    private var synopsisAndTagsView: some View {
+        let description = compactedDescription
+        let tags = CommunityMangaTags.displayNames(manga.tags)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            if let description {
+                Text(description)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(4)
+                    .lineLimit(showsFullDescription ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if description.count > 60 || description.contains("\n") {
+                    Button {
+                        withAnimation(.snappy(duration: 0.26)) {
+                            showsFullDescription.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(showsFullDescription ? "收起简介" : "展开简介")
+                            Image(systemName: showsFullDescription ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.borderedProminent)
             }
 
-            if let desc = manga.description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(desc)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(showsFullDescription ? nil : 3)
-                    Button(showsFullDescription ? "收起简介" : "展开简介") {
-                        withAnimation { showsFullDescription.toggle() }
-                    }
-                    .font(.caption.weight(.medium))
-                }
-            }
-
-            let tags = CommunityMangaTags.displayNames(manga.tags)
             if !tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tags, id: \.self) { tag in
-                            Button(tag) {
-                                globalSearch.open(tag)
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(tags, id: \.self) { tag in
+                                Button {
+                                    globalSearch.open(tag)
+                                } label: {
+                                    Text(tag)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 28)
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .glassEffect(.regular.interactive(), in: .capsule)
                             }
-                            .font(.caption2)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.secondary.opacity(0.12)))
-                            .foregroundStyle(.primary)
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var chapterSectionHeader: some View {
+        HStack(spacing: 8) {
+            Text("章节（\(chapters.count)）")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Spacer(minLength: 6)
+
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    chapterFilterPill(title: "仅离线", isActive: onlyOffline) {
+                        onlyOffline.toggle()
+                    }
+                    chapterFilterPill(title: "仅未读", isActive: onlyUnread) {
+                        onlyUnread.toggle()
+                    }
+                    chapterFilterPill(title: sortAscending ? "正序" : "倒序", isActive: sortAscending) {
+                        sortAscending.toggle()
+                    }
+                }
+            }
+        }
+    }
+
+    private func chapterFilterPill(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isActive ? Color.white : Color.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(
+            isActive ? .regular.tint(.accentColor).interactive() : .regular.interactive(),
+            in: .capsule
+        )
+    }
+
+    private func primaryReadButtonTitle(for chapter: AidokuMacRunner.Chapter) -> String {
+        let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: manga.key, chapterKey: chapter.key)
+        let prefix = progress.hasSavedProgress() ? "继续阅读" : "阅读"
+        return "\(prefix)：\(chapter.communityDisplayTitle)"
     }
 
     private func chapterRow(_ chapter: AidokuMacRunner.Chapter) -> some View {
