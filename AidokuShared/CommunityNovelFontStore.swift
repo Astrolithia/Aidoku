@@ -61,7 +61,7 @@ final class CommunityNovelFontStore: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .unsupportedFormat(let ext):
-                return "不支持 .\(ext) 格式，请载入 .otf（或 .ttf / .ttc）字体文件。"
+                return "不支持 .\(ext) 格式，请选择 .otf、.ttf 字体或 .ttc、.otc 字体集。"
             case .unreadableFile:
                 return "无法读取所选字体文件。"
             case .fileTooLarge:

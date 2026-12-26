@@ -16,6 +16,11 @@ struct CommunityNovelFontStoreChecks {
             "UTType list should explicitly allow .otf font files"
         )
 
+        try expect(
+            UTType.communityNovelFontTypes.contains(where: { $0.preferredFilenameExtension == "ttf" }),
+            "UTType list should explicitly allow .ttf font files"
+        )
+
         let sampleOTF = try locateSystemOTF()
         let storeDir = tempRoot.appendingPathComponent("Fonts", isDirectory: true)
 
@@ -46,6 +51,22 @@ struct CommunityNovelFontStoreChecks {
         let reloadedFont = reloadedStore.resolveFont(customFontID: imported.id, fontName: imported.postScriptName, size: 19)
         try expect(reloadedFont.fontName == imported.postScriptName, "reloaded store still resolves the .otf font")
 
+        // A real TrueType file should coexist with the earlier OpenType import.
+        let sampleTTF = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental/Arial.ttf")
+        let ttf = try await reloadedStore.importFont(from: sampleTTF)
+        try expect(ttf.fileName.hasSuffix(".ttf") && ttf.originalFileName == sampleTTF.lastPathComponent,
+                   "retain TrueType file extension and name")
+        let uppercase = tempRoot.appendingPathComponent("Copy.TTF")
+        try fm.copyItem(at: sampleTTF, to: uppercase)
+        let secondTTF = try await reloadedStore.importFont(from: uppercase)
+        try expect(ttf.id == secondTTF.id && reloadedStore.fonts.count == 2, "deduplicate .ttf and .TTF")
+        let reopened = CommunityNovelFontStore(directory: storeDir)
+        try expect(reopened.fonts.contains(ttf) && reopened.fonts.contains(imported), "restore both font formats")
+        let resolvedTTF = reopened.resolveFont(customFontID: ttf.id, fontName: "", size: 20)
+        try expect(resolvedTTF.fontName == ttf.postScriptName, "restore TrueType font by ID")
+        try reloadedStore.removeFont(id: ttf.id)
+        try expect(reloadedStore.fonts == [imported], "removing TrueType keeps OpenType")
+
         // 4. Reject unsupported file extensions.
         let txtFile = tempRoot.appendingPathComponent("not-a-font.txt")
         try Data("hello".utf8).write(to: txtFile)
@@ -56,14 +77,16 @@ struct CommunityNovelFontStoreChecks {
             try expect(error == .unsupportedFormat("txt"), "rejects .txt with unsupportedFormat")
         }
 
-        // 5. Reject corrupt .otf files and leave no stray temporary files.
-        let corruptOTF = tempRoot.appendingPathComponent("corrupt.otf")
-        try Data("not really opentype data".utf8).write(to: corruptOTF)
-        do {
-            _ = try await reloadedStore.importFont(from: corruptOTF)
-            throw CheckFailure("expected invalidFontFile for corrupt .otf")
-        } catch let error as CommunityNovelFontStore.Failure {
-            try expect(error == .invalidFontFile, "rejects corrupt .otf with invalidFontFile")
+        // 5. A valid extension does not make corrupt data a font.
+        for ext in ["otf", "ttf"] {
+            let corrupt = tempRoot.appendingPathComponent("corrupt.\(ext)")
+            try Data("not really font data".utf8).write(to: corrupt)
+            do {
+                _ = try await reloadedStore.importFont(from: corrupt)
+                throw CheckFailure("expected invalidFontFile for corrupt .\(ext)")
+            } catch let error as CommunityNovelFontStore.Failure {
+                try expect(error == .invalidFontFile, "rejects corrupt .\(ext) with invalidFontFile")
+            }
         }
 
         // 6. Reject empty .otf files.
@@ -88,7 +111,7 @@ struct CommunityNovelFontStoreChecks {
         try expect(!fm.fileExists(atPath: reloadedStore.fontURL(for: imported).path), "removeFont deletes stored .otf file")
         try expect(reloadedStore.displayName(customFontID: "", fontName: "") == "系统默认", "empty preference reports system default")
 
-        print("CommunityNovelFontStoreChecks passed (\(imported.originalFileName) -> \(imported.postScriptName))")
+        print("CommunityNovelFontStoreChecks passed (.ttf / .TTF -> \(ttf.postScriptName), \(imported.originalFileName) -> \(imported.postScriptName))")
     }
 
     private static func locateSystemOTF() throws -> URL {

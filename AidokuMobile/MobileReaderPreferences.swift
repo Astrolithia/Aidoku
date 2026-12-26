@@ -274,7 +274,7 @@ struct MobileReaderSettingsView: View {
                             showsFontImporter = true
                         } label: {
                             HStack {
-                                Label(isImportingFont ? "正在载入字体…" : "载入字体文件（.otf）", systemImage: "doc.badge.plus")
+                                Label(isImportingFont ? "正在载入字体…" : "载入字体（.otf / .ttf）", systemImage: "doc.badge.plus")
                                 if isImportingFont {
                                     Spacer()
                                     ProgressView()
@@ -326,7 +326,7 @@ struct MobileReaderSettingsView: View {
                     } header: {
                         Text("小说字体")
                     } footer: {
-                        Text("从「文件」或 iCloud 云盘直接载入 .otf（兼容 .ttf / .ttc）字体文件，载入后立即生效并在重启后保留。")
+                        Text("从「文件」或 iCloud 云盘选择 .otf、.ttf 字体或 .ttc、.otc 字体集。载入后立即生效，重启后保留。")
                     }
                 }
             }
