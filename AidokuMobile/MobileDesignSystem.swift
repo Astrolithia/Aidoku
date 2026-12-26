@@ -126,7 +126,7 @@ struct ShioriPastelTone: Equatable {
 
     static func forSource(id: String, name: String = "") -> ShioriPastelTone {
         let token = (id + " " + name).lowercased()
-        if token.contains("copy") || token.contains("拷贝") { return .amber }
+        if token.contains("copy") || token.contains("拷贝") || token.contains("拷貝") { return .amber }
         if token.contains("wenku") || token.contains("文库") || token.contains("novel") || token.contains("轻小说") {
             if token.contains("bili") || token.contains("哔哩") { return .green }
             return .indigo

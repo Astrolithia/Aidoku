@@ -17,32 +17,52 @@ struct MobileSourceContentView: View {
         let links: [HomeLink]
         let listing: AidokuMacRunner.Listing?
         let bannerAspect: CGFloat?
+        let bannerAutoScroll: TimeInterval?
         let featured: [AidokuMacRunner.Manga]?
+        let featuredAutoScroll: TimeInterval?
+        let isRanking: Bool
 
         init?(id: Int, component: AidokuMacRunner.HomeComponent) {
             self.id = id
             title = component.title
             subtitle = component.subtitle
             switch component.value {
-            case .imageScroller(let images, _, let width, let height):
+            case .imageScroller(let images, let interval, let width, let height):
                 links = images
                 listing = nil
                 featured = nil
+                featuredAutoScroll = nil
+                bannerAutoScroll = interval
+                isRanking = false
                 if let width, let height, width > 0, height > 0 {
-                    bannerAspect = min(max(CGFloat(width) / CGFloat(height), 1.4), 3.0)
+                    bannerAspect = min(max(CGFloat(width) / CGFloat(height), 1.5), 2.25)
                 } else {
-                    bannerAspect = 2.0
+                    bannerAspect = 1.9
                 }
-            case .bigScroller(let entries, _):
+            case .bigScroller(let entries, let interval):
                 links = []
                 listing = nil
                 bannerAspect = nil
+                bannerAutoScroll = nil
                 featured = entries
-            case .scroller(let entries, let destination), .mangaList(_, _, let entries, let destination):
+                featuredAutoScroll = interval
+                isRanking = false
+            case .scroller(let entries, let destination):
                 links = entries
                 listing = destination
                 bannerAspect = nil
+                bannerAutoScroll = nil
                 featured = nil
+                featuredAutoScroll = nil
+                isRanking = false
+            case .mangaList(let ranking, _, let entries, let destination):
+                links = entries
+                listing = destination
+                bannerAspect = nil
+                bannerAutoScroll = nil
+                featured = nil
+                featuredAutoScroll = nil
+                isRanking = ranking
             case .mangaChapterList(_, let entries, let destination):
                 links = entries.map { item in
                     var link = item.manga.intoLink()
@@ -51,12 +71,18 @@ struct MobileSourceContentView: View {
                 }
                 listing = destination
                 bannerAspect = nil
+                bannerAutoScroll = nil
                 featured = nil
+                featuredAutoScroll = nil
+                isRanking = false
             case .links(let entries):
                 links = entries
                 listing = nil
                 bannerAspect = nil
+                bannerAutoScroll = nil
                 featured = nil
+                featuredAutoScroll = nil
+                isRanking = false
             case .filters:
                 return nil
             }
@@ -67,6 +93,7 @@ struct MobileSourceContentView: View {
     let loaded: LoadedCommunitySource
     var initialSearchSeed: CommunitySourceSearchSeed<AidokuMacRunner.Manga>?
 
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
     @ObservedObject private var session: CommunitySourceSession
     @State private var mode: Mode
@@ -167,7 +194,7 @@ struct MobileSourceContentView: View {
                 Button("去登录") { showsSettings = true }
                     .font(.footnote.weight(.semibold))
             }
-            .padding(.horizontal)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(Color.orange.opacity(0.12))
         }
@@ -196,7 +223,7 @@ struct MobileSourceContentView: View {
                     }
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
     }
@@ -216,13 +243,15 @@ struct MobileSourceContentView: View {
                         filterOverrides = [:]
                         Task { await reloadResults() }
                     }
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 10)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                    .background(Capsule().fill(ShioriTheme.softCrimsonFill(for: colorScheme)))
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, 16)
             .padding(.bottom, 8)
         }
     }
@@ -299,11 +328,18 @@ struct MobileSourceContentView: View {
             Image(systemName: "chevron.down")
                 .font(.caption2)
         }
-        .font(.caption.weight(active ? .semibold : .regular))
-        .padding(.horizontal, 10)
+        .font(.caption.weight(active ? .semibold : .medium))
+        .padding(.horizontal, 11)
         .padding(.vertical, 6)
-        .background(Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)))
         .foregroundStyle(active ? Color.accentColor : Color.primary)
+        .background(
+            Capsule()
+                .fill(active ? ShioriTheme.softCrimsonFill(for: colorScheme) : ShioriTheme.card)
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(active ? Color.clear : ShioriTheme.cardBorder(for: colorScheme), lineWidth: 0.5)
+        )
     }
 
     private func applySort(_ id: String, index: Int, ascending: Bool, defaultIndex: Int, defaultAscending: Bool) {
@@ -346,12 +382,13 @@ struct MobileSourceContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
+                    LazyVStack(alignment: .leading, spacing: 22) {
                         ForEach(shelves) { shelf in
                             homeShelfView(shelf)
                         }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
                 }
                 .refreshable { await loadHome() }
             }
@@ -362,12 +399,13 @@ struct MobileSourceContentView: View {
     }
 
     private func homeShelfView(_ shelf: HomeShelf) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if let title = shelf.title, !title.isEmpty {
-                HStack {
+                HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.headline)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
                         if let subtitle = shelf.subtitle, !subtitle.isEmpty {
                             Text(subtitle)
                                 .font(.caption)
@@ -376,77 +414,60 @@ struct MobileSourceContentView: View {
                     }
                     Spacer()
                     if let listing = shelf.listing {
-                        Button("查看全部") {
+                        Button {
                             openListing(listing)
-                        }
-                        .font(.subheadline)
-                    }
-                }
-                .padding(.horizontal)
-            }
-
-            if let featured = shelf.featured {
-                TabView {
-                    ForEach(featured.indices, id: \.self) { index in
-                        let manga = featured[index]
-                        NavigationLink {
-                            MobileMangaDetailView(
-                                sourceID: loaded.source.key,
-                                sourceName: loaded.source.name,
-                                manga: manga,
-                                preloadedSource: loaded
-                            )
                         } label: {
-                            HStack(spacing: 14) {
-                                CommunityMangaCover(
-                                    cover: manga.cover,
-                                    cornerRadius: 10,
-                                    placeholderFont: .title2,
-                                    workID: .init(sourceID: loaded.source.key, mangaKey: manga.key),
-                                    fallbackCover: CommunityWenkuCover.canonical(sourceID: loaded.source.key, mangaKey: manga.key)?.absoluteString
-                                )
-                                .frame(width: 96, height: 144)
-
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(CommunityMangaTitle.cleaned(manga.title, sourceID: loaded.source.key))
-                                        .font(.headline)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    if let desc = manga.description, !desc.isEmpty {
-                                        Text(desc)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(4)
-                                            .multilineTextAlignment(.leading)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                Spacer(minLength: 0)
+                            HStack(spacing: 3) {
+                                Text("查看全部")
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
                             }
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.1)))
-                            .padding(.horizontal)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
+                            )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .automatic))
-                .frame(height: 186)
+                .padding(.horizontal, 16)
+            }
+
+            if let featured = shelf.featured {
+                MobileHomeFeaturedCarousel(
+                    loaded: loaded,
+                    entries: featured,
+                    autoScrollInterval: shelf.featuredAutoScroll
+                )
+            } else if let bannerAspect = shelf.bannerAspect {
+                MobileHomeBannerCarousel(
+                    loaded: loaded,
+                    links: shelf.links,
+                    bannerAspect: bannerAspect,
+                    autoScrollInterval: shelf.bannerAutoScroll,
+                    onListing: { openListing($0) }
+                )
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(shelf.links.indices, id: \.self) { index in
-                            homeLinkTile(shelf.links[index], bannerAspect: shelf.bannerAspect)
+                            let rank = shelf.isRanking ? (index + 1) : nil
+                            homeMangaCardLink(shelf.links[index], rank: rank)
                         }
                     }
-                    .padding(.horizontal)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 2)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func homeLinkTile(_ link: HomeLink, bannerAspect: CGFloat?) -> some View {
+    private func homeMangaCardLink(_ link: HomeLink, rank: Int?) -> some View {
         switch link.value {
         case .manga(let manga):
             NavigationLink {
@@ -457,46 +478,97 @@ struct MobileSourceContentView: View {
                     preloadedSource: loaded
                 )
             } label: {
-                homeLinkVisual(link, workKey: manga.key, bannerAspect: bannerAspect)
+                homeMangaCardTray(link, workKey: manga.key, rank: rank)
             }
             .buttonStyle(.plain)
         case .listing(let listing):
             Button {
                 openListing(listing)
             } label: {
-                homeLinkVisual(link, workKey: nil, bannerAspect: bannerAspect)
+                homeMangaCardTray(link, workKey: nil, rank: rank)
             }
             .buttonStyle(.plain)
-        default:
-            homeLinkVisual(link, workKey: nil, bannerAspect: bannerAspect)
+        case .url(let address):
+            if let url = Self.validWebURL(address) {
+                Link(destination: url) {
+                    homeMangaCardTray(link, workKey: nil, rank: rank)
+                }
+                .buttonStyle(.plain)
+            } else {
+                homeMangaCardTray(link, workKey: nil, rank: rank)
+            }
+        case nil:
+            homeMangaCardTray(link, workKey: nil, rank: rank)
         }
     }
 
-    @ViewBuilder
-    private func homeLinkVisual(_ link: HomeLink, workKey: String?, bannerAspect: CGFloat?) -> some View {
-        let fallback = workKey.flatMap { CommunityWenkuCover.canonical(sourceID: loaded.source.key, mangaKey: $0)?.absoluteString }
+    /// Concept C white card tray matching `MobileLibraryView` book cards.
+    private func homeMangaCardTray(_ link: HomeLink, workKey: String?, rank: Int?) -> some View {
+        let fallback = workKey.flatMap {
+            CommunityWenkuCover.canonical(sourceID: loaded.source.key, mangaKey: $0)?.absoluteString
+        }
         let workID = workKey.map { CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: $0) }
-        if let bannerAspect {
-            let width = 104 * bannerAspect
-            CommunityMangaCover(cover: link.imageUrl, cornerRadius: 10, workID: workID, fallbackCover: fallback)
-                .frame(width: width, height: 104)
-        } else {
-            VStack(alignment: .leading, spacing: 5) {
-                CommunityMangaCover(cover: link.imageUrl, cornerRadius: 8, placeholderFont: .title3, workID: workID, fallbackCover: fallback)
-                    .frame(width: 104, height: 156)
-                Text(CommunityMangaTitle.cleaned(link.title, sourceID: loaded.source.key))
-                    .font(.caption.weight(.medium))
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
-                if let subtitle = link.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        let isSaved = workID.map { library.contains($0) } ?? false
+        let cleanedTitle = CommunityMangaTitle.cleaned(link.title, sourceID: loaded.source.key)
+        let subtitle = link.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                CommunityMangaCover(
+                    cover: link.imageUrl,
+                    cornerRadius: 11,
+                    placeholderFont: .title3,
+                    workID: workID,
+                    fallbackCover: fallback
+                )
+
+                VStack {
+                    HStack {
+                        if let rank {
+                            ShioriCornerBadge(
+                                text: "TOP \(rank)",
+                                style: rank <= 3 ? .crimson : .darkGlass
+                            )
+                        }
+                        Spacer(minLength: 4)
+                        if isSaved {
+                            ShioriCornerBadge(text: "已在书库", style: .crimson)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(6)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(cleanedTitle.isEmpty ? loaded.source.name : cleanedTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 5) {
+                    ShioriTagPill(
+                        text: loaded.source.name,
+                        tone: .forSource(id: loaded.source.key, name: loaded.source.name)
+                    )
+
+                    Spacer(minLength: 2)
+
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            .frame(width: 104, alignment: .leading)
+            .padding(.horizontal, 2)
+            .padding(.bottom, 2)
         }
+        .padding(7)
+        .frame(width: 152, alignment: .leading)
+        .shioriCardTray(cornerRadius: 17)
     }
 
     @ViewBuilder
@@ -619,17 +691,7 @@ struct MobileSourceContentView: View {
                   let bundled = try? JSONDecoder().decode([AidokuMacRunner.Filter].self, from: data) {
             searchFilters = bundled.compactMap(CommunityBrowseFilter.init)
         }
-
-        if initialSearchSeed != nil { return }
-        if mode == .home {
-            await loadHome()
-        } else if let first = listings.first {
-            activeListing = first
-            mode = .listing(first.id)
-            await reloadResults()
-        } else {
-            await reloadResults()
-        }
+        await reloadActiveView()
     }
 
     private func reloadActiveView() async {
@@ -686,6 +748,418 @@ struct MobileSourceContentView: View {
         } catch {
             guard !MobileCancellation.isCancelled(error), loadToken == token else { return }
             pageError = error.localizedDescription
+        }
+    }
+
+    fileprivate static func validWebURL(_ address: String?) -> URL? {
+        guard let address, let url = URL(string: address), url.host != nil,
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return nil }
+        return url
+    }
+}
+
+// MARK: - Top Landscape Image Scroller Carousel (CopyManga / Zaimanhua Hero Banners)
+
+private struct MobileHomeBannerCarousel: View {
+    let loaded: LoadedCommunitySource
+    let links: [AidokuMacRunner.HomeComponent.Value.Link]
+    let bannerAspect: CGFloat
+    let autoScrollInterval: TimeInterval?
+    let onListing: (AidokuMacRunner.Listing) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var currentPage: Int? = 0
+    @State private var isUserScrolling = false
+    @State private var containerWidth: CGFloat = 393
+
+    private var activeIndex: Int {
+        min(max(currentPage ?? 0, 0), max(0, links.count - 1))
+    }
+
+    var body: some View {
+        let horizontalMargin: CGFloat = 16
+        let peekGap: CGFloat = links.count > 1 ? 24 : 0
+        let cardWidth = max(220, containerWidth - horizontalMargin * 2 - peekGap)
+        let innerWidth = max(180, cardWidth - 12)
+        let innerHeight = round(innerWidth / bannerAspect)
+        let cardHeight = innerHeight + 12
+
+        VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(links.indices, id: \.self) { index in
+                        bannerDestination(
+                            links[index],
+                            innerWidth: innerWidth,
+                            innerHeight: innerHeight
+                        )
+                        .frame(width: cardWidth, height: cardHeight)
+                        .id(index)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, horizontalMargin)
+                .padding(.vertical, 3)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $currentPage, anchor: .leading)
+            .onScrollPhaseChange { _, phase in
+                isUserScrolling = phase.isScrolling
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                if newWidth > 0 { containerWidth = newWidth }
+            }
+
+            if links.count > 1 {
+                MobileCarouselPageDots(count: links.count, activeIndex: activeIndex) { index in
+                    withAnimation(.snappy(duration: 0.25)) {
+                        currentPage = index
+                    }
+                }
+            }
+        }
+        .task(id: "\(activeIndex)-\(isUserScrolling)") {
+            guard !reduceMotion, !isUserScrolling, links.count > 1,
+                  let raw = autoScrollInterval, raw.isFinite, raw > 0 else { return }
+            let delay = min(max(raw, 3.5), 60)
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, !isUserScrolling else { return }
+            withAnimation(.snappy(duration: 0.3)) {
+                currentPage = (activeIndex + 1) % links.count
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bannerDestination(
+        _ link: AidokuMacRunner.HomeComponent.Value.Link,
+        innerWidth: CGFloat,
+        innerHeight: CGFloat
+    ) -> some View {
+        switch link.value {
+        case .manga(let manga):
+            NavigationLink {
+                MobileMangaDetailView(
+                    sourceID: loaded.source.key,
+                    sourceName: loaded.source.name,
+                    manga: manga,
+                    preloadedSource: loaded
+                )
+            } label: {
+                bannerCardBody(link, innerWidth: innerWidth, innerHeight: innerHeight)
+            }
+            .buttonStyle(.plain)
+        case .listing(let listing):
+            Button {
+                onListing(listing)
+            } label: {
+                bannerCardBody(link, innerWidth: innerWidth, innerHeight: innerHeight)
+            }
+            .buttonStyle(.plain)
+        case .url(let address):
+            if let url = MobileSourceContentView.validWebURL(address) {
+                Link(destination: url) {
+                    bannerCardBody(link, innerWidth: innerWidth, innerHeight: innerHeight)
+                }
+                .buttonStyle(.plain)
+            } else {
+                bannerCardBody(link, innerWidth: innerWidth, innerHeight: innerHeight)
+            }
+        case nil:
+            bannerCardBody(link, innerWidth: innerWidth, innerHeight: innerHeight)
+        }
+    }
+
+    private func bannerCardBody(
+        _ link: AidokuMacRunner.HomeComponent.Value.Link,
+        innerWidth: CGFloat,
+        innerHeight: CGFloat
+    ) -> some View {
+        let title = link.title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return ZStack(alignment: .bottomLeading) {
+            MobileLandscapeBannerImage(
+                urlString: link.imageUrl,
+                width: innerWidth,
+                height: innerHeight,
+                cornerRadius: 13
+            )
+
+            if !title.isEmpty {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.68)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(width: innerWidth, height: min(56, innerHeight * 0.45))
+                .allowsHitTesting(false)
+
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if link.value != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 9)
+                .frame(width: innerWidth)
+            }
+        }
+        .frame(width: innerWidth, height: innerHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .padding(6)
+        .shioriCardTray(cornerRadius: 18)
+    }
+}
+
+private struct MobileLandscapeBannerImage: View {
+    let urlString: String?
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    private var resolvedURL: URL? {
+        CommunityImageURL.coverAddress(urlString)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let loader = CommunityCoverImages.shared
+
+        shape
+            .fill(.quaternary)
+            .frame(width: width, height: height)
+            .overlay {
+                if let url = resolvedURL, let cgImage = image ?? loader.cached(url) {
+                    Image(decorative: cgImage, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: height)
+                        .clipped()
+                } else if failed || resolvedURL == nil {
+                    Image(systemName: "photo")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .clipShape(shape)
+            .task(id: resolvedURL) {
+                guard image == nil, let url = resolvedURL else { return }
+                if let cached = loader.cached(url) {
+                    image = cached
+                    return
+                }
+                let loadedImage = await loader.load(url)
+                guard !Task.isCancelled else { return }
+                if let loadedImage {
+                    image = loadedImage
+                } else {
+                    failed = true
+                }
+            }
+    }
+}
+
+// MARK: - Featured BigScroller Carousel (Zaimanhua / Wenku8 Featured Recommendations)
+
+private struct MobileHomeFeaturedCarousel: View {
+    let loaded: LoadedCommunitySource
+    let entries: [AidokuMacRunner.Manga]
+    let autoScrollInterval: TimeInterval?
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var library: CommunityLibrary
+    @State private var currentPage: Int? = 0
+    @State private var isUserScrolling = false
+
+    private var activeIndex: Int {
+        min(max(currentPage ?? 0, 0), max(0, entries.count - 1))
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            GeometryReader { proxy in
+                let horizontalMargin: CGFloat = 16
+                let peekGap: CGFloat = entries.count > 1 ? 22 : 0
+                let cardWidth = max(240, proxy.size.width - horizontalMargin * 2 - peekGap)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(entries.indices, id: \.self) { index in
+                            featuredCard(entries[index])
+                                .frame(width: cardWidth, height: 162)
+                                .id(index)
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.horizontal, horizontalMargin)
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $currentPage, anchor: .leading)
+                .onScrollPhaseChange { _, phase in
+                    isUserScrolling = phase.isScrolling
+                }
+            }
+            .frame(height: 166)
+
+            if entries.count > 1 {
+                MobileCarouselPageDots(count: entries.count, activeIndex: activeIndex) { index in
+                    withAnimation(.snappy(duration: 0.25)) {
+                        currentPage = index
+                    }
+                }
+            }
+        }
+        .task(id: "\(activeIndex)-\(isUserScrolling)") {
+            guard !reduceMotion, !isUserScrolling, entries.count > 1,
+                  let raw = autoScrollInterval, raw.isFinite, raw > 0 else { return }
+            let delay = min(max(raw, 4), 60)
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, !isUserScrolling else { return }
+            withAnimation(.snappy(duration: 0.3)) {
+                currentPage = (activeIndex + 1) % entries.count
+            }
+        }
+    }
+
+    private func featuredCard(_ manga: AidokuMacRunner.Manga) -> some View {
+        let workID = CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: manga.key)
+        let isSaved = library.contains(workID)
+        let authors = CommunityMangaTags.displayNames(manga.authors)
+        let tags = CommunityMangaTags.displayNames(manga.tags)
+        let synopsis = manga.description?
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return NavigationLink {
+            MobileMangaDetailView(
+                sourceID: loaded.source.key,
+                sourceName: loaded.source.name,
+                manga: manga,
+                preloadedSource: loaded
+            )
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack(alignment: .topTrailing) {
+                    CommunityMangaCover(
+                        cover: manga.cover,
+                        cornerRadius: 11,
+                        placeholderFont: .title3,
+                        workID: workID,
+                        fallbackCover: CommunityWenkuCover.canonical(
+                            sourceID: loaded.source.key,
+                            mangaKey: manga.key
+                        )?.absoluteString
+                    )
+                    .frame(width: 92, height: 138)
+
+                    if isSaved {
+                        ShioriCornerBadge(text: "已收", style: .crimson)
+                            .padding(5)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(CommunityMangaTitle.cleaned(manga.title, sourceID: loaded.source.key))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if !authors.isEmpty {
+                        Text(authors.joined(separator: " · "))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if let synopsis, !synopsis.isEmpty {
+                        Text(synopsis)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(authors.isEmpty ? 3 : 2)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 6) {
+                        ShioriTagPill(
+                            text: loaded.source.name,
+                            tone: .forSource(id: loaded.source.key, name: loaded.source.name)
+                        )
+                        if let firstTag = tags.first {
+                            ShioriTagPill(text: firstTag, tone: .slate)
+                        }
+                        Spacer(minLength: 4)
+                        ZStack {
+                            Circle()
+                                .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
+                                .frame(width: 24, height: 24)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: 138, alignment: .topLeading)
+            }
+            .padding(12)
+            .shioriCardTray(cornerRadius: 18)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MobileCarouselPageDots: View {
+    let count: Int
+    let activeIndex: Int
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<min(count, 10), id: \.self) { index in
+                Button {
+                    onSelect(index)
+                } label: {
+                    Capsule()
+                        .fill(index == activeIndex ? Color.accentColor : Color.secondary.opacity(0.28))
+                        .frame(width: index == activeIndex ? 16 : 6, height: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("第 \(index + 1) 项")
+            }
+            if count > 10 {
+                Text("\(activeIndex + 1)/\(count)")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            }
         }
     }
 }
