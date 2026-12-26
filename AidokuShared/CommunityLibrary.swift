@@ -68,6 +68,7 @@ struct CommunityLibraryEntry: Codable, Identifiable {
 
 @MainActor
 final class CommunityLibrary: ObservableObject {
+    let coverRepairs = CommunityCoverRepairs()
     @Published private(set) var entries: [CommunityLibraryEntry] = []
     @Published private(set) var categoryIndex = CommunityLibraryCategories()
     private(set) var loadError: Error?

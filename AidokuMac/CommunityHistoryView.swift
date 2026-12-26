@@ -44,7 +44,9 @@ struct CommunityHistoryView: View {
                 Task { await open(entry) }
             } label: {
                 HStack(spacing: 10) {
-                    CommunityMangaThumbnail(cover: entry.manga.cover)
+                    CommunityLibraryCover(entry: entry.manga, isHistory: true, cornerRadius: 5, placeholderFont: .callout)
+                        .frame(width: 40, height: 60)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.manga.title).lineLimit(2)
                         Text("\(entry.chapterTitle) · \(entry.manga.sourceName)")

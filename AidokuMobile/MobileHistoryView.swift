@@ -35,12 +35,7 @@ struct MobileHistoryView: View {
                             )
                         } label: {
                             HStack(spacing: 12) {
-                                CommunityMangaCover(
-                                    cover: entry.manga.cover,
-                                    cornerRadius: 6,
-                                    placeholderFont: .callout,
-                                    workID: entry.manga.id
-                                )
+                                CommunityLibraryCover(entry: entry.manga, isHistory: true, cornerRadius: 6, placeholderFont: .callout)
                                 .frame(width: 48, height: 72)
 
                                 VStack(alignment: .leading, spacing: 4) {

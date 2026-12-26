@@ -513,7 +513,7 @@ struct CommunityLibraryView: View {
             selection = Selection(entry: entry, showsLatestUpdates: chapterFilter == .latestUpdates)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                CommunityMangaCover(cover: entry.cover, workID: entry.id)
+                CommunityLibraryCover(entry: entry)
                     .accessibilityHidden(true)
                     .overlay(alignment: .topLeading) {
                         if badgeCount > 0 && !unavailable {

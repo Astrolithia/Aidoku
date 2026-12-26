@@ -23,6 +23,7 @@
 ## 数据与恢复
 
 - 同步图源收藏（图源 ID + 作品 key）、普通分类及归属、章节已读与未读、页码、小说 UTF-16 位置和收藏作品最近 100 条历史。两端分开安装所需图源。保留本机现有书名、封面和排序；不传输封面、作品 URL、下载、本地书架、图源包、网站会话或凭据。未收藏历史留在本机并优先占用本机历史容量。取消收藏不清除本机原有阅读数据。
+- 封面地址和图片仍不经 WebDAV。已同步或新导入的收藏显示在书库或历史列表时，如果本机缺少封面，客户端只向已安装的对应图源请求作品详情，不请求章节或改变新章状态。仅保存相同图源和作品 ID 返回的有效封面地址，不覆盖本机图片。未安装图源或需要登录时，请先完成安装或登录，再返回列表。请求失败后有 30 秒冷却期。
 - 服务器文件为 `AidokuSync-v1.plist`，二进制 plist（上限 16 MiB），**不是端到端加密**，服务方可以读到书名、图源键、章节标识、分类和阅读记录。不要放进公开共享目录。普通服务每次实际上传前用单独的随机 `AidokuProbe-*.tmp` 验证条件写入；中断可能遗留仅含随机值的探测文件，确认没有客户端正在同步时可删除。测试连接成功不代表具备安全写入能力。
 - 按上次成功基线进行记录级三方合并，传输整个协议文件而非 `.aib`。本机无变化的记录跟随云端。删除用墓碑标识；同名新分类合并，分类成员独立增减，冲突改名需先手动解决。章节按阅读时间而非上传时间比较，两端都有修改时同时间优先云端。已知总页数的未完成漫画需实际页数匹配才续读。请保持两端系统时间准确。
 - 写入前验证本机未变；常规路径首建使用 `If-None-Match: *`，更新必须匹配强 ETag；坚果云还可使用上文经验证的排他锁。成功后回读核对。若本机发生变化或请求超时，云端可能已写入，本机不会用旧预览覆盖新修改；重新同步会从服务器重读。应用到非空本机前先用 #11 保存安全副本。跨设备和跨本地存储不是单个事务，故障后应先比较两端和副本，不要随意删除远端文件。
@@ -45,7 +46,29 @@
 )
 ```
 
+使用已构建的 Mac Release 依赖，在临时目录中验证同步导入、缺图查询、并发修改与重启保存（按本机缓存路径调整）：
+
+```zsh
+(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  p="$HOME/Library/Caches/AidokuMac-dmg/DerivedData/Build/Products/Release"
+  m="$p/../../Intermediates.noindex/GeneratedModuleMaps"
+  xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
+    AidokuShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
+    AidokuShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift AidokuShared/WebDAVMerge.swift \
+    AidokuShared/Community{Library,WorkRecovery,ImageURL,MangaTitle,CoverRepairs}.swift Tests/CommunityCoverRepairChecks.swift \
+    -I "$p" -Xcc -I"$HOME/Developer/AidokuMacBuild/SourcePackages/checkouts/Wasm3/Sources/wasm3-c/include" \
+    -Xcc -fmodule-map-file="$m/wasm3-c.modulemap" -Xcc -fmodule-map-file="$m/wasm3-support.modulemap" \
+    "$p"/{AidokuMacRunner,SwiftSoup,Wasm3,wasm3-c,wasm3-support}.o -o "$tmp/check"
+  "$tmp/check"
+)
+```
+
 ## 真机验收（均待执行）
+
+- [ ] 两端安装对应图源，已有和新同步的缺图收藏均无需打开详情，在书库与历史中可直接加载封面。核对自定义封面不变，重启后仍能显示。
 
 - [ ] Mac：隔离目录，先取消预览，确认没有上传；重新确认后检查文件、钥匙串、关闭和重启；多窗口不能重复上传。
 - [ ] iPhone：用侧载签名验证钥匙串重启可读，首次空库合并、后台再前台、阅读退出、未读标记与安全副本。断开后云端保留，重新连接需要输入密码。

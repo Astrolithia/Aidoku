@@ -268,12 +268,7 @@ struct MobileLibraryView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                CommunityMangaCover(
-                    cover: entry.cover,
-                    cornerRadius: 10,
-                    placeholderFont: .title2,
-                    workID: entry.id
-                )
+                CommunityLibraryCover(entry: entry, cornerRadius: 10, placeholderFont: .title2)
 
                 VStack(alignment: .trailing, spacing: 4) {
                     if isUnavailable {
