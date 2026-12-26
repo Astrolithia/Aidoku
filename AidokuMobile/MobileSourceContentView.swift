@@ -772,56 +772,53 @@ private struct MobileHomeBannerCarousel: View {
     @State private var isUserScrolling = false
     @State private var containerWidth: CGFloat = 393
 
-    private var activeIndex: Int {
-        min(max(currentPage ?? 0, 0), max(0, links.count - 1))
-    }
-
     var body: some View {
-        let horizontalMargin: CGFloat = 16
-        let peekGap: CGFloat = links.count > 1 ? 24 : 0
-        let cardWidth = max(220, containerWidth - horizontalMargin * 2 - peekGap)
-        let innerWidth = max(180, cardWidth - 12)
-        let innerHeight = round(innerWidth / bannerAspect)
-        let cardHeight = innerHeight + 12
+        let layout = MobileBannerLayout(
+            width: containerWidth, aspect: bannerAspect, count: links.count, isPad: ShioriTheme.isPad
+        )
+        let activeIndex = min(max(currentPage ?? 0, 0), max(0, layout.positions - 1))
 
         VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(links.indices, id: \.self) { index in
-                        bannerDestination(
-                            links[index],
-                            innerWidth: innerWidth,
-                            innerHeight: innerHeight
-                        )
-                        .frame(width: cardWidth, height: cardHeight)
-                        .id(index)
-                    }
+            if ShioriTheme.isPad && layout.positions <= 1 {
+                HStack(spacing: MobileBannerLayout.spacing) { cards(layout) }
+                    .padding(.vertical, 3)
+                    .frame(maxWidth: .infinity)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: MobileBannerLayout.spacing) { cards(layout) }
+                        .scrollTargetLayout()
+                        .padding(.horizontal, ShioriTheme.isPad ? 0 : layout.sideMargin)
+                        .padding(.vertical, 3)
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal, horizontalMargin)
-                .padding(.vertical, 3)
-            }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $currentPage, anchor: .leading)
-            .onScrollPhaseChange { _, phase in
-                isUserScrolling = phase.isScrolling
-            }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { newWidth in
-                if newWidth > 0 { containerWidth = newWidth }
+                .contentMargins(.horizontal, ShioriTheme.isPad ? layout.sideMargin : nil, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $currentPage, anchor: .leading)
+                .onScrollPhaseChange { _, phase in
+                    isUserScrolling = phase.isScrolling
+                }
             }
 
-            if links.count > 1 {
-                MobileCarouselPageDots(count: links.count, activeIndex: activeIndex) { index in
+            if layout.positions > 1 {
+                MobileCarouselPageDots(count: layout.positions, activeIndex: activeIndex) { index in
                     withAnimation(.snappy(duration: 0.25)) {
                         currentPage = index
                     }
                 }
             }
         }
-        .task(id: "\(activeIndex)-\(isUserScrolling)") {
-            guard !reduceMotion, !isUserScrolling, links.count > 1,
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0 { containerWidth = newWidth }
+        }
+        .onChange(of: layout.positions) { _, positions in
+            if positions <= 1 { isUserScrolling = false }
+            if let currentPage, currentPage >= positions {
+                self.currentPage = max(0, positions - 1)
+            }
+        }
+        .task(id: "\(activeIndex)-\(layout.positions)-\(isUserScrolling)") {
+            guard !reduceMotion, !isUserScrolling, layout.positions > 1,
                   let raw = autoScrollInterval, raw.isFinite, raw > 0 else { return }
             let delay = min(max(raw, 3.5), 60)
             do {
@@ -831,8 +828,16 @@ private struct MobileHomeBannerCarousel: View {
             }
             guard !Task.isCancelled, !isUserScrolling else { return }
             withAnimation(.snappy(duration: 0.3)) {
-                currentPage = (activeIndex + 1) % links.count
+                currentPage = (activeIndex + 1) % layout.positions
             }
+        }
+    }
+
+    private func cards(_ layout: MobileBannerLayout) -> some View {
+        ForEach(links.indices, id: \.self) { index in
+            bannerDestination(links[index], innerWidth: layout.imageWidth, innerHeight: layout.imageHeight)
+                .frame(width: layout.cardWidth, height: layout.cardHeight)
+                .id(index)
         }
     }
 
@@ -919,7 +924,7 @@ private struct MobileHomeBannerCarousel: View {
         }
         .frame(width: innerWidth, height: innerHeight)
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .padding(6)
+        .padding(MobileBannerLayout.inset)
         .shioriCardTray(cornerRadius: 18)
     }
 }
