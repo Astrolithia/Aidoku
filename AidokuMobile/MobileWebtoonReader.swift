@@ -10,6 +10,7 @@ struct MobileWebtoonReader: View {
     let preloader: CommunityReaderPreloader
     let preloadCount: Int
     @Binding var currentIndex: Int
+    let onSaveImage: (UIImage, Int) -> Void
     let onCurrentImageChange: (UIImage?) -> Void
     let onToggleTools: () -> Void
     let onNextChapter: () -> Void
@@ -190,6 +191,12 @@ struct MobileWebtoonReader: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: width)
+                    .contextMenu {
+                        Button("保存图片", systemImage: "square.and.arrow.down") {
+                            isAutoScrolling = false
+                            onSaveImage(image, index)
+                        }
+                    }
             } else if let error = errors[index] {
                 VStack(spacing: 10) {
                     Text("第 \(index + 1) 页加载失败")

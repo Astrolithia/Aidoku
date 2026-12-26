@@ -1,4 +1,5 @@
 import AidokuMacRunner
+import Photos
 import SwiftUI
 import UIKit
 
@@ -69,7 +70,10 @@ struct MobileImmersiveReader: View {
     @State private var loadError: String?
     @State private var currentIndex = 0
     @State private var rotations: [Int: CommunityPageRotation] = [:]
+    @State private var singlePageOverrides: Set<Int> = []
     @State private var currentPageImage: UIImage?
+    @State private var savingPage = false
+    @State private var photoAccessDenied = false
     @State private var showsTools = false
     @State private var showsSettings = false
     @State private var showsChapterList = false
@@ -152,6 +156,14 @@ struct MobileImmersiveReader: View {
             let visible: ClosedRange<Int>? = (0..<count).contains(currentIndex) ? currentIndex...currentIndex : nil
             preloader.trimForMemoryPressure(keeping: visible)
         }
+        .alert("无法保存图片", isPresented: $photoAccessDenied) {
+            Button("打开设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请在系统设置中允许栞向照片添加图片。")
+        }
         .sheet(isPresented: $showsSettings) {
             MobileReaderSettingsView(
                 scope: .manga(sourceID: activeOrigin.sourceID, mangaKey: manga.key, isNovel: novelText != nil)
@@ -214,6 +226,7 @@ struct MobileImmersiveReader: View {
                         preloader: preloader,
                         preloadCount: mangaPrefs.pagesToPreload,
                         currentIndex: $currentIndex,
+                        onSaveImage: savePageImage,
                         onCurrentImageChange: { currentPageImage = $0 },
                         onToggleTools: toggleTools,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") }
@@ -235,6 +248,8 @@ struct MobileImmersiveReader: View {
                         paper: readerBackground(for: mode),
                         currentIndex: $currentIndex,
                         rotations: $rotations,
+                        singlePageOverrides: $singlePageOverrides,
+                        onSaveImage: savePageImage,
                         onCurrentImageChange: { currentPageImage = $0 },
                         onToggleTools: toggleTools,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
@@ -478,6 +493,30 @@ struct MobileImmersiveReader: View {
         }
     }
 
+    private func savePageImage(_ image: UIImage, at index: Int) {
+        guard !savingPage else { return }
+        savingPage = true
+        Task {
+            defer { savingPage = false }
+            let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            switch access {
+            case .authorized, .limited:
+                do {
+                    try await PHPhotoLibrary.shared().performChanges {
+                        PHAssetChangeRequest.creationRequestForAsset(from: image)
+                    }
+                    showEdgeNotice("第 \(index + 1) 页已保存到照片")
+                } catch {
+                    showEdgeNotice("保存图片失败，请稍后重试")
+                }
+            case .denied:
+                photoAccessDenied = true
+            default:
+                showEdgeNotice("此设备不允许向照片添加图片")
+            }
+        }
+    }
+
     private func rotateCurrentPage() {
         let next = (rotations[currentIndex] ?? .original).turnedClockwise
         rotations[currentIndex] = next == .original ? nil : next
@@ -536,6 +575,7 @@ struct MobileImmersiveReader: View {
 
         let progress = CommunityChapterProgress(sourceID: activeOrigin.sourceID, mangaKey: manga.key, chapterKey: activeChapter.key)
         rotations = progress.pageRotations
+        singlePageOverrides = progress.singlePageOverrides
 
         switch activeOrigin {
         case .local(let document, let shelfID, let groupID):

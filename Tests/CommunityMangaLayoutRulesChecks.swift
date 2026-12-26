@@ -29,6 +29,30 @@ struct CommunityMangaLayoutRulesChecks {
                    "first-page-alone and the independent exceptions coexist")
         try expect(Rules.spread(containing: 3, pageCount: 6, pairPages: false, singlePages: [], firstPageAlone: false) == 3...3,
                    "explicit single-page layout is never forced into pairs")
+        // A long press can target either side of a spread, including in RTL.
+        // Rebuilding from that page must not lose its old partner or pair a wide image.
+        for firstAlone in [false, true] {
+            let wide: Set<Int> = [5]
+            func ranges(_ marked: Set<Int>) -> [ClosedRange<Int>] {
+                (0..<9).map {
+                    Rules.spread(containing: $0, pageCount: 9, pairPages: true,
+                                 singlePages: wide.union(marked), firstPageAlone: firstAlone)
+                }
+            }
+            let original = ranges([])
+            for index in original.indices where original[index].count == 2 {
+                var marked: Set<Int> = [index]
+                let updated = ranges(marked)
+                try expect(updated[index] == index...index && updated[5] == 5...5,
+                           "the pressed page and wide art are independent singles")
+                let spreads = updated.enumerated().compactMap { $0.offset == $0.element.lowerBound ? $0.element : nil }
+                try expect(spreads.flatMap(Array.init) == Array(original.indices)
+                           && spreads.allSatisfy { range in range.allSatisfy { updated[$0] == range } },
+                           "forward and backward navigation agree and visit every page once")
+                marked.remove(index)
+                try expect(ranges(marked) == original, "unmarking restores the original pairs")
+            }
+        }
         print("Community manga layout rules checks passed")
     }
 

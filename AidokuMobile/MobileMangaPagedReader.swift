@@ -74,6 +74,8 @@ struct MobileMangaPagedReader: View {
     let paper: Color
     @Binding var currentIndex: Int
     @Binding var rotations: [Int: CommunityPageRotation]
+    @Binding var singlePageOverrides: Set<Int>
+    let onSaveImage: (UIImage, Int) -> Void
     let onCurrentImageChange: (UIImage?) -> Void
     let onToggleTools: () -> Void
     let onNextChapter: () -> Void
@@ -83,7 +85,7 @@ struct MobileMangaPagedReader: View {
     @State private var loadedImages: [Int: UIImage] = [:]
     @State private var orientedImages: [Int: UIImage] = [:]
     @State private var loadErrors: [Int: String] = [:]
-    @State private var singlePages: Set<Int> = []
+    @State private var widePages: Set<Int> = []
     // Decoding the preceding spread can reveal a wide page. Do not let that
     // regroup the live spread (or write progress) before the turn lands.
     @State private var previewSingles: Set<Int> = []
@@ -113,7 +115,7 @@ struct MobileMangaPagedReader: View {
 
             HStack(spacing: 4) {
                 ForEach(ordered, id: \.self) { index in
-                    singlePageSlot(index) { point in
+                    singlePageSlot(index, pairPages: pairPages) { point in
                         let slot: CGFloat = index == ordered.first ? 0 : 1
                         guard curl == nil else { return }
                         let x = (slot + point.x) / CGFloat(ordered.count)
@@ -188,7 +190,7 @@ struct MobileMangaPagedReader: View {
     }
 
     @ViewBuilder
-    private func singlePageSlot(_ index: Int, onTap: @escaping (CGPoint) -> Void) -> some View {
+    private func singlePageSlot(_ index: Int, pairPages: Bool, onTap: @escaping (CGPoint) -> Void) -> some View {
         if let image = orientedImages[index] ?? loadedImages[index] {
             let turn = rotations[index] ?? .original
             MobileZoomablePageView(
@@ -200,6 +202,12 @@ struct MobileMangaPagedReader: View {
                     else { zoomedPages.remove(index) }
                 }
             )
+            .contextMenu {
+                if pairPages { singlePageMenu(for: index) }
+                Button("保存图片", systemImage: "square.and.arrow.down") {
+                    onSaveImage(image, index)
+                }
+            }
             .onAppear { onCurrentImageChange(image) }
             .onChange(of: image) { _, latest in onCurrentImageChange(latest) }
         } else if let error = loadErrors[index] {
@@ -234,6 +242,34 @@ struct MobileMangaPagedReader: View {
         }
     }
 
+    @ViewBuilder
+    private func singlePageMenu(for index: Int) -> some View {
+        if singlePageOverrides.contains(index) {
+            Button("取消单独展示", systemImage: "book.pages") {
+                setSinglePage(index, enabled: false)
+            }
+        } else if widePages.contains(index) || (index == 0 && firstPageAlone) {
+            Button(widePages.contains(index) ? "宽图自动单独展示" : "首页已单独展示", systemImage: "rectangle.portrait") {}
+                .disabled(true)
+        } else {
+            Button("单独展示此页", systemImage: "rectangle.portrait") {
+                setSinglePage(index, enabled: true)
+            }
+        }
+    }
+
+    private func setSinglePage(_ index: Int, enabled: Bool) {
+        // Reflow around the pressed image, not the leading page of the old spread.
+        curl = nil
+        turn = nil
+        swipeOffset = 0
+        currentIndex = index
+        if enabled { singlePageOverrides.insert(index) }
+        else { singlePageOverrides.remove(index) }
+        CommunityChapterProgress(sourceID: pageSource.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
+            .saveSinglePageOverrides(singlePageOverrides)
+    }
+
     private func shouldPairPages(for size: CGSize) -> Bool {
         switch pagedLayout {
         case .single: false
@@ -243,9 +279,10 @@ struct MobileMangaPagedReader: View {
     }
 
     private func spread(containing index: Int, pairPages: Bool, preview: Bool = false) -> ClosedRange<Int> {
-        CommunityMangaLayoutRules.spread(
+        let singles = widePages.union(singlePageOverrides)
+        return CommunityMangaLayoutRules.spread(
             containing: min(max(index, 0), max(pageCount - 1, 0)), pageCount: pageCount,
-            pairPages: pairPages, singlePages: preview ? singlePages.union(previewSingles) : singlePages,
+            pairPages: pairPages, singlePages: preview ? singles.union(previewSingles) : singles,
             firstPageAlone: firstPageAlone
         )
     }
@@ -283,7 +320,7 @@ struct MobileMangaPagedReader: View {
         } else {
             turn = nil
         }
-        if animationStyle == .pageFlip { singlePages.formUnion(previewSingles) }
+        if animationStyle == .pageFlip { widePages.formUnion(previewSingles) }
         currentIndex = next
     }
 
@@ -319,7 +356,7 @@ struct MobileMangaPagedReader: View {
 
             guard let base = loadedImages[index] else { continue }
             if CommunityMangaLayoutRules.isWidePage(base.pixelSize) {
-                if preview { previewSingles.insert(index) } else { singlePages.insert(index) }
+                if preview { previewSingles.insert(index) } else { widePages.insert(index) }
             }
             let rotation = rotations[index] ?? .original
             if rotation == .original {
