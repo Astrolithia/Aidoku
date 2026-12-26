@@ -47,7 +47,7 @@ if [[ ${AIDOKU_CI_PACKAGING:-0} == 1 ]]; then
     # On the disposable hosted runner, trust the reviewed plugin revisions pinned in Package.resolved.
     xcode_options+=(-onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation)
 fi
-printf 'Building AidokuMac Release (%s)…\nLog: %s\n' "$revision" "$log"
+printf 'Building Shiori macOS Release (%s)…\nLog: %s\n' "$revision" "$log"
 if ! xcodebuild \
     -project Aidoku.xcodeproj -scheme AidokuMac -configuration Release \
     -destination 'platform=macOS,arch=arm64' \
@@ -58,27 +58,28 @@ if ! xcodebuild \
     fail "Xcode build failed; see $log"
 fi
 
-app="$cache/DerivedData/Build/Products/Release/AidokuMac.app"
+app="$cache/DerivedData/Build/Products/Release/Shiori.app"
 info="$app/Contents/Info.plist"
 [[ -f $info ]] || fail "could not find $app"
-version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")
+source scripts/shiori-package.sh
+check_shiori_bundle "$info" com.astrolithia.AidokuMac
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
 archs=$(xcrun lipo -archs "$app/Contents/MacOS/$executable")
 [[ $archs == arm64 ]] || fail "unexpected architecture: $archs"
 
-name="AidokuMac-$version-$revision-$archs.dmg"
+name="Shiori-$version-macOS.dmg"
 image="$work/$name"
 stage="$work/stage"
 mkdir "$stage" "$mountpoint"
-/usr/bin/ditto "$app" "$stage/AidokuMac.app"
+/usr/bin/ditto "$app" "$stage/Shiori.app"
 ln -s /Applications "$stage/Applications"
 printf 'Creating and verifying %s…\n' "$name"
-/usr/bin/hdiutil create -quiet -volname AidokuMac -srcfolder "$stage" -format UDZO "$image"
+/usr/bin/hdiutil create -quiet -volname Shiori -srcfolder "$stage" -format UDZO "$image"
 /usr/bin/hdiutil verify -quiet "$image"
 /usr/bin/hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mountpoint" "$image"
 mounted=true
 
-packaged_app="$mountpoint/AidokuMac.app"
+packaged_app="$mountpoint/Shiori.app"
 [[ $(readlink "$mountpoint/Applications") == /Applications ]] || fail 'missing Applications link'
 /usr/bin/codesign --verify --deep --strict "$packaged_app"
 /usr/bin/codesign -d --entitlements - --xml "$packaged_app" >"$work/entitlements.plist" 2>"$work/codesign.log" \
@@ -97,7 +98,6 @@ mounted=false
 pending_output=$(mktemp "$output/.aidoku-dmg.XXXXXX")
 cp -- "$image" "$pending_output"
 chmod 0644 "$pending_output"
-mv -f -- "$pending_output" "$output/$name"
-pending_output=''
+publish_shiori_package "$pending_output" "$output/$name"
 printf 'DMG: %s\n' "$output/$name"
 /usr/bin/shasum -a 256 "$output/$name"

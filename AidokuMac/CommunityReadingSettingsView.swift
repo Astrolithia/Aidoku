@@ -261,6 +261,10 @@ struct CommunityReadingSettingsView: View {
                 Text("统一导出 .aib：书架、分类和漫画进度使用 Aidoku 标准字段；小说位置、收藏作品的阅读历史和自定义封面保存在可选扩展。恢复先预览，只补缺失项。不含本地书架、下载、未收藏作品的历史或登录资料。")
             }
 
+            Section("关于") {
+                LabeledContent("名称", value: CommunityAppIdentity.displayName)
+                LabeledContent("版本", value: CommunityAppIdentity.version)
+            }
         }
         .formStyle(.grouped)
         .frame(maxWidth: 680)

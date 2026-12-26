@@ -96,7 +96,7 @@ struct ContentView: View {
             }
             .listStyle(.sidebar)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .navigationTitle("Aidoku")
+            .navigationTitle(CommunityAppIdentity.displayName)
             .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 250)
         } detail: {
             switch selection ?? .library {

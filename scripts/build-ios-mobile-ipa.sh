@@ -4,7 +4,7 @@ set -euo pipefail
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
-    printf 'Usage: %s [output-directory]\nBuild an unsigned AidokuMobile (Aidoku+) iOS IPA (default: ~/Downloads).\n' "$0"
+    printf 'Usage: %s [output-directory]\nBuild an unsigned Shiori iOS IPA (default: ~/Downloads).\n' "$0"
     exit 0
 fi
 [[ $# -le 1 ]] || fail "usage: $0 [output-directory]"
@@ -41,7 +41,7 @@ if [[ ${AIDOKU_CI_PACKAGING:-0} == 1 ]]; then
     xcode_options+=(-onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation)
 fi
 
-printf 'Building AidokuMobile Release (%s)…\nLog: %s\n' "$revision" "$log"
+printf 'Building Shiori iOS Release (%s)…\nLog: %s\n' "$revision" "$log"
 if ! xcodebuild \
     -project Aidoku.xcodeproj -scheme AidokuMobile -configuration Release \
     -destination 'generic/platform=iOS' \
@@ -53,23 +53,20 @@ if ! xcodebuild \
     fail "Xcode build failed; see $log"
 fi
 
-app="$cache/DerivedData/Build/Products/Release-iphoneos/AidokuMobile.app"
+app="$cache/DerivedData/Build/Products/Release-iphoneos/Shiori.app"
 info="$app/Info.plist"
 [[ -f $info ]] || fail "could not find $app"
 
-bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")
-[[ $bundle_id == com.astrolithia.AidokuMobile ]] || fail "unexpected bundle id: $bundle_id"
-display_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$info")
-[[ $display_name == 'Aidoku+' ]] || fail "unexpected display name: $display_name"
-version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")
+source scripts/shiori-package.sh
+check_shiori_bundle "$info" com.astrolithia.AidokuMobile
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
 archs=$(xcrun lipo -archs "$app/$executable")
 [[ $archs == arm64 ]] || fail "unexpected architecture: $archs"
 
-name="AidokuMobile-$version-$revision-$archs.ipa"
+name="Shiori-$version-iOS.ipa"
 stage="$work/Payload"
 mkdir -p "$stage"
-/usr/bin/ditto "$app" "$stage/AidokuMobile.app"
+/usr/bin/ditto "$app" "$stage/Shiori.app"
 
 archive="$work/$name"
 printf 'Packaging %s…\n' "$name"
@@ -78,12 +75,11 @@ printf 'Packaging %s…\n' "$name"
 # Verify archive structure before publishing.
 /usr/bin/unzip -tqq "$archive" || fail 'IPA zip integrity check failed'
 # Check the exact entry directly: an early grep -q exit can give unzip SIGPIPE under pipefail.
-/usr/bin/unzip -tqq "$archive" 'Payload/AidokuMobile.app/Info.plist' || fail 'missing or invalid Info.plist inside IPA'
+/usr/bin/unzip -tqq "$archive" 'Payload/Shiori.app/Info.plist' || fail 'missing or invalid Info.plist inside IPA'
 
 pending_output=$(mktemp "$output/.aidoku-ipa.XXXXXX")
 cp -- "$archive" "$pending_output"
 chmod 0644 "$pending_output"
-mv -f -- "$pending_output" "$output/$name"
-pending_output=''
+publish_shiori_package "$pending_output" "$output/$name"
 printf 'IPA: %s\n' "$output/$name"
 /usr/bin/shasum -a 256 "$output/$name"

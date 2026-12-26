@@ -15,12 +15,21 @@ typealias PlatformFont = UIFont
 #endif
 
 nonisolated enum CommunityAppIdentity {
+    static var displayName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Shiori"
+    }
+
+    static var version: String {
+        guard let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return "—" }
+        return "\(short) (\(build))"
+    }
+
+    // Keep the installed app's data and Keychain namespaces independent of its display name.
 #if os(macOS)
-    static let displayName = "AidokuMac"
     static let defaultBundleIdentifier = "com.astrolithia.AidokuMac"
     static let storageFolderName = "AidokuMac"
 #else
-    static let displayName = "Aidoku+"
     static let defaultBundleIdentifier = "com.astrolithia.AidokuMobile"
     static let storageFolderName = "AidokuMobile"
 #endif

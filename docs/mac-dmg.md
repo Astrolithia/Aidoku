@@ -1,26 +1,38 @@
-# macOS DMG 构建
+# Shiori 双端版本与构建
 
-GitHub Actions 的 **Build macOS DMG** 工作流在 `main` 的 Mac 源码、项目或打包配置有变更时自动运行。也可以打开该工作流，点击 **Run workflow** 手动重建 `main`。它使用 GitHub 的 Apple silicon `xcode-27` 托管环境，不依赖开发 Mac 在线，也不运行测试。
+## 版本规则
 
-打开成功的运行记录，在 **Artifacts** 下载 `AidokuMac-…-arm64`，解压得到 DMG 和 `SHA256SUMS.txt`。产物保留 30 天。工作流复用 `scripts/build-mac-dmg.sh`，打包 `AidokuMac` 的 Release 版本，并验证磁盘映像完整性、挂载后的 App 签名及沙盒权限。
+应用名为 Shiori（栞），两端共用仓库根目录的 `Shiori.xcconfig`。1.3.0 (4) 承接旧 Mac 版 1.2 (3) 和 iPhone 版 0.1 (1)。保留原 target、模块名、应用标识和存储目录，图标源文件为两端各自的 `AppIcon.icon`，需保持一致。不要改动原版 `Aidoku/`。
 
-这是 **Apple silicon / macOS 27+** 的临时（ad-hoc）签名包，不是 Developer ID 公证版。工作流不读取个人凭据、不自动发布 GitHub Release，也不会安装或启动 App。对外公证发布需单独配置，iOS 的 IPA 工作流不受影响。
+准备下一版时，按变更影响选择一项，**每次发布仅执行一次**，提交版本配置后从同一提交构建两端：
 
-在 Apple silicon Mac 上手动打包仍可用：
+- `./scripts/bump-shiori-version.sh patch`：兼容修复及优化，例如 1.3.1。
+- `./scripts/bump-shiori-version.sh minor`：向后兼容的新功能，例如 1.4.0。
+- `./scripts/bump-shiori-version.sh major`：不兼容变更，例如 2.0.0。
+
+构建号随以上操作自动加 1。只改一端也发布同一版本的两端安装包。重复构建不改版本，不把提交哈希拼进版本号和文件名。
+
+## 双端打包
+
+在选用 Xcode 27 的 Apple Silicon Mac 上运行：
 
 ```sh
-./scripts/build-mac-dmg.sh ~/Downloads
+out=$(mktemp -d)
+./scripts/build-mac-dmg.sh "$out"
+./scripts/build-ios-mobile-ipa.sh "$out"
+(cd "$out" && shasum -a 256 Shiori-*-macOS.dmg Shiori-*-iOS.ipa > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
 ```
 
-## 版本标签与 Release 草稿
+不传目录时输出到 ~/Downloads。已有同名异内容文件时脚本停止，测试构建用独立目录。Mac 为 arm64、macOS 27+、Ad Hoc 签名、未公证；DMG 挂载后检查签名、沙盒权限和 Applications 链接。iPhone 为 arm64、iOS 26+、未签名，需自行签名侧载。
 
-普通的 `main` 推送和手动运行仍只上传 Actions 工件。准备发版时，给 `main` 上已经包含工作流的提交打一个 `aidokumac-v…` 标签，再只推送这一个标签。标签的版本号要与 `AidokuMac` 的 `MARKETING_VERSION` 一致（`1.0` 和 `1.0.0` 视作同一版本）。例如，当前版本可用 `aidokumac-v1.0`：
+## 双端发布
 
-```sh
-git tag -a aidokumac-v1.0 -m 'AidokuMac 1.0'
-git -c core.hooksPath=/dev/null push origin refs/tags/aidokumac-v1.0
-```
+从干净提交构建并推送后，以 `shiori-v<版本>` 为唯一标签（例如 `shiori-v1.3.0`），发布标题 `Shiori v<版本>`，附双端安装包、SHA256SUMS.txt、中文更新说明、签名状态和提交号。核对标签、回下载校验，再保留 Downloads 副本；不覆盖历史文件。该标签不触发上游 AltStore 更新。
 
-标签构建完成后，Actions 会验证标签仍指向构建的提交和产物校验和，再在 **Releases** 创建草稿并附上 DMG、`SHA256SUMS.txt`。如果同一标签已经有发行版，工作流不会覆盖原文件；若附件不完整，请先检查草稿和该次构建产物。草稿不会标为仓库的 Latest，也不会触发 IPA 打包或 AltStore 更新。
+GitHub Actions 的 Build macOS DMG、Build iOS Mobile IPA 仍可手动单独验证，或随 main 的相关修改运行。单平台旧标签仅供旧流程创建草稿，不用于双端正式发版。
 
-确认安装、旧书库和 OPDS 续读没问题后，由维护者在网页上补齐说明并点 **Publish release**。工作流不代替实机验收，也不执行 Apple 公证。
+## 从旧版升级
+
+- Mac：退出 AidokuMac，复制 Shiori.app 到「应用程序」。新旧文件名不同，不会自动替换；请勿同时运行。确认新应用可以访问书库后再移除旧 App，不要清理容器。
+- iPhone：沿用原签名身份和实际 Bundle ID 覆盖安装，不要先卸载。若签名工具为新应用分配不同标识，先停止安装，检查设置并备份。
+- 保留 WebDAV 的目录及文件名，沿用原有 .aib 备份格式。真实设备上的授权与数据保留仍需安装后核对。

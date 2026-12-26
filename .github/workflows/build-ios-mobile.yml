@@ -11,6 +11,8 @@ on:
       - 'AidokuShared/**'
       - 'AidokuMobile-Info.plist'
       - 'Aidoku.xcodeproj/**'
+      - 'Shiori.xcconfig'
+      - 'scripts/shiori-package.sh'
       - 'scripts/build-ios-mobile-ipa.sh'
 
 permissions:
@@ -81,7 +83,7 @@ jobs:
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf 'iOS SDK: %s\n' "$sdk"
           if [[ ${sdk%%.*} -lt 26 ]]; then
-            echo '::error::AidokuMobile requires the iOS 26 SDK or later.'
+            echo '::error::Shiori requires the iOS 26 SDK or later.'
             exit 1
           fi
 
@@ -95,15 +97,15 @@ jobs:
           ./scripts/build-ios-mobile-ipa.sh "$output"
           cd "$output"
           shopt -s nullglob
-          archives=(AidokuMobile-*-arm64.ipa)
+          archives=(Shiori-*-iOS.ipa)
           if [[ ${#archives[@]} -ne 1 ]]; then
-            echo '::error::Expected one AidokuMobile IPA.'
+            echo '::error::Expected one Shiori IPA.'
             exit 1
           fi
           revision=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
-            app_version=${archives[0]#AidokuMobile-}
-            app_version=${app_version%-${revision:0:8}-arm64.ipa}
+            app_version=${archives[0]#Shiori-}
+            app_version=${app_version%-iOS.ipa}
             release_version=${GITHUB_REF_NAME#aidokumobile-v}
             release_version=${release_version%%-*}
             if [[ "$app_version" != "$release_version" && "$app_version.0" != "$release_version" && "$app_version" != "$release_version.0" ]]; then
@@ -113,7 +115,7 @@ jobs:
           fi
           /usr/bin/shasum -a 256 "${archives[0]}" > SHA256SUMS.txt
           printf 'name=%s\ncommit=%s\n' "${archives[0]%.ipa}" "$revision" >> "$GITHUB_OUTPUT"
-          printf '### Verified iOS Mobile build (Aidoku+)\n\n`%s`\n\nUnsigned IPA for sideloading (iOS 26+).\n' "${archives[0]}" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Verified iOS Mobile build (Shiori)\n\n`%s`\n\nUnsigned IPA for sideloading (iOS 26+).\n' "${archives[0]}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,7 +152,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           shopt -s nullglob
-          archives=(AidokuMobile-*-arm64.ipa)
+          archives=(Shiori-*-iOS.ipa)
           if [[ ${#archives[@]} -ne 1 || ! -f SHA256SUMS.txt ]]; then
             echo '::error::Expected one IPA and its checksum from the build job.'
             exit 1
@@ -170,8 +172,8 @@ jobs:
           fi
 
           release_version=${tag#aidokumobile-}
-          release_options=(--draft --verify-tag --latest=false --title "Aidoku+ $release_version")
+          release_options=(--draft --verify-tag --latest=false --title "Shiori $release_version")
           if [[ "$release_version" == *-* ]]; then release_options+=(--prerelease); fi
           release_url=$(gh release create "$tag" "${archives[0]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-            "${release_options[@]}" --notes 'Aidoku+ (AidokuMobile) for iOS 26+. Unsigned IPA for sideloading. Verify with SHA256SUMS.txt before installing.')
+            "${release_options[@]}" --notes 'Shiori for iOS 26+. Unsigned IPA for sideloading. Verify with SHA256SUMS.txt before installing.')
           printf '### Draft iOS release\n\n%s\n\nNothing has been published.\n' "$release_url" >> "$GITHUB_STEP_SUMMARY"

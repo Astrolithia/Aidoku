@@ -25,7 +25,7 @@ final class WebDAVSync: ObservableObject {
     var preview: DAVPlan? { pending?.plan }
     private var readers: Set<UUID> = []
     private var scheduled: Task<Void, Never>?
-    private let vault = LocalKeychainStore(service: CommunityAppIdentity.bundleIdentifier + ".webdav.v1", label: "Aidoku WebDAV")
+    private let vault = LocalKeychainStore(service: CommunityAppIdentity.bundleIdentifier + ".webdav.v1", label: "Shiori WebDAV")
     private let accountKey = "community.webdav.account.v1"
 
     private init() {

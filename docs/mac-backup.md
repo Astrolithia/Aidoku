@@ -1,6 +1,6 @@
 # 统一 Aidoku 备份（.aib）
 
-AidokuMac 与 Aidoku+（AidokuMobile）共用「设置 → 备份与恢复」。手动导出、本地定期备份及恢复前副本使用同一二进制 property list `.aib` 格式。
+Shiori 的 Mac 和 iPhone 版（原 AidokuMac 与 Aidoku+）共用「设置 → 备份与恢复」。手动导出、本地定期备份及恢复前副本使用同一二进制 property list `.aib` 格式。
 
 ## 本地副本
 

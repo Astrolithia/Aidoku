@@ -77,7 +77,7 @@ nonisolated enum CommunityBackupExport {
         let backup = Backup(
             library: library, manga: manga, history: history.isEmpty ? nil : history,
             sources: Set(library.map(\.sourceId)).sorted(), date: date, version: version,
-            name: history.isEmpty ? "AidokuMac 书库" : "AidokuMac 书库与进度",
+            name: history.isEmpty ? "Shiori 书库" : "Shiori 书库与进度",
             categories: categories.isEmpty && macExtension == nil ? nil : categories, aidokuMac: macExtension
         )
         let encoder = PropertyListEncoder()

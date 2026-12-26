@@ -37,8 +37,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		A1D0000430C6000100000001 /* AidokuMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AidokuMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		BA086E0F30C64A5C006119CA /* AidokuMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AidokuMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1D0001030C6000100000001 /* Shiori.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shiori.xcconfig; sourceTree = "<group>"; };
+		A1D0000430C6000100000001 /* Shiori.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shiori.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA086E0F30C64A5C006119CA /* Shiori.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shiori.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB1B4835277CE1920056D02C /* Aidoku.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Aidoku.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB4EEBDF27A4F5C1005081A3 /* CloudKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CloudKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS15.2.sdk/System/Library/Frameworks/CloudKit.framework; sourceTree = DEVELOPER_DIR; };
 		FBB44E722EC635620032EFBB /* AidokuTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AidokuTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -117,6 +118,7 @@
 			children = (
 				FB77CD38303A838B00DF3DA3 /* Aidoku */,
 				FBB44E732EC635620032EFBB /* AidokuTests */,
+				A1D0001030C6000100000001 /* Shiori.xcconfig */,
 				A1D0000530C6000100000001 /* AidokuShared */,
 				BA086E1030C64A5C006119CA /* AidokuMac */,
 				A1D0000630C6000100000001 /* AidokuMobile */,
@@ -133,8 +135,8 @@
 			children = (
 				FB1B4835277CE1920056D02C /* Aidoku.app */,
 				FBB44E722EC635620032EFBB /* AidokuTests.xctest */,
-				BA086E0F30C64A5C006119CA /* AidokuMac.app */,
-				A1D0000430C6000100000001 /* AidokuMobile.app */,
+				BA086E0F30C64A5C006119CA /* Shiori.app */,
+				A1D0000430C6000100000001 /* Shiori.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -179,8 +181,8 @@
 				A1D0001230C6000100000001 /* AidokuMacRunner */,
 				A1D0001330C6000100000001 /* SwiftSoup */,
 			);
-			productName = AidokuMobile;
-			productReference = A1D0000430C6000100000001 /* AidokuMobile.app */;
+			productName = Shiori;
+			productReference = A1D0000430C6000100000001 /* Shiori.app */;
 			productType = "com.apple.product-type.application";
 		};
 		BA086E0E30C64A5C006119CA /* AidokuMac */ = {
@@ -205,8 +207,8 @@
 				BA086E1C30C65ACF006119CA /* AidokuMacRunner */,
 				FB2C83982E43F074003CA85F /* SwiftSoup */,
 			);
-			productName = AidokuMac;
-			productReference = BA086E0F30C64A5C006119CA /* AidokuMac.app */;
+			productName = Shiori;
+			productReference = BA086E0F30C64A5C006119CA /* Shiori.app */;
 			productType = "com.apple.product-type.application";
 		};
 		FB1B4834277CE1920056D02C /* Aidoku */ = {
@@ -483,27 +485,24 @@
 /* Begin XCBuildConfiguration section */
 		A1D0000C30C6000100000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1D0001030C6000100000001 /* Shiori.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "AidokuMobile-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Aidoku+";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.astrolithia.AidokuMobile;
-				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -520,27 +519,24 @@
 		};
 		A1D0000D30C6000100000001 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1D0001030C6000100000001 /* Shiori.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "AidokuMobile-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Aidoku+";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.astrolithia.AidokuMobile;
-				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -556,6 +552,7 @@
 		};
 		BA086E1730C64A5E006119CA /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1D0001030C6000100000001 /* Shiori.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -563,7 +560,6 @@
 				CODE_SIGN_ENTITLEMENTS = AidokuMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = P7K85TB32X;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
@@ -589,9 +585,7 @@
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 1.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.astrolithia.AidokuMac;
-				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -606,6 +600,7 @@
 		};
 		BA086E1830C64A5E006119CA /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1D0001030C6000100000001 /* Shiori.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -613,7 +608,6 @@
 				CODE_SIGN_ENTITLEMENTS = AidokuMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = P7K85TB32X;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
@@ -639,9 +633,7 @@
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 1.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.astrolithia.AidokuMac;
-				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;

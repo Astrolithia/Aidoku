@@ -1,6 +1,6 @@
 {
   "fill": {
-    "solid": "srgb:0.12157,0.43137,0.94118,1.00000"
+    "solid": "srgb:0.83529,0.12549,0.23137,1.00000"
   },
   "groups": [
     {
@@ -8,15 +8,23 @@
         {
           "glass": true,
           "hidden": false,
-          "image-name": "Read.svg",
-          "name": "読",
+          "image-name": "Shiori.svg",
+          "name": "栞",
           "position": {
             "scale": 1,
             "translation-in-points": [
               0,
               0
             ]
-          }
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.00000,0.23922,0.34118,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
@@ -36,7 +44,7 @@
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.07843,0.22745,0.55686,1.00000"
+        "solid": "srgb:0.66275,0.06275,0.15686,1.00000"
       }
     }
   ]

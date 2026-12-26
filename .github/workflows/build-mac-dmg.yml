@@ -12,6 +12,8 @@ on:
       - 'AidokuMac-Info.plist'
       - 'AidokuMac.entitlements'
       - 'Aidoku.xcodeproj/**'
+      - 'Shiori.xcconfig'
+      - 'scripts/shiori-package.sh'
       - 'scripts/build-mac-dmg.sh'
 
 permissions:
@@ -63,7 +65,7 @@ jobs:
           xcodebuild -version
           sdk=$(xcrun --sdk macosx --show-sdk-version)
           if [[ $(uname -m) != arm64 || ${sdk%%.*} -lt 27 ]]; then
-            echo '::error::AidokuMac requires an Apple silicon runner and the macOS 27 SDK or later.'
+            echo '::error::Shiori requires an Apple silicon runner and the macOS 27 SDK or later.'
             exit 1
           fi
 
@@ -77,15 +79,15 @@ jobs:
           ./scripts/build-mac-dmg.sh "$output"
           cd "$output"
           shopt -s nullglob
-          images=(AidokuMac-*-arm64.dmg)
+          images=(Shiori-*-macOS.dmg)
           if [[ ${#images[@]} -ne 1 ]]; then
-            echo '::error::Expected one AidokuMac DMG.'
+            echo '::error::Expected one Shiori DMG.'
             exit 1
           fi
           revision=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
-            app_version=${images[0]#AidokuMac-}
-            app_version=${app_version%-${revision:0:8}-arm64.dmg}
+            app_version=${images[0]#Shiori-}
+            app_version=${app_version%-macOS.dmg}
             release_version=${GITHUB_REF_NAME#aidokumac-v}
             release_version=${release_version%%-*}
             if [[ "$app_version" != "$release_version" && "$app_version.0" != "$release_version" && "$app_version" != "$release_version.0" ]]; then
@@ -132,7 +134,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           shopt -s nullglob
-          images=(AidokuMac-*-arm64.dmg)
+          images=(Shiori-*-macOS.dmg)
           if [[ ${#images[@]} -ne 1 || ! -f SHA256SUMS.txt ]]; then
             echo '::error::Expected one DMG and its checksum from the build job.'
             exit 1
@@ -168,8 +170,8 @@ jobs:
           fi
 
           release_version=${tag#aidokumac-}
-          release_options=(--draft --verify-tag --latest=false --title "AidokuMac $release_version")
+          release_options=(--draft --verify-tag --latest=false --title "Shiori $release_version")
           if [[ "$release_version" == *-* ]]; then release_options+=(--prerelease); fi
           release_url=$(gh release create "$tag" "${images[0]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-            "${release_options[@]}" --notes 'AidokuMac for Apple silicon, macOS 27 or later. Ad-hoc signed, not notarized. Verify the DMG with SHA256SUMS.txt before installing.')
+            "${release_options[@]}" --notes 'Shiori for Apple silicon, macOS 27 or later. Ad-hoc signed, not notarized. Verify the DMG with SHA256SUMS.txt before installing.')
           printf '### Draft macOS release\n\n%s\n\nNothing has been published.\n' "$release_url" >> "$GITHUB_STEP_SUMMARY"

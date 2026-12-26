@@ -53,7 +53,7 @@ struct MobileLibraryView: View {
                 ContentUnavailableView(
                     "书库还是空的",
                     systemImage: "books.vertical",
-                    description: Text("前往「浏览」安装图源并收藏作品，或从设置中导入 AidokuMac 的 .aib 备份。")
+                    description: Text("前往「浏览」安装图源并收藏作品，或从设置中导入 Shiori 或原版 Aidoku 的 .aib 备份。")
                 )
             } else {
                 ScrollView {

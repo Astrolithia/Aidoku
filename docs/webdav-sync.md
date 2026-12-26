@@ -1,4 +1,6 @@
-# Aidoku+ 与 AidokuMac 的 WebDAV 同步（#14）
+# Shiori 双端 WebDAV 同步（#14）
+
+更名前后的客户端复用同一份 `AidokuSync-v1.plist`。升级不需要重建目录、改名或重新初始化。
 
 仅这两个客户端理解 v1 协议。原版用户请先用 `.aib` [迁移](mac-backup.md)，原版客户端不会参与同步。无需 CloudKit 容器。默认未连接，自动同步默认关闭。
 

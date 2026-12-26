@@ -56,7 +56,7 @@ if ! xcodebuild \
 fi
 
 # The project product names also apply to Swift packages, so rename only the enclosing app copy.
-app="$cache/DerivedData/Build/Products/Debug/AidokuMac.app"
+app="$cache/DerivedData/Build/Products/Debug/Shiori.app"
 staged="$work/AidokuMacAcceptance.app"
 /usr/bin/ditto "$app" "$staged"
 /usr/bin/codesign --verify --deep --strict "$staged"

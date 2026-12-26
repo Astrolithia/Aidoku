@@ -40,7 +40,7 @@ struct MobileLocalShelfView: View {
                 ContentUnavailableView {
                     Label("本地书架还是空的", systemImage: "folder.badge.plus")
                 } description: {
-                    Text("导入 CBZ / ZIP / EPUB，或通过「浏览 → OPDS」下载书籍，也可在系统「文件」App 的 Aidoku+ 目录拖入后扫描导入。")
+                    Text("导入 CBZ / ZIP / EPUB，或通过「浏览 → OPDS」下载书籍，也可在系统「文件」App 的 Shiori 目录拖入后扫描导入。")
                 } actions: {
                     Button("导入本地漫画 / EPUB", systemImage: "plus") {
                         showsImporter = true
@@ -239,7 +239,7 @@ struct MobileLocalShelfView: View {
             )
             let supported = files.filter { ["cbz", "zip", "epub"].contains($0.pathExtension.lowercased()) }
             guard !supported.isEmpty else {
-                feedback = "在「文件 → 我的 iPhone → Aidoku+」目录下未发现 CBZ / ZIP / EPUB 文件。"
+                feedback = "在「文件 → 我的 iPhone → Shiori」目录下未发现 CBZ / ZIP / EPUB 文件。"
                 return
             }
             await importURLs(supported)

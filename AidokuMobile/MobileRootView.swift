@@ -106,12 +106,6 @@ private struct MobileSettingsView: View {
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @AppStorage(CommunityLibraryStartupCheck.enabledKey) private var checksLibraryOnLaunch = false
 
-    private var appVersion: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(short) (\(build))"
-    }
-
     private var storageStatus: String {
         (try? CommunityAppStorage.root().lastPathComponent) ?? "不可用"
     }
@@ -152,7 +146,7 @@ private struct MobileSettingsView: View {
             Section("应用信息") {
                 LabeledContent("名称", value: CommunityAppIdentity.displayName)
                 LabeledContent("标识", value: CommunityAppIdentity.bundleIdentifier)
-                LabeledContent("版本", value: appVersion)
+                LabeledContent("版本", value: CommunityAppIdentity.version)
                 LabeledContent("共享存储目录", value: storageStatus)
             }
 

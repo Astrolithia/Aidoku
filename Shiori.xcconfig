@@ -1,0 +1,8 @@
+// Shared by AidokuMac and AidokuMobile only. Keep module names stable across upgrades.
+PRODUCT_NAME = Shiori
+PRODUCT_MODULE_NAME = $(TARGET_NAME)
+INFOPLIST_KEY_CFBundleDisplayName = $(PRODUCT_NAME)
+
+// One version and build number per release, not per platform or compilation.
+MARKETING_VERSION = 1.3.0
+CURRENT_PROJECT_VERSION = 4

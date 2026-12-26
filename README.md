@@ -1,4 +1,10 @@
-# Aidoku
+# Shiori · 栞
+
+[下载 Shiori（iPhone / Mac）](https://github.com/Astrolithia/Aidoku/releases/latest) · [版本与构建](docs/mac-dmg.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md)
+
+Shiori 是本分支的独立阅读器，原名 Aidoku+（iPhone）和 AidokuMac（Mac）。升级请保留旧数据，iPhone 使用原签名身份和应用标识覆盖安装，不要先卸载。下方的原版 Aidoku 截图、TestFlight 和 AltStore 链接不适用于 Shiori。
+
+## Aidoku (upstream)
 
 A free and open source manga reading application for iOS, iPadOS, and macOS.
 
@@ -34,15 +40,16 @@ We have an AltStore repo that contains the latest releases ipa. You can copy the
 
 The latest ipa file will always be available from the [releases page](https://github.com/Aidoku/Aidoku/releases). Nightly ipas are also built on each commit, but it's not recommended to use these since they may have in-progress changes that could cause issues when updating later.
 
-### Native macOS DMG (Astrolithia fork)
+### Shiori (Astrolithia fork)
 
 On an Apple silicon Mac with Xcode 27 or later selected, run from this checkout:
 
 ```sh
 ./scripts/build-mac-dmg.sh
+./scripts/build-ios-mobile-ipa.sh
 ```
 
-The script builds the `AidokuMac` Release scheme for macOS 27.0 or later and saves an `AidokuMac-<version>-<commit>-arm64.dmg` in `~/Downloads`. Pass an output directory as the only argument to save it elsewhere. A build from a working tree with uncommitted changes has `-dirty` in its filename.
+Both Release schemes use `Shiori.xcconfig`. The scripts save `Shiori-<version>-macOS.dmg` (macOS 27+) and `Shiori-<version>-iOS.ipa` (unsigned, iOS 26+) in `~/Downloads`. Pass a fresh output directory for test builds; existing files with different contents are never overwritten.
 
 The DMG contains the app and an Applications link. The app is ad-hoc signed for personal use, not notarized. The script verifies the disk image and the mounted app's signature and entitlements; it does not run the app or install anything. Xcode build output is cached in `~/Library/Caches/AidokuMac-dmg`.
 

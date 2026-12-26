@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A1D0000730C6000100000001"
-               BuildableName = "AidokuMobile.app"
+               BuildableName = "Shiori.app"
                BlueprintName = "AidokuMobile"
                ReferencedContainer = "container:Aidoku.xcodeproj">
             </BuildableReference>
@@ -45,7 +45,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A1D0000730C6000100000001"
-            BuildableName = "AidokuMobile.app"
+            BuildableName = "Shiori.app"
             BlueprintName = "AidokuMobile"
             ReferencedContainer = "container:Aidoku.xcodeproj">
          </BuildableReference>
@@ -62,7 +62,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A1D0000730C6000100000001"
-            BuildableName = "AidokuMobile.app"
+            BuildableName = "Shiori.app"
             BlueprintName = "AidokuMobile"
             ReferencedContainer = "container:Aidoku.xcodeproj">
          </BuildableReference>

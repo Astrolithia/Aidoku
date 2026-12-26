@@ -19,16 +19,14 @@ def fetch_latest_release(repo):
     try:
         response = requests.get(api_url, headers=headers)
         response.raise_for_status()
-        releases = response.json()
+        # The fork ships separate products. Never feed their unsigned IPAs to upstream AltStore.
+        releases = [r for r in response.json() if not r["draft"] and not r["prerelease"]
+                    and not r["tag_name"].startswith(("shiori-v", "aidokumac-v", "aidokumobile-v"))]
         if len(releases) == 0:
             raise ValueError("No release found.")
 
         sorted_releases = sorted(releases, key=lambda release: datetime.strptime(release["published_at"], "%Y-%m-%dT%H:%M:%SZ"), reverse=True) # Sort from newest to oldest
-        filtered_sorted_releases = list(filter(lambda release: release["draft"] == False and release["prerelease"] == False, sorted_releases)) # filter out drafts and prereleases
-        if len(filtered_sorted_releases) == 0:
-            raise ValueError("An error occured while sorting and filtering releases.")
-
-        return filtered_sorted_releases[0]
+        return sorted_releases[0]
     except requests.RequestException as e:
         print(f"Error fetching releases: {e}")
         raise

@@ -32,12 +32,12 @@ struct CommunityMacBackupControls: View {
     @State private var showsExporter = false
     @State private var showsRestore = false
     @State private var document: CommunityMacBackupDocument?
-    @State private var filename = "AidokuMac-书库备份"
+    @State private var filename = "Shiori-书库备份"
     @State private var message: String?
     @State private var failed = false
 
     var body: some View {
-        Button("导出 Aidoku 备份…", systemImage: "square.and.arrow.up") { export() }
+        Button("导出 Shiori 备份…", systemImage: "square.and.arrow.up") { export() }
             .disabled(isPreparing)
             .fileExporter(isPresented: $showsExporter, document: document, contentType: .aidokuBackup, defaultFilename: filename) { result in
                 switch result {
@@ -48,7 +48,7 @@ struct CommunityMacBackupControls: View {
             .onChange(of: showsExporter) { _, showing in if !showing { document = nil } }
             .sheet(isPresented: $showsRestore) { CommunityMacBackupRestoreView() }
         .sheet(item: $selectedCopy) { item in CommunityMacBackupRestoreView(initialURL: item.url) }
-        Button("预览并恢复 Aidoku 备份…", systemImage: "arrow.counterclockwise") { showsRestore = true }
+        Button("预览并恢复 Shiori 备份…", systemImage: "arrow.counterclockwise") { showsRestore = true }
             .disabled(isPreparing)
         CommunityLocalBackupControls { url in
             selectedCopy = CommunityLocalBackups.shared.items.first { $0.url == url }
@@ -83,7 +83,7 @@ struct CommunityMacBackupControls: View {
                     let date = DateFormatter()
                     date.locale = Locale(identifier: "en_US_POSIX")
                     date.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-                    filename = "AidokuMac-\(date.string(from: .now)).\(CommunityMacBackup.fileExtension)"
+                    filename = "Shiori-\(date.string(from: .now)).\(CommunityMacBackup.fileExtension)"
                     document = .init(data: data)
                     showsExporter = true
                 }
@@ -144,7 +144,7 @@ private struct CommunityMacBackupRestoreView: View {
     private var restoreContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("恢复 Aidoku 备份").font(.headline)
+                Text("恢复 Shiori 备份").font(.headline)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).disabled(isRestoring)
             }

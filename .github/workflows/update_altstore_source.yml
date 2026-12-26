@@ -7,7 +7,11 @@ on:
 
 jobs:
   update-source:
-    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'aidokumac-v')
+    if: >-
+      github.event_name != 'release' ||
+      (!startsWith(github.event.release.tag_name, 'aidokumac-v') &&
+       !startsWith(github.event.release.tag_name, 'aidokumobile-v') &&
+       !startsWith(github.event.release.tag_name, 'shiori-v'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

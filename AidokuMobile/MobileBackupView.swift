@@ -45,7 +45,7 @@ struct MobileBackupView: View {
 
     @State private var isExporting = false
     @State private var exportDocument: MobileAIBBackupDocument?
-    @State private var exportFilename = "AidokuPlus-backup.aib"
+    @State private var exportFilename = "Shiori-backup.aib"
     @State private var showsExporter = false
     @State private var exportMessage: String?
     @State private var exportFailed = false
@@ -85,7 +85,7 @@ struct MobileBackupView: View {
                         .foregroundStyle(exportFailed ? .red : .secondary)
                 }
             } header: {
-                Text("Aidoku+ ↔ AidokuMac 统一备份")
+                Text("Shiori · iPhone 与 Mac 统一备份")
             } footer: {
                 Text("导出的 .aib 包含书库、分类、章节进度（含小说 UTF-16 偏移）、收藏作品的阅读历史与自定义封面，不包含账号密码或离线章节。恢复始终采用无损合并，本机已有数据优先，绝不清空现有书库。")
             }
@@ -159,7 +159,7 @@ struct MobileBackupView: View {
                     .foregroundStyle(.red)
             }
         case .unifiedPreview(let plan):
-            Section("无损合并预览（AidokuMac / Aidoku+ 格式）") {
+            Section("无损合并预览（Shiori 统一备份）") {
                 LabeledContent("备份时间", value: plan.createdAt.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("将新增作品", value: "\(plan.books.count)")
                 LabeledContent("将新增分类", value: "\(plan.categories.filter(\.canCreate).count)")
@@ -294,7 +294,7 @@ struct MobileBackupView: View {
                 let formatter = DateFormatter()
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-                exportFilename = "AidokuPlus-\(formatter.string(from: .now)).\(CommunityMacBackup.fileExtension)"
+                exportFilename = "Shiori-\(formatter.string(from: .now)).\(CommunityMacBackup.fileExtension)"
                 exportDocument = MobileAIBBackupDocument(data: data)
                 showsExporter = true
             } catch {
