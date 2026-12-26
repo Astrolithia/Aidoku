@@ -265,7 +265,9 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
                         reader.isHidden = true
                         continue
                     }
-                    reader.textStorage?.setAttributedString(text.attributedSubstring(from: spread.pages[logical]))
+                    reader.textStorage?.setAttributedString(
+                        CommunityNovelPageSlice.slice(text, range: spread.pages[logical])
+                    )
                     reader.isHidden = false
                 }
                 updateNumbers(numbers, spread: spread)

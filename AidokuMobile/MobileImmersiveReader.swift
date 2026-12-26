@@ -37,6 +37,7 @@ enum MobileReaderOrigin {
 
 struct MobileImmersiveReader: View {
     private enum ResolvedMode {
+        case loading
         case novel
         case webtoon
         case paged(rightToLeft: Bool)
@@ -65,6 +66,7 @@ struct MobileImmersiveReader: View {
     @State private var preloader: CommunityReaderPreloader
     @State private var pageSource: MobileReaderPageSource?
     @State private var novelText: String?
+    @State private var lastLoadedWasNovel = false
     @State private var detectedAutoMode: CommunityMangaLayoutRules.DetectedMode?
     @State private var isLoadingChapter = true
     @State private var loadError: String?
@@ -126,7 +128,8 @@ struct MobileImmersiveReader: View {
             }
         }
         .modifier(DAVReaderTrigger())
-        .preferredColorScheme(preferredScheme(for: mode))
+        .preferredColorScheme(effectiveColorScheme(for: mode))
+        .environment(\.colorScheme, effectiveColorScheme(for: mode))
         .statusBarHidden(!showsTools)
         .persistentSystemOverlays(showsTools ? .automatic : .hidden)
         .task(id: activeChapter.key) {
@@ -202,6 +205,11 @@ struct MobileImmersiveReader: View {
             }
         } else {
             switch mode {
+            case .loading:
+                ProgressView("正在加载章节…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: toggleTools)
             case .novel:
                 if let text = novelText {
                     MobileNovelReader(
@@ -442,8 +450,24 @@ struct MobileImmersiveReader: View {
         return chapters[(index + 1)...].first { !$0.locked }
     }
 
+    private var isKnownNovelOrigin: Bool {
+        switch activeOrigin {
+        case .local(let document, _, _):
+            return document.novelText != nil
+        case .downloaded(let copy):
+            return !copy.pageKinds.isEmpty && copy.pageKinds.allSatisfy { $0 == .txt }
+        case .online:
+            return false
+        }
+    }
+
     private func resolvedMode() -> ResolvedMode {
-        if novelText != nil { return .novel }
+        if novelText != nil || isKnownNovelOrigin || (isLoadingChapter && lastLoadedWasNovel) {
+            return .novel
+        }
+        if isLoadingChapter && pageSource == nil {
+            return .loading
+        }
         let selected = overrides.mode ?? mangaPrefs.mode
         switch selected {
         case .webtoon:
@@ -469,21 +493,38 @@ struct MobileImmersiveReader: View {
         }
     }
 
-    private func readerBackground(for mode: ResolvedMode) -> Color {
-        switch mode {
-        case .novel:
-            Color(uiColor: novelPrefs.theme.paperColor)
-        case .webtoon, .paged:
-            mangaPrefs.background.color(following: systemScheme)
+    private var unoverriddenSystemScheme: ColorScheme {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let style = (scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first)?
+            .traitCollection.userInterfaceStyle
+        switch style {
+        case .dark: return .dark
+        case .light: return .light
+        default: return systemScheme
         }
     }
 
-    private func preferredScheme(for mode: ResolvedMode) -> ColorScheme? {
+    private func readerBackground(for mode: ResolvedMode) -> Color {
         switch mode {
+        case .loading:
+            Color(uiColor: .systemBackground)
         case .novel:
-            novelPrefs.theme.preferredColorScheme
+            Color(uiColor: novelPrefs.theme.paperColor)
         case .webtoon, .paged:
-            mangaPrefs.background == .system ? nil : mangaPrefs.background.scheme(following: systemScheme)
+            mangaPrefs.background.color(following: unoverriddenSystemScheme)
+        }
+    }
+
+    /// Always return an explicit ColorScheme so SwiftUI never gets stuck on a previous
+    /// `.light`/`.dark` override (for example, manga white background leaking into novels).
+    private func effectiveColorScheme(for mode: ResolvedMode) -> ColorScheme {
+        switch mode {
+        case .loading:
+            unoverriddenSystemScheme
+        case .novel:
+            novelPrefs.theme.preferredColorScheme ?? unoverriddenSystemScheme
+        case .webtoon, .paged:
+            mangaPrefs.background.scheme(following: unoverriddenSystemScheme)
         }
     }
 
@@ -580,10 +621,12 @@ struct MobileImmersiveReader: View {
         switch activeOrigin {
         case .local(let document, let shelfID, let groupID):
             if let text = document.novelText {
+                lastLoadedWasNovel = true
                 novelText = text
                 isLoadingChapter = false
                 return
             }
+            lastLoadedWasNovel = false
             let localSource = MobileReaderPageSource.local(document: document, shelfID: shelfID, groupID: groupID)
             pageSource = localSource
             currentIndex = LocalComicReadingPosition.resume(url: document.url, shelfID: shelfID, pageCount: document.pageCount)
@@ -605,11 +648,13 @@ struct MobileImmersiveReader: View {
                     }.value
                     try Task.checkCancellation()
                     history.record(manga: verified.manga, chapter: activeChapter)
+                    lastLoadedWasNovel = true
                     novelText = text
                     isLoadingChapter = false
                     return
                 }
                 history.record(manga: verified.manga, chapter: activeChapter)
+                lastLoadedWasNovel = false
                 let offlineSource = MobileReaderPageSource.downloaded(copy: verified, folder: folder)
                 pageSource = offlineSource
                 currentIndex = progress.resumePageIndex(pageCount: verified.pageKinds.count, allowsImportedResume: true)
@@ -642,11 +687,13 @@ struct MobileImmersiveReader: View {
                     return nil
                 }
                 if !textParts.isEmpty && textParts.count == fetched.count {
+                    lastLoadedWasNovel = true
                     novelText = textParts.joined(separator: "\n\n")
                     isLoadingChapter = false
                     return
                 }
 
+                lastLoadedWasNovel = false
                 let onlineSource = MobileReaderPageSource.online(source: loaded.source, pages: fetched)
                 pageSource = onlineSource
                 currentIndex = progress.resumePageIndex(pageCount: fetched.count, allowsImportedResume: true)

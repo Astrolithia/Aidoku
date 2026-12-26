@@ -3,6 +3,12 @@ import SwiftUI
 import UIKit
 
 struct MobileNovelReader: View {
+    private struct ReflowKey: Equatable {
+        let chapterKey: String
+        let layout: MobileNovelBookLayout
+        let typography: MobileNovelPreferences.Typography
+    }
+
     let sourceID: String
     let mangaKey: String
     let chapter: AidokuMacRunner.Chapter
@@ -14,9 +20,22 @@ struct MobileNovelReader: View {
     let onPreviousChapter: () -> Void
 
     private var prefs = MobileNovelPreferences()
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: CommunityMangaTurn?
     @State private var curl: MobilePaperTurn?
+
+    private var resolvedTraitCollection: UITraitCollection {
+        UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+    }
+
+    private var resolvedPaperColor: UIColor {
+        prefs.theme.paperColor.resolvedColor(with: resolvedTraitCollection)
+    }
+
+    private var resolvedInkColor: UIColor {
+        prefs.theme.inkColor.resolvedColor(with: resolvedTraitCollection)
+    }
 
     private var animationStyle: CommunityMangaTurn.Style? {
         prefs.turnAnimationStyle.effective(enabled: prefs.turnAnimationEnabled, isPaged: prefs.layout == .paged, reduceMotion: reduceMotion)
@@ -27,8 +46,10 @@ struct MobileNovelReader: View {
         let saved = readingAnchor ?? initialOffsetOverride ?? progress.savedTextOffset
         return min(max(0, saved), max(0, rawText.utf16.count - 1))
     }
-    @State private var pageRanges: [NSRange] = []
-    @State private var currentPageIndex: Int = 0
+    @State private var spreads: [CommunityNovelSpread] = []
+    @State private var totalPages: Int = 0
+    @State private var currentSpreadIndex: Int = 0
+    @State private var activeLayout: MobileNovelBookLayout?
     @State private var hasOpened = false
 
     private var progress: CommunityChapterProgress {
@@ -37,17 +58,17 @@ struct MobileNovelReader: View {
 
     var body: some View {
         let attributed = makeAttributedText()
-        let theme = prefs.theme
+        let paperUI = resolvedPaperColor
 
         ZStack {
-            Color(uiColor: theme.paperColor)
+            Color(uiColor: paperUI)
                 .ignoresSafeArea()
 
             if prefs.layout == .scroll {
                 MobileNovelScrollTextView(
                     chapterKey: chapter.key,
                     attributedText: attributed,
-                    paperColor: theme.paperColor,
+                    paperColor: paperUI,
                     horizontalPadding: prefs.typography.horizontalPadding,
                     initialUTF16Offset: currentOffset,
                     onProgress: { offset, reachedEnd in
@@ -63,16 +84,24 @@ struct MobileNovelReader: View {
                 .ignoresSafeArea(edges: .bottom)
             } else {
                 GeometryReader { proxy in
-                    let contentSize = CGSize(
-                        width: max(120, proxy.size.width - prefs.typography.horizontalPadding * 2),
-                        height: max(180, proxy.size.height - 96)
+                    let bookLayout = MobileNovelBookLayout(
+                        viewport: proxy.size,
+                        preferred: prefs.columns,
+                        padding: prefs.typography.horizontalPadding,
+                        fontSize: prefs.typography.fontSize
                     )
                     let rtl = prefs.direction == .rightToLeft
-                    let paper = Color(uiColor: theme.paperColor)
-                    let canCurl = animationStyle == .pageFlip && !pageRanges.isEmpty
-                    leaf(currentPageIndex, in: attributed)
+                    let paper = Color(uiColor: paperUI)
+                    let canCurl = animationStyle == .pageFlip && !spreads.isEmpty
+                    let reflowKey = ReflowKey(
+                        chapterKey: chapter.key,
+                        layout: bookLayout,
+                        typography: prefs.typography
+                    )
+
+                    leaf(currentSpreadIndex, in: attributed, layout: bookLayout, rtl: rtl)
                         .modifier(MobilePageTransition(turn: $turn, ready: true, paper: paper) { old in
-                            leaf(old.lowerBound, in: attributed)
+                            leaf(old.lowerBound, in: attributed, layout: bookLayout, rtl: rtl)
                         })
                         .contentShape(Rectangle())
                         .onTapGesture { location in
@@ -81,32 +110,35 @@ struct MobileNovelReader: View {
                             guard x < 0.28 || x > 0.72 else { return onToggleTools() }
                             let forward = (x > 0.72) != rtl
                             if canCurl, let next = target(forward) {
-                                curl = MobilePaperTurn(from: currentPageIndex, to: next,
+                                curl = MobilePaperTurn(from: currentSpreadIndex, to: next,
                                                        grip: location.y / max(1, proxy.size.height))
                             } else {
                                 navigate(forward: forward)
                             }
                         }
                         .modifier(MobilePaperInteraction(
-                            turn: $curl, enabled: canCurl, index: currentPageIndex,
+                            turn: $curl, enabled: canCurl, index: currentSpreadIndex,
                             rtl: rtl, size: proxy.size, insets: proxy.safeAreaInsets,
                             paper: paper, ready: true, target: target, navigate: navigate
-                        ) { leaf($0, in: attributed) })
-                        .onAppear {
-                            repaginate(attributed: attributed, size: contentSize)
+                        ) { leaf($0, in: attributed, layout: bookLayout, rtl: rtl) })
+                        .onChange(of: chapter.key) { _, _ in
+                            let nextAnchor = min(
+                                max(0, initialOffsetOverride ?? progress.savedTextOffset),
+                                max(0, rawText.utf16.count - 1)
+                            )
+                            readingAnchor = nextAnchor
+                            repaginate(attributed: attributed, layout: bookLayout, anchorOffset: nextAnchor)
                         }
-                        .onChange(of: contentSize) { _, newSize in
-                            repaginate(attributed: attributed, size: newSize)
-                        }
-                        .onChange(of: prefs.typography) { _, _ in
-                            repaginate(attributed: attributed, size: contentSize)
+                        .onChange(of: reflowKey, initial: true) { _, key in
+                            repaginate(attributed: attributed, layout: key.layout, anchorOffset: currentOffset)
                         }
                 }
             }
         }
-        .onChange(of: animationStyle) { turn = nil }
-        .onChange(of: prefs.direction) { turn = nil }
-        .onChange(of: prefs.layout) { turn = nil }
+        .onChange(of: animationStyle) { turn = nil; curl = nil }
+        .onChange(of: prefs.direction) { turn = nil; curl = nil }
+        .onChange(of: prefs.layout) { turn = nil; curl = nil }
+        .onChange(of: prefs.columns) { turn = nil; curl = nil }
         .onAppear {
             guard !hasOpened else { return }
             hasOpened = true
@@ -132,7 +164,7 @@ struct MobileNovelReader: View {
 
         let styled = NSMutableAttributedString(string: rawText, attributes: [
             .font: typography.font,
-            .foregroundColor: prefs.theme.inkColor,
+            .foregroundColor: resolvedInkColor,
             .paragraphStyle: paragraph
         ])
 
@@ -171,88 +203,228 @@ struct MobileNovelReader: View {
         return styled
     }
 
-    private func repaginate(attributed: NSAttributedString, size: CGSize) {
-        guard size.width > 40, size.height > 40 else { return }
+    private func repaginate(attributed: NSAttributedString, layout: MobileNovelBookLayout, anchorOffset: Int) {
+        guard layout.columnSize.width > 40, layout.columnSize.height > 40 else { return }
         turn = nil
         curl = nil
-        let ranges = Self.paginate(attributed, in: size)
-        pageRanges = ranges
-        guard !ranges.isEmpty else {
-            currentPageIndex = 0
+        let pages = Self.paginate(attributed, in: layout.columnSize)
+        totalPages = pages.count
+        let grouped = CommunityNovelSpread.group(pages, columns: layout.columns)
+        spreads = grouped
+        activeLayout = layout
+        guard !grouped.isEmpty else {
+            currentSpreadIndex = 0
             return
         }
-        if let match = ranges.firstIndex(where: { NSLocationInRange(currentOffset, $0) }) {
-            currentPageIndex = match
+        if let match = CommunityNovelSpread.index(containing: anchorOffset, in: grouped) {
+            currentSpreadIndex = match
         } else {
-            currentPageIndex = min(currentPageIndex, ranges.count - 1)
+            currentSpreadIndex = min(currentSpreadIndex, grouped.count - 1)
         }
-        // Reflow only changes the visible range. Never round the saved anchor down to its start.
-    }
-
-    private func page(_ index: Int, in attributed: NSAttributedString) -> some View {
-        MobileNovelPageSliceView(
-            attributedText: attributed.attributedSubstring(from: pageRanges[index]),
-            paperColor: prefs.theme.paperColor
-        )
-        .padding(.horizontal, prefs.typography.horizontalPadding)
-        .padding(.top, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Reflow only changes the visible spread. Never round the saved UTF-16 anchor down to its start.
     }
 
     private func target(_ forward: Bool) -> Int? {
-        let next = currentPageIndex + (forward ? 1 : -1)
-        return pageRanges.indices.contains(next) ? next : nil
+        let next = currentSpreadIndex + (forward ? 1 : -1)
+        return spreads.indices.contains(next) ? next : nil
     }
 
     @ViewBuilder
-    private func leaf(_ index: Int, in attributed: NSAttributedString) -> some View {
-        if pageRanges.indices.contains(index) {
+    private func leaf(
+        _ index: Int,
+        in attributed: NSAttributedString,
+        layout: MobileNovelBookLayout,
+        rtl: Bool
+    ) -> some View {
+        if activeLayout == layout,
+           spreads.indices.contains(index),
+           spreads[index].pages.count <= layout.columns {
+            let spread = spreads[index]
             VStack(spacing: 0) {
-                page(index, in: attributed)
+                if layout.columns == 2 {
+                    doubleColumnPages(spread, in: attributed, layout: layout, rtl: rtl)
+                        .padding(.top, MobileNovelBookLayout.topMargin)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                    doubleColumnFooter(spread, layout: layout, rtl: rtl)
+                        .frame(height: MobileNovelBookLayout.footerHeight)
+                } else {
+                    columnSlice(spread, logicalSlot: 0, in: attributed, size: layout.columnSize)
+                        .padding(.top, MobileNovelBookLayout.topMargin)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                    singleColumnFooter(spread, layout: layout)
+                        .frame(height: MobileNovelBookLayout.footerHeight)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func doubleColumnPages(
+        _ spread: CommunityNovelSpread,
+        in attributed: NSAttributedString,
+        layout: MobileNovelBookLayout,
+        rtl: Bool
+    ) -> some View {
+        let leftLogical = rtl ? 1 : 0
+        let rightLogical = rtl ? 0 : 1
+        let ink = Color(uiColor: resolvedInkColor)
+
+        return HStack(alignment: .top, spacing: 0) {
+            columnSlice(spread, logicalSlot: leftLogical, in: attributed, size: layout.columnSize)
+
+            ZStack {
+                LinearGradient(
+                    colors: [.clear, ink.opacity(0.035), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: min(20, layout.gap * 0.45))
+
+                Rectangle()
+                    .fill(ink.opacity(0.08))
+                    .frame(width: 0.5)
+            }
+            .frame(width: layout.gap, height: layout.columnSize.height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            columnSlice(spread, logicalSlot: rightLogical, in: attributed, size: layout.columnSize)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .frame(width: layout.textSpreadWidth, height: layout.columnSize.height, alignment: .top)
+    }
+
+    @ViewBuilder
+    private func columnSlice(
+        _ spread: CommunityNovelSpread,
+        logicalSlot: Int,
+        in attributed: NSAttributedString,
+        size: CGSize
+    ) -> some View {
+        if spread.pages.indices.contains(logicalSlot) {
+            MobileNovelPageSliceView(
+                attributedText: CommunityNovelPageSlice.slice(attributed, range: spread.pages[logicalSlot]),
+                paperColor: resolvedPaperColor
+            )
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        } else {
+            Color.clear
+                .frame(width: size.width, height: size.height)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func singleColumnFooter(_ spread: CommunityNovelSpread, layout: MobileNovelBookLayout) -> some View {
+        HStack {
+            Text(chapter.communityDisplayTitle)
+                .lineLimit(1)
+            Spacer()
+            if totalPages > 0 {
+                Text("\(spread.firstPage + 1) / \(totalPages)")
+                    .monospacedDigit()
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(Color(uiColor: resolvedInkColor).opacity(0.6))
+        .frame(width: layout.columnSize.width)
+        .padding(.bottom, 10)
+    }
+
+    private func doubleColumnFooter(
+        _ spread: CommunityNovelSpread,
+        layout: MobileNovelBookLayout,
+        rtl: Bool
+    ) -> some View {
+        let firstNumber = spread.firstPage + 1
+        let hasSecond = spread.pages.count > 1
+        let secondNumber = spread.firstPage + 2
+
+        return HStack(spacing: 0) {
+            if rtl {
+                HStack {
+                    if hasSecond && totalPages > 0 {
+                        Text("\(secondNumber) / \(totalPages)")
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                }
+                .frame(width: layout.columnSize.width)
+
+                Spacer()
+                    .frame(width: layout.gap)
+
                 HStack {
                     Text(chapter.communityDisplayTitle)
                         .lineLimit(1)
                     Spacer()
-                    if !pageRanges.isEmpty {
-                        Text("\(index + 1) / \(pageRanges.count)")
+                    if totalPages > 0 {
+                        Text(hasSecond ? "\(firstNumber)" : "\(firstNumber) / \(totalPages)")
                             .monospacedDigit()
                     }
                 }
-                .font(.caption2)
-                .foregroundStyle(Color(uiColor: prefs.theme.inkColor).opacity(0.6))
-                .padding(.horizontal, prefs.typography.horizontalPadding)
-                .padding(.bottom, 16)
+                .frame(width: layout.columnSize.width)
+            } else {
+                HStack {
+                    Text(chapter.communityDisplayTitle)
+                        .lineLimit(1)
+                    Spacer()
+                    if totalPages > 0 {
+                        Text(hasSecond ? "\(firstNumber)" : "\(firstNumber) / \(totalPages)")
+                            .monospacedDigit()
+                    }
+                }
+                .frame(width: layout.columnSize.width)
+
+                Spacer()
+                    .frame(width: layout.gap)
+
+                HStack {
+                    Spacer()
+                    if hasSecond && totalPages > 0 {
+                        Text("\(secondNumber) / \(totalPages)")
+                            .monospacedDigit()
+                    }
+                }
+                .frame(width: layout.columnSize.width)
             }
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .environment(\.layoutDirection, .leftToRight)
+        .font(.caption2)
+        .foregroundStyle(Color(uiColor: resolvedInkColor).opacity(0.6))
+        .frame(width: layout.textSpreadWidth)
+        .padding(.bottom, 10)
     }
 
     private func navigate(forward: Bool) {
-        guard turn == nil, !pageRanges.isEmpty else { return }
-        let next = currentPageIndex + (forward ? 1 : -1)
+        guard turn == nil, !spreads.isEmpty else { return }
+        let next = currentSpreadIndex + (forward ? 1 : -1)
         guard next >= 0 else { return onPreviousChapter() }
-        guard next < pageRanges.count else {
+        guard next < spreads.count else {
             if onTextOffsetChange == nil { progress.recordTextPosition(currentOffset, reachedEnd: true) }
             return onNextChapter()
         }
         turn = animationStyle.flatMap { style in
             guard style == .slide else { return nil }
-            return CommunityMangaTurn(from: currentPageIndex...currentPageIndex, to: next...next,
-                               rightToLeft: prefs.direction == .rightToLeft, style: style)
+            return CommunityMangaTurn(from: currentSpreadIndex...currentSpreadIndex, to: next...next,
+                                      rightToLeft: prefs.direction == .rightToLeft, style: style)
         }
-        currentPageIndex = next
+        currentSpreadIndex = next
         savePagedOffset()
     }
 
     private func savePagedOffset() {
-        guard pageRanges.indices.contains(currentPageIndex) else { return }
-        let offset = pageRanges[currentPageIndex].location
+        guard spreads.indices.contains(currentSpreadIndex) else { return }
+        let offset = spreads[currentSpreadIndex].range.location
         readingAnchor = offset
         if let onTextOffsetChange {
             onTextOffsetChange(offset)
         } else {
-            progress.recordTextPosition(offset, reachedEnd: currentPageIndex == pageRanges.count - 1)
+            progress.recordTextPosition(offset, reachedEnd: currentSpreadIndex == spreads.count - 1)
         }
     }
 

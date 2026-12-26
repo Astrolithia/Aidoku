@@ -87,6 +87,7 @@ struct MobileNovelPreferences: DynamicProperty {
 
     // Use the exact same UserDefaults keys as AidokuMac for consistent preferences.
     @AppStorage("reader.community.novelLayout") var layout = Layout.scroll
+    @AppStorage("reader.community.novelColumns") var columns = CommunityNovelBookLayout.Columns.automatic
     @AppStorage("reader.community.novelTheme") var theme = Theme.system
     @AppStorage("reader.mobile.novelTurnEnabled") var turnAnimationEnabled = false
     @AppStorage("reader.mobile.novelTurnStyle") var turnAnimationStyle = CommunityMangaTurn.Style.slide
@@ -238,6 +239,17 @@ struct MobileReaderSettingsView: View {
                             }
                         }
                         if novel.layout == .paged {
+                            Picker("分页栏数", selection: novel.$columns) {
+                                Text(CommunityNovelBookLayout.Columns.automatic.title)
+                                    .tag(CommunityNovelBookLayout.Columns.automatic)
+                                Text(CommunityNovelBookLayout.Columns.single.title)
+                                    .tag(CommunityNovelBookLayout.Columns.single)
+                                Text(CommunityNovelBookLayout.Columns.double.title)
+                                    .tag(CommunityNovelBookLayout.Columns.double)
+                            }
+                            Text("自动模式在 iPad 宽屏横屏下使用双栏，竖屏与窄窗口使用单栏；空间不足时自动回退单栏。")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                             Picker("翻页方向", selection: novel.$direction) {
                                 ForEach(MobileNovelPreferences.Direction.allCases, id: \.self) { direction in
                                     Text(direction.title).tag(direction)
