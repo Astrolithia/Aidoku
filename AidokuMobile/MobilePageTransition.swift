@@ -14,9 +14,8 @@ struct MobilePageTransition<Previous: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let left = turn?.travelsLeft == true
-        let sliding = turn?.style == .slide
+        let sliding = turn != nil
         let playing = playback != nil
-        let edge = UnitPoint(x: left ? 0 : 1, y: 0.5)
         let drag = playing ? 0 : dragOffset
         let sign: CGFloat = left ? -1 : 1
 
@@ -29,11 +28,6 @@ struct MobilePageTransition<Previous: View>: ViewModifier {
                         previous(turn.from)
                             .frame(width: proxy.size.width, height: proxy.size.height)
                             .background(paper)
-                            .overlay(Color.black.opacity(!sliding && playing ? 0.28 : 0))
-                            .rotation3DEffect(
-                                .degrees(!sliding && playing ? (left ? 90 : -90) : 0),
-                                axis: (x: 0, y: 1, z: 0), anchor: edge, perspective: 0.65
-                            )
                             .offset(x: sliding && playing ? sign * proxy.size.width : drag)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -53,7 +47,7 @@ struct MobilePageTransition<Previous: View>: ViewModifier {
                     playback = nil
                     guard let next else { return }
                     let id = UUID()
-                    withAnimation(.easeInOut(duration: next.style == .slide ? 0.28 : 0.4), completionCriteria: .removed) {
+                    withAnimation(.easeInOut(duration: 0.28), completionCriteria: .removed) {
                         playback = id
                     } completion: {
                         guard playback == id, turn == next else { return }

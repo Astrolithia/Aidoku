@@ -16,6 +16,7 @@ struct MobileNovelReader: View {
     private var prefs = MobileNovelPreferences()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: CommunityMangaTurn?
+    @State private var curl: MobilePaperTurn?
 
     private var animationStyle: CommunityMangaTurn.Style? {
         prefs.turnAnimationStyle.effective(enabled: prefs.turnAnimationEnabled, isPaged: prefs.layout == .paged, reduceMotion: reduceMotion)
@@ -66,58 +67,40 @@ struct MobileNovelReader: View {
                         width: max(120, proxy.size.width - prefs.typography.horizontalPadding * 2),
                         height: max(180, proxy.size.height - 96)
                     )
-                    VStack(spacing: 0) {
-                        if pageRanges.indices.contains(currentPageIndex) {
-                            page(currentPageIndex, in: attributed)
-                                .modifier(MobilePageTransition(turn: $turn, ready: true, paper: Color(uiColor: theme.paperColor)) { old in
-                                    if pageRanges.indices.contains(old.lowerBound) {
-                                        page(old.lowerBound, in: attributed)
-                                    }
-                                })
-                        } else {
-                            ProgressView()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-
-                        HStack {
-                            Text(chapter.communityDisplayTitle)
-                                .lineLimit(1)
-                            Spacer()
-                            if !pageRanges.isEmpty {
-                                Text("\(currentPageIndex + 1) / \(pageRanges.count)")
-                                    .monospacedDigit()
+                    let rtl = prefs.direction == .rightToLeft
+                    let paper = Color(uiColor: theme.paperColor)
+                    let canCurl = animationStyle == .pageFlip && !pageRanges.isEmpty
+                    leaf(currentPageIndex, in: attributed)
+                        .modifier(MobilePageTransition(turn: $turn, ready: true, paper: paper) { old in
+                            leaf(old.lowerBound, in: attributed)
+                        })
+                        .contentShape(Rectangle())
+                        .onTapGesture { location in
+                            guard curl == nil, proxy.size.width > 0 else { return }
+                            let x = location.x / proxy.size.width
+                            guard x < 0.28 || x > 0.72 else { return onToggleTools() }
+                            let forward = (x > 0.72) != rtl
+                            if canCurl, let next = target(forward) {
+                                curl = MobilePaperTurn(from: currentPageIndex, to: next,
+                                                       grip: location.y / max(1, proxy.size.height))
+                            } else {
+                                navigate(forward: forward)
                             }
                         }
-                        .font(.caption2)
-                        .foregroundStyle(Color(uiColor: theme.inkColor).opacity(0.6))
-                        .padding(.horizontal, prefs.typography.horizontalPadding)
-                        .padding(.bottom, 16)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { location in
-                        let normalizedX = proxy.size.width > 0 ? location.x / proxy.size.width : 0.5
-                        handlePagedTap(normalizedX)
-                    }
-                    .highPriorityGesture(
-                        DragGesture(minimumDistance: 28)
-                            .onEnded { value in
-                                guard abs(value.translation.width) > 48,
-                                      abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
-                                let swipedLeft = value.translation.width < 0
-                                let rtl = prefs.direction == .rightToLeft
-                                let goForward = rtl ? !swipedLeft : swipedLeft
-                                navigate(forward: goForward)
-                            }
-                    )
-                    .onAppear {
-                        repaginate(attributed: attributed, size: contentSize)
-                    }
-                    .onChange(of: contentSize) { _, newSize in
-                        repaginate(attributed: attributed, size: newSize)
-                    }
-                    .onChange(of: prefs.typography) { _, _ in
-                        repaginate(attributed: attributed, size: contentSize)
-                    }
+                        .modifier(MobilePaperInteraction(
+                            turn: $curl, enabled: canCurl, index: currentPageIndex,
+                            rtl: rtl, size: proxy.size, insets: proxy.safeAreaInsets,
+                            paper: paper, ready: true, target: target, navigate: navigate
+                        ) { leaf($0, in: attributed) })
+                        .onAppear {
+                            repaginate(attributed: attributed, size: contentSize)
+                        }
+                        .onChange(of: contentSize) { _, newSize in
+                            repaginate(attributed: attributed, size: newSize)
+                        }
+                        .onChange(of: prefs.typography) { _, _ in
+                            repaginate(attributed: attributed, size: contentSize)
+                        }
                 }
             }
         }
@@ -153,6 +136,7 @@ struct MobileNovelReader: View {
     private func repaginate(attributed: NSAttributedString, size: CGSize) {
         guard size.width > 40, size.height > 40 else { return }
         turn = nil
+        curl = nil
         let ranges = Self.paginate(attributed, in: size)
         pageRanges = ranges
         guard !ranges.isEmpty else {
@@ -177,9 +161,33 @@ struct MobileNovelReader: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func handlePagedTap(_ x: CGFloat) {
-        guard x < 0.28 || x > 0.72 else { return onToggleTools() }
-        navigate(forward: (x > 0.72) != (prefs.direction == .rightToLeft))
+    private func target(_ forward: Bool) -> Int? {
+        let next = currentPageIndex + (forward ? 1 : -1)
+        return pageRanges.indices.contains(next) ? next : nil
+    }
+
+    @ViewBuilder
+    private func leaf(_ index: Int, in attributed: NSAttributedString) -> some View {
+        if pageRanges.indices.contains(index) {
+            VStack(spacing: 0) {
+                page(index, in: attributed)
+                HStack {
+                    Text(chapter.communityDisplayTitle)
+                        .lineLimit(1)
+                    Spacer()
+                    if !pageRanges.isEmpty {
+                        Text("\(index + 1) / \(pageRanges.count)")
+                            .monospacedDigit()
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(Color(uiColor: prefs.theme.inkColor).opacity(0.6))
+                .padding(.horizontal, prefs.typography.horizontalPadding)
+                .padding(.bottom, 16)
+            }
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     private func navigate(forward: Bool) {
@@ -190,9 +198,10 @@ struct MobileNovelReader: View {
             if onTextOffsetChange == nil { progress.recordTextPosition(currentOffset, reachedEnd: true) }
             return onNextChapter()
         }
-        turn = animationStyle.flatMap {
-            CommunityMangaTurn(from: currentPageIndex...currentPageIndex, to: next...next,
-                               rightToLeft: prefs.direction == .rightToLeft, style: $0)
+        turn = animationStyle.flatMap { style in
+            guard style == .slide else { return nil }
+            return CommunityMangaTurn(from: currentPageIndex...currentPageIndex, to: next...next,
+                               rightToLeft: prefs.direction == .rightToLeft, style: style)
         }
         currentPageIndex = next
         savePagedOffset()
@@ -256,7 +265,7 @@ private struct MobileNovelPageSliceView: UIViewRepresentable {
 
     func updateUIView(_ uiView: UITextView, context: Context) {
         uiView.backgroundColor = paperColor
-        uiView.attributedText = attributedText
+        if uiView.attributedText != attributedText { uiView.attributedText = attributedText }
     }
 }
 

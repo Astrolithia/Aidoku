@@ -4,7 +4,7 @@ import UIKit
 struct MobileZoomablePageView: UIViewRepresentable {
     let pageID: String
     let image: UIImage
-    let onTap: (CGFloat) -> Void
+    let onTap: (CGPoint) -> Void
     var onZoomChange: ((Bool) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -66,13 +66,13 @@ struct MobileZoomablePageView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIScrollViewDelegate {
-        var onTap: (CGFloat) -> Void
+        var onTap: (CGPoint) -> Void
         var onZoomChange: ((Bool) -> Void)?
         weak var scrollView: UIScrollView?
         weak var imageView: UIImageView?
         var currentPageID = ""
 
-        init(onTap: @escaping (CGFloat) -> Void, onZoomChange: ((Bool) -> Void)?) {
+        init(onTap: @escaping (CGPoint) -> Void, onZoomChange: ((Bool) -> Void)?) {
             self.onTap = onTap
             self.onZoomChange = onZoomChange
         }
@@ -87,8 +87,9 @@ struct MobileZoomablePageView: UIViewRepresentable {
 
         @objc func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
             guard let view = recognizer.view, view.bounds.width > 0 else { return }
-            let x = recognizer.location(in: view).x / view.bounds.width
-            onTap(min(max(x, 0), 1))
+            let point = recognizer.location(in: view)
+            onTap(CGPoint(x: min(max(point.x / view.bounds.width, 0), 1),
+                          y: min(max(point.y / max(1, view.bounds.height), 0), 1)))
         }
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
