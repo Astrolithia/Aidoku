@@ -89,6 +89,17 @@ struct CommunityBackupArchiveChecks {
         precondition(state.resumePageIndex(pageCount: 12, allowsImportedResume: true, in: defaults) == 4)
         let snapshot = CommunityChapterProgress.macBackupProgress(for: [work], in: defaults)
         precondition(snapshot.first?.pageIndex == 4 && snapshot.first?.pageCount == 12)
+        // Imported hints are not verified image snapshots yet.
+        precondition(state.displayedImagePage(in: defaults) == nil)
+        state.recordDisplayedPage(11, pageCount: 19, isImageChapter: true, in: defaults)
+        let page = state.displayedImagePage(in: defaults)
+        precondition(page?.number == 12 && page?.total == 19)
+        defaults.set(10, forKey: state.pageKey)
+        precondition(state.displayedImagePage(in: defaults) == nil)
+        state.recordTextPosition(8, reachedEnd: false, in: defaults)
+        precondition(state.displayedImagePage(in: defaults) == nil)
+        state.markUnread(in: defaults)
+        precondition(state.displayedImagePage(in: defaults) == nil)
         print("Archive checks passed: scheduling, round trip, legacy, corruption, rotation, write failure, progress replay")
     }
 }

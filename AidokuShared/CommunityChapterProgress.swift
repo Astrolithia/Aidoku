@@ -151,6 +151,14 @@ nonisolated struct CommunityChapterProgress {
         return .init(work: .init(sourceID: decode(parts[0]), mangaKey: decode(parts[1])), chapterKey: decode(parts[2]))
     }
 
+    /// Only show a page fraction when the saved index belongs to the same image snapshot.
+    func displayedImagePage(in defaults: UserDefaults = .standard) -> (number: Int, total: Int)? {
+        guard let index = defaults.object(forKey: pageKey) as? Int,
+              let pair = defaults.array(forKey: imagePositionKey) as? [Int], pair.count == 2,
+              pair[0] == index, index >= 0, index < pair[1], pair[1] <= Int(Int16.max) else { return nil }
+        return (index + 1, pair[1])
+    }
+
     func resumePageIndex(pageCount: Int, allowsImportedResume: Bool, in defaults: UserDefaults = .standard) -> Int {
         guard pageCount > 0 else { return 0 }
         if defaults.object(forKey: pageKey) != nil {
