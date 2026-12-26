@@ -2,70 +2,106 @@ import AidokuMacRunner
 import SwiftUI
 
 struct MobileSourcesView: View {
-    private enum Scope: String, CaseIterable {
-        case installed = "已安装"
-        case catalog = "社区目录"
-        case opds = "OPDS"
+    private enum BrowseFilter: Hashable {
+        case all
+        case updates
+        case opds
+        case chinese
+        case multilingual
     }
 
-    @State private var scope: Scope = .installed
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var filter: BrowseFilter = .all
+    @State private var showsSearchField = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
+
     @State private var installed: [InstalledCommunitySource] = []
     @State private var removing: InstalledCommunitySource?
     @State private var catalogEntries: [CommunitySourceCatalog.Entry] = []
-    @State private var searchText = ""
     @State private var isLoadingCatalog = false
+    @State private var isUpdatingAll = false
+    @State private var catalogLoadFailed = false
+    @State private var catalogTask: Task<Void, Never>?
     @State private var activeSourceIDs: Set<String> = []
     @State private var errorMessage: String?
     @State private var openingSource: LoadedCommunitySource?
 
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker("图源范围", selection: $scope) {
-                ForEach(Scope.allCases, id: \.self) { item in
-                    Text(item.rawValue).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
+    private let bentoColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
 
-            Group {
-                switch scope {
-                case .installed:
-                    installedList
-                case .catalog:
-                    catalogList
-                case .opds:
-                    MobileOPDSView()
-                }
-            }
+    private var catalogByID: [String: CommunitySourceCatalog.Entry] {
+        Dictionary(catalogEntries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var updatableEntries: [CommunitySourceCatalog.Entry] {
+        installed.compactMap { local in
+            guard let entry = catalogByID[local.id], entry.version > local.version else { return nil }
+            return entry
         }
-        .navigationTitle("浏览")
-        .searchable(text: $searchText, prompt: scope == .installed ? "搜索已安装图源" : "搜索社区图源")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await refreshAll() }
-                } label: {
-                    if isLoadingCatalog {
-                        ProgressView()
+    }
+
+    var body: some View {
+        ZStack {
+            ShioriTheme.canvas.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                headerBar
+
+                if showsSearchField && filter != .opds {
+                    ShioriInlineSearchField(
+                        text: $searchText,
+                        placeholder: "搜索图源名称或语言",
+                        isFocused: $isSearchFocused
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                smartPillStrip
+                    .padding(.vertical, 8)
+
+                Group {
+                    if filter == .opds {
+                        MobileOPDSView()
+                            .scrollContentBackground(.hidden)
+                            .background(ShioriTheme.canvas)
                     } else {
-                        Image(systemName: "arrow.clockwise")
+                        sourcesGalleryContent
                     }
                 }
-                .disabled(isLoadingCatalog)
+                .overlay {
+                    if isSearchFocused {
+                        Color.black.opacity(0.001)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                isSearchFocused = false
+                                MobileKeyboard.dismiss()
+                            }
+                    }
+                }
             }
         }
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: Binding(
             get: { openingSource.map(MobileOpenedSourceRoute.init) },
             set: { if $0 == nil { openingSource = nil } }
         )) { route in
             MobileSourceContentView(loaded: route.loaded)
         }
-        .task {
+        .onAppear {
             reloadInstalled()
-            if catalogEntries.isEmpty {
-                await fetchCatalog()
+            if catalogEntries.isEmpty && catalogTask == nil {
+                triggerCatalogFetch()
+            }
+        }
+        .onChange(of: updatableEntries.count) { _, count in
+            if count == 0, filter == .updates {
+                filter = .all
             }
         }
         .alert("卸载图源？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { source in
@@ -87,157 +123,459 @@ struct MobileSourcesView: View {
         }
     }
 
-    @ViewBuilder
-    private var installedList: some View {
-        let filtered = filteredInstalled()
-        if installed.isEmpty {
-            ContentUnavailableView {
-                Label("尚未安装图源", systemImage: "puzzlepiece.extension")
-            } description: {
-                Text("切换到「社区目录」安装需要的漫画或轻小说图源。")
-            } actions: {
-                Button("去社区目录安装") { scope = .catalog }
-                    .buttonStyle(.borderedProminent)
-            }
-        } else if filtered.isEmpty {
-            ContentUnavailableView.search(text: searchText)
-        } else {
-            List {
-                ForEach(filtered) { source in
-                    let catalogMatch = catalogEntries.first { $0.id == source.id }
-                    let hasUpdate = (catalogMatch?.version ?? 0) > source.version
-                    let isBusy = activeSourceIDs.contains(source.id)
-
-                    HStack(spacing: 12) {
-                        sourceIcon(url: source.iconURL)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(source.name)
-                                .font(.headline)
-                            HStack(spacing: 6) {
-                                Text("v\(source.version)")
-                                if !source.languages.isEmpty {
-                                    Text("·")
-                                    Text(source.languages.joined(separator: ", "))
-                                }
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if isBusy {
-                            ProgressView()
-                        } else if hasUpdate, let entry = catalogMatch {
-                            Button("更新") {
-                                Task { await updateSource(entry) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+    private var headerBar: some View {
+        ShioriPageHeader(title: "浏览") {
+            if filter != .opds {
+                ShioriCircleIconButton(
+                    systemImage: "magnifyingglass",
+                    isActive: showsSearchField || !searchText.isEmpty,
+                    accessibilityLabel: "搜索图源"
+                ) {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        if showsSearchField {
+                            isSearchFocused = false
+                            MobileKeyboard.dismiss()
+                            searchText = ""
+                            showsSearchField = false
                         } else {
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
+                            showsSearchField = true
+                            isSearchFocused = true
                         }
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard !isBusy else { return }
-                        Task { await openInstalled(source.id) }
+                }
+
+                ShioriCircleIconButton(
+                    systemImage: "arrow.clockwise",
+                    isLoading: isLoadingCatalog || isUpdatingAll,
+                    accessibilityLabel: "刷新图源目录"
+                ) {
+                    Task { await refreshAll() }
+                }
+                .disabled(isLoadingCatalog || isUpdatingAll)
+            }
+        }
+    }
+
+    private var smartPillStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ShioriSmartPill(
+                    title: "全部图源",
+                    isSelected: filter == .all
+                ) {
+                    withAnimation(.snappy(duration: 0.2)) { filter = .all }
+                }
+
+                if !updatableEntries.isEmpty || filter == .updates {
+                    ShioriSmartPill(
+                        title: "待更新 \(updatableEntries.count)",
+                        isSelected: filter == .updates,
+                        style: .alertDot
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) { filter = .updates }
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("卸载", role: .destructive) {
-                            removing = source
-                        }
-                        .disabled(isBusy)
+                }
+
+                ShioriSmartPill(
+                    title: "OPDS 书库",
+                    isSelected: filter == .opds
+                ) {
+                    isSearchFocused = false
+                    MobileKeyboard.dismiss()
+                    withAnimation(.snappy(duration: 0.2)) { filter = .opds }
+                }
+
+                ShioriSmartPill(
+                    title: "中文",
+                    isSelected: filter == .chinese
+                ) {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        filter = (filter == .chinese) ? .all : .chinese
+                    }
+                }
+
+                ShioriSmartPill(
+                    title: "多语言",
+                    isSelected: filter == .multilingual
+                ) {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        filter = (filter == .multilingual) ? .all : .multilingual
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .refreshable { await refreshAll() }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var sourcesGalleryContent: some View {
+        let matchingInstalled = filteredInstalled()
+        let discoveryCatalog = filteredDiscoveryCatalog()
+        let hasKeyword = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if filter == .updates {
+                    updatesOnlySection(matchingInstalled)
+                } else {
+                    if !matchingInstalled.isEmpty {
+                        installedBentoSection(matchingInstalled)
+                    } else if installed.isEmpty && !hasKeyword && filter == .all {
+                        emptyInstalledPromptCard
+                    }
+
+                    catalogDiscoverySection(entries: discoveryCatalog, hasKeyword: hasKeyword)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .refreshable {
+            await refreshAll()
+        }
+    }
+
+    private var emptyInstalledPromptCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
+                    .frame(width: 42, height: 42)
+                Image(systemName: "puzzlepiece.extension.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("尚未安装图源")
+                    .font(.subheadline.weight(.semibold))
+                Text("从下方社区目录点击「获取」即可安装漫画或轻小说图源。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .shioriCardTray(cornerRadius: 18)
+    }
+
+    private func updatesOnlySection(_ items: [InstalledCommunitySource]) -> some View {
+        let outdated = items.filter { local in
+            if let entry = catalogByID[local.id] { return entry.version > local.version }
+            return false
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("待更新图源")
+                    .font(.headline)
+                Spacer()
+                if outdated.count > 1 {
+                    Button {
+                        Task { await updateAllSources() }
+                    } label: {
+                        Text(isUpdatingAll ? "正在更新…" : "全部更新 (\(outdated.count))")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .disabled(isUpdatingAll)
+                }
+            }
+
+            if outdated.isEmpty {
+                ContentUnavailableView(
+                    "所有图源均为最新",
+                    systemImage: "checkmark.seal",
+                    description: Text("当前已安装图源没有待安装的新版本。")
+                )
+                .padding(.vertical, 28)
+            } else {
+                LazyVGrid(columns: bentoColumns, spacing: 12) {
+                    ForEach(outdated) { source in
+                        installedBentoTile(source)
+                    }
+                }
+            }
+        }
+    }
+
+    private func installedBentoSection(_ items: [InstalledCommunitySource]) -> some View {
+        let updatesCount = updatableEntries.count
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("我的图源")
+                    .font(.title3.weight(.bold))
+
+                Spacer()
+
+                if updatesCount > 0 {
+                    Button {
+                        Task { await updateAllSources() }
+                    } label: {
+                        Text(isUpdatingAll ? "更新中…" : "全部更新 (\(updatesCount))")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isUpdatingAll)
+                } else {
+                    Text("已装 \(items.count) 个")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+
+            LazyVGrid(columns: bentoColumns, spacing: 12) {
+                ForEach(items) { source in
+                    installedBentoTile(source)
+                }
+            }
+        }
+    }
+
+    private func installedBentoTile(_ source: InstalledCommunitySource) -> some View {
+        let catalogMatch = catalogByID[source.id]
+        let hasUpdate = (catalogMatch?.version ?? 0) > source.version
+        let isBusy = activeSourceIDs.contains(source.id)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                sourceIcon(url: source.iconURL, size: 42)
+
+                Spacer(minLength: 6)
+
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 28, height: 28)
+                } else if hasUpdate, let entry = catalogMatch {
+                    Button {
+                        Task { await updateSource(entry) }
+                    } label: {
+                        Text("更新")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.accentColor))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ZStack {
+                        Circle()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.05))
+                            .frame(width: 26, height: 26)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Text(source.name)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            HStack(spacing: 6) {
+                ShioriTagPill(
+                    text: sourceBadgeText(id: source.id, name: source.name, languages: source.languages),
+                    tone: .forSource(id: source.id, name: source.name)
+                )
+                Spacer(minLength: 4)
+                Text("v\(source.version)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(13)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shioriCardTray(cornerRadius: 18)
+        .onTapGesture {
+            guard !isBusy else { return }
+            Task { await openInstalled(source.id) }
+        }
+        .contextMenu {
+            Button("打开图源", systemImage: "arrow.up.right.square") {
+                guard !isBusy else { return }
+                Task { await openInstalled(source.id) }
+            }
+            if hasUpdate, let entry = catalogMatch {
+                Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") {
+                    guard !isBusy else { return }
+                    Task { await updateSource(entry) }
+                }
+            }
+            Button("卸载图源", systemImage: "trash", role: .destructive) {
+                removing = source
+            }
+            .disabled(isBusy)
         }
     }
 
     @ViewBuilder
-    private var catalogList: some View {
+    private func catalogDiscoverySection(
+        entries: [CommunitySourceCatalog.Entry],
+        hasKeyword: Bool
+    ) -> some View {
         let installedByID = Dictionary(installed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let filtered = filteredCatalog()
 
-        if isLoadingCatalog && catalogEntries.isEmpty {
-            ProgressView("正在加载社区图源索引…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if catalogEntries.isEmpty {
-            ContentUnavailableView {
-                Label("无法加载社区图源", systemImage: "wifi.exclamationmark")
-            } description: {
-                Text("请检查网络连接后重试。")
-            } actions: {
-                Button("重试") { Task { await fetchCatalog() } }
-                    .buttonStyle(.borderedProminent)
-            }
-        } else if filtered.isEmpty {
-            ContentUnavailableView.search(text: searchText)
-        } else {
-            List {
-                ForEach(filtered) { entry in
-                    let local = installedByID[entry.id]
-                    let isBusy = activeSourceIDs.contains(entry.id)
-                    let iconURL = entry.iconAddress(relativeTo: CommunitySourceLoader.catalogURL)
-
-                    HStack(spacing: 12) {
-                        sourceIcon(url: iconURL)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(entry.name)
-                                .font(.headline)
-                            HStack(spacing: 6) {
-                                Text("v\(entry.version)")
-                                if let languages = entry.languages, !languages.isEmpty {
-                                    Text("·")
-                                    Text(languages.joined(separator: ", "))
-                                }
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if isBusy {
-                            ProgressView()
-                        } else if let local {
-                            if entry.version > local.version {
-                                Button("更新") {
-                                    Task { await updateSource(entry) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                            } else {
-                                Button("打开") {
-                                    Task { await openInstalled(entry.id) }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        } else {
-                            Button("安装") {
-                                Task { await installSource(entry) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("社区目录发现")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                if !catalogEntries.isEmpty {
+                    Text("共 \(entries.count) 个")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
             }
-            .listStyle(.insetGrouped)
-            .refreshable { await refreshAll() }
+
+            if isLoadingCatalog && catalogEntries.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在加载社区图源索引…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(18)
+                .shioriCardTray(cornerRadius: 18)
+            } else if catalogEntries.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: catalogLoadFailed ? "wifi.exclamationmark" : "globe")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text(catalogLoadFailed ? "暂时无法连接社区图源目录" : "尚未加载社区图源目录")
+                        .font(.subheadline.weight(.semibold))
+                    Text("请检查网络连接后点击下方按钮重新获取。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        triggerCatalogFetch(force: true)
+                    } label: {
+                        Text("重新加载")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Color.accentColor))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(22)
+                .shioriCardTray(cornerRadius: 18)
+            } else if entries.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: hasKeyword ? "magnifyingglass" : "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                    Text(hasKeyword ? "没有匹配的社区图源" : "当前筛选下的社区图源已全部安装")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(18)
+                .shioriCardTray(cornerRadius: 18)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        let local = installedByID[entry.id]
+                        let isBusy = activeSourceIDs.contains(entry.id)
+                        let iconURL = entry.iconAddress(relativeTo: CommunitySourceLoader.catalogURL)
+
+                        HStack(spacing: 12) {
+                            sourceIcon(url: iconURL, size: 44)
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                HStack(spacing: 6) {
+                                    ShioriTagPill(
+                                        text: mediaKindLabel(id: entry.id, name: entry.name),
+                                        tone: .forSource(id: entry.id, name: entry.name)
+                                    )
+                                    Text("v\(entry.version) · \(languageDisplay(entry.languages))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+
+                            Spacer(minLength: 8)
+
+                            if isBusy {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .frame(width: 56)
+                            } else if let local {
+                                if entry.version > local.version {
+                                    Button {
+                                        Task { await updateSource(entry) }
+                                    } label: {
+                                        Text("更新")
+                                            .font(.footnote.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(Color.accentColor))
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    Button {
+                                        Task { await openInstalled(entry.id) }
+                                    } label: {
+                                        Text("打开")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                Capsule()
+                                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06))
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            } else {
+                                Button {
+                                    Task { await installSource(entry) }
+                                } label: {
+                                    Text("获取")
+                                        .font(.footnote.weight(.bold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 15)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            Capsule()
+                                                .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+
+                        if index < entries.count - 1 {
+                            Divider()
+                                .padding(.leading, 70)
+                        }
+                    }
+                }
+                .shioriCardTray(cornerRadius: 18)
+            }
         }
     }
 
     @ViewBuilder
-    private func sourceIcon(url: URL?) -> some View {
+    private func sourceIcon(url: URL?, size: CGFloat) -> some View {
         Group {
             if let url {
                 if url.isFileURL, let data = try? Data(contentsOf: url), let image = ReaderPlatformImage(imageData: data) {
@@ -260,28 +598,88 @@ struct MobileSourcesView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 40, height: 40)
-        .background(Color.secondary.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(width: size, height: size)
+        .background(Color.secondary.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ShioriTheme.cardBorder(for: colorScheme), lineWidth: 0.5)
+        )
+    }
+
+    private func mediaKindLabel(id: String, name: String) -> String {
+        let token = (id + " " + name).lowercased()
+        if token.contains("wenku") || token.contains("novel") || token.contains("轻小说") || token.contains("小说") {
+            return "轻小说"
+        }
+        if token.contains("webtoon") || token.contains("manwa") || token.contains("漫蛙") || token.contains("条漫") {
+            return "条漫"
+        }
+        return "漫画"
+    }
+
+    private func languageDisplay(_ languages: [String]?) -> String {
+        guard let languages, !languages.isEmpty else { return "通用" }
+        let normalized = languages.map { code -> String in
+            let lower = code.lowercased()
+            if lower.hasPrefix("zh") { return "中文" }
+            if lower == "multi" { return "多语言" }
+            if lower.hasPrefix("ja") { return "日文" }
+            if lower.hasPrefix("en") { return "英文" }
+            if lower.hasPrefix("ko") { return "韩文" }
+            return code
+        }
+        var seen = Set<String>()
+        let unique = normalized.filter { seen.insert($0).inserted }
+        return unique.prefix(2).joined(separator: " / ")
+    }
+
+    private func sourceBadgeText(id: String, name: String, languages: [String]) -> String {
+        "\(mediaKindLabel(id: id, name: name)) · \(languageDisplay(languages))"
+    }
+
+    private func matchesLanguageFilter(_ languages: [String]?) -> Bool {
+        switch filter {
+        case .all, .updates, .opds:
+            return true
+        case .chinese:
+            guard let languages, !languages.isEmpty else { return false }
+            return languages.contains {
+                let lower = $0.lowercased()
+                return lower.hasPrefix("zh") || lower == "multi"
+            }
+        case .multilingual:
+            guard let languages, !languages.isEmpty else { return true }
+            return languages.contains {
+                let lower = $0.lowercased()
+                return !lower.hasPrefix("zh") || lower == "multi"
+            }
+        }
     }
 
     private func filteredInstalled() -> [InstalledCommunitySource] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return installed }
-        return installed.filter {
-            $0.name.localizedCaseInsensitiveContains(keyword)
-                || $0.id.localizedCaseInsensitiveContains(keyword)
-                || $0.languages.contains { $0.localizedCaseInsensitiveContains(keyword) }
+        return installed.filter { source in
+            guard matchesLanguageFilter(source.languages) else { return false }
+            guard !keyword.isEmpty else { return true }
+            return source.name.localizedCaseInsensitiveContains(keyword)
+                || source.id.localizedCaseInsensitiveContains(keyword)
+                || source.languages.contains { $0.localizedCaseInsensitiveContains(keyword) }
         }
     }
 
-    private func filteredCatalog() -> [CommunitySourceCatalog.Entry] {
+    private func filteredDiscoveryCatalog() -> [CommunitySourceCatalog.Entry] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return catalogEntries }
-        return catalogEntries.filter {
-            $0.name.localizedCaseInsensitiveContains(keyword)
-                || $0.id.localizedCaseInsensitiveContains(keyword)
-                || ($0.languages?.contains { $0.localizedCaseInsensitiveContains(keyword) } ?? false)
+        let installedIDs = Set(installed.map(\.id))
+        return catalogEntries.filter { entry in
+            guard matchesLanguageFilter(entry.languages) else { return false }
+            if keyword.isEmpty {
+                // In the default gallery view, installed sources already live in "我的图源" above.
+                return !installedIDs.contains(entry.id)
+            }
+            return entry.name.localizedCaseInsensitiveContains(keyword)
+                || entry.id.localizedCaseInsensitiveContains(keyword)
+                || (entry.languages?.contains { $0.localizedCaseInsensitiveContains(keyword) } ?? false)
         }
     }
 
@@ -293,14 +691,28 @@ struct MobileSourcesView: View {
         }
     }
 
+    private func triggerCatalogFetch(force: Bool = false) {
+        if force {
+            catalogTask?.cancel()
+            catalogTask = nil
+        }
+        guard catalogTask == nil else { return }
+        catalogTask = Task {
+            await fetchCatalog()
+            catalogTask = nil
+        }
+    }
+
     private func refreshAll() async {
         reloadInstalled()
+        catalogTask?.cancel()
+        catalogTask = nil
         await fetchCatalog()
     }
 
     private func fetchCatalog() async {
-        guard !isLoadingCatalog else { return }
         isLoadingCatalog = true
+        catalogLoadFailed = false
         defer { isLoadingCatalog = false }
         do {
             let (data, response) = try await URLSession.shared.data(from: CommunitySourceLoader.catalogURL)
@@ -311,12 +723,19 @@ struct MobileSourcesView: View {
             catalogEntries = catalog.sources.sorted {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }
-        } catch is CancellationError {
-            return
         } catch {
-            if catalogEntries.isEmpty {
-                errorMessage = "获取社区图源目录失败：\(error.localizedDescription)"
-            }
+            guard !MobileCancellation.isCancelled(error) else { return }
+            catalogLoadFailed = true
+        }
+    }
+
+    private func updateAllSources() async {
+        let targets = updatableEntries
+        guard !targets.isEmpty, !isUpdatingAll else { return }
+        isUpdatingAll = true
+        defer { isUpdatingAll = false }
+        for entry in targets where !activeSourceIDs.contains(entry.id) {
+            await updateSource(entry)
         }
     }
 
@@ -325,9 +744,8 @@ struct MobileSourcesView: View {
         defer { activeSourceIDs.remove(sourceID) }
         do {
             openingSource = try await CommunitySourceLoader.openInstalled(sourceID)
-        } catch is CancellationError {
-            return
         } catch {
+            guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = "无法打开图源：\(error.localizedDescription)"
         }
     }
@@ -339,9 +757,8 @@ struct MobileSourcesView: View {
             let loaded = try await CommunitySourceLoader.load(downloadPath: entry.downloadURL, sourceID: entry.id)
             reloadInstalled()
             openingSource = loaded
-        } catch is CancellationError {
-            return
         } catch {
+            guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = "安装「\(entry.name)」失败：\(error.localizedDescription)"
         }
     }
@@ -356,9 +773,8 @@ struct MobileSourcesView: View {
                 expectedVersion: entry.version
             )
             reloadInstalled()
-        } catch is CancellationError {
-            return
         } catch {
+            guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = "更新「\(entry.name)」失败：\(error.localizedDescription)"
         }
     }

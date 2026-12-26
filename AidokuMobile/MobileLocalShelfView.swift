@@ -23,7 +23,8 @@ struct MobileLocalShelfView: View {
     @State private var openingLaunch: LocalReaderLaunch?
 
     private let gridColumns = [
-        GridItem(.adaptive(minimum: 104, maximum: 140), spacing: 12)
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
     ]
 
     var body: some View {
@@ -57,39 +58,64 @@ struct MobileLocalShelfView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
-                            Button("导入文件", systemImage: "plus") {
-                                showsImporter = true
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-
-                            Button("扫描文件目录", systemImage: "folder") {
-                                Task { await importFromDocumentsFolder() }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            if localShelf.entries.count >= 2 {
-                                Button("卷分组", systemImage: "square.stack.3d.up") {
-                                    showsGroupingSheet = true
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    showsImporter = true
+                                } label: {
+                                    Label("导入文件", systemImage: "plus")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 13)
+                                        .frame(height: 32)
+                                        .background(Capsule().fill(Color.accentColor))
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                            Spacer()
-                            if isImporting { ProgressView().controlSize(.small) }
-                        }
-                        .padding(.horizontal)
+                                .buttonStyle(.plain)
 
-                        LazyVGrid(columns: gridColumns, spacing: 16) {
+                                Button {
+                                    Task { await importFromDocumentsFolder() }
+                                } label: {
+                                    Label("扫描文件目录", systemImage: "folder")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, 13)
+                                        .frame(height: 32)
+                                        .shioriCardTray(cornerRadius: 16)
+                                }
+                                .buttonStyle(.plain)
+
+                                if localShelf.entries.count >= 2 {
+                                    Button {
+                                        showsGroupingSheet = true
+                                    } label: {
+                                        Label("卷分组", systemImage: "square.stack.3d.up")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 13)
+                                            .frame(height: 32)
+                                            .shioriCardTray(cornerRadius: 16)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                if isImporting {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .padding(.leading, 4)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+
+                        LazyVGrid(columns: gridColumns, spacing: 14) {
                             ForEach(tiles) { tile in
                                 tileView(tile)
                             }
                         }
-                        .padding(.horizontal)
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.vertical, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
                 }
             }
         }
@@ -132,24 +158,44 @@ struct MobileLocalShelfView: View {
             Button {
                 Task { await openEntry(entry) }
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ZStack(alignment: .topTrailing) {
-                        MobileLocalCoverView(entry: entry)
+                        MobileLocalCoverView(entry: entry, cornerRadius: 12)
                         if entry.managedEPUB == true {
-                            Text("EPUB")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.indigo.opacity(0.85)))
-                                .padding(6)
+                            ShioriCornerBadge(text: "EPUB", style: .darkGlass)
+                                .padding(7)
                         }
                     }
-                    Text(entry.title)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(2, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            Text(entry.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(Color.accentColor.opacity(0.85))
+                        }
+
+                        HStack(spacing: 6) {
+                            ShioriTagPill(
+                                text: entry.managedEPUB == true ? "EPUB 书籍" : "本地漫画",
+                                tone: entry.managedEPUB == true ? .indigo : .sky
+                            )
+                            Spacer(minLength: 4)
+                            Text("本机")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 3)
+                    .padding(.bottom, 2)
                 }
+                .padding(8)
+                .shioriCardTray(cornerRadius: 18)
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -162,28 +208,46 @@ struct MobileLocalShelfView: View {
             NavigationLink {
                 MobileLocalGroupDetailView(group: group)
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ZStack(alignment: .topTrailing) {
                         if let coverEntry = volumes.first {
-                            MobileLocalCoverView(entry: coverEntry)
+                            MobileLocalCoverView(entry: coverEntry, cornerRadius: 12)
                         } else {
-                            CommunityCoverFrame(cornerRadius: 10) {
+                            CommunityCoverFrame(cornerRadius: 12) {
                                 CommunityCoverPlaceholder(font: .title2)
                             }
                         }
-                        Text("\(volumes.count) 卷")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor))
-                            .padding(6)
+                        ShioriCornerBadge(text: "\(volumes.count) 卷", style: .crimson)
+                            .padding(7)
                     }
-                    Text(group.title)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(2, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            Text(group.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Image(systemName: "chevron.right.circle.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(Color.secondary.opacity(0.35))
+                        }
+
+                        HStack(spacing: 6) {
+                            ShioriTagPill(text: "本地合集", tone: .sky)
+                            Spacer(minLength: 4)
+                            Text("共 \(volumes.count) 卷")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .padding(.horizontal, 3)
+                    .padding(.bottom, 2)
                 }
+                .padding(8)
+                .shioriCardTray(cornerRadius: 18)
             }
             .buttonStyle(.plain)
             .contextMenu {
@@ -252,11 +316,12 @@ struct MobileLocalShelfView: View {
 
 struct MobileLocalCoverView: View {
     let entry: LocalComicShelf.Entry
+    var cornerRadius: CGFloat = 10
     @EnvironmentObject private var localShelf: LocalComicShelf
     @State private var image: CGImage?
 
     var body: some View {
-        CommunityCoverFrame(cornerRadius: 10) {
+        CommunityCoverFrame(cornerRadius: cornerRadius) {
             if let image = image ?? localShelf.cachedCover(for: entry) {
                 GeometryReader { proxy in
                     Image(decorative: image, scale: 1)
@@ -341,6 +406,7 @@ private struct MobileLocalGroupDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(group.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("解散分组", role: .destructive) {

@@ -67,6 +67,7 @@ struct MobileSourceContentView: View {
     let loaded: LoadedCommunitySource
     var initialSearchSeed: CommunitySourceSearchSeed<AidokuMacRunner.Manga>?
 
+    @EnvironmentObject private var library: CommunityLibrary
     @ObservedObject private var session: CommunitySourceSession
     @State private var mode: Mode
     @State private var listings: [AidokuMacRunner.Listing] = []
@@ -88,7 +89,8 @@ struct MobileSourceContentView: View {
     @State private var showsSettings = false
 
     private let gridColumns = [
-        GridItem(.adaptive(minimum: 104, maximum: 140), spacing: 12)
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
     ]
 
     init(
@@ -120,10 +122,14 @@ struct MobileSourceContentView: View {
             }
             contentArea
         }
+        .background(ShioriTheme.canvas)
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle(loaded.source.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .searchable(text: $query, prompt: "在「\(loaded.source.name)」内搜索")
         .onSubmit(of: .search) {
+            MobileKeyboard.dismiss()
             mode = .search
             submittedQuery = CommunitySearchBatch.keyword(query)
             Task { await reloadResults() }
@@ -196,12 +202,7 @@ struct MobileSourceContentView: View {
     }
 
     private func modeChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.subheadline.weight(selected ? .semibold : .regular))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(selected ? Color.accentColor : Color.secondary.opacity(0.14)))
-            .foregroundStyle(selected ? .white : .primary)
+        ShioriSmartPill(title: title, isSelected: selected, action: action)
     }
 
     private var filterBar: some View {
@@ -521,9 +522,11 @@ struct MobileSourceContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVGrid(columns: gridColumns, spacing: 16) {
+                LazyVGrid(columns: gridColumns, spacing: 14) {
                     ForEach(entries.indices, id: \.self) { index in
                         let manga = entries[index]
+                        let workID = CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: manga.key)
+                        let isSaved = library.contains(workID)
                         NavigationLink {
                             MobileMangaDetailView(
                                 sourceID: loaded.source.key,
@@ -532,19 +535,38 @@ struct MobileSourceContentView: View {
                                 preloadedSource: loaded
                             )
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                CommunityMangaCover(
-                                    cover: manga.cover,
-                                    cornerRadius: 10,
-                                    placeholderFont: .title2,
-                                    workID: .init(sourceID: loaded.source.key, mangaKey: manga.key),
-                                    fallbackCover: CommunityWenkuCover.canonical(sourceID: loaded.source.key, mangaKey: manga.key)?.absoluteString
-                                )
-                                Text(CommunityMangaTitle.cleaned(manga.title, sourceID: loaded.source.key))
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(2, reservesSpace: true)
-                                    .multilineTextAlignment(.leading)
+                            VStack(alignment: .leading, spacing: 8) {
+                                ZStack(alignment: .topTrailing) {
+                                    CommunityMangaCover(
+                                        cover: manga.cover,
+                                        cornerRadius: 12,
+                                        placeholderFont: .title2,
+                                        workID: workID,
+                                        fallbackCover: CommunityWenkuCover.canonical(sourceID: loaded.source.key, mangaKey: manga.key)?.absoluteString
+                                    )
+                                    if isSaved {
+                                        ShioriCornerBadge(text: "已在书库", style: .crimson)
+                                            .padding(7)
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(CommunityMangaTitle.cleaned(manga.title, sourceID: loaded.source.key))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    ShioriTagPill(
+                                        text: loaded.source.name,
+                                        tone: .forSource(id: loaded.source.key, name: loaded.source.name)
+                                    )
+                                }
+                                .padding(.horizontal, 3)
+                                .padding(.bottom, 2)
                             }
+                            .padding(8)
+                            .shioriCardTray(cornerRadius: 18)
                         }
                         .buttonStyle(.plain)
                         .onAppear {
@@ -554,7 +576,8 @@ struct MobileSourceContentView: View {
                         }
                     }
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
 
                 if isLoadingPage {
                     ProgressView()
@@ -624,9 +647,8 @@ struct MobileSourceContentView: View {
         defer { isLoadingHome = false }
         do {
             home = try await loaded.source.getHome()
-        } catch is CancellationError {
-            return
         } catch {
+            guard !MobileCancellation.isCancelled(error) else { return }
             homeError = error.localizedDescription
         }
     }
@@ -661,10 +683,8 @@ struct MobileSourceContentView: View {
             let added = CommunitySearchBatch.uniqueResults(result.entries, excluding: existingKeys, key: \.key)
             entries.append(contentsOf: added)
             nextPage = result.hasNextPage && !added.isEmpty ? page + 1 : nil
-        } catch is CancellationError {
-            return
         } catch {
-            guard loadToken == token else { return }
+            guard !MobileCancellation.isCancelled(error), loadToken == token else { return }
             pageError = error.localizedDescription
         }
     }

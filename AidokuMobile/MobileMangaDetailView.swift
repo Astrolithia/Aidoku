@@ -120,6 +120,7 @@ struct MobileMangaDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(displayTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -688,15 +689,15 @@ struct MobileMangaDetailView: View {
             if isSaved, let candidate = result.coverCandidate {
                 _ = try? library.repairMissingCovers([workID: candidate])
             }
-        } catch is CancellationError {
-            return
         } catch let failure as CommunitySavedWorkLookup.Failure {
+            guard !MobileCancellation.isCancelled(failure) else { return }
             if failure == .missingOriginal {
                 isMissingOriginal = true
                 if isSaved { libraryUpdates.setOriginalUnavailable(true, for: workID) }
             }
             errorMessage = failure.localizedDescription
         } catch {
+            guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = error.localizedDescription
         }
     }
