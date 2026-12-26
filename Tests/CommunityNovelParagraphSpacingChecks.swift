@@ -18,6 +18,15 @@ struct CommunityNovelParagraphSpacingChecks {
                    "line separators within real paragraphs are not treated as blank paragraphs")
         try expect(CommunityNovelParagraphSpacing.blankParagraphs(in: "單行\n沒有空段\n").isEmpty,
                    "ordinary paragraph endings and the implicit final line stay unchanged")
+
+        let doubleNewline = CommunityNovelParagraphSpacing.analyze("第一段。\n\n「第二段。」\n\n　　已有缩进。\n\n  两空格缩进。")
+        try expect(doubleNewline.usesBlankLineSeparation, "detects blank-line-separated novel text")
+        try expect(doubleNewline.nonBlankParagraphCount == 4, "counts non-blank paragraphs accurately")
+        try expect(doubleNewline.preIndentedParagraphs.count == 2, "detects full-width and two-space pre-indented paragraphs")
+
+        let singleNewline = CommunityNovelParagraphSpacing.analyze("第一段。\n第二段。\n第三段。\n第四段。\n\n场景分隔。")
+        try expect(!singleNewline.usesBlankLineSeparation, "keeps single-newline mode when only occasional scene breaks exist")
+        try expect(singleNewline.blankParagraphs.count == 1, "still identifies the single scene-break blank paragraph")
         print("Community novel paragraph spacing checks passed")
     }
 

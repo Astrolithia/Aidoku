@@ -325,25 +325,44 @@ enum CommunityNovelTextLayout {
         typography: CommunityNovelPreferences.Typography,
         theme: CommunityNovelPreferences.Theme
     ) -> NSAttributedString {
+        let analysis = CommunityNovelParagraphSpacing.analyze(string)
+        let bodySpacing: CGFloat = analysis.usesBlankLineSeparation ? 0 : CGFloat(typography.paragraphSpacing)
+        let indentWidth: CGFloat = typography.firstLineIndent ? typography.fontSize * 2 : 0
+
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineHeightMultiple = typography.lineHeight
+        paragraph.paragraphSpacing = bodySpacing
+        paragraph.firstLineHeadIndent = indentWidth
         let styled = NSMutableAttributedString(string: string, attributes: [
             .font: typography.font,
             .foregroundColor: theme.inkColor,
             .paragraphStyle: paragraph
         ])
-        let blankParagraphs = CommunityNovelParagraphSpacing.blankParagraphs(in: string)
-        if !blankParagraphs.isEmpty {
-            let heights = Set(blankParagraphs.map { $0.height(points: typography.paragraphSpacing) })
+        if indentWidth > 0 && !analysis.preIndentedParagraphs.isEmpty {
+            let unindented = NSMutableParagraphStyle()
+            unindented.lineBreakMode = .byWordWrapping
+            unindented.lineHeightMultiple = typography.lineHeight
+            unindented.paragraphSpacing = bodySpacing
+            unindented.firstLineHeadIndent = 0
+            styled.beginEditing()
+            for range in analysis.preIndentedParagraphs {
+                styled.addAttribute(.paragraphStyle, value: unindented, range: range)
+            }
+            styled.endEditing()
+        }
+        if !analysis.blankParagraphs.isEmpty {
+            let heights = Set(analysis.blankParagraphs.map { $0.height(points: typography.paragraphSpacing) })
             let styles = Dictionary(uniqueKeysWithValues: heights.map { height in
                 let style = NSMutableParagraphStyle()
                 style.minimumLineHeight = height
                 style.maximumLineHeight = height
+                style.paragraphSpacing = 0
+                style.firstLineHeadIndent = 0
                 return (height, style)
             })
             styled.beginEditing()
-            for blank in blankParagraphs {
+            for blank in analysis.blankParagraphs {
                 if let style = styles[blank.height(points: typography.paragraphSpacing)] {
                     styled.addAttribute(.paragraphStyle, value: style, range: blank.range)
                 }

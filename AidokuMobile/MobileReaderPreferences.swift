@@ -74,6 +74,7 @@ struct MobileNovelPreferences: DynamicProperty {
         let lineHeight: CGFloat
         let paragraphSpacing: Int
         let horizontalPadding: CGFloat
+        let firstLineIndent: Bool
 
         var font: UIFont {
             CommunityNovelFontStore.shared.resolveFont(
@@ -93,9 +94,10 @@ struct MobileNovelPreferences: DynamicProperty {
     @AppStorage("reader.mobile.novelCustomFontID") var customFontID = ""
     @AppStorage("reader.community.novelFontName") var fontName = ""
     @AppStorage("reader.community.novelFontSize") var fontSize = 18
-    @AppStorage("reader.community.novelLineHeight") var lineHeight = 1.4
-    @AppStorage("reader.community.novelParagraphSpacing") var paragraphSpacing = 8
-    @AppStorage("reader.community.novelHorizontalPadding") var horizontalPadding = 20
+    @AppStorage("reader.community.novelLineHeight") var lineHeight = 1.5
+    @AppStorage("reader.community.novelParagraphSpacing") var paragraphSpacing = 6
+    @AppStorage("reader.community.novelHorizontalPadding") var horizontalPadding = 26
+    @AppStorage("reader.community.novelFirstLineIndent") var firstLineIndent = true
 
     var typography: Typography {
         Typography(
@@ -104,7 +106,8 @@ struct MobileNovelPreferences: DynamicProperty {
             fontSize: CGFloat(min(max(fontSize, 12), 40)),
             lineHeight: CGFloat(min(max(lineHeight, 1), 2.5)),
             paragraphSpacing: min(max(paragraphSpacing, 0), 24),
-            horizontalPadding: CGFloat(min(max(horizontalPadding, 8), 64))
+            horizontalPadding: CGFloat(min(max(horizontalPadding, 8), 64)),
+            firstLineIndent: firstLineIndent
         )
     }
 }
@@ -254,8 +257,9 @@ struct MobileReaderSettingsView: View {
                             in: 1...2.4,
                             step: 0.1
                         )
-                        Stepper("段距：\(novel.paragraphSpacing) pt", value: novel.$paragraphSpacing, in: 0...24, step: 2)
-                        Stepper("左右边距：\(novel.horizontalPadding) pt", value: novel.$horizontalPadding, in: 8...48, step: 4)
+                        Stepper("段距：\(novel.paragraphSpacing) pt", value: novel.$paragraphSpacing, in: 0...24, step: 1)
+                        Stepper("左右边距：\(novel.horizontalPadding) pt", value: novel.$horizontalPadding, in: 8...48, step: 2)
+                        Toggle("首行缩进（两字）", isOn: novel.$firstLineIndent)
                     }
 
                     Section {

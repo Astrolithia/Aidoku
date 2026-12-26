@@ -70,6 +70,7 @@ struct CommunityNovelPreferences: DynamicProperty {
         let lineHeight: CGFloat
         let paragraphSpacing: Int
         let horizontalPadding: CGFloat
+        let firstLineIndent: Bool
 
         var font: NSFont {
             NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
@@ -86,6 +87,7 @@ struct CommunityNovelPreferences: DynamicProperty {
     @AppStorage("reader.community.novelLineHeight") var lineHeight = 1.3
     @AppStorage("reader.community.novelParagraphSpacing") var paragraphSpacing = 5
     @AppStorage("reader.community.novelHorizontalPadding") var horizontalPadding = 24
+    @AppStorage("reader.community.novelFirstLineIndent") var firstLineIndent = true
 
     var typography: Typography {
         Typography(
@@ -93,7 +95,8 @@ struct CommunityNovelPreferences: DynamicProperty {
             fontSize: CGFloat(min(max(fontSize, 10), 44)),
             lineHeight: CGFloat(min(max(lineHeight, 1), 2.5)),
             paragraphSpacing: min(max(paragraphSpacing, 0), 16),
-            horizontalPadding: CGFloat(min(max(horizontalPadding, 0), 88))
+            horizontalPadding: CGFloat(min(max(horizontalPadding, 0), 88)),
+            firstLineIndent: firstLineIndent
         )
     }
 }
@@ -253,6 +256,7 @@ struct CommunityReadingSettingsView: View {
                 ReadingNumberRow(title: "左右留白", value: preferences.$horizontalPadding, adjustment: .init(bounds: 0...88, step: 4)) {
                     "\($0.formatted()) pt"
                 }
+                Toggle("首行缩进（两字）", isOn: preferences.$firstLineIndent)
             }
 
             Section("下载与存储") {

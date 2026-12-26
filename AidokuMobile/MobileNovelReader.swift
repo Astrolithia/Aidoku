@@ -120,17 +120,55 @@ struct MobileNovelReader: View {
 
     private func makeAttributedText() -> NSAttributedString {
         let typography = prefs.typography
+        let analysis = CommunityNovelParagraphSpacing.analyze(rawText)
+        let bodySpacing: CGFloat = analysis.usesBlankLineSeparation ? 0 : CGFloat(typography.paragraphSpacing)
+        let indentWidth: CGFloat = typography.firstLineIndent ? typography.fontSize * 2 : 0
+
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = typography.lineHeight
-        paragraph.paragraphSpacing = CGFloat(typography.paragraphSpacing)
+        paragraph.paragraphSpacing = bodySpacing
+        paragraph.firstLineHeadIndent = indentWidth
         paragraph.lineBreakMode = .byWordWrapping
 
-        let attributes: [NSAttributedString.Key: Any] = [
+        let styled = NSMutableAttributedString(string: rawText, attributes: [
             .font: typography.font,
             .foregroundColor: prefs.theme.inkColor,
             .paragraphStyle: paragraph
-        ]
-        return NSAttributedString(string: rawText, attributes: attributes)
+        ])
+
+        guard !analysis.blankParagraphs.isEmpty || (indentWidth > 0 && !analysis.preIndentedParagraphs.isEmpty) else {
+            return styled
+        }
+
+        styled.beginEditing()
+        if indentWidth > 0 && !analysis.preIndentedParagraphs.isEmpty {
+            let unindented = NSMutableParagraphStyle()
+            unindented.lineHeightMultiple = typography.lineHeight
+            unindented.paragraphSpacing = bodySpacing
+            unindented.firstLineHeadIndent = 0
+            unindented.lineBreakMode = .byWordWrapping
+            for range in analysis.preIndentedParagraphs {
+                styled.addAttribute(.paragraphStyle, value: unindented, range: range)
+            }
+        }
+        if !analysis.blankParagraphs.isEmpty {
+            let heights = Set(analysis.blankParagraphs.map { $0.height(points: typography.paragraphSpacing) })
+            let styles = Dictionary(uniqueKeysWithValues: heights.map { height in
+                let style = NSMutableParagraphStyle()
+                style.minimumLineHeight = height
+                style.maximumLineHeight = height
+                style.paragraphSpacing = 0
+                style.firstLineHeadIndent = 0
+                return (height, style)
+            })
+            for blank in analysis.blankParagraphs {
+                if let style = styles[blank.height(points: typography.paragraphSpacing)] {
+                    styled.addAttribute(.paragraphStyle, value: style, range: blank.range)
+                }
+            }
+        }
+        styled.endEditing()
+        return styled
     }
 
     private func repaginate(attributed: NSAttributedString, size: CGSize) {
@@ -246,7 +284,8 @@ private struct MobileNovelPageSliceView: UIViewRepresentable {
     let paperColor: UIColor
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        // Match TextKit 1 pagination so compressed blank paragraph heights and wrapping stay identical.
+        let view = UITextView(usingTextLayoutManager: false)
         view.isEditable = false
         view.isSelectable = false
         view.isScrollEnabled = false
@@ -283,7 +322,7 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = UITextView(usingTextLayoutManager: false)
         view.isEditable = false
         view.isSelectable = true
         view.alwaysBounceVertical = true
