@@ -11,6 +11,8 @@ struct MobileSourcesView: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var filter: BrowseFilter = .all
     @State private var showsSearchField = false
     @State private var searchText = ""
@@ -104,6 +106,9 @@ struct MobileSourcesView: View {
             if catalogEntries.isEmpty && catalogTask == nil {
                 triggerCatalogFetch()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
+            reloadInstalled()
         }
         .onChange(of: updatableEntries.count) { _, count in
             if count == 0, filter == .updates {
@@ -882,6 +887,7 @@ struct MobileSourcesView: View {
         do {
             let loaded = try await CommunitySourceLoader.load(downloadPath: entry.downloadURL, sourceID: entry.id)
             reloadInstalled()
+            library.refreshMissingCovers(overrides: coverOverrides, installedSource: entry.id)
             openingSource = loaded
         } catch {
             guard !MobileCancellation.isCancelled(error) else { return }
@@ -899,6 +905,7 @@ struct MobileSourcesView: View {
                 expectedVersion: entry.version
             )
             reloadInstalled()
+            library.refreshMissingCovers(overrides: coverOverrides, installedSource: entry.id)
         } catch {
             guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = "更新「\(entry.name)」失败：\(error.localizedDescription)"

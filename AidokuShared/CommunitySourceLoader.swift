@@ -36,9 +36,41 @@ enum CommunitySourceLoader {
         }
     }
 
+    static let sourcesChanged = Notification.Name("CommunitySourceLoader.sourcesChanged")
+    static let fromSyncUserInfoKey = "fromSync"
+    static let sourceIDUserInfoKey = "sourceID"
+
     static let catalogURL = URL(string: "https://aidoku-community.github.io")!
         .appendingPathComponent("sources")
         .appendingPathComponent("index.min.json")
+
+    static func fetchCatalog(session: URLSession = .shared) async throws -> CommunitySourceCatalog {
+#if os(macOS) && DEBUG
+        if CommunityShelfFixture.isActive { throw URLError(.notConnectedToInternet) }
+#endif
+        let request = URLRequest(
+            url: catalogURL,
+            cachePolicy: .reloadIgnoringLocalCacheData
+        )
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              http.url?.scheme == "https", http.url?.host == catalogURL.host else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(CommunitySourceCatalog.self, from: data)
+    }
+
+    private static func notifySourcesChanged(_ sourceID: String, fromSync: Bool = false) {
+        NotificationCenter.default.post(
+            name: sourcesChanged,
+            object: nil,
+            userInfo: [
+                sourceIDUserInfoKey: sourceID,
+                fromSyncUserInfoKey: fromSync
+            ]
+        )
+    }
 
     static func isInstalled(_ sourceID: String) -> Bool {
 #if os(macOS) && DEBUG
@@ -107,7 +139,7 @@ enum CommunitySourceLoader {
         return LoadedCommunitySource(source: source, session: session)
     }
 
-    static func uninstall(_ sourceID: String) throws {
+    static func uninstall(_ sourceID: String, fromSync: Bool = false) throws {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
 #endif
@@ -117,6 +149,34 @@ enum CommunitySourceLoader {
             try manager.removeItem(at: folder)
         }
         CommunitySourceSession.discard(sourceID)
+        notifySourcesChanged(sourceID, fromSync: fromSync)
+    }
+
+    @discardableResult
+    static func installIfNeeded(
+        downloadPath: String,
+        sourceID: String,
+        fromSync: Bool = false
+    ) async throws -> Bool {
+        if isInstalled(sourceID) {
+            return false
+        }
+
+        let destination = try installedFolder(for: sourceID)
+        let staged = try await stageSource(downloadPath: downloadPath, sourceID: sourceID)
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: staged.folder) }
+
+        _ = try await AidokuMacRunner.Source(url: staged.folder)
+        try Task.checkCancellation()
+
+        // Another window or manual action may have installed the same source while downloading.
+        if isInstalled(sourceID) {
+            return false
+        }
+        try manager.moveItem(at: staged.folder, to: destination)
+        notifySourcesChanged(sourceID, fromSync: fromSync)
+        return true
     }
 
     static func load(
@@ -134,7 +194,9 @@ enum CommunitySourceLoader {
 
         try manager.moveItem(at: staged.folder, to: destination)
         do {
-            return try await openInstalled(sourceID)
+            let loaded = try await openInstalled(sourceID)
+            notifySourcesChanged(sourceID, fromSync: false)
+            return loaded
         } catch {
             try? manager.removeItem(at: destination)
             throw error
@@ -163,6 +225,7 @@ enum CommunitySourceLoader {
             throw UpdateError.notNewer
         }
         try swapDirectories(staged.folder, destination)
+        notifySourcesChanged(sourceID, fromSync: false)
     }
 
     private static func installedVersion(_ sourceID: String, at folder: URL) throws -> Int {

@@ -69,6 +69,16 @@ struct CommunityLibraryEntry: Codable, Identifiable {
 @MainActor
 final class CommunityLibrary: ObservableObject {
     let coverRepairs = CommunityCoverRepairs()
+    @Published private(set) var coverRefreshRevision = 0
+
+    /// A completed sync can leave both the work ID and the URL unchanged. Wake
+    /// existing shelf/history cells too, including a previously failed image load.
+    func refreshMissingCovers(overrides: CommunityCoverOverrides, installedSource: String? = nil) {
+        guard loadError == nil else { return }
+        coverRepairs.prepareShelf(library: self, overrides: overrides, installedSource: installedSource)
+        coverRefreshRevision &+= 1
+    }
+
     @Published private(set) var entries: [CommunityLibraryEntry] = []
     @Published private(set) var categoryIndex = CommunityLibraryCategories()
     private(set) var loadError: Error?

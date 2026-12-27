@@ -7,12 +7,13 @@ struct CommunityMangaCover: View {
     var placeholderFont: Font = .largeTitle
     var workID: CommunityLibraryEntry.ID? = nil
     var fallbackCover: String? = nil
+    var retryRevision = 0
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     var body: some View {
         CommunityCoverFrame(cornerRadius: cornerRadius) {
             if !coverURLs.isEmpty {
-                CommunityCachedCover(urls: coverURLs, placeholderFont: placeholderFont)
+                CommunityCachedCover(urls: coverURLs, placeholderFont: placeholderFont, retryRevision: retryRevision)
                     .id(coverURLs)
             } else {
                 CommunityCoverPlaceholder(font: placeholderFont)
@@ -28,8 +29,8 @@ struct CommunityMangaCover: View {
     }
 }
 
-/// Imported works intentionally have no remote cover URL. Ask only for visible
-/// library items; history holds a snapshot, so use the live library as fallback.
+/// Visible rows take priority over the post-sync queue. History holds a snapshot,
+/// so use the live library as fallback.
 struct CommunityLibraryCover: View {
     let entry: CommunityLibraryEntry
     var isHistory = false
@@ -40,21 +41,27 @@ struct CommunityLibraryCover: View {
     @Environment(\.scenePhase) private var phase
     @State private var row = UUID()
 
+    private struct Request: Equatable {
+        let id: CommunityLibraryEntry.ID
+        let revision: Int
+    }
+
     var body: some View {
         let saved = isHistory ? library.entries.first { $0.id == entry.id } : entry
         let cover = saved?.cover
         let missing = phase == .active && saved != nil && CommunityImageURL.coverAddress(cover) == nil
             && CommunityImageURL.coverAddress(entry.cover) == nil && overrides.customURL(for: entry.id) == nil
-        let request = missing ? entry.id : nil
+        let revision = library.coverRefreshRevision
+        let request = missing ? Request(id: entry.id, revision: revision) : nil
         CommunityMangaCover(cover: cover, cornerRadius: cornerRadius, placeholderFont: placeholderFont,
-                            workID: entry.id, fallbackCover: isHistory ? entry.cover : nil)
+                            workID: entry.id, fallbackCover: isHistory ? entry.cover : nil, retryRevision: revision)
             .task(id: request) {
                 library.coverRepairs.withdraw(row)
                 guard let request else { return }
                 // Do not queue every book during a fast scroll.
                 do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
                 guard !Task.isCancelled else { return }
-                library.coverRepairs.request(request, row: row, library: library, overrides: overrides)
+                library.coverRepairs.request(request.id, row: row, library: library, overrides: overrides)
             }
             .onDisappear { library.coverRepairs.withdraw(row) }
     }
@@ -77,6 +84,7 @@ struct CommunityCoverFrame<Artwork: View>: View {
 private struct CommunityCachedCover: View {
     let urls: [URL]
     let placeholderFont: Font
+    let retryRevision: Int
 
     @State private var image: CGImage?
     @State private var failed = false
@@ -96,8 +104,9 @@ private struct CommunityCachedCover: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .task {
+        .task(id: retryRevision) {
             guard image == nil else { return }
+            failed = false
             if let cached = urls.lazy.compactMap({ loader.cached($0) }).first {
                 image = cached
                 return

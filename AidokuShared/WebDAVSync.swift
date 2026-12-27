@@ -10,6 +10,37 @@ final class WebDAVSync: ObservableObject {
         var automatic = false
         var lastSync: Date?
         var verification: DAVClient.Verification?
+        var pendingSources: [String] = []
+
+        init(
+            id: UUID,
+            endpoint: DAVEndpoint,
+            automatic: Bool = false,
+            lastSync: Date? = nil,
+            verification: DAVClient.Verification? = nil,
+            pendingSources: [String] = []
+        ) {
+            self.id = id
+            self.endpoint = endpoint
+            self.automatic = automatic
+            self.lastSync = lastSync
+            self.verification = verification
+            self.pendingSources = pendingSources
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, endpoint, automatic, lastSync, verification, pendingSources
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(UUID.self, forKey: .id)
+            endpoint = try container.decode(DAVEndpoint.self, forKey: .endpoint)
+            automatic = try container.decodeIfPresent(Bool.self, forKey: .automatic) ?? false
+            lastSync = try container.decodeIfPresent(Date.self, forKey: .lastSync)
+            verification = try container.decodeIfPresent(DAVClient.Verification.self, forKey: .verification)
+            pendingSources = try container.decodeIfPresent([String].self, forKey: .pendingSources) ?? []
+        }
     }
     private struct Pending {
         let revision: DAVClient.Revision?
@@ -17,14 +48,22 @@ final class WebDAVSync: ObservableObject {
     }
     @Published private(set) var account: Account?
     @Published private(set) var busy = false
+    @Published private(set) var installingSources = false
+    @Published private(set) var sourceSyncProgress: (completed: Int, total: Int)?
+    @Published private(set) var sourceSyncFailures: [String: String] = [:]
     @Published private(set) var message: String?
     @Published private(set) var diagnostics: String?
     @Published private(set) var failed = false
     @Published private(set) var offersInitialization = false
     @Published private var pending: Pending?
     var preview: DAVPlan? { pending?.plan }
+    var missingSyncedSources: [String] {
+        guard let account else { return [] }
+        return account.pendingSources.filter { !CommunitySourceLoader.isInstalled($0) }
+    }
     private var readers: Set<UUID> = []
     private var scheduled: Task<Void, Never>?
+    private var sourceInstallTask: Task<Void, Never>?
     private let vault = LocalKeychainStore(service: CommunityAppIdentity.bundleIdentifier + ".webdav.v1", label: "Shiori WebDAV")
     private let accountKey = "community.webdav.account.v1"
 
@@ -105,9 +144,15 @@ final class WebDAVSync: ObservableObject {
 
     func disconnect() {
         guard let account else { return }
+        sourceInstallTask?.cancel()
+        sourceInstallTask = nil
+        installingSources = false
+        sourceSyncProgress = nil
+        sourceSyncFailures = [:]
         perform {
             var paused = account
             paused.automatic = false
+            paused.pendingSources = []
             try self.save(paused)
             let url = try self.baselineURL(account)
             try await self.vault.forget(account.id)
@@ -129,17 +174,23 @@ final class WebDAVSync: ObservableObject {
         if active { readers.insert(id) } else { readers.remove(id) }
     }
 
+    func handleLocalSourceChange(sourceID: String?) {
+        guard let sourceID, let account, account.pendingSources.contains(sourceID),
+              CommunitySourceLoader.isInstalled(sourceID) else { return }
+        recordInstalledSource(sourceID, for: account, expectedLibraryID: nil)
+    }
+
     func schedule(_ device: DAVDevice) {
-        guard account?.automatic == true, pending == nil, readers.isEmpty, !busy else { return }
+        guard account?.automatic == true, pending == nil, readers.isEmpty, !busy, !installingSources else { return }
         scheduled?.cancel()
         scheduled = Task {
             do {
                 try await Task.sleep(for: .seconds(2))
-                for _ in 0..<30 where busy || CommunityLocalBackups.shared.busy {
+                for _ in 0..<30 where busy || installingSources || CommunityLocalBackups.shared.busy {
                     try await Task.sleep(for: .seconds(1))
                 }
                 try Task.checkCancellation()
-                guard account?.automatic == true, !busy, pending == nil, readers.isEmpty else { return }
+                guard account?.automatic == true, !busy, !installingSources, pending == nil, readers.isEmpty else { return }
                 sync(device, automatic: true)
             } catch { /* Superseded by a newer trigger. */ }
         }
@@ -212,15 +263,29 @@ final class WebDAVSync: ObservableObject {
             if plan.downloads { try device.install(plan) }
             var baseline = plan.target
             // The local history can have fewer free slots because non-library rows stay private.
+            // Uninstalled remote sources stay out of the baseline until installed locally,
+            // so a failed download can never look like a local uninstall on the next sync.
             let installed = try device.capture()
             let visible = Set(installed.recent.map(\.syncID))
             baseline.shelf.recent.removeAll { !visible.contains($0.syncID) }
+            let installedSources = installed.sourceIDs
+            baseline.shelf.sources.removeAll { !installedSources.contains($0) }
             try baseline.encoded().write(to: archive, options: .atomic)
+            let remainingSources = plan.target.shelf.sources.filter { !installedSources.contains($0) }
             var saved = account
             saved.verification = verification
             saved.lastSync = .now
+            saved.pendingSources = remainingSources
             try self.save(saved)
-            self.message = "同步完成 · \(plan.target.shelf.books.count) 部作品，\(plan.target.shelf.categories.count) 个分类。"
+            self.sourceSyncFailures = [:]
+            // Also retry missing artwork on a no-op sync, not during preview or a failed commit.
+            device.library.refreshMissingCovers(overrides: device.covers)
+            if remainingSources.isEmpty {
+                self.message = "同步完成 · \(plan.target.shelf.books.count) 部作品，\(plan.target.shelf.categories.count) 个分类，\(plan.target.shelf.sources.count) 个书源。"
+            } else {
+                self.message = "同步完成 · \(plan.target.shelf.books.count) 部作品，正在补装 \(remainingSources.count) 个同步书源…"
+                self.startSourceInstall(device: device, account: saved, expectedLibraryID: baseline.libraryID)
+            }
         }
         if plan.downloads {
             try await CommunityLocalBackups.shared.protect(library: device.library, history: device.history, covers: device.covers, apply: apply)
@@ -229,8 +294,114 @@ final class WebDAVSync: ObservableObject {
         }
     }
 
+    func installMissingSources(_ device: DAVDevice) {
+        guard !busy, !installingSources, let account else { return }
+        // Reconcile any sources the user already installed manually before fetching the catalog.
+        for sourceID in account.pendingSources where CommunitySourceLoader.isInstalled(sourceID) {
+            recordInstalledSource(sourceID, for: account, expectedLibraryID: nil)
+        }
+        guard let current = self.account, !current.pendingSources.isEmpty else {
+            sourceSyncFailures = [:]
+            message = "同步清单中的书源已全部安装。"
+            failed = false
+            device.library.refreshMissingCovers(overrides: device.covers)
+            return
+        }
+        startSourceInstall(device: device, account: current, expectedLibraryID: nil)
+    }
+
+    private func startSourceInstall(device: DAVDevice, account: Account, expectedLibraryID: UUID?) {
+        let targets = account.pendingSources.filter { !CommunitySourceLoader.isInstalled($0) }
+        guard !targets.isEmpty else { return }
+        sourceInstallTask?.cancel()
+        installingSources = true
+        sourceSyncProgress = (0, targets.count)
+        sourceSyncFailures = [:]
+        failed = false
+        let accountID = account.id
+        sourceInstallTask = Task {
+            defer {
+                installingSources = false
+                sourceSyncProgress = nil
+                sourceInstallTask = nil
+            }
+            let catalog: CommunitySourceCatalog
+            do {
+                catalog = try await CommunitySourceLoader.fetchCatalog()
+            } catch {
+                guard !Task.isCancelled, self.account?.id == accountID else { return }
+                failed = true
+                message = "无法获取社区书源目录，请联网后点击「补装缺失书源」重试。"
+                return
+            }
+            let entries = Dictionary(catalog.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var installedCount = 0
+            for (index, sourceID) in targets.enumerated() {
+                guard !Task.isCancelled, let currentAccount = self.account, currentAccount.id == accountID else { return }
+                if CommunitySourceLoader.isInstalled(sourceID) {
+                    recordInstalledSource(sourceID, for: currentAccount, expectedLibraryID: expectedLibraryID)
+                    device.library.refreshMissingCovers(overrides: device.covers, installedSource: sourceID)
+                    installedCount += 1
+                } else if let entry = entries[sourceID] {
+                    do {
+                        _ = try await CommunitySourceLoader.installIfNeeded(
+                            downloadPath: entry.downloadURL,
+                            sourceID: sourceID,
+                            fromSync: true
+                        )
+                        guard !Task.isCancelled, let latestAccount = self.account, latestAccount.id == accountID else { return }
+                        recordInstalledSource(sourceID, for: latestAccount, expectedLibraryID: expectedLibraryID)
+                        device.library.refreshMissingCovers(overrides: device.covers, installedSource: sourceID)
+                        installedCount += 1
+                    } catch {
+                        if !Task.isCancelled {
+                            sourceSyncFailures[sourceID] = "下载或校验失败，可重试"
+                        }
+                    }
+                } else {
+                    sourceSyncFailures[sourceID] = "社区目录未收录，请手动安装"
+                }
+                sourceSyncProgress = (index + 1, targets.count)
+            }
+            guard !Task.isCancelled, self.account?.id == accountID else { return }
+            let remaining = missingSyncedSources
+            if remaining.isEmpty {
+                failed = false
+                message = installedCount > 0
+                    ? "已补装 \(installedCount) 个同步书源，并开始补全作品封面。"
+                    : "同步清单中的书源已全部就绪。"
+            } else {
+                failed = true
+                message = installedCount > 0
+                    ? "已补装 \(installedCount) 个书源，另有 \(remaining.count) 个待补装。"
+                    : "有 \(remaining.count) 个同步书源未能自动安装，请在下方查看原因或重试。"
+            }
+        }
+    }
+
+    private func recordInstalledSource(_ sourceID: String, for account: Account, expectedLibraryID: UUID?) {
+        if let url = try? baselineURL(account),
+           let data = try? Data(contentsOf: url),
+           var baseline = try? DAVDocument.decode(data),
+           expectedLibraryID == nil || baseline.libraryID == expectedLibraryID {
+            if !baseline.shelf.sourceIDs.contains(sourceID) {
+                baseline.shelf.sources.append(sourceID)
+                baseline.removedSources.remove(sourceID)
+                if (try? baseline.shelf.normalize()) != nil,
+                   let encoded = try? baseline.encoded() {
+                    try? encoded.write(to: url, options: .atomic)
+                }
+            }
+        }
+        if var latest = self.account, latest.id == account.id {
+            latest.pendingSources.removeAll { $0 == sourceID }
+            try? save(latest)
+        }
+        sourceSyncFailures[sourceID] = nil
+    }
+
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+        guard !busy, !installingSources else { return }
         scheduled?.cancel()
         pending = nil
         busy = true

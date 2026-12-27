@@ -13,6 +13,7 @@ struct DAVDevice {
         guard history.storageError == nil else { throw DAVFailure.localData }
         let state = try library.macBackupState()
         let ids = Set(state.entries.map(\.id))
+        let installedSources = try CommunitySourceLoader.installedSources().map(\.id)
         var result = DAVShelf(
             books: state.entries.map { .init(id: $0.id, title: $0.title, sourceName: $0.sourceName, viewer: Int($0.viewer.rawValue)) },
             categories: state.categories.categories.map {
@@ -22,7 +23,8 @@ struct DAVDevice {
             recent: history.entries.compactMap { entry in
                 guard ids.contains(entry.manga.id) else { return nil }
                 return .init(work: entry.manga.id, chapterKey: entry.chapterKey, title: entry.chapterTitle, date: entry.lastReadAt)
-            }
+            },
+            sources: installedSources
         )
         try result.normalize()
         return result
@@ -56,6 +58,9 @@ struct DAVDevice {
                 if (rows[row.syncID]?.date ?? .distantPast) < row.date { rows[row.syncID] = row }
             }
             try history.installSyncedHistory(rows.values.sorted { $0.date > $1.date }, library: library.entries)
+        }
+        for sourceID in plan.sourcesToUninstall {
+            try CommunitySourceLoader.uninstall(sourceID, fromSync: true)
         }
     }
 }

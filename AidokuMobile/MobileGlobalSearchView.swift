@@ -123,6 +123,9 @@ struct MobileGlobalSearchView: View {
         .onAppear {
             refreshInstalledCount()
         }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
+            refreshInstalledCount()
+        }
         .onChange(of: keyboardTrigger, initial: true) { _, trigger in
             guard trigger > lastHandledKeyboardTrigger else { return }
             lastHandledKeyboardTrigger = trigger

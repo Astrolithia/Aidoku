@@ -34,7 +34,46 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
     var categories: [Backup.Category] = []
     var progress: [Backup.Progress] = []
     var recent: [Backup.Recent] = []
+    var sources: [String] = []
     var ids: Set<Work> { Set(books.map(\.id)) }
+    var sourceIDs: Set<String> { Set(sources) }
+
+    init(
+        books: [Backup.Book] = [],
+        categories: [Backup.Category] = [],
+        progress: [Backup.Progress] = [],
+        recent: [Backup.Recent] = [],
+        sources: [String] = []
+    ) {
+        self.books = books
+        self.categories = categories
+        self.progress = progress
+        self.recent = recent
+        self.sources = sources
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case books, categories, progress, recent, sources
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        books = try container.decode([Backup.Book].self, forKey: .books)
+        categories = try container.decode([Backup.Category].self, forKey: .categories)
+        progress = try container.decode([Backup.Progress].self, forKey: .progress)
+        recent = try container.decode([Backup.Recent].self, forKey: .recent)
+        sources = try container.decodeIfPresent([String].self, forKey: .sources) ?? []
+    }
+
+    static func isValidSourceID(_ id: String) -> Bool {
+        guard !id.isEmpty, id != ".", id != "..", id.utf8.count <= 128 else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x30 && v <= 0x39)
+                || v == 0x2E || v == 0x5F || v == 0x2D
+        }
+    }
 
     static func ordered(_ a: Work, _ b: Work) -> Bool { (a.sourceID, a.mangaKey) < (b.sourceID, b.mangaKey) }
     static func ordered(_ a: Chapter, _ b: Chapter) -> Bool {
@@ -45,6 +84,9 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
             try Backup(format: Backup.identifier, version: Backup.currentVersion, createdAt: .now,
                        books: books, categories: categories, progress: progress, covers: [], recent: recent).validate()
         } else if !progress.isEmpty || !recent.isEmpty { throw DAVFailure.invalid }
+        guard sources.allSatisfy(Self.isValidSourceID), Set(sources).count == sources.count else {
+            throw DAVFailure.invalid
+        }
         let names = Set(categories.map { CommunityLibraryCategories.nameKey($0.name) })
         guard names.count == categories.count else { throw DAVFailure.categoryConflict }
         books.sort { Self.ordered($0.id, $1.id) }
@@ -52,6 +94,7 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
             .sorted { $0.id.uuidString < $1.id.uuidString }
         progress.sort { Self.ordered($0.syncID, $1.syncID) }
         recent.sort { $0.date == $1.date ? Self.ordered($0.syncID, $1.syncID) : $0.date > $1.date }
+        sources.sort()
     }
 }
 
@@ -67,6 +110,8 @@ nonisolated struct DAVDocument: Codable, Equatable, Sendable {
     var format = "com.astrolithia.aidoku.sync.v1"
     var libraryID = UUID()
     var generation = 0
+    /// Nil in legacy v1 files produced before installed-source sync existed.
+    var tracksSources: Bool? = true
 
     /// Fresh identity for each manual bootstrap. Contains no account, credentials or local rows.
     static func initializationFile() throws -> Data {
@@ -77,6 +122,50 @@ nonisolated struct DAVDocument: Codable, Equatable, Sendable {
     var removedCategories: Set<UUID> = []
     var clearedProgress: Set<DAVShelf.Chapter> = []
     var removedHistory: Set<DAVShelf.Chapter> = []
+    var removedSources: Set<String> = []
+
+    init(
+        format: String = "com.astrolithia.aidoku.sync.v1",
+        libraryID: UUID = UUID(),
+        generation: Int = 0,
+        tracksSources: Bool? = true,
+        shelf: DAVShelf = DAVShelf(),
+        removedBooks: Set<DAVShelf.Work> = [],
+        removedCategories: Set<UUID> = [],
+        clearedProgress: Set<DAVShelf.Chapter> = [],
+        removedHistory: Set<DAVShelf.Chapter> = [],
+        removedSources: Set<String> = []
+    ) {
+        self.format = format
+        self.libraryID = libraryID
+        self.generation = generation
+        self.tracksSources = tracksSources
+        self.shelf = shelf
+        self.removedBooks = removedBooks
+        self.removedCategories = removedCategories
+        self.clearedProgress = clearedProgress
+        self.removedHistory = removedHistory
+        self.removedSources = removedSources
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case format, libraryID, generation, tracksSources, shelf
+        case removedBooks, removedCategories, clearedProgress, removedHistory, removedSources
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        format = try container.decode(String.self, forKey: .format)
+        libraryID = try container.decode(UUID.self, forKey: .libraryID)
+        generation = try container.decode(Int.self, forKey: .generation)
+        tracksSources = try container.decodeIfPresent(Bool.self, forKey: .tracksSources)
+        shelf = try container.decode(DAVShelf.self, forKey: .shelf)
+        removedBooks = try container.decode(Set<DAVShelf.Work>.self, forKey: .removedBooks)
+        removedCategories = try container.decode(Set<UUID>.self, forKey: .removedCategories)
+        clearedProgress = try container.decode(Set<DAVShelf.Chapter>.self, forKey: .clearedProgress)
+        removedHistory = try container.decode(Set<DAVShelf.Chapter>.self, forKey: .removedHistory)
+        removedSources = try container.decodeIfPresent(Set<String>.self, forKey: .removedSources) ?? []
+    }
 
     func encoded() throws -> Data {
         let writer = PropertyListEncoder()
@@ -93,7 +182,9 @@ nonisolated struct DAVDocument: Codable, Equatable, Sendable {
               value.removedBooks.isDisjoint(with: value.shelf.ids),
               value.removedCategories.isDisjoint(with: value.shelf.categories.map(\.id)),
               value.clearedProgress.isDisjoint(with: value.shelf.progress.map(\.syncID)),
-              value.removedHistory.isDisjoint(with: value.shelf.recent.map(\.syncID)) else { throw DAVFailure.invalid }
+              value.removedHistory.isDisjoint(with: value.shelf.recent.map(\.syncID)),
+              value.removedSources.allSatisfy(DAVShelf.isValidSourceID),
+              value.removedSources.isDisjoint(with: value.shelf.sourceIDs) else { throw DAVFailure.invalid }
         try value.shelf.normalize()
         return value
     }
@@ -109,26 +200,37 @@ nonisolated struct DAVPlan: Sendable {
     let conflicts: Int
     let first: Bool
     var uploads: Bool { remote != target }
+    var sourcesToInstall: [String] {
+        let localSources = local.sourceIDs
+        return target.shelf.sources.filter { !localSources.contains($0) }
+    }
+    var sourcesToUninstall: [String] {
+        let targetSources = target.shelf.sourceIDs
+        return local.sources.filter { !targetSources.contains($0) }
+    }
     // Display metadata belongs to the originating source, not the sync protocol's edit set.
     var downloads: Bool {
         let result = target.shelf
         return local.ids != result.ids || local.categories != result.categories ||
-            local.progress != result.progress || local.recent != result.recent
+            local.progress != result.progress || local.recent != result.recent ||
+            !sourcesToUninstall.isEmpty
     }
     var needsReview: Bool {
         let server = remote?.shelf ?? DAVShelf()
         let result = target.shelf
-        return first || conflicts > 0 || [server, local].contains { source in
+        return first || conflicts > 0 || !sourcesToUninstall.isEmpty || [server, local].contains { source in
             (!source.books.isEmpty && result.books.isEmpty) ||
             (!source.categories.isEmpty && result.categories.isEmpty) ||
             (!source.progress.isEmpty && result.progress.isEmpty) ||
-            (!source.recent.isEmpty && result.recent.isEmpty)
+            (!source.recent.isEmpty && result.recent.isEmpty) ||
+            (!source.sources.isEmpty && result.sources.isEmpty)
         }
     }
     var changes: (lines: [String], count: Int) {
         let titles = Dictionary(uniqueKeysWithValues: target.shelf.books.map { ($0.id, $0.title) })
         let positions = Dictionary(uniqueKeysWithValues: target.shelf.progress.map { ($0.syncID, $0) })
         let groups = Dictionary(uniqueKeysWithValues: target.shelf.categories.map { ($0.id, $0) })
+        let targetSources = target.shelf.sourceIDs
         var lines: [String] = []
         var count = 0
         func append(_ line: @autoclosure () -> String) {
@@ -142,6 +244,13 @@ nonisolated struct DAVPlan: Sendable {
             return "第 \((row.pageIndex ?? 0) + 1) 页"
         }
         for (label, source) in [("本机", local), ("云端", remote?.shelf ?? DAVShelf())] {
+            let sourceSet = source.sourceIDs
+            for id in source.sources where !targetSources.contains(id) {
+                append("\(label) · 移除书源「\(id)」")
+            }
+            for id in target.shelf.sources where !sourceSet.contains(id) {
+                append("\(label) · 新增书源「\(id)」")
+            }
             let previous = Dictionary(uniqueKeysWithValues: source.categories.map { ($0.id, $0) })
             for group in source.categories where groups[group.id] == nil {
                 append("\(label) · 移除分类「\(group.name)」")
@@ -176,6 +285,11 @@ nonisolated struct DAVPlan: Sendable {
             guard base.shelf.ids.subtracting(remote.shelf.ids).isSubset(of: remote.removedBooks),
                   Set(base.shelf.categories.map(\.id)).subtracting(remote.shelf.categories.map(\.id)).isSubset(of: remote.removedCategories)
             else { throw DAVFailure.invalid }
+            if base.tracksSources == true && remote.tracksSources == true {
+                guard base.shelf.sourceIDs.subtracting(remote.shelf.sourceIDs).isSubset(of: remote.removedSources) else {
+                    throw DAVFailure.invalid
+                }
+            }
         }
         self.local = local
         self.remote = remote
@@ -206,6 +320,31 @@ nonisolated struct DAVPlan: Sendable {
         }
         let works = Set(books.map(\.id))
         next.shelf.books = books
+
+        let baseTracksSources = base?.tracksSources == true
+        let remoteTracksSources = remote?.tracksSources == true
+        let oldSources = baseTracksSources ? old.sourceIDs : []
+        let localSources = local.sourceIDs
+        if remote == nil || remoteTracksSources {
+            let remoteSources = server.sourceIDs
+            let deletedSources = oldSources.subtracting(localSources)
+            next.removedSources.formUnion(deletedSources)
+            var mergedSources = remoteSources.subtracting(deletedSources)
+            for id in localSources where !remoteSources.contains(id) {
+                if next.removedSources.contains(id) && (base?.removedSources.contains(id) != true) {
+                    collisions += 1
+                    continue
+                }
+                next.removedSources.remove(id)
+                mergedSources.insert(id)
+            }
+            next.shelf.sources = Array(mergedSources)
+        } else {
+            // Legacy v1 file from an older client does not carry installed sources; preserve local sources.
+            next.removedSources = []
+            next.shelf.sources = Array(localSources)
+        }
+        next.tracksSources = true
 
         let oldGroups = Dictionary(uniqueKeysWithValues: old.categories.map { ($0.id, $0) })
         var groups = Dictionary(uniqueKeysWithValues: server.categories.map { ($0.id, $0) })

@@ -3,6 +3,8 @@ import AidokuMacRunner
 import SwiftUI
 
 struct CommunitySourcesView: View {
+    @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var catalog: CommunitySourceCatalog?
     @State private var installedSources: [InstalledCommunitySource] = []
     @State private var catalogError: String?
@@ -71,6 +73,9 @@ struct CommunitySourcesView: View {
 #endif
             // Check for updates without mixing the catalog into the installed list.
             await loadCatalog()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
+            refreshInstalled()
         }
     }
 
@@ -342,6 +347,7 @@ struct CommunitySourcesView: View {
         do {
             _ = try await CommunitySourceLoader.load(downloadPath: entry.downloadURL, sourceID: entry.id)
             refreshInstalled()
+            library.refreshMissingCovers(overrides: coverOverrides, installedSource: entry.id)
         } catch {
             installError = "安装「\(entry.name)」失败：\(error.localizedDescription)"
         }
@@ -361,6 +367,7 @@ struct CommunitySourcesView: View {
                 expectedVersion: entry.version
             )
             refreshInstalled()
+            library.refreshMissingCovers(overrides: coverOverrides, installedSource: source.id)
             sourceNotice = "已将「\(source.name)」更新到 v\(entry.version)。"
         } catch {
             sourceError = "更新失败，未替换已安装的插件：\(error.localizedDescription)"

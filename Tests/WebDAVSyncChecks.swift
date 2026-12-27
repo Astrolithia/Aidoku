@@ -328,6 +328,119 @@ struct WebDAVSyncChecks {
         print("Lock checks passed: diagnostics, cache scope, MOVE 409/412 and locked updates, token enforcement, expiry, concurrent edits and cleanup")
     }
 
+    /// Legacy v1 payload emitted before installed-source sync existed (no sources/removedSources/tracksSources keys).
+    private struct LegacyShelfV1: Encodable {
+        var books: [Backup.Book] = []
+        var categories: [Backup.Category] = []
+        var progress: [Backup.Progress] = []
+        var recent: [Backup.Recent] = []
+    }
+    private struct LegacyDocumentV1: Encodable {
+        var format = "com.astrolithia.aidoku.sync.v1"
+        var libraryID: UUID
+        var generation: Int
+        var shelf: LegacyShelfV1
+        var removedBooks: Set<DAVShelf.Work> = []
+        var removedCategories: Set<UUID> = []
+        var clearedProgress: Set<DAVShelf.Chapter> = []
+        var removedHistory: Set<DAVShelf.Chapter> = []
+    }
+
+    static func checkSources() throws {
+        // 1. Source ID validation and sources-only shelf support
+        for bad in ["", ".", "..", "../escape", "UPPER", "zh/bad", String(repeating: "a", count: 129)] {
+            var invalidShelf = DAVShelf(sources: [bad])
+            do { try invalidShelf.normalize(); fatalError("accepted bad source id \(bad)") }
+            catch DAVFailure.invalid {}
+        }
+        var duplicateShelf = DAVShelf(sources: ["zh.copy", "zh.copy"])
+        do { try duplicateShelf.normalize(); fatalError("accepted duplicate source id") }
+        catch DAVFailure.invalid {}
+
+        let sourcesOnly = DAVShelf(sources: ["zh.wenku8", "zh.copymanga"])
+        let planA = try DAVPlan(local: sourcesOnly, base: nil, remote: nil)
+        precondition(planA.target.shelf.sources == ["zh.copymanga", "zh.wenku8"])
+        precondition(planA.target.tracksSources == true && planA.uploads && planA.sourcesToInstall.isEmpty && planA.sourcesToUninstall.isEmpty)
+
+        // 2. Fresh device merges sources without deleting remote ones
+        let deviceBLocal = DAVShelf(sources: ["zh.zaimanhua"])
+        let planB = try DAVPlan(local: deviceBLocal, base: nil, remote: planA.target)
+        let allThree = ["zh.copymanga", "zh.wenku8", "zh.zaimanhua"]
+        precondition(planB.target.shelf.sources == allThree)
+        precondition(planB.sourcesToInstall == ["zh.copymanga", "zh.wenku8"])
+        precondition(planB.sourcesToUninstall.isEmpty && planB.uploads)
+
+        // 3. Failed local install stays out of baseline and must NEVER delete remote source on next sync
+        var baselineB = planB.target
+        baselineB.shelf.sources = ["zh.copymanga", "zh.zaimanhua"]
+        let partialLocal = DAVShelf(sources: ["zh.copymanga", "zh.zaimanhua"])
+        let retryB = try DAVPlan(local: partialLocal, base: baselineB, remote: planB.target)
+        precondition(retryB.target.shelf.sources == allThree)
+        precondition(retryB.target.removedSources.isEmpty)
+        precondition(retryB.sourcesToInstall == ["zh.wenku8"] && retryB.sourcesToUninstall.isEmpty)
+        precondition(!retryB.uploads && !retryB.downloads && !retryB.needsReview)
+
+        // 4. Adding a new source on another device auto-syncs without requiring manual review
+        var addedDoc = planB.target
+        addedDoc.shelf.sources.append("zh.zero")
+        try addedDoc.shelf.normalize()
+        addedDoc.generation += 1
+        let pullNewSource = try DAVPlan(local: DAVShelf(sources: allThree), base: planB.target, remote: addedDoc)
+        precondition(pullNewSource.sourcesToInstall == ["zh.zero"] && pullNewSource.sourcesToUninstall.isEmpty)
+        precondition(!pullNewSource.uploads && !pullNewSource.downloads && !pullNewSource.needsReview)
+
+        // 5. Explicit uninstall creates tombstone and requires review on peers before uninstalling locally
+        let afterUninstallA = try DAVPlan(local: DAVShelf(sources: ["zh.copymanga", "zh.zaimanhua"]), base: planB.target, remote: planB.target)
+        precondition(afterUninstallA.target.shelf.sources == ["zh.copymanga", "zh.zaimanhua"])
+        precondition(afterUninstallA.target.removedSources == ["zh.wenku8"] && afterUninstallA.uploads)
+
+        let peerSeesUninstall = try DAVPlan(local: DAVShelf(sources: allThree), base: planB.target, remote: afterUninstallA.target)
+        precondition(peerSeesUninstall.target.shelf.sources == ["zh.copymanga", "zh.zaimanhua"])
+        precondition(peerSeesUninstall.sourcesToUninstall == ["zh.wenku8"] && peerSeesUninstall.downloads && peerSeesUninstall.needsReview)
+
+        // 6. Missing source tombstone on a source-tracking remote is rejected
+        var untombstoned = afterUninstallA.target
+        untombstoned.removedSources = []
+        do { _ = try DAVPlan(local: DAVShelf(sources: allThree), base: planB.target, remote: untombstoned); fatalError("missing source tombstone") }
+        catch DAVFailure.invalid {}
+
+        // 7. Re-installing a previously uninstalled source clears the tombstone
+        let reinstallA = try DAVPlan(local: DAVShelf(sources: allThree), base: afterUninstallA.target, remote: afterUninstallA.target)
+        precondition(reinstallA.target.shelf.sources == allThree && reinstallA.target.removedSources.isEmpty && reinstallA.uploads)
+
+        // 8. Emptying all sources requires manual review
+        let clearAllSources = try DAVPlan(local: DAVShelf(), base: planA.target, remote: planA.target)
+        precondition(clearAllSources.target.shelf.sources.isEmpty && clearAllSources.needsReview)
+
+        // 9. Backward compatibility with legacy v1.7.0 plist lacking source fields (including mixed-version sync)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let legacyData = try encoder.encode(LegacyDocumentV1(
+            libraryID: planB.target.libraryID,
+            generation: planB.target.generation + 1,
+            shelf: LegacyShelfV1(books: [book(a)])
+        ))
+        let legacyDecoded = try DAVDocument.decode(legacyData)
+        precondition(legacyDecoded.tracksSources == nil && legacyDecoded.shelf.sources.isEmpty && legacyDecoded.removedSources.isEmpty)
+
+        let mixedUpgrade = try DAVPlan(
+            local: DAVShelf(books: [book(a)], sources: ["zh.copymanga", "zh.wenku8"]),
+            base: planB.target,
+            remote: legacyDecoded
+        )
+        precondition(mixedUpgrade.target.tracksSources == true)
+        precondition(mixedUpgrade.target.shelf.sources == ["zh.copymanga", "zh.wenku8"])
+        precondition(mixedUpgrade.sourcesToUninstall.isEmpty && mixedUpgrade.uploads)
+
+        // 10. Reject overlapping sources and removedSources during decode
+        var overlapping = afterUninstallA.target
+        overlapping.shelf.sources.append("zh.wenku8")
+        do { _ = try DAVDocument.decode(overlapping.encoded()); fatalError("overlapping source tombstone") }
+        catch DAVFailure.invalid {}
+
+        print("Source sync checks passed: validation, first union, partial install baseline, auto-install, uninstall review, tombstones, reinstall, legacy v1 compatibility")
+    }
+
     static func main() async throws {
         for address in ["http://example.invalid", "https://user@example.invalid", "https://example.invalid/dav?key=1", "https://example.invalid/#x"] {
             do { _ = try DAVEndpoint(address: address, username: "test"); fatalError("unsafe endpoint") }
@@ -454,6 +567,7 @@ struct WebDAVSyncChecks {
         await server.setMode(.normal)
         let final = try await phone.read()
         precondition(final == rev4)
-        print("WebDAV checks passed: first union, categories, manga/novel, history, concurrent 412, deletion, replay, rollback, bad data, unsafe servers, network errors")
+        try checkSources()
+        print("WebDAV checks passed: first union, categories, manga/novel, history, sources, concurrent 412, deletion, replay, rollback, bad data, unsafe servers, network errors")
     }
 }

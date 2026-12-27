@@ -44,7 +44,8 @@ enum CommunitySourceLoader {
     static var calls: [String] = []
     static var duringLookup: ((String) throws -> Void)?
     static func installedSources() throws -> [(id: String, name: String)] { [("test", "Fixture")] }
-    static func isInstalled(_ id: String) -> Bool { id == "test" }
+    static var installed: Set<String> = ["test"]
+    static func isInstalled(_ id: String) -> Bool { installed.contains(id) }
     static func openInstalled(_ id: String) async throws -> LoadedCommunitySource {
         precondition(isInstalled(id))
         return .init(source: .init(key: id))
@@ -89,5 +90,39 @@ struct CommunityCoverRepairChecks {
         precondition(reopened.entries.map(\.title) == keys.filter { $0 != "removed" })
         precondition(reopened.entries.compactMap(\.cover) == ["https://example.invalid/book.jpg", "https://example.invalid/prior.jpg"])
         print("PASS: WebDAV shelf → details only → persistent covers; deduplication, custom artwork, identity, offline, scroll and removal races")
+
+        // A sync finished in Settings: there are no shelf rows to request artwork.
+        CommunitySourceLoader.calls.removeAll()
+        CommunitySourceLoader.duringLookup = nil
+        library.refreshMissingCovers(overrides: overrides)
+        await library.coverRepairs.worker?.value
+        precondition(CommunitySourceLoader.calls == ["hidden"])
+        precondition(library.coverRefreshRevision == 1)
+        precondition(library.entries.first { $0.id == work("absent") }?.cover == nil)
+
+        // Install after sync. A parallel row disappearing must not cancel the repair.
+        CommunitySourceLoader.installed.insert("uninstalled")
+        library.refreshMissingCovers(overrides: overrides, installedSource: "uninstalled")
+        let row = UUID()
+        library.coverRepairs.request(work("absent"), row: row, library: library, overrides: overrides)
+        library.coverRepairs.withdraw(row)
+        await library.coverRepairs.worker?.value
+        library.refreshMissingCovers(overrides: overrides)
+        await library.coverRepairs.worker?.value
+        precondition(library.coverRefreshRevision == 3)
+        precondition(CommunitySourceLoader.calls == ["hidden", "absent"])
+        precondition(CommunityLibrary().entries.first { $0.id == work("absent") }?.cover == "https://example.invalid/absent.jpg")
+        print("PASS: no mounted rows, late source install, same-ID sync, cooldown and persistence")
+
+        let large = (1...60).map { "volume-\($0)" }
+        try library.installSyncedShelf(DAVShelf(books: large.map { .init(id: work($0), title: $0, sourceName: "Test", viewer: 1) }))
+        CommunitySourceLoader.calls.removeAll()
+        library.refreshMissingCovers(overrides: overrides)
+        library.refreshMissingCovers(overrides: overrides)
+        library.coverRepairs.request(work("volume-60"), row: UUID(), library: library, overrides: overrides)
+        await library.coverRepairs.worker?.value
+        precondition(CommunitySourceLoader.calls == ["volume-60"] + Array(large.prefix(24)))
+        precondition(CommunityLibrary().entries.compactMap(\.cover).count == 25)
+        print("PASS: visible rows take priority, duplicate refreshes coalesce, no unbounded prefetch")
     }
 }
