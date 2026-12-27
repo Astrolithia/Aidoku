@@ -10,6 +10,7 @@ struct MobileSourcesView: View {
         case multilingual
     }
 
+    @State private var showsKomga = false
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
@@ -95,6 +96,9 @@ struct MobileSourcesView: View {
                 .toolbar(.hidden, for: .navigationBar)
             }
         }
+        .navigationDestination(isPresented: $showsKomga) {
+            KomgaView().toolbar(.visible, for: .navigationBar)
+        }
         .navigationDestination(item: Binding(
             get: { openingSource.map(MobileOpenedSourceRoute.init) },
             set: { if $0 == nil { openingSource = nil } }
@@ -153,6 +157,7 @@ struct MobileSourcesView: View {
                         .disabled(isLoadingCatalog || isUpdatingAll)
                 }
                 Menu {
+                    Button("Komga", systemImage: "server.rack") { showsKomga = true }
                     Picker("筛选", selection: $filter) {
                         Text("全部图源").tag(BrowseFilter.all)
                         Text("可更新 (\(updatableEntries.count))").tag(BrowseFilter.updates)
@@ -305,6 +310,12 @@ struct MobileSourcesView: View {
                     ) {
                         withAnimation(.snappy(duration: 0.2)) { filter = .updates }
                     }
+                }
+
+                ShioriSmartPill(title: "Komga", isSelected: false) {
+                    isSearchFocused = false
+                    MobileKeyboard.dismiss()
+                    showsKomga = true
                 }
 
                 ShioriSmartPill(

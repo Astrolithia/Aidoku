@@ -9,6 +9,7 @@ struct ContentView: View {
         case vocabulary
         case downloads
         case opds
+        case komga
         case settings
 
         var title: String {
@@ -20,6 +21,7 @@ struct ContentView: View {
             case .vocabulary: "生词与笔记"
             case .downloads: "下载"
             case .opds: "OPDS"
+            case .komga: "Komga"
             case .settings: "设置"
             }
         }
@@ -33,6 +35,7 @@ struct ContentView: View {
             case .vocabulary: "text.book.closed"
             case .downloads: "arrow.down.circle"
             case .opds: "externaldrive.connected.to.line.below"
+            case .komga: "server.rack"
             case .settings: "gearshape"
             }
         }
@@ -94,6 +97,7 @@ struct ContentView: View {
                     sidebarRow(.browse)
                     sidebarRow(.search)
                     sidebarRow(.opds)
+                    sidebarRow(.komga)
                 }
                 Section("应用") {
                     sidebarRow(.settings).badge(sync.preview == nil ? 0 : 1)
@@ -117,6 +121,8 @@ struct ContentView: View {
                 CommunityVocabularyView()
             case .downloads:
                 CommunityDownloadsView()
+            case .komga:
+                NavigationStack { KomgaView() }
             case .opds:
                 OPDSServersView(workspace: opdsWorkspace) {
                     shelfScope = .local

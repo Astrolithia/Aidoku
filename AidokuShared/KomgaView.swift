@@ -1,0 +1,279 @@
+import SwiftUI
+
+struct KomgaView: View {
+    private let store = KomgaAccountStore()
+    @State private var address = ""
+    @State private var email = ""
+    @State private var secret = ""
+    @State private var apiKey = true
+    @State private var remember = false
+    @State private var saved: KomgaClient.Account?
+    @State private var client: KomgaClient?
+    @State private var libraries: [KomgaClient.Library] = []
+    @State private var busy = false
+    @State private var error: String?
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if let client {
+                List {
+                    Section("书库") {
+                        if libraries.isEmpty { Text("此账户没有可访问的书库").foregroundStyle(.secondary) }
+                        ForEach(libraries) { library in
+                            NavigationLink {
+                                KomgaSeriesView(client: client, library: library)
+                            } label: {
+                                Label(library.name, systemImage: "books.vertical")
+                            }
+                        }
+                    }
+                    Section {
+                        Text(client.root.absoluteString).foregroundStyle(.secondary)
+                        Button("断开连接") {
+                            self.client = nil
+                            libraries = []
+                        }
+                    }
+                }
+            } else {
+                Form {
+                    if let saved {
+                        Section("已保存的连接") {
+                            Text(saved.address)
+                            Button("连接书库", systemImage: "network") { connect(saved, save: false) }
+                            Button("移除已保存的连接", role: .destructive) {
+                                busy = true
+                                Task {
+                                    defer { busy = false }
+                                    do {
+                                        try await store.forget()
+                                        self.saved = nil
+                                        error = nil
+                                    } catch { self.error = error.localizedDescription }
+                                }
+                            }
+                        }
+                    }
+                    Section {
+                        TextField("服务器地址", text: $address, prompt: Text("https://example.org/komga"))
+                            #if os(iOS)
+                            .keyboardType(.URL).textInputAutocapitalization(.never)
+                            #endif
+                        Picker("登录方式", selection: $apiKey) {
+                            Text("API 密钥").tag(true)
+                            Text("邮箱与密码").tag(false)
+                        }
+                        .onChange(of: apiKey) { secret = "" }
+                        if !apiKey {
+                            TextField("邮箱", text: $email)
+                                #if os(iOS)
+                                .keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                                #endif
+                        }
+                        SecureField(apiKey ? "API 密钥" : "密码", text: $secret)
+                        Toggle(saved == nil ? "用钥匙串记住连接" : "用此连接替换钥匙串中的记录", isOn: $remember)
+                        Button("登录并浏览", systemImage: "arrow.right.circle") {
+                            connect(.init(address: address.trimmingCharacters(in: .whitespacesAndNewlines),
+                                          email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+                                          secret: secret, apiKey: apiKey), save: remember)
+                        }
+                        .disabled(address.isEmpty || secret.isEmpty || (!apiKey && email.isEmpty))
+                    } header: {
+                        Text("连接 Komga")
+                    } footer: {
+                        Text("填写 HTTPS 根地址，可包含反向代理路径。仅本机回环地址支持 HTTP。API 密钥可在 Komga 的账户设置中创建。")
+                    }
+                    if busy { ProgressView() }
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+                .formStyle(.grouped)
+                .autocorrectionDisabled()
+                .disabled(busy)
+            }
+        }
+        .navigationTitle("Komga")
+        .task {
+            guard !loaded else { return }
+            busy = true
+            defer { busy = false; loaded = true }
+            do { saved = try await store.load() }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func connect(_ account: KomgaClient.Account, save: Bool) {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let connection = try KomgaClient(account: account)
+                let result = try await connection.libraries()
+                if save {
+                    try await store.save(account)
+                    saved = account
+                }
+                secret = ""
+                remember = false
+                libraries = result
+                client = connection
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct KomgaSeriesView: View {
+    let client: KomgaClient
+    let library: KomgaClient.Library
+    @State private var search = ""
+    @State private var page = 0
+    @State private var results: KomgaClient.Page<KomgaClient.Series>?
+    @State private var error: String?
+    @State private var retry = 0
+
+    var body: some View {
+        ScrollView {
+            if let results {
+                if results.content.isEmpty {
+                    ContentUnavailableView("没有匹配的系列", systemImage: "books.vertical")
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 154, maximum: 250), spacing: 20)], spacing: 20) {
+                        ForEach(results.content) { series in
+                            NavigationLink {
+                                KomgaBooksView(client: client, series: series)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    KomgaCover(client: client, id: series.id)
+                                    Text(series.title).font(.headline).lineLimit(2, reservesSpace: true)
+                                    Text("已读 \(series.booksReadCount ?? 0) / \(series.booksCount)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                KomgaPagination(page: $page, last: results.last)
+            } else if let error {
+                Text(error).foregroundStyle(.secondary)
+                Button("重试") { retry += 1 }
+            } else { ProgressView() }
+        }
+        .contentMargins(18, for: .scrollContent)
+        .id(page)
+        .navigationTitle(library.name)
+        .searchable(text: $search, prompt: "搜索此书库中的系列")
+        .onChange(of: search) { page = 0 }
+        .task(id: "\(retry):\(page):\(search)") {
+            results = nil
+            error = nil
+            do {
+                let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !term.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
+                let value = try await client.series(library: library.id, search: term, page: page)
+                try Task.checkCancellation()
+                results = value
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+}
+
+private struct KomgaCover: View {
+    let client: KomgaClient
+    let id: String
+    @State private var image: ReaderPlatformImage?
+
+    var body: some View {
+        Rectangle().fill(.secondary.opacity(0.1)).aspectRatio(0.7, contentMode: .fit)
+            .overlay {
+                if let image { Image(platformImage: image).resizable().scaledToFill() }
+                else { Image(systemName: "book.closed").foregroundStyle(.secondary) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .task(id: id) {
+                guard image == nil, let bytes = try? await client.cover(id), !Task.isCancelled else { return }
+                image = ReaderPlatformImage(imageData: bytes)
+            }
+    }
+}
+
+private struct KomgaPagination: View {
+    @Binding var page: Int
+    let last: Bool
+
+    var body: some View {
+        if page > 0 || !last {
+            HStack {
+                Button("上一页") { page -= 1 }.disabled(page == 0)
+                Spacer()
+                Text("第 \(page + 1) 页").foregroundStyle(.secondary)
+                Spacer()
+                Button("下一页") { page += 1 }.disabled(last)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct KomgaBooksView: View {
+    let client: KomgaClient
+    let series: KomgaClient.Series
+    @State private var page = 0
+    @State private var results: KomgaClient.Page<KomgaClient.Book>?
+    @State private var error: String?
+    @State private var revision = 0
+    @State private var selected: KomgaClient.Book?
+
+    var body: some View {
+        List {
+            if let results {
+                if results.content.isEmpty { Text("暂无可用章节") }
+                ForEach(results.content) { book in
+                    Button {
+                        selected = book
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(book.title).font(.headline)
+                                Text(book.status).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: book.completed ? "checkmark.circle.fill" : "book")
+                                .foregroundStyle(book.completed ? Color.green : Color.secondary)
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!book.readable)
+                }
+                KomgaPagination(page: $page, last: results.last)
+            } else if let error {
+                Text(error).foregroundStyle(.secondary)
+                Button("重试") { revision += 1 }
+            } else { ProgressView() }
+        }
+        .id(page)
+        .navigationTitle(series.title)
+        .toolbar {
+            Button("刷新进度", systemImage: "arrow.clockwise") { revision += 1 }
+        }
+        .task(id: "\(page):\(revision)") {
+            results = nil
+            error = nil
+            do {
+                let value = try await client.books(series: series.id, page: page)
+                try Task.checkCancellation()
+                results = value
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+        #if os(macOS)
+        .sheet(item: $selected, onDismiss: { revision += 1 }) { book in
+            KomgaReader(client: client, series: series, book: book)
+        }
+        #else
+        .fullScreenCover(item: $selected, onDismiss: { revision += 1 }) { book in
+            KomgaReader(client: client, series: series, book: book)
+        }
+        #endif
+    }
+}
