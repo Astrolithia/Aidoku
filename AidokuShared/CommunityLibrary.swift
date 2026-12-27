@@ -180,7 +180,7 @@ final class CommunityLibrary: ObservableObject {
     }
 
     /// Only apply the additions shown in the preview, against the latest readable library.
-    func importBackup(_ plan: CommunityBackupLibraryMerge) throws -> Int {
+    func importBackup(_ plan: CommunityBackupLibraryMerge, covers: CommunityCoverOverrides) throws -> Int {
         if let loadError { throw loadError }
         guard !plan.additions.isEmpty else { return 0 }
 
@@ -195,7 +195,10 @@ final class CommunityLibrary: ObservableObject {
         }
         guard let merged else { throw CocoaError(.fileReadUnknown) }
         if merged.added > 0 {
-            _ = try CommunityMacBackup.mergingShelf(works: Set(merged.entries.map(\.id)), index: state.categories, actions: [])
+            let works = Set(merged.entries.map(\.id))
+            _ = try CommunityMacBackup.mergingShelf(works: works, index: state.categories, actions: [])
+            // Re-adding a work also makes any retained local cover part of the next export.
+            _ = try covers.backupFiles(for: works, adding: [])
             try save(merged.entries)
         } else {
             entries = state.entries
@@ -224,7 +227,8 @@ final class CommunityLibrary: ObservableObject {
     }
 
     func applyMacBackup(
-        books: [CommunityMacBackup.Book], categories: [CommunityLibraryCategories.MissingCategory]
+        books: [CommunityMacBackup.Book], categories: [CommunityLibraryCategories.MissingCategory],
+        covers: CommunityCoverOverrides, adding incomingCovers: [CommunityMacBackup.Cover]
     ) throws -> CommunityMacBackupRestore.Summary {
         // Preserve live records from another window or process. Write append-only changes, never the backup's original index.
         let state = try macBackupState()
@@ -236,6 +240,7 @@ final class CommunityLibrary: ObservableObject {
             next.append(.init(backupBook: .init(id: work, title: book.title, url: nil, cover: nil, viewer: book.viewer), sourceName: book.sourceName))
         }
         let added = try CommunityMacBackup.mergingShelf(works: known, index: state.categories, actions: categories)
+        _ = try covers.backupFiles(for: known, adding: incomingCovers)
         var report = CommunityMacBackupRestore.Summary()
         if next.count > state.entries.count {
             try save(next)

@@ -123,9 +123,7 @@ final class CommunityLocalBackups: ObservableObject {
             guard ids.contains(entry.manga.id) else { return nil }
             return .init(work: entry.manga.id, chapterKey: entry.chapterKey, title: entry.chapterTitle, date: entry.lastReadAt)
         }
-        covers.reload()
-        var customFiles: [CommunityMacBackup.Work: URL] = [:]
-        for id in ids { customFiles[id] = covers.customURL(for: id) }
+        let customFiles = try covers.backupFiles(for: ids)
         let progress = await collectProgress(for: ids)
         return try await CommunityMacBackup.encode(books: books, categories: categories, progress: progress,
             coverURLs: customFiles, recent: recent, appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)

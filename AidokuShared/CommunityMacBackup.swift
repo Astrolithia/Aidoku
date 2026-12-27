@@ -7,6 +7,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     static let currentVersion = 1
     static let fileExtension = "aib"
     static let maxFileBytes = 128 * 1024 * 1024
+    static let maxCovers = 1_000
     static let maxCoverBytes = 48 * 1024 * 1024
     static let maxBooks = 20_000
     static let maxCategories = 1_000
@@ -93,13 +94,14 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     var recent: [Recent]? = nil
 
     enum Failure: LocalizedError {
-        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData, shelfLimit
+        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData, shelfLimit, coverLimit
 
         var errorDescription: String? {
             switch self {
             case .empty: "图源书库没有可备份的资料。"
             case .tooLarge: "备份或其中的图片、记录数超过安全上限；新导出的 .aib 最多 64 MiB。"
             case .invalid: "这不是有效的 Aidoku .aib 备份，或 Mac 扩展与书库记录不一致。"
+            case .coverLimit: "合并后的自定义封面超过 1,000 张或 48 MiB，无法再次备份。本次未导入，请换用较小的备份。"
             case .shelfLimit: "合并后的作品、分类或归属数量会超过备份上限。为保留再次备份的能力，本次未导入，请换用较小的备份。"
             case .unsupportedVersion: "此 Mac 备份使用了不支持的版本，请先更新应用。"
             case .invalidCover: "至少有一张自定义封面无法读取，未继续处理备份。"
@@ -113,7 +115,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         recent: [Recent] = [], appVersion: String? = nil
     ) async throws -> Data {
         guard !books.isEmpty || !categories.isEmpty else { throw Failure.empty }
-        guard coverURLs.count <= 1_000 else { throw Failure.tooLarge }
+        guard coverURLs.count <= maxCovers else { throw Failure.tooLarge }
         var covers: [Cover] = []
         var coverBytes = 0
         for book in books {
@@ -184,7 +186,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     }
 
     func validate(legacy: Bool = false) throws {
-        guard books.count <= Self.maxBooks, categories.count <= Self.maxCategories, progress.count <= 250_000, covers.count <= 1_000 else {
+        guard books.count <= Self.maxBooks, categories.count <= Self.maxCategories, progress.count <= 250_000, covers.count <= Self.maxCovers else {
             throw Failure.tooLarge
         }
         guard format == Self.identifier, version == Self.currentVersion, createdAt.timeIntervalSinceReferenceDate.isFinite,

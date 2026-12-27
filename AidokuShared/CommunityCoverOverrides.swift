@@ -39,6 +39,59 @@ final class CommunityCoverOverrides: ObservableObject {
         if loaded != files { files = loaded }
     }
 
+    /// The thumbnail cache tolerates unreadable files. A backup must distinguish them from
+    /// missing covers, including covers for works returning to the library during an import.
+    /// A non-nil additions list requests a pre-write check of the resulting export budget.
+    func backupFiles(
+        for works: Set<CommunityMacBackup.Work>, adding additions: [CommunityMacBackup.Cover]? = nil
+    ) throws -> [CommunityMacBackup.Work: URL] {
+        typealias Backup = CommunityMacBackup
+        guard !works.isEmpty else { return [:] }
+        guard let folder else { throw Backup.Failure.invalidCover }
+        let manager = FileManager.default
+        let urls: [URL]
+        do {
+            let attributes = try manager.attributesOfItem(atPath: folder.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw Backup.Failure.invalidCover }
+            urls = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [
+                .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey
+            ])
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            urls = []
+        } catch { throw Backup.Failure.invalidCover }
+
+        var local: [CommunityMacBackup.Work: URL] = [:]
+        var count = 0
+        var remaining = Backup.maxCoverBytes
+        func include(_ size: Int) throws {
+            guard count < Backup.maxCovers, size <= remaining else {
+                throw additions == nil ? Backup.Failure.tooLarge : Backup.Failure.coverLimit
+            }
+            count += 1
+            remaining -= size
+        }
+        if !urls.isEmpty {
+            var byKey: [String: CommunityMacBackup.Work] = [:]
+            for work in works {
+                guard let key = Self.key(for: work) else { throw Backup.Failure.invalidCover }
+                byKey[key] = work
+            }
+            for url in urls where url.pathExtension == "cover" {
+                guard let work = byKey[url.deletingPathExtension().lastPathComponent] else { continue }
+                guard let version = Self.fileVersion(at: url) else { throw Backup.Failure.invalidCover }
+                try include(version.byteCount)
+                local[work] = url
+            }
+        }
+        if let additions {
+            // Validated backups have at most one cover per work. Local edits since preview win.
+            for cover in additions where works.contains(cover.work) && local[cover.work] == nil {
+                try include(cover.bytes.count)
+            }
+        }
+        return local
+    }
+
     func customURL(for work: CommunityLibraryEntry.ID) -> URL? {
         guard let key = Self.key(for: work), let version = files[key], let folder else { return nil }
         let file = Self.fileURL(key, in: folder)

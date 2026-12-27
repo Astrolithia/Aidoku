@@ -69,12 +69,12 @@ enum CommunityBackupImport {
         try await CommunityLocalBackups.shared.protect(library: library, history: history, covers: covers) {
             switch self {
             case .library(let plan):
-                return try library.importBackup(plan)
+                return try library.importBackup(plan, covers: covers)
             case .categories(let rows):
                 let state = try library.macBackupState()
                 let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
                 let actions = state.categories.upstreamActions(rows, installedSourceIDs: installed)
-                let result = try library.applyMacBackup(books: [], categories: actions)
+                let result = try library.applyMacBackup(books: [], categories: actions, covers: covers, adding: [])
                 guard result.failures.isEmpty else { throw CocoaError(.fileWriteUnknown) }
                 return result.categories + result.memberships
             case .readMarks(let plan):
