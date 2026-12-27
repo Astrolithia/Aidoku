@@ -49,13 +49,16 @@ enum MobileReaderPageSource {
         }
     }
 
-    func recordDisplayedPage(_ pageIndex: Int, mangaKey: String, chapterKey: String) {
+    func recordDisplayedPage(_ pageIndex: Int, mangaKey: String, chapter: AidokuMacRunner.Chapter, policy: CommunityReadingPolicy) {
         switch self {
         case .local(let document, let shelfID, let groupID):
             LocalComicReadingPosition.record(pageIndex, url: document.url, shelfID: shelfID, groupID: groupID)
         case .online, .downloaded:
-            let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapterKey)
+            let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapter.key)
             progress.recordDisplayedPage(pageIndex, pageCount: count, marksCompletion: true, isImageChapter: true)
+            if pageIndex >= 0, pageIndex == count - 1 {
+                BangumiTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
+            }
         }
     }
 }
@@ -393,7 +396,7 @@ struct MobileMangaPagedReader: View {
 
     private func recordProgress(for spread: ClosedRange<Int>) {
         guard pageCount > 0 else { return }
-        policy.record { pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapterKey: chapter.key) }
+        policy.record { pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapter: chapter, policy: policy) }
     }
 
     private struct LoadKey: Equatable {

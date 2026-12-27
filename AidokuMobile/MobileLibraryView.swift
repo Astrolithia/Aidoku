@@ -57,6 +57,7 @@ struct MobileLibraryView: View {
     @State private var padFilter = PadFilter.all
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var showsCategoryManager = false
+    @State private var bangumiEntry: CommunityLibraryEntry?
     @State private var migrationScope: CommunityMigrationScope?
     @State private var assigningEntry: CommunityLibraryEntry?
     @State private var resumingWorkID: CommunityLibraryEntry.ID?
@@ -149,6 +150,9 @@ struct MobileLibraryView: View {
             if case .category(let activeID) = smartScope, !ids.contains(activeID) {
                 smartScope = .all
             }
+        }
+        .sheet(item: $bangumiEntry) { entry in
+            BangumiView(entry: entry)
         }
         .sheet(item: $migrationScope) { scope in
             CommunityMigrationView(scope: scope)
@@ -669,6 +673,7 @@ struct MobileLibraryView: View {
             guard resumingWorkID == nil else { return }
             Task { await quickRead(entry, latestHistory: latestHistory) }
         }
+        Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
         Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
         Button("设置分类", systemImage: "folder") {
             assigningEntry = entry

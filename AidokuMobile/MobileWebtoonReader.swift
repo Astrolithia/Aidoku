@@ -273,7 +273,7 @@ struct MobileWebtoonReader: View {
         onCurrentImageChange(images[high])
         if images[high] != nil, lastRecorded != high {
             lastRecorded = high
-            policy.record { pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapterKey: chapter.key) }
+            policy.record { pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapter: chapter, policy: policy) }
         }
 
         if let source = pageSource.onlineSource {

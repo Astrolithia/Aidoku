@@ -45,6 +45,7 @@ struct CommunityLibraryView: View {
     @Binding var scope: ShelfScope
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
+    @State private var bangumiEntry: CommunityLibraryEntry?
     @State private var migrationScope: CommunityMigrationScope?
     @State private var sourceFilter: String?
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
@@ -122,6 +123,9 @@ struct CommunityLibraryView: View {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
             guard request.showingLibrary, !Task.isCancelled else { return }
             unreadCounts = updates.unreadCounts(for: request.ids)
+        }
+        .sheet(item: $bangumiEntry) { entry in
+            BangumiView(entry: entry)
         }
         .sheet(item: $migrationScope) { scope in
             CommunityMigrationView(scope: scope)
@@ -566,6 +570,7 @@ struct CommunityLibraryView: View {
             }
             .disabled(coverURL == nil || coverExportRequest != nil)
             Divider()
+            Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
             Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
             Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
             if newCount > 0 {

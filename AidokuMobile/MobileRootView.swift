@@ -295,6 +295,7 @@ private struct MobileSettingsView: View {
             } header: { Text("数据与存储") } footer: {
                 Text("同步会合并设备间的书库和进度；备份用于无损补回缺失记录；离线章节仅保存在本机。")
             }
+            Section("阅读追踪") { BangumiSettingsButton() }
             CommunityPrivacySettings()
             Section("关于") {
                 LabeledContent(CommunityAppIdentity.displayName, value: CommunityAppIdentity.version)
@@ -574,6 +575,12 @@ private struct MobileSettingsView: View {
 
                 Divider()
                     .padding(.leading, 16)
+
+                BangumiSettingsButton()
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                Divider().padding(.leading, 16)
 
                 NavigationLink {
                     Form { CommunityPrivacySettings() }

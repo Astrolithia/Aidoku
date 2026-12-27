@@ -84,7 +84,7 @@ struct MobileNovelReader: View {
                             if let onTextOffsetChange {
                                 onTextOffsetChange(offset)
                             } else {
-                                progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+                                recordNovelPosition(offset, reachedEnd: reachedEnd)
                             }
                         },
                         onToggleTools: onToggleTools
@@ -450,7 +450,7 @@ struct MobileNovelReader: View {
         let next = currentSpreadIndex + (forward ? 1 : -1)
         guard next >= 0 else { return onPreviousChapter() }
         guard next < spreads.count else {
-            if policy.recordsActivity && onTextOffsetChange == nil { progress.recordTextPosition(currentOffset, reachedEnd: true) }
+            if policy.recordsActivity && onTextOffsetChange == nil { recordNovelPosition(currentOffset, reachedEnd: true) }
             return onNextChapter()
         }
         turn = animationStyle.flatMap { style in
@@ -462,6 +462,11 @@ struct MobileNovelReader: View {
         savePagedOffset()
     }
 
+    private func recordNovelPosition(_ offset: Int, reachedEnd: Bool) {
+        progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+        if reachedEnd { BangumiTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy) }
+    }
+
     private func savePagedOffset() {
         guard spreads.indices.contains(currentSpreadIndex) else { return }
         let offset = spreads[currentSpreadIndex].range.location
@@ -470,7 +475,7 @@ struct MobileNovelReader: View {
         if let onTextOffsetChange {
             onTextOffsetChange(offset)
         } else {
-            progress.recordTextPosition(offset, reachedEnd: currentSpreadIndex == spreads.count - 1)
+            recordNovelPosition(offset, reachedEnd: currentSpreadIndex == spreads.count - 1)
         }
     }
 

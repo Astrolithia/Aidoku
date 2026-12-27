@@ -253,6 +253,7 @@ struct CommunityReadingSettingsView: View {
                 Toggle("首行缩进（两字）", isOn: preferences.$firstLineIndent)
             }
 
+            Section("阅读追踪") { BangumiSettingsButton() }
             CommunityPrivacySettings()
 
             Section("下载与存储") {
