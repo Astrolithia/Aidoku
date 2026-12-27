@@ -41,6 +41,23 @@
 				</array>
 			</dict>
 		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.aidoku.Aidoku.aix</string>
+			<key>UTTypeDescription</key>
+			<string>Aidoku Source Package</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>aix</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 </dict>
 </plist>

@@ -51,6 +51,73 @@ struct CommunitySourceLoaderChecks {
             try JSONSerialization.data(withJSONObject: info).write(to: folder.appendingPathComponent("source.json"))
             try binary.write(to: folder.appendingPathComponent("main.wasm"))
         }
+        let archive = root.appendingPathComponent("Payload")
+        func localFile(_ name: String, key: String = "en.local", module: Data? = nil) throws -> URL {
+            try prepare(archive, key: key, version: 8, binary: module ?? wasm)
+            let zip = root.appendingPathComponent(name + ".aix")
+            try fm.zipItem(at: archive, to: zip)
+            return zip
+        }
+        typealias Package = CommunityLocalSourcePackage
+        func reject(_ url: URL, _ expected: Package.Failure) async throws {
+            do {
+                _ = try await Package.read(url)
+                fatalError("accepted \(url.lastPathComponent)")
+            } catch let error as Package.Failure { precondition(error == expected, "unexpected failure: \(error)") }
+        }
+        try await reject(localFile("invalid-id", key: "../escape"), .invalid)
+        try await reject(localFile("hidden-id", key: ".hidden"), .invalid)
+        try await reject(localFile("broken", module: Data([1, 2, 3])), .invalid)
+        let header = Data([0, 97, 115, 109, 1, 0, 0, 0])
+        try await reject(localFile("no-exports", module: header), .incompatible)
+        try await reject(localFile("bad-length", module: header + Data([7, 255, 255, 255, 255, 255])), .invalid)
+        try await reject(localFile("truncated", module: header + Data([7, 2, 1, 4])), .invalid)
+        try await reject(localFile("oversize", module: Data(repeating: 0, count: 10_000_001)), .tooLarge)
+        let old = root.appendingPathComponent("legacy.aix")
+        try Data(#"{"info":{"lang":"en","id":"legacy","name":"Old","version":1}}"#.utf8)
+            .write(to: archive.appendingPathComponent("source.json"))
+        try wasm.write(to: archive.appendingPathComponent("main.wasm"))
+        try fm.zipItem(at: archive, to: old)
+        try await reject(old, .legacy)
+        let bad = root.appendingPathComponent("bad.aix")
+        try Data("not a package".utf8).write(to: bad)
+        try await reject(bad, .invalid)
+        try await reject(archive.appendingPathComponent("main.wasm"), .file)
+        precondition(!fm.fileExists(atPath: sources.path))
+        print("PASS: rejected invalid IDs, bad ZIP, oversized member, wrong file type, legacy manifest and missing or malformed WASM exports")
+
+        let settings = archive.appendingPathComponent("settings.json")
+        try Data("not-json".utf8).write(to: settings)
+        let invalid = try await Package.read(localFile("bad-settings"))
+        do { try await Loader.installLocal(invalid); fatalError("accepted invalid settings") }
+        catch Package.Failure.incompatible {}
+        let leftovers = try fm.contentsOfDirectory(atPath: sources.path)
+        precondition(leftovers.isEmpty)
+        try fm.removeItem(at: settings)
+        let unrelated = archive.appendingPathComponent("extra.txt")
+        try Data("ignore".utf8).write(to: unrelated)
+        let file = try localFile("new-source", module: CommunitySourceFixture.module())
+        let first = try await Package.read(file)
+        let second = try await Package.read(file)
+        precondition(first.id == "en.local" && first.name == "Fixture" && first.version == 8 && !Loader.isInstalled(first.id))
+        try Data("different file after preview".utf8).write(to: file)
+        try await Loader.installLocal(first)
+        do { try await Loader.installLocal(second); fatalError("overwrote a source installed after preview") }
+        catch Package.Failure.conflict {}
+        let reopened = try await Loader.openInstalled(first.id)
+        let installedFiles = try fm.contentsOfDirectory(atPath: sources.appendingPathComponent(first.id).path)
+        precondition(reopened.source.version == 8 && installedFiles.sorted() == ["main.wasm", "source.json"])
+        print("PASS: no preview side effects, interpreter failure cleanup, immutable local import, conflict protection and real runner reopen")
+        let source = reopened.source
+        let results = try await source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
+        guard let hit = results.entries.first, hit.title == "Lantern", hit.sourceKey == first.id else { fatalError("search") }
+        let details = try await source.getMangaUpdate(manga: hit, needsDetails: true, needsChapters: true)
+        guard let chapter = details.chapters?.first, chapter.key == "one", chapter.title == "Light" else { fatalError("chapter") }
+        let pages = try await source.getPageList(manga: details, chapter: chapter)
+        guard case .text("Hello") = pages.first?.content else { fatalError("first page") }
+        print("PASS: local .aix → real interpreter → search Lantern → chapter Light → first text page Hello")
+        try fm.removeItem(at: sources.appendingPathComponent(first.id))
+        try fm.removeItem(at: unrelated)
         try prepare(original, key: id, version: 1, binary: wasm)
         let previous = try Data(contentsOf: original.appendingPathComponent("source.json"))
         func check(_ v: Int) async throws {
@@ -65,7 +132,6 @@ struct CommunitySourceLoaderChecks {
             }
         }
         try await check(1)
-        let archive = root.appendingPathComponent("Payload")
         for name in ["broken-zip", "wrong-source", "wrong-version", "broken-wasm", "valid"] {
             let zip = root.appendingPathComponent(name + ".aix")
             if name == "broken-zip" { try Data("invalid".utf8).write(to: zip) }

@@ -20,6 +20,7 @@ struct CommunitySourcesView: View {
     @State private var disableCandidate: InstalledCommunitySource?
     @State private var policy = CommunitySourcePolicy()
     @State private var showsInstaller = false
+    @State private var selectingPackage = false
     @State private var installQuery = ""
 
     private var isBusy: Bool { loadingID != nil || installingID != nil || updatingID != nil }
@@ -43,7 +44,10 @@ struct CommunitySourcesView: View {
         .navigationTitle("浏览")
         .toolbar {
             if loadedSource == nil {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button("导入 .aix", systemImage: "square.and.arrow.down") { selectingPackage = true }
+                        .disabled(isBusy)
+                        .help("从本机导入 .aix 图源包")
                     Button(action: showInstaller) {
                         Label("安装扩展", systemImage: "plus").labelStyle(.iconOnly)
                     }
@@ -52,6 +56,7 @@ struct CommunitySourcesView: View {
                 }
             }
         }
+        .modifier(CommunitySourceImporter(selecting: $selectingPackage))
         .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .sheet(isPresented: $showsInstaller) {
             installer
@@ -92,7 +97,7 @@ struct CommunitySourcesView: View {
             ContentUnavailableView {
                 Label("还没有安装扩展", systemImage: "puzzlepiece.extension")
             } description: {
-                Text("点右上角的「＋」安装扩展。")
+                Text("点右上角的「＋」安装扩展，或使用导入按钮选择本地 .aix。")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

@@ -16,6 +16,7 @@ struct MobileSourcesView: View {
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var filter: BrowseFilter = .all
     @State private var showsSearchField = false
+    @State private var selectingPackage = false
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
 
@@ -113,6 +114,7 @@ struct MobileSourcesView: View {
                 triggerCatalogFetch()
             }
         }
+        .modifier(CommunitySourceImporter(selecting: $selectingPackage))
         .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
             reloadInstalled()
@@ -163,6 +165,8 @@ struct MobileSourcesView: View {
                         .disabled(isLoadingCatalog || isUpdatingAll)
                 }
                 Menu {
+                    Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
+                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
                     Button("Komga", systemImage: "server.rack") { readingServer = .komga }
                     Button("Kavita", systemImage: "books.vertical.fill") { readingServer = .kavita }
                     Button("Suwayomi", systemImage: "book.pages") { readingServer = .suwayomi }
@@ -273,6 +277,11 @@ struct MobileSourcesView: View {
     private var headerBar: some View {
         ShioriPageHeader(title: "浏览") {
             if filter != .opds {
+                ShioriCircleIconButton(systemImage: "square.and.arrow.down", accessibilityLabel: "导入 .aix 图源包") {
+                    selectingPackage = true
+                }
+                .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
+
                 ShioriCircleIconButton(
                     systemImage: "magnifyingglass",
                     isActive: showsSearchField || !searchText.isEmpty,

@@ -164,6 +164,34 @@ enum CommunitySourceLoader {
         notifySourcesChanged(sourceID, fromSync: fromSync)
     }
 
+    /// Local files are explicit new installs only. Never replace an existing plugin or session.
+    static func installLocal(_ package: CommunityLocalSourcePackage) async throws {
+#if os(macOS) && DEBUG
+        if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
+#endif
+        let manager = FileManager.default
+        let destination = try installedFolder(for: package.id)
+        func checkDestination() throws {
+            try Task.checkCancellation()
+            guard !manager.fileExists(atPath: destination.path) else { throw CommunityLocalSourcePackage.Failure.conflict }
+        }
+        try checkDestination()
+        let staging = try installedSourcesRoot().appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: staging) }
+        try package.write(to: staging)
+        do {
+            let source = try await AidokuMacRunner.Source(url: staging, interpreterConfig: .init(requestHandler: { _ in
+                throw URLError(.notConnectedToInternet)
+            }))
+            guard source.key == package.id, source.version == package.version else { throw CommunityLocalSourcePackage.Failure.invalid }
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw CommunityLocalSourcePackage.Failure.incompatible }
+        try checkDestination()
+        try manager.moveItem(at: staging, to: destination)
+        notifySourcesChanged(package.id)
+    }
+
     @discardableResult
     static func installIfNeeded(
         downloadPath: String,
@@ -319,16 +347,16 @@ enum CommunitySourceLoader {
         }
     }
 
-    private static func installedFolder(for sourceID: String) throws -> URL {
+    nonisolated static func validSourceID(_ sourceID: String) -> Bool {
         let allowed = CharacterSet(
             charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-"
         )
-        guard !sourceID.isEmpty,
-              sourceID != ".", sourceID != "..",
-              sourceID.utf8.count <= 128,
-              sourceID.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
-            throw URLError(.badURL)
-        }
+        return !sourceID.isEmpty && sourceID != "." && sourceID != ".." && sourceID.utf8.count <= 128
+            && sourceID.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
+
+    private static func installedFolder(for sourceID: String) throws -> URL {
+        guard validSourceID(sourceID) else { throw URLError(.badURL) }
 
         return try installedSourcesRoot()
             .appendingPathComponent(sourceID, isDirectory: true)

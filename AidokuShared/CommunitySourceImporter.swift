@@ -1,0 +1,105 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CommunitySourceImporter: ViewModifier {
+    @Binding var selecting: Bool
+    @State private var selection: Selection?
+    @State private var pickerFailed = false
+
+    private struct Selection: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $selecting, allowedContentTypes: [
+                UTType(importedAs: "app.aidoku.Aidoku.aix", conformingTo: .zip)
+            ]) { result in
+                switch result {
+                case .success(let url): selection = Selection(url: url)
+                case .failure(let error): pickerFailed = (error as? CocoaError)?.code != .userCancelled
+                }
+            }
+            .sheet(item: $selection) { item in
+                SourcePackagePreview(url: item.url)
+            }
+            .alert("无法选择文件", isPresented: $pickerFailed) {
+                Button("好", role: .cancel) {}
+            } message: { Text("请下载到本机后重新选择 .aix 文件。") }
+    }
+}
+
+private struct SourcePackagePreview: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var library: CommunityLibrary
+    @State private var package: CommunityLocalSourcePackage?
+    @State private var installing = false
+    @State private var installed = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(installed ? "已安装图源" : "导入本地图源").font(.title2.bold())
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+            } else if let package {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(verbatim: package.name).font(.headline)
+                        Text(verbatim: package.id).font(.body.monospaced()).textSelection(.enabled)
+                        Text("版本 \(package.version.formatted(.number.grouping(.never)))").foregroundStyle(.secondary)
+                        if installed {
+                            Text("可在「浏览」的已安装图源中打开。")
+                        } else {
+                            Divider()
+                            Text(library.sourceImpact(package.id))
+                            Label("请只安装你信任的作者提供的文件", systemImage: "exclamationmark.shield").font(.headline)
+                            Text("名称、标识与版本由文件自行声明，未验证作者身份。安装会运行插件代码，使用时可联网并使用此图源的登录状态。不会覆盖已有插件。")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                ProgressView("正在检查图源包…")
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Spacer()
+                Button(installed || failure != nil ? "完成" : "取消") { dismiss() }
+                    .disabled(installing)
+                if package != nil, !installed, failure == nil {
+                    if installing { ProgressView().controlSize(.small) }
+                    Button("信任并安装") { installing = true }
+                        .buttonStyle(.borderedProminent).disabled(installing)
+                }
+            }
+        }
+        .padding(24)
+#if os(macOS)
+        .frame(width: 460, height: 400)
+#endif
+        .interactiveDismissDisabled(installing)
+        .task {
+            do {
+                let candidate = try await CommunityLocalSourcePackage.read(url)
+                try Task.checkCancellation()
+                guard !CommunitySourceLoader.isInstalled(candidate.id) else {
+                    throw CommunityLocalSourcePackage.Failure.conflict
+                }
+                package = candidate
+            } catch is CancellationError { return }
+            catch { failure = error.localizedDescription }
+        }
+        .task(id: installing) {
+            guard installing, let package else { return }
+            defer { installing = false }
+            do {
+                try await CommunitySourceLoader.installLocal(package)
+                installed = true
+            } catch is CancellationError { return }
+            catch { failure = error.localizedDescription }
+        }
+    }
+}
