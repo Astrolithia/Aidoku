@@ -67,6 +67,14 @@ struct MobileHistoryView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                Spacer()
+                CommunityStatisticsButton().buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .background(ShioriTheme.canvas)
+        }
         .background(ShioriTheme.canvas)
         .navigationTitle(embedded ? "" : "阅读历史")
         .navigationBarTitleDisplayMode(.inline)

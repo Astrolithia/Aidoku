@@ -11,6 +11,7 @@ struct MobileNovelReader: View {
 
     let sourceID: String
     let mangaKey: String
+    let bookTitle: String
     let chapter: AidokuMacRunner.Chapter
     let rawText: String
     var initialOffsetOverride: Int? = nil
@@ -65,22 +66,28 @@ struct MobileNovelReader: View {
                 .ignoresSafeArea()
 
             if prefs.layout == .scroll {
-                MobileNovelScrollTextView(
-                    chapterKey: chapter.key,
-                    attributedText: attributed,
-                    paperColor: paperUI,
-                    horizontalPadding: prefs.typography.horizontalPadding,
-                    initialUTF16Offset: currentOffset,
-                    onProgress: { offset, reachedEnd in
-                        readingAnchor = offset
-                        if let onTextOffsetChange {
-                            onTextOffsetChange(offset)
-                        } else {
-                            progress.recordTextPosition(offset, reachedEnd: reachedEnd)
-                        }
-                    },
-                    onToggleTools: onToggleTools
-                )
+                GeometryReader { proxy in
+                    let layout = MobileNovelBookLayout(
+                        viewport: proxy.size, preferred: .single, padding: prefs.typography.horizontalPadding,
+                        fontSize: prefs.typography.fontSize, isPad: ShioriTheme.isPad
+                    )
+                    MobileNovelScrollTextView(
+                        chapterKey: chapter.key,
+                        attributedText: attributed,
+                        paperColor: paperUI,
+                        horizontalPadding: ShioriTheme.isPad ? layout.outerHorizontalPadding : prefs.typography.horizontalPadding,
+                        initialUTF16Offset: currentOffset,
+                        onProgress: { offset, reachedEnd in
+                            readingAnchor = offset
+                            if let onTextOffsetChange {
+                                onTextOffsetChange(offset)
+                            } else {
+                                progress.recordTextPosition(offset, reachedEnd: reachedEnd)
+                            }
+                        },
+                        onToggleTools: onToggleTools
+                    )
+                }
                 .ignoresSafeArea(edges: .bottom)
             } else {
                 GeometryReader { proxy in
@@ -88,7 +95,7 @@ struct MobileNovelReader: View {
                         viewport: proxy.size,
                         preferred: prefs.columns,
                         padding: prefs.typography.horizontalPadding,
-                        fontSize: prefs.typography.fontSize
+                        fontSize: prefs.typography.fontSize, isPad: ShioriTheme.isPad
                     )
                     let rtl = prefs.direction == .rightToLeft
                     let paper = Color(uiColor: paperUI)
@@ -133,6 +140,7 @@ struct MobileNovelReader: View {
                             repaginate(attributed: attributed, layout: key.layout, anchorOffset: currentOffset)
                         }
                 }
+                .ignoresSafeArea(.container, edges: ShioriTheme.isPad ? .vertical : [])
             }
         }
         .onChange(of: animationStyle) { turn = nil; curl = nil }
@@ -161,6 +169,7 @@ struct MobileNovelReader: View {
         paragraph.paragraphSpacing = bodySpacing
         paragraph.firstLineHeadIndent = indentWidth
         paragraph.lineBreakMode = .byWordWrapping
+        if ShioriTheme.isPad { paragraph.alignment = .justified }
 
         let styled = NSMutableAttributedString(string: rawText, attributes: [
             .font: typography.font,
@@ -179,6 +188,7 @@ struct MobileNovelReader: View {
             unindented.paragraphSpacing = bodySpacing
             unindented.firstLineHeadIndent = 0
             unindented.lineBreakMode = .byWordWrapping
+            unindented.alignment = paragraph.alignment
             for range in analysis.preIndentedParagraphs {
                 styled.addAttribute(.paragraphStyle, value: unindented, range: range)
             }
@@ -241,7 +251,9 @@ struct MobileNovelReader: View {
            spreads[index].pages.count <= layout.columns {
             let spread = spreads[index]
             VStack(spacing: 0) {
-                if layout.columns == 2 {
+                if layout.usesBookMargins {
+                    bookSpread(spread, in: attributed, layout: layout, rtl: rtl)
+                } else if layout.columns == 2 {
                     doubleColumnPages(spread, in: attributed, layout: layout, rtl: rtl)
                         .padding(.top, MobileNovelBookLayout.topMargin)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -262,6 +274,36 @@ struct MobileNovelReader: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func bookSpread(_ spread: CommunityNovelSpread, in attributed: NSAttributedString,
+                            layout: MobileNovelBookLayout, rtl: Bool) -> some View {
+        let ink = Color(uiColor: resolvedInkColor).opacity(0.56)
+        return HStack(alignment: .top, spacing: layout.gap) {
+            ForEach(0..<layout.columns, id: \.self) { physical in
+                let slot = layout.physicalSlot(for: physical, rightToLeft: rtl)
+                if spread.pages.indices.contains(slot) {
+                    VStack(spacing: 0) {
+                        Text(layout.columns == 2 && slot == 0 ? bookTitle : chapter.communityDisplayTitle)
+                            .font(.system(size: 14, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(ink)
+                            .frame(width: layout.columnSize.width, height: layout.header)
+                        columnSlice(spread, logicalSlot: slot, in: attributed, size: layout.columnSize)
+                        Text(verbatim: String(spread.firstPage + slot + 1))
+                            .font(.system(size: 14, weight: .medium).monospacedDigit())
+                            .foregroundStyle(ink)
+                            .frame(width: layout.columnSize.width, height: layout.footer)
+                    }
+                    .accessibilitySortPriority(Double(layout.columns - slot))
+                } else {
+                    Color.clear.frame(width: layout.columnSize.width).accessibilityHidden(true)
+                }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .frame(width: layout.textSpreadWidth, alignment: .top)
     }
 
     private func doubleColumnPages(

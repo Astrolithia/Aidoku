@@ -270,7 +270,13 @@ struct MobileReaderSettingsView: View {
                             step: 0.1
                         )
                         Stepper("段距：\(novel.paragraphSpacing) pt", value: novel.$paragraphSpacing, in: 0...24, step: 1)
-                        Stepper("左右边距：\(novel.horizontalPadding) pt", value: novel.$horizontalPadding, in: 8...48, step: 2)
+                        if ShioriTheme.isPad {
+                            let delta = novel.horizontalPadding - 26
+                            Stepper(delta == 0 ? "左右边距：图书默认" : String(format: "左右边距：默认 %+d pt", delta),
+                                    value: novel.$horizontalPadding, in: 8...48, step: 2)
+                        } else {
+                            Stepper("左右边距：\(novel.horizontalPadding) pt", value: novel.$horizontalPadding, in: 8...48, step: 2)
+                        }
                         Toggle("首行缩进（两字）", isOn: novel.$firstLineIndent)
                     }
 

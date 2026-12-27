@@ -6,34 +6,45 @@ import CoreGraphics
 @main
 struct MobileNovelBookLayoutChecks {
     static func main() throws {
-        // 1. iPad Pro 11" landscape: automatic uses 2 columns with a spine gutter
+        // 1. iPad Pro 11" landscape: automatic uses 2 columns with an open gutter
         let ipad11Land = MobileNovelBookLayout(
             viewport: CGSize(width: 1194, height: 810),
             preferred: .automatic,
             padding: 26,
-            fontSize: 18
+            fontSize: 18, isPad: true
         )
         try expect(ipad11Land.columns == 2 && ipad11Land.gap >= 40 && ipad11Land.columnSize.width > 400,
                    "iPad 11 landscape automatic should use two balanced columns")
         try expect(ipad11Land.textSpreadWidth < 1194,
                    "iPad 11 landscape spread should keep balanced outer margins")
 
-        // 2. iPad Pro 13" landscape: automatic caps column width cleanly at maxDoubleColumnWidth
+        // 2. iPad Pro 13" landscape: match reference proportions, not a fixed phone width.
         let ipad13Land = MobileNovelBookLayout(
             viewport: CGSize(width: 1376, height: 1000),
             preferred: .automatic,
             padding: 26,
-            fontSize: 18
+            fontSize: 18, isPad: true
         )
-        try expect(ipad13Land.columns == 2 && ipad13Land.columnSize.width == MobileNovelBookLayout.maxDoubleColumnWidth,
-                   "iPad 13 landscape automatic caps each column width for comfortable reading")
+        try expect(ipad13Land.columns == 2 && ipad13Land.columnSize.width == 557,
+                   "iPad 13 landscape uses both page rails")
+        for size in [CGSize(width: 1000, height: 699), CGSize(width: 1194, height: 810), CGSize(width: 1376, height: 1000)] {
+            let layout = MobileNovelBookLayout(viewport: size, preferred: .automatic, padding: 26, fontSize: 18, isPad: true)
+            try expect(abs(layout.outerHorizontalPadding - size.width * 0.0615) <= 1 &&
+                       abs(layout.gap - size.width * 0.066) <= 0.51, "match Books outer rails and open gutter")
+            try expect(layout.textSpreadWidth + 2 * layout.outerHorizontalPadding == size.width &&
+                       layout.header + layout.columnSize.height + layout.footer == size.height, "pagination fits the canvas")
+            try expect(abs(layout.header - size.height * 0.12) <= 0.51 && abs(layout.footer - size.height * 0.106) <= 0.51,
+                       "header and folio preserve breathing room")
+            let narrower = MobileNovelBookLayout(viewport: size, preferred: .automatic, padding: 36, fontSize: 18, isPad: true)
+            try expect(narrower.outerHorizontalPadding == layout.outerHorizontalPadding + 10, "custom padding remains adjustable")
+        }
 
         // 3. iPad Pro 11" portrait: automatic uses 1 column; explicit double uses 2 columns
         let ipad11PortAuto = MobileNovelBookLayout(
             viewport: CGSize(width: 834, height: 1160),
             preferred: .automatic,
             padding: 26,
-            fontSize: 18
+            fontSize: 18, isPad: true
         )
         try expect(ipad11PortAuto.columns == 1 && ipad11PortAuto.gap == 0
                    && ipad11PortAuto.columnSize.width == MobileNovelBookLayout.maxSingleColumnWidth,
@@ -43,7 +54,7 @@ struct MobileNovelBookLayoutChecks {
             viewport: CGSize(width: 834, height: 1160),
             preferred: .double,
             padding: 26,
-            fontSize: 18
+            fontSize: 18, isPad: true
         )
         try expect(ipad11PortDouble.columns == 2 && ipad11PortDouble.columnSize.width >= 300,
                    "iPad portrait explicit double should render two readable columns")
@@ -53,7 +64,7 @@ struct MobileNovelBookLayoutChecks {
             viewport: CGSize(width: 1194, height: 810),
             preferred: .single,
             padding: 26,
-            fontSize: 18
+            fontSize: 18, isPad: true
         )
         try expect(ipad11LandSingle.columns == 1 && ipad11LandSingle.columnSize.width == MobileNovelBookLayout.maxSingleColumnWidth,
                    "explicit single column stays single on iPad landscape")
@@ -63,7 +74,7 @@ struct MobileNovelBookLayoutChecks {
             viewport: CGSize(width: 590, height: 800),
             preferred: .automatic,
             padding: 26,
-            fontSize: 18
+            fontSize: 18, isPad: true
         )
         try expect(splitHalfAuto.columns == 1, "narrow Split View automatic uses single column")
 
@@ -71,7 +82,7 @@ struct MobileNovelBookLayoutChecks {
             viewport: CGSize(width: 590, height: 800),
             preferred: .double,
             padding: 26,
-            fontSize: 28
+            fontSize: 28, isPad: true
         )
         try expect(splitHalfLargeFontDouble.columns == 1,
                    "explicit double falls back to single column when font size makes columns too narrow")
@@ -83,6 +94,7 @@ struct MobileNovelBookLayoutChecks {
             padding: 26,
             fontSize: 18
         )
+        try expect(!iphonePort.usesBookMargins && iphonePort.columnSize.height == 722, "iPhone retains previous rails")
         try expect(iphonePort.columns == 1 && iphonePort.columnSize.width == 350,
                    "iPhone portrait falls back to single column and preserves exact horizontal padding")
 

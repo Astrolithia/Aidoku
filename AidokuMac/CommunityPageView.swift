@@ -137,6 +137,7 @@ struct CommunityPageView: View {
     @State private var hasImagePageList = false
     @State private var pageIndex: Int?
     @State private var novel: String?
+    @State private var displayedWebtoonPage = false
     @State private var didRecordNovelHistory = false
     @State private var singlePageOverrides: Set<Int> = []
     @State private var pageRotations: [Int: CommunityPageRotation]
@@ -323,6 +324,11 @@ struct CommunityPageView: View {
                     preloader.updateWindow(window, source: loaded.source, manga: manga, chapterKey: chapter.key, next: onlineNext)
                 }
         }
+        .modifier(CommunityReadingTime(
+            sourceID: origin.sourceID, mangaKey: manga.key,
+            title: CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID),
+            ready: novel?.isEmpty == false || (readingMode == .webtoon ? displayedWebtoonPage : displayedSpread?.hasAllImages == true)
+        ))
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
         .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
@@ -1369,6 +1375,7 @@ struct CommunityPageView: View {
 
     private func recordWebtoonPage(_ index: Int, _ reachedEnd: Bool) {
         guard readingMode == .webtoon, pages.indices.contains(index) else { return }
+        displayedWebtoonPage = true
         pageIndex = index
         recordPage(index, marksCompletion: reachedEnd)
     }

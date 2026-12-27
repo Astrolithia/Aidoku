@@ -12,6 +12,7 @@ struct CommunityHistoryView: View {
         historyList
             .padding()
             .navigationTitle("历史")
+            .toolbar { ToolbarItem { CommunityStatisticsButton() } }
     }
 
     private var historyList: some View {

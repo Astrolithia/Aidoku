@@ -127,6 +127,12 @@ struct MobileImmersiveReader: View {
                 .transition(.opacity)
             }
         }
+        .modifier(CommunityReadingTime(
+            sourceID: activeOrigin.sourceID, mangaKey: manga.key,
+            title: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
+            ready: !isLoadingChapter && !showsSettings && !showsChapterList &&
+                (novelText?.isEmpty == false || currentPageImage != nil)
+        ))
         .modifier(DAVReaderTrigger())
         .preferredColorScheme(effectiveColorScheme(for: mode))
         .environment(\.colorScheme, effectiveColorScheme(for: mode))
@@ -215,6 +221,7 @@ struct MobileImmersiveReader: View {
                     MobileNovelReader(
                         sourceID: activeOrigin.sourceID,
                         mangaKey: manga.key,
+                        bookTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
                         chapter: activeChapter,
                         rawText: text,
                         initialOffsetOverride: localInitialTextOffset,
