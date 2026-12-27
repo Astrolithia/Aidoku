@@ -193,6 +193,7 @@ struct MobileMangaPagedReader: View {
                 updatePreload(for: spread)
             }
         }
+        .modifier(CommunityPageOCRPresenter(chapter: chapter.key, pageIndex: currentIndex))
     }
 
     @ViewBuilder
@@ -210,6 +211,7 @@ struct MobileMangaPagedReader: View {
             )
             .contextMenu {
                 if pairPages { singlePageMenu(for: index) }
+                CommunityPageOCRButton(image: image, pageNumber: index + 1)
                 Button("保存图片", systemImage: "square.and.arrow.down") {
                     onSaveImage(image, index)
                 }

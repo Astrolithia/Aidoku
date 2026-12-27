@@ -179,6 +179,9 @@ struct MobileWebtoonReader: View {
                 bridgeTask?.cancel()
             }
         }
+        .modifier(CommunityPageOCRPresenter(chapter: chapter.key, pageIndex: nil) {
+            isAutoScrolling = false
+        })
     }
 
     @ViewBuilder
@@ -193,6 +196,7 @@ struct MobileWebtoonReader: View {
                 }
                     .frame(width: width)
                     .contextMenu {
+                        CommunityPageOCRButton(image: image, pageNumber: index + 1)
                         Button("保存图片", systemImage: "square.and.arrow.down") {
                             isAutoScrolling = false
                             onSaveImage(image, index)

@@ -344,6 +344,9 @@ struct CommunityPageView: View {
         ))
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
+        .modifier(CommunityPageOCRPresenter(chapter: chapter.key, pageIndex: readingMode == .webtoon ? nil : pageIndex) {
+            isAutoScrolling = false
+        })
         .environment(\.mangaEnhancement, enhancement)
         .onChange(of: enhancement) { pageDrag = nil }
         .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
@@ -928,6 +931,7 @@ struct CommunityPageView: View {
                             .frame(width: width, height: geometry.size.height)
                             .contextMenu {
                                 if case .success(.image(let original))? = displayed.exportPage(at: index) {
+                                    CommunityPageOCRButton(image: original, pageNumber: index + 1)
                                     CommunitySavePageImageButton(image: original, pageNumber: index + 1)
                                 }
                                 Divider()

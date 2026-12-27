@@ -523,7 +523,10 @@ private struct CommunityWebtoonPageView: View {
                     CommunityZoomableImage(image: displayed, zoom: $zoom, fillsViewport: true, onClick: { _ in onContentClick() })
                 }
                     .frame(width: width, height: width * heightRatio)
-                    .contextMenu { CommunitySavePageImageButton(image: image, pageNumber: index + 1) }
+                    .contextMenu {
+                        CommunityPageOCRButton(image: image, pageNumber: index + 1)
+                        CommunitySavePageImageButton(image: image, pageNumber: index + 1)
+                    }
             case .text(let text):
                 Text(text)
                     .frame(width: width, alignment: .leading)
