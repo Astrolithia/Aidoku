@@ -15,6 +15,22 @@ enum CommunityMacBackupRestore {
     }
 }
 
+// Model the suspension point of the trial export without opening real history or defaults.
+// The library under test must re-read its files after this point, before the first save.
+struct CommunityReadingHistory {}
+
+@MainActor
+enum CommunityLocalBackups {
+    static var duringValidation: ((CommunityLibrary.MacBackupState) throws -> Void)?
+
+    static func validateMerge(
+        state: CommunityLibrary.MacBackupState, history: CommunityReadingHistory, covers: CommunityCoverOverrides
+    ) async throws {
+        await Task.yield()
+        try duringValidation?(state)
+    }
+}
+
 final class CommunityCoverOverrides {
     var custom: Set<CommunityLibraryEntry.ID> = []
     func customURL(for id: CommunityLibraryEntry.ID) -> URL? {
@@ -149,5 +165,45 @@ struct CommunityCoverRepairChecks {
         precondition(restarted.categoryIndex.categoryIDs(for: new) == [originalCategory, targetCategory])
         precondition(restarted.categoryIndex.categoryIDs(for: old).isEmpty)
         print("PASS: migration copy, replacement, category union and restart")
+
+        let incoming = work("incoming")
+        let bookID = CommunityBackupReconciliation.WorkID(sourceID: incoming.sourceID, mangaKey: incoming.mangaKey)!
+        let plan = CommunityBackupLibraryMerge(additions: [
+            .init(id: bookID, title: "Incoming", url: nil, cover: nil, viewer: 1)
+        ])
+        let history = CommunityReadingHistory()
+        let removed = work("volume-1")
+        CommunityLocalBackups.duringValidation = { projected in
+            precondition(projected.entries.contains { $0.id == incoming })
+            let otherWindow = CommunityLibrary()
+            precondition(otherWindow.contains(removed) && !otherWindow.contains(incoming))
+            try otherWindow.remove(removed)
+        }
+        do {
+            _ = try await restarted.importBackup(plan, history: history, covers: overrides)
+            fatalError("restored a work removed while validating the upstream import")
+        } catch CommunityMacBackup.Failure.changedDuringCheck {}
+        CommunityLocalBackups.duringValidation = nil
+        let afterRemoval = CommunityLibrary()
+        precondition(!afterRemoval.contains(removed) && !afterRemoval.contains(incoming))
+
+        let book = CommunityMacBackup.Book(id: incoming, title: "Incoming", sourceName: "Fixture", viewer: 1)
+        do {
+            _ = try await afterRemoval.applyMacBackup(books: [book], categories: []) { projected in
+                precondition(projected.entries.contains { $0.id == incoming })
+                let otherWindow = CommunityLibrary()
+                precondition(!otherWindow.contains(incoming))
+                _ = try otherWindow.createCategory(named: "During validation")
+            }
+            fatalError("unified restore ignored a concurrent category change")
+        } catch CommunityMacBackup.Failure.changedDuringCheck {}
+        let afterCategory = CommunityLibrary()
+        precondition(!afterCategory.contains(incoming) && afterCategory.categoryIndex.categories.contains { $0.name == "During validation" })
+        let added = try await afterCategory.importBackup(plan, history: history, covers: overrides)
+        let repeated = try await afterCategory.importBackup(plan, history: history, covers: overrides)
+        let saved = CommunityLibrary()
+        precondition(added == 1 && repeated == 0 && saved.contains(incoming) && !saved.contains(removed))
+        precondition(saved.categoryIndex == afterCategory.categoryIndex)
+        print("PASS: upstream and unified trial exports reject concurrent shelf edits before writing; retry and replay persisted")
     }
 }
