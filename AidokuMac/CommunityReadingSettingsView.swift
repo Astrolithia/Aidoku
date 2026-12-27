@@ -112,7 +112,6 @@ struct CommunityReadingSettingsView: View {
     @AppStorage("library.community.sortOrder") private var order = CommunityLibraryQuery.Order.libraryOrder
     @State private var activeSheet: SettingsSheet?
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
-    @AppStorage(CommunityLibraryStartupCheck.enabledKey) private var checksLibraryOnLaunch = false
     private var preferences = CommunityNovelPreferences()
     private var manga = CommunityMangaPreferences()
     private var webtoon = CommunityWebtoonPreferences()
@@ -123,14 +122,9 @@ struct CommunityReadingSettingsView: View {
                 Picker("书库排序", selection: $order) {
                     ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Toggle("启动时检查新章", isOn: $checksLibraryOnLaunch)
-                    .onChange(of: checksLibraryOnLaunch) { _, enabled in
-                        if !enabled { libraryUpdates.cancelStartupCheck() }
-                    }
+                CommunityChapterSettings(automation: libraryUpdates.automation)
             } header: {
                 Text("书库")
-            } footer: {
-                Text("开启后，从下次启动起每天最多在后台检查一次已收藏的图源作品。不自动下载，也不标记已读。")
             }
 
             Section {

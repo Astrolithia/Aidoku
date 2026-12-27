@@ -3,15 +3,24 @@ import UIKit
 
 @main
 struct AidokuMobileApp: App {
-    @StateObject private var library = CommunityLibrary()
+    @StateObject private var library: CommunityLibrary
     @StateObject private var history = CommunityReadingHistory()
-    @StateObject private var libraryUpdates = CommunityLibraryUpdates()
+    @StateObject private var libraryUpdates: CommunityLibraryUpdates
     @StateObject private var downloads = CommunityDownloads()
     @StateObject private var coverOverrides = CommunityCoverOverrides()
     @StateObject private var localShelf = LocalComicShelf()
     @StateObject private var opdsServers = OPDSServerStore()
     @State private var incomingFontAlertTitle = ""
     @State private var incomingFontAlertMessage: String?
+
+    init() {
+        // Register before launch completes, even for a cold start without a window.
+        let library = CommunityLibrary()
+        let updates = CommunityLibraryUpdates()
+        _library = StateObject(wrappedValue: library)
+        _libraryUpdates = StateObject(wrappedValue: updates)
+        updates.automation.register(library: library, updates: updates)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -26,11 +35,16 @@ struct AidokuMobileApp: App {
                 .environmentObject(opdsServers)
                 .onAppear {
                     CommunityNovelFontStore.ensureDropInFontsDirectory()
-                    libraryUpdates.scheduleStartupCheck(in: library)
+                    if UIApplication.shared.applicationState != .background {
+                        libraryUpdates.scheduleStartupCheck(in: library)
+                        libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
+                    }
                     CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                     coverOverrides.reload()
+                    libraryUpdates.scheduleStartupCheck(in: library)
+                    libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
                     CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
                 .onOpenURL { url in

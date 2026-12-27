@@ -199,7 +199,6 @@ private struct MobileSettingsView: View {
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
 
-    @AppStorage(CommunityLibraryStartupCheck.enabledKey) private var checksLibraryOnLaunch = false
     @AppStorage("library.community.sortOrder") private var order = CommunityLibraryQuery.Order.recentRead
     @AppStorage("reader.mobile.novelCustomFontID") private var customFontID = ""
 
@@ -264,10 +263,7 @@ private struct MobileSettingsView: View {
                 } label: {
                     Label("书库默认排序", systemImage: "arrow.up.arrow.down")
                 }
-                Toggle(isOn: $checksLibraryOnLaunch) {
-                    Label("启动时自动检查新章", systemImage: "arrow.clockwise")
-                    Text("每天最多检查一次已收藏作品")
-                }
+                CommunityChapterSettings(automation: libraryUpdates.automation)
                 NavigationLink {
                     MobileReaderSettingsView(scope: .global)
                         .navigationTitle("漫画与小说排版").navigationBarTitleDisplayMode(.inline)
@@ -567,22 +563,11 @@ private struct MobileSettingsView: View {
                 Divider()
                     .padding(.leading, 16)
 
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("启动时自动检查新章")
-                            .font(.subheadline.weight(.semibold))
-                        Text("每天最多检查一次已收藏作品")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $checksLibraryOnLaunch)
-                        .labelsHidden()
-                        .tint(Color.accentColor)
-                        .onChange(of: checksLibraryOnLaunch) { _, enabled in
-                            if !enabled { libraryUpdates.cancelStartupCheck() }
-                        }
+                VStack(alignment: .leading, spacing: 12) {
+                    CommunityChapterSettings(automation: libraryUpdates.automation)
                 }
+                .font(.subheadline)
+                .tint(Color.accentColor)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
 
