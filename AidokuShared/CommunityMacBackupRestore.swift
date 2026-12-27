@@ -14,6 +14,7 @@ struct CommunityMacBackupRestore {
     }
 
     let createdAt: Date
+    let missingSources: [CommunityMacBackup.MissingSource]?
     let books: [CommunityMacBackup.Book]
     let categories: [CommunityLibraryCategories.MissingCategory]
     let progress: [CommunityMacBackup.Progress]
@@ -33,6 +34,8 @@ struct CommunityMacBackupRestore {
         let localHistory = history.backupChapterIDs
         covers.reload()
         createdAt = backup.createdAt
+        let installed = try? Set(CommunitySourceLoader.installedSources().map(\.id))
+        missingSources = backup.missingSources(installedIDs: installed)
         books = backup.books.filter { !ids.contains($0.id) }
         categories = backup.categories.compactMap { category in
             let new = !categoryIDs.contains(category.id)

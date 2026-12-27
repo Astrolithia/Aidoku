@@ -5,7 +5,52 @@ struct CommunityBackupArchiveChecks {
     typealias Archive = CommunityBackupArchive
     typealias Backup = CommunityMacBackup
 
+    private static func verifyPortableImport() async throws {
+        let source = "zh.sample"
+        let boundary = String(repeating: "书", count: 1_365) + "a" // 4096 UTF-8 bytes
+        let tooLong = boundary + "b"
+        let date = Date(timeIntervalSince1970: 1_760_000_000)
+        let ids = ["safe", "title", tooLong, "bad\0id"]
+        let payload: [String: Any] = [
+            "date": date,
+            "library": ids.map { ["sourceId": source, "mangaId": $0] },
+            "manga": ids.map { ["sourceId": source, "id": $0, "title": $0 == "title" ? tooLong : boundary] },
+            "chapters": [["sourceId": source, "mangaId": "safe", "id": "ok", "title": tooLong]],
+            "history": ["ok", tooLong, "bad\0chapter"].map { key -> [String: Any] in
+                ["sourceId": source, "mangaId": "safe", "chapterId": key, "completed": true, "dateRead": date]
+            }
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
+        let preview = try CommunityBackupPreview.decode(data, installedSourceIDs: [source], local: .init(library: [], history: []))
+        precondition(preview.unsupportedSections.contains { $0.contains("超长") })
+        let plan = preview.reconciliation!
+        let books = plan.libraryMerge.additions.map {
+            Backup.Book(id: .init(sourceID: $0.id.sourceID, mangaKey: $0.id.mangaKey), title: $0.title,
+                        sourceName: "示例", viewer: $0.viewer.rawValue)
+        }
+        let recent = plan.historyMerge.additions.map {
+            Backup.Recent(work: .init(sourceID: $0.id.work.sourceID, mangaKey: $0.id.work.mangaKey),
+                          chapterKey: $0.id.chapterKey, title: $0.chapterTitle, date: $0.dateRead)
+        }
+        let suite = "portable-backup-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let added = try plan.readMarks.apply(installedSources: [source], localHistory: [], in: defaults)
+        let repeated = try plan.readMarks.apply(installedSources: [source], localHistory: [], in: defaults)
+        precondition(added == 1 && repeated == 0)
+        let progress = CommunityChapterProgress.macBackupProgress(for: Set(books.map(\.id)), in: defaults)
+        let next = try await Backup.encode(books: books, categories: [], progress: progress, coverURLs: [:], recent: recent)
+        let restored = try Backup.decodeIfSupported(next)!
+        precondition(restored.books.count == 1 && restored.books.first?.title == boundary)
+        precondition(restored.progress.count == 1 && restored.progress.first?.completed == true)
+        precondition(restored.recent?.count == 1 && restored.recent?.first?.title == "未命名章节")
+        precondition(plan.readMarks.chapters.map(\.chapterKey) == ["ok"])
+        precondition(plan.library[.invalidIdentity] == 2 && plan.library[.missingMetadata] == 1)
+        precondition(plan.historySummary[.invalidIdentity] == 2)
+    }
+
     static func main() async throws {
+        try await verifyPortableImport()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let archive = Archive(folder: root)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -40,10 +85,12 @@ struct CommunityBackupArchiveChecks {
         precondition(preview.categories.count == 2 && preview.categories.allSatisfy { $0.members == [work] })
         var index = CommunityLibraryCategories()
         let existing = try index.create(named: "SHELF")
-        let applied = index.restoreMissingCategories(index.upstreamActions(preview.categories), allowing: [work])
+        let removed = index.upstreamActions(preview.categories, installedSourceIDs: ["zh.missing"])
+        precondition(removed.allSatisfy { $0.members.isEmpty }) // Removed after preview; never expand the approved set.
+        let applied = index.restoreMissingCategories(index.upstreamActions(preview.categories, installedSourceIDs: [work.sourceID]), allowing: [work])
         precondition(applied.categories == 1 && applied.memberships == 2 && index.categoryIDs(for: work).contains(existing))
         try index.assign([existing], to: work)
-        let replay = index.restoreMissingCategories(index.upstreamActions(preview.categories), allowing: [work])
+        let replay = index.restoreMissingCategories(index.upstreamActions(preview.categories, installedSourceIDs: [work.sourceID]), allowing: [work])
         precondition(replay.categories == 0 && replay.memberships == 0 && index.categoryIDs(for: work) == [existing])
 
         let first = try await archive.save(data, kind: .automatic, keep: 1, now: date)
@@ -51,6 +98,16 @@ struct CommunityBackupArchiveChecks {
         precondition(backup.categories.first?.id == category.id && backup.books.first?.id == work)
         precondition(backup.recent?.first?.title == recent.title && backup.recent?.first?.date == date)
         precondition(backup.progress.first(where: { $0.chapterKey == "b" })?.textOffset == 179)
+        precondition(backup.missingSources(installedIDs: nil) == nil)
+        precondition(backup.missingSources(installedIDs: [work.sourceID]) == [])
+        let more = ["zh.other", "zh.test", "zh.alpha"].enumerated().map { index, id in
+            Backup.Book(id: .init(sourceID: id, mangaKey: "extra-\(index)"), title: "同名样本", sourceName: "测试", viewer: 1)
+        }
+        let many = try await Backup.encode(books: [book] + more, categories: [category], progress: [text], coverURLs: [:])
+        let unified = try Backup.decodeIfSupported(many)!
+        let missing = unified.missingSources(installedIDs: ["zh.other"])
+        precondition(missing?.map(\.id) == ["zh.alpha", "zh.test"] && missing?.map(\.bookCount) == [1, 2])
+        precondition(unified.books.count == 4 && unified.progress.first?.textOffset == 179)
         let legacy = try await Backup.encode(books: [book], categories: [], progress: [], coverURLs: [:])
         let old = try Backup.decodeIfSupported(legacy)
         precondition(old != nil && old?.recent == nil)
@@ -100,6 +157,6 @@ struct CommunityBackupArchiveChecks {
         precondition(state.displayedImagePage(in: defaults) == nil)
         state.markUnread(in: defaults)
         precondition(state.displayedImagePage(in: defaults) == nil)
-        print("Archive checks passed: scheduling, round trip, legacy, corruption, rotation, write failure, progress replay")
+        print("Archive checks passed: portable imports, source availability, scheduling, round trip, legacy, corruption, rotation, write failure, progress replay")
     }
 }

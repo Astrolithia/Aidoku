@@ -72,7 +72,8 @@ enum CommunityBackupImport {
                 return try library.importBackup(plan)
             case .categories(let rows):
                 let state = try library.macBackupState()
-                let actions = state.categories.upstreamActions(rows)
+                let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
+                let actions = state.categories.upstreamActions(rows, installedSourceIDs: installed)
                 let result = try library.applyMacBackup(books: [], categories: actions)
                 guard result.failures.isEmpty else { throw CocoaError(.fileWriteUnknown) }
                 return result.categories + result.memberships

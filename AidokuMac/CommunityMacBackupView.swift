@@ -219,6 +219,7 @@ private struct CommunityMacBackupRestoreView: View {
                 LabeledContent("将补回章节进度", value: plan.progress.count.formatted())
                 LabeledContent("将补回阅读历史", value: plan.recent.additions.count.formatted())
                 LabeledContent("将补回自定义封面", value: plan.covers.count.formatted())
+                CommunityBackupSourceNotice(missing: plan.missingSources)
                 if plan.keptProgress > 0 || plan.keptCovers > 0 {
                     Text("不会恢复 \(plan.keptProgress.formatted()) 条受保护的进度和 \(plan.keptCovers.formatted()) 张已有封面。")
                         .font(.caption).foregroundStyle(.secondary)

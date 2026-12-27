@@ -165,6 +165,7 @@ struct MobileBackupView: View {
                 LabeledContent("将补回阅读历史", value: plan.recent.additions.count.formatted())
                 LabeledContent("将补回自定义封面", value: "\(plan.covers.count)")
 
+                CommunityBackupSourceNotice(missing: plan.missingSources)
                 if plan.keptProgress > 0 || plan.keptCovers > 0 {
                     Text("已自动保护本机 \(plan.keptProgress) 条阅读进度和 \(plan.keptCovers) 张已有封面，不会被覆盖。")
                         .font(.caption)

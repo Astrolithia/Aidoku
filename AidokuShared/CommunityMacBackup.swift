@@ -13,6 +13,25 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
 
     typealias Work = CommunityLibraryCategories.WorkID
 
+    struct MissingSource: Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+        var bookCount: Int
+    }
+
+    /// nil means the installed-source directory could not be read. This is advisory:
+    /// unlike upstream selective imports, a unified backup can restore offline records.
+    func missingSources(installedIDs: Set<String>?) -> [MissingSource]? {
+        guard !books.isEmpty else { return [] }
+        guard let installedIDs else { return nil }
+        var missing: [String: MissingSource] = [:]
+        for book in books where !installedIDs.contains(book.id.sourceID) {
+            let id = book.id.sourceID
+            missing[id, default: .init(id: id, name: book.sourceName, bookCount: 0)].bookCount += 1
+        }
+        return missing.values.sorted { $0.id < $1.id }
+    }
+
     struct Book: Codable, Equatable, Sendable, Identifiable {
         let id: Work
         let title: String
@@ -189,11 +208,11 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         }
     }
 
-    private static func isText(_ text: String, maxBytes: Int) -> Bool {
+    static func isText(_ text: String, maxBytes: Int) -> Bool {
         text.utf8.count <= maxBytes && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !text.contains("\0")
     }
 
-    private static func isSourceID(_ id: String) -> Bool {
+    static func isSourceID(_ id: String) -> Bool {
         !id.isEmpty && id != "." && id != ".." && id.utf8.count <= 128
             && id.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || [45, 46, 95].contains($0) }
     }

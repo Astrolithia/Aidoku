@@ -1,5 +1,35 @@
 import SwiftUI
 
+/// Restoring Shiori records does not install or execute any source from a backup.
+struct CommunityBackupSourceNotice: View {
+    let missing: [CommunityMacBackup.MissingSource]?
+
+    var body: some View {
+        if let missing {
+            if !missing.isEmpty {
+                DisclosureGroup {
+                    Text("仍可恢复书库和进度。在线阅读前，请另行安装对应 ID 的可信图源。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    ForEach(missing) { source in
+                        LabeledContent {
+                            Text("\(source.bookCount) 部")
+                        } label: {
+                            Text(verbatim: source.name)
+                            Text(verbatim: source.id).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                } label: {
+                    Label("缺少 \(missing.count) 个图源，涉及 \(missing.reduce(0) { $0 + $1.bookCount }) 部作品",
+                          systemImage: "exclamationmark.triangle")
+                }
+            }
+        } else {
+            Label("无法核对本机图源。恢复不会安装图源，请在阅读前另行检查。", systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+        }
+    }
+}
+
 struct CommunityLocalBackupControls: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory

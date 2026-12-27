@@ -137,6 +137,19 @@ nonisolated private extension CommunityBackupPreview {
             case settings, trackItems, readingSessions, vocabulary, updates, sourceLists
         }
 
+        // Do not admit identities that would make a subsequent Shiori safety copy fail.
+        // Never shorten an ID: two different works or chapters could then collide.
+        private static func portableWork(_ source: String?, _ key: String?) -> CommunityBackupReconciliation.WorkID? {
+            guard let source, CommunityMacBackup.isSourceID(source),
+                  let key, CommunityMacBackup.isText(key, maxBytes: 4096) else { return nil }
+            return .init(sourceID: source, mangaKey: key)
+        }
+
+        private static func portableChapter(_ source: String?, _ manga: String?, _ key: String?) -> CommunityBackupReconciliation.ChapterID? {
+            guard let key, CommunityMacBackup.isText(key, maxBytes: 4096) else { return nil }
+            return .init(work: portableWork(source, manga), chapterKey: key)
+        }
+
         private struct ChapterDetails: Decodable {
             let sourceId: String?
             let mangaId: String?
@@ -156,10 +169,9 @@ nonisolated private extension CommunityBackupPreview {
             }
 
             var namedChapter: (CommunityBackupReconciliation.ChapterID, String)? {
-                guard let chapterID = CommunityBackupReconciliation.ChapterID(
-                    work: .init(sourceID: sourceId, mangaKey: mangaId), chapterKey: id
-                ) else { return nil }
-                if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return (chapterID, title) }
+                guard let chapterID = Document.portableChapter(sourceId, mangaId, id) else { return nil }
+                if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   CommunityMacBackup.isText(title, maxBytes: 4096) { return (chapterID, title) }
                 if let number, number.isFinite { return (chapterID, "第 \(number.formatted()) 话") }
                 return nil
             }
@@ -170,7 +182,7 @@ nonisolated private extension CommunityBackupPreview {
             let mangaId: String?
 
             let categories: [String]?
-            var workID: CommunityBackupReconciliation.WorkID? { .init(sourceID: sourceId, mangaKey: mangaId) }
+            var workID: CommunityBackupReconciliation.WorkID? { Document.portableWork(sourceId, mangaId) }
         }
         private struct Manga: Decodable {
             let sourceId: String?
@@ -194,8 +206,8 @@ nonisolated private extension CommunityBackupPreview {
             }
 
             var book: CommunityBackupLibraryMerge.Book? {
-                guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let work = CommunityBackupReconciliation.WorkID(sourceID: sourceId, mangaKey: id) else { return nil }
+                guard let title, CommunityMacBackup.isText(title, maxBytes: 4096),
+                      let work = Document.portableWork(sourceId, id) else { return nil }
                 return .init(id: work, title: title, url: url, cover: cover, viewer: viewer)
             }
         }
@@ -224,7 +236,7 @@ nonisolated private extension CommunityBackupPreview {
 
             var hasProgress: Bool { (progress ?? -1) >= 0 || completed == true }
             var chapterID: CommunityBackupReconciliation.ChapterID? {
-                .init(work: .init(sourceID: sourceId, mangaKey: mangaId), chapterKey: chapterId)
+                Document.portableChapter(sourceId, mangaId, chapterId)
             }
             var resumeCandidate: CommunityBackupResumePages.Candidate {
                 .init(chapter: chapterID, position: .init(pageNumber: progress, totalPages: total, dateRead: dateRead))
@@ -346,6 +358,16 @@ nonisolated private extension CommunityBackupPreview {
                 guard root.contains(key), (try? root.decodeNil(forKey: key)) != true else { return nil }
                 let count = (try? root.nestedUnkeyedContainer(forKey: key))?.count
                 return count == 0 ? nil : title
+            }
+            func incompatible(_ value: String?) -> Bool {
+                guard let value else { return false }
+                return value.utf8.count > 4096 || value.contains("\0")
+            }
+            if library.contains(where: { incompatible($0.mangaId) }) ||
+                manga.contains(where: { incompatible($0.title) || incompatible($0.id) }) ||
+                history.contains(where: { incompatible($0.mangaId) || incompatible($0.chapterId) }) ||
+                chapters.contains(where: { incompatible($0.title) }) {
+                sections.append("超长或含空字符的作品、章节标识或标题")
             }
             if rows.count < categories.count { sections.append("分组、规则分类或无效／重复分类") }
             if root.contains(.settings), (try? root.decodeNil(forKey: .settings)) != true {

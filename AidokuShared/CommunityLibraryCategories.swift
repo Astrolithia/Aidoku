@@ -20,11 +20,12 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
 
     /// Upstream categories have titles rather than UUIDs. Resolve them against the live index
     /// each time so that importing the same file twice never makes duplicate categories.
-    func upstreamActions(_ categories: [UpstreamCategory]) -> [MissingCategory] {
+    func upstreamActions(_ categories: [UpstreamCategory], installedSourceIDs: Set<String>) -> [MissingCategory] {
         let existing = Dictionary(uniqueKeysWithValues: self.categories.map { (Self.nameKey($0.name), $0.id) })
         return categories.map { row in
             let id = existing[Self.nameKey(row.name)]
-            return MissingCategory(id: id ?? UUID(), name: row.name, canCreate: id == nil, members: row.members)
+            let members = row.members.filter { installedSourceIDs.contains($0.sourceID) }
+            return MissingCategory(id: id ?? UUID(), name: row.name, canCreate: id == nil, members: members)
         }
     }
 
