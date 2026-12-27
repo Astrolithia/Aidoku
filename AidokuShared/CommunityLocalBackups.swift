@@ -112,21 +112,58 @@ final class CommunityLocalBackups: ObservableObject {
     private static func encode(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Data {
         let state = try library.macBackupState()
         guard history.storageError == nil else { throw CommunityMacBackup.Failure.unreadableLocalData }
-        let books = state.entries.map {
-            CommunityMacBackup.Book(id: $0.id, title: $0.title, sourceName: $0.sourceName, viewer: Int($0.viewer.rawValue))
+        let input = ExportInput(state: state, history: history.entries)
+        let customFiles = try covers.backupFiles(for: input.ids)
+        let progress = await collectProgress(for: input.ids)
+        return try await CommunityMacBackup.encode(books: input.books, categories: input.categories, progress: progress,
+            coverURLs: customFiles, recent: input.recent, appVersion: input.appVersion)
+    }
+
+    /// Run after the safety snapshot, before any part of the proposed change has been written.
+    static func validateMerge(
+        state: CommunityLibrary.MacBackupState, history: CommunityReadingHistory, covers: CommunityCoverOverrides,
+        mergedHistory: [CommunityHistoryEntry]? = nil, addingProgress: [CommunityMacBackup.Progress] = [],
+        addingCovers: [CommunityMacBackup.Cover] = []
+    ) async throws {
+        typealias Backup = CommunityMacBackup
+        guard let protected = history.backupChapterIDs else { throw Backup.Failure.unreadableLocalData }
+        let before = history.entries
+        let input = ExportInput(state: state, history: mergedHistory ?? before)
+        let files = try covers.backupFiles(for: input.ids, adding: addingCovers)
+        let local = await collectProgress(for: input.ids)
+        let additions = addingProgress.filter { record in
+            guard let id = record.chapterID else { return false }
+            return !protected.contains(id)
         }
-        let ids = Set(books.map(\.id))
-        let categories = state.categories.categories.map {
-            CommunityMacBackup.Category(id: $0.id, name: $0.name, members: Array($0.members.intersection(ids)))
+        try await Backup.validateMergedExport(books: input.books, categories: input.categories, progress: local,
+            coverURLs: files, recent: input.recent, addingProgress: additions, addingCovers: addingCovers, appVersion: input.appVersion)
+        try Task.checkCancellation()
+        guard await collectProgress(for: input.ids) == local, history.entries == before, history.storageError == nil,
+              try covers.backupFiles(for: input.ids, adding: addingCovers) == files else { throw Backup.Failure.changedDuringCheck }
+        try Task.checkCancellation()
+    }
+
+    private struct ExportInput {
+        let books: [CommunityMacBackup.Book]
+        let ids: Set<CommunityMacBackup.Work>
+        let categories: [CommunityMacBackup.Category]
+        let recent: [CommunityMacBackup.Recent]
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+
+        init(state: CommunityLibrary.MacBackupState, history: [CommunityHistoryEntry]) {
+            books = state.entries.map {
+                .init(id: $0.id, title: $0.title, sourceName: $0.sourceName, viewer: Int($0.viewer.rawValue))
+            }
+            let ids = Set(books.map(\.id))
+            self.ids = ids
+            categories = state.categories.categories.map {
+                .init(id: $0.id, name: $0.name, members: Array($0.members.intersection(ids)))
+            }
+            recent = history.compactMap { entry in
+                guard ids.contains(entry.manga.id) else { return nil }
+                return .init(work: entry.manga.id, chapterKey: entry.chapterKey, title: entry.chapterTitle, date: entry.lastReadAt)
+            }
         }
-        let recent = history.entries.compactMap { entry -> CommunityMacBackup.Recent? in
-            guard ids.contains(entry.manga.id) else { return nil }
-            return .init(work: entry.manga.id, chapterKey: entry.chapterKey, title: entry.chapterTitle, date: entry.lastReadAt)
-        }
-        let customFiles = try covers.backupFiles(for: ids)
-        let progress = await collectProgress(for: ids)
-        return try await CommunityMacBackup.encode(books: books, categories: categories, progress: progress,
-            coverURLs: customFiles, recent: recent, appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
     }
 
     @concurrent private static func collectProgress(for ids: Set<CommunityMacBackup.Work>) async -> [CommunityMacBackup.Progress] {

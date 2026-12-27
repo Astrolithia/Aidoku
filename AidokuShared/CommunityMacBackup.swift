@@ -95,13 +95,15 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     var recent: [Recent]? = nil
 
     enum Failure: LocalizedError {
-        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData, shelfLimit, coverLimit, progressLimit
+        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData, shelfLimit, coverLimit, progressLimit, mergedSize, changedDuringCheck
 
         var errorDescription: String? {
             switch self {
             case .empty: "图源书库没有可备份的资料。"
             case .tooLarge: "备份或其中的图片、记录数超过安全上限；新导出的 .aib 最多 64 MiB。"
             case .invalid: "这不是有效的 Aidoku .aib 备份，或 Mac 扩展与书库记录不一致。"
+            case .mergedSize: "合并后的备份会超过 64 MiB。本次未导入，请换用较小的备份。"
+            case .changedDuringCheck: "检查期间本机资料已变化。本次未导入，请重新预览后重试。"
             case .progressLimit: "合并后的在库章节进度超过 250,000 条，无法再次备份。本次未导入，请换用较小的备份。"
             case .coverLimit: "合并后的自定义封面超过 1,000 张或 48 MiB，无法再次备份。本次未导入，请换用较小的备份。"
             case .shelfLimit: "合并后的作品、分类或归属数量会超过备份上限。为保留再次备份的能力，本次未导入，请换用较小的备份。"
@@ -114,7 +116,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
 
     @concurrent static func encode(
         books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL],
-        recent: [Recent] = [], appVersion: String? = nil
+        recent: [Recent] = [], appVersion: String? = nil, addingCovers: [Cover] = []
     ) async throws -> Data {
         guard !books.isEmpty || !categories.isEmpty else { throw Failure.empty }
         guard coverURLs.count <= maxCovers else { throw Failure.tooLarge }
@@ -130,10 +132,42 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
             coverBytes += bytes.count
             covers.append(.init(work: book.id, bytes: bytes))
         }
+        if !addingCovers.isEmpty {
+            let ids = Set(books.map(\.id))
+            for cover in addingCovers where ids.contains(cover.work) && coverURLs[cover.work] == nil {
+                guard covers.count < maxCovers, cover.bytes.count <= maxCoverBytes - coverBytes else { throw Failure.coverLimit }
+                coverBytes += cover.bytes.count
+                covers.append(cover)
+            }
+        }
         let snapshot = Self(format: identifier, version: currentVersion, createdAt: .now,
                             books: books, categories: categories, progress: progress, covers: covers, recent: recent.isEmpty ? nil : recent)
         do { return try snapshot.encodeAIB(appVersion: appVersion) }
         catch CommunityBackupExport.ExportError.tooLarge { throw Failure.tooLarge }
+    }
+
+    /// Measure the actual binary plist, not the sum of two inputs. Shared strings, UTF-16
+    /// expansion, local-only positions and covers all affect its serialized size.
+    @concurrent static func validateMergedExport(
+        books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL], recent: [Recent],
+        addingProgress: [Progress], addingCovers: [Cover], appVersion: String?
+    ) async throws {
+        guard !books.isEmpty || !categories.isEmpty else { return }
+        let works = Set(books.map(\.id))
+        var merged = progress
+        if !addingProgress.isEmpty {
+            var seen = Set(progress.compactMap(\.chapterID))
+            for record in addingProgress where works.contains(record.work) {
+                try Task.checkCancellation()
+                guard let id = record.chapterID, seen.insert(id).inserted else { continue }
+                merged.append(record)
+            }
+        }
+        guard merged.count <= maxProgress else { throw Failure.progressLimit }
+        do {
+            _ = try await encode(books: books, categories: categories, progress: merged, coverURLs: coverURLs,
+                                 recent: recent, appVersion: appVersion, addingCovers: addingCovers)
+        } catch Failure.tooLarge { throw Failure.mergedSize }
     }
 
     /// nil means an upstream .aib with no Mac extension: use the existing cautious importer.

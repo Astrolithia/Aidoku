@@ -45,7 +45,7 @@ struct CommunityBackupCoverChecks {
         // 1 local + 1,000 incoming. A local cover that appeared after preview must count only once.
         try reject(all, Array(covers.dropFirst()))
         let overlap = try store.backupFiles(for: all, adding: Array(covers.prefix(Backup.maxCovers)))
-        precondition(overlap == [first: url])
+        precondition(overlap.count == 1 && overlap[first]?.path == url.path)
         let omitted = try store.backupFiles(for: Set(ids.dropFirst()), adding: covers)
         precondition(omitted.isEmpty)
         let books = ids.dropLast().map { Backup.Book(id: $0, title: "样例", sourceName: "测试", viewer: 1) }
@@ -60,10 +60,21 @@ struct CommunityBackupCoverChecks {
             fatalError("accepted too many covers")
         } catch Backup.Failure.tooLarge {}
 
+        let invalid = Backup.Cover(work: first, bytes: Data([0]))
+        try await Backup.validateMergedExport(books: [books[0]], categories: [], progress: [], coverURLs: overlap,
+                                              recent: [], addingProgress: [], addingCovers: [invalid], appVersion: nil)
+        do {
+            try await Backup.validateMergedExport(books: [books[0]], categories: [], progress: [], coverURLs: [:],
+                                                  recent: [], addingProgress: [], addingCovers: [invalid], appVersion: nil)
+            fatalError("trial export omitted incoming cover")
+        } catch Backup.Failure.invalidCover {}
+
         // Inspect fresh sizes, not the size cached when the preview opened.
         let half = Backup.maxCoverBytes / 2
         let block = Data(repeating: 1, count: half)
         try block.write(to: url, options: .atomic)
+        let changed = try store.backupFiles(for: all, adding: [])
+        precondition(changed[first] != overlap[first])
         let incoming = Backup.Cover(work: second, bytes: block)
         _ = try store.backupFiles(for: all, adding: [incoming])
         try reject(all, [incoming, .init(work: third, bytes: Data([1]))])

@@ -2,7 +2,7 @@ import AidokuMacRunner
 import Combine
 import Foundation
 
-struct CommunityHistoryEntry: Codable, Identifiable {
+struct CommunityHistoryEntry: Codable, Identifiable, Equatable {
     struct ID: Hashable {
         let manga: CommunityLibraryEntry.ID
         let chapterKey: String
@@ -68,7 +68,7 @@ final class CommunityReadingHistory: ObservableObject {
     }
 
     /// Recheck identities, available space and sources at apply time, not just at preview.
-    func importHistory(_ plan: CommunityBackupHistoryMerge, library: [CommunityLibraryEntry]? = nil) throws -> Int {
+    func projectedHistory(_ plan: CommunityBackupHistoryMerge, library: [CommunityLibraryEntry]?) throws -> [CommunityHistoryEntry] {
         guard canSaveHistory, storageError == nil else { throw CommunityMacBackup.Failure.unreadableLocalData }
         let books = Dictionary((library ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let names: [String: String]
@@ -89,10 +89,16 @@ final class CommunityReadingHistory: ObservableObject {
                 ?? CommunityLibraryEntry(backupBook: item.book, sourceName: names[work.sourceID] ?? work.sourceID)
             return CommunityHistoryEntry(manga: book, chapterKey: item.id.chapterKey, chapterTitle: item.chapterTitle, lastReadAt: item.dateRead)
         }
-        guard let result, result.added > 0 else { return 0 }
-        save(result.entries)
+        return result?.entries ?? entries
+    }
+
+    func importHistory(_ plan: CommunityBackupHistoryMerge, library: [CommunityLibraryEntry]? = nil) throws -> Int {
+        let merged = try projectedHistory(plan, library: library)
+        let added = merged.count - entries.count
+        guard added > 0 else { return 0 }
+        save(merged)
         guard storageError == nil else { throw CocoaError(.fileWriteUnknown) }
-        return result.added
+        return added
     }
 
     func installSyncedHistory(_ rows: [CommunityMacBackup.Recent], library: [CommunityLibraryEntry]) throws {

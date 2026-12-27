@@ -80,7 +80,12 @@ final class CommunityCoverOverrides: ObservableObject {
                 guard let work = byKey[url.deletingPathExtension().lastPathComponent] else { continue }
                 guard let version = Self.fileVersion(at: url) else { throw Backup.Failure.invalidCover }
                 try include(version.byteCount)
-                local[work] = url
+                // During a trial export also detect replacement at the same path. The reader
+                // already strips query items when opening managed cover files.
+                if additions != nil {
+                    let stamp = "\(version.byteCount)-\(version.modified.timeIntervalSinceReferenceDate)"
+                    local[work] = url.appending(queryItems: [.init(name: "snapshot", value: stamp)])
+                } else { local[work] = url }
             }
         }
         if let additions {

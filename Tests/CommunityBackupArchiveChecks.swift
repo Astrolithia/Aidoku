@@ -139,7 +139,43 @@ struct CommunityBackupArchiveChecks {
         print("PASS: merged progress limit, protected local novel, duplicates, read marks and resume rejection before writes")
     }
 
+    static func verifyMergedFileSize() async throws {
+        // Binary plists store mixed non-ASCII titles as UTF-16. Each half fits, while the
+        // combined library exceeds 64 MiB despite using only half of the book budget.
+        let padding = String(repeating: "x", count: 3_550)
+        let books = (1...10_000).map { index in
+            Backup.Book(id: .init(sourceID: "zh.test", mangaKey: String(index)), title: "书\(index)\(padding)", sourceName: "测试", viewer: 1)
+        }
+        for half in [books.prefix(5_000), books.suffix(5_000)] {
+            let data = try await Backup.encode(books: Array(half), categories: [], progress: [], coverURLs: [:])
+            let decoded = try Backup.decodeIfSupported(data)!
+            precondition(decoded.books.count == 5_000)
+        }
+        _ = try Backup.mergingShelf(works: Set(books.map(\.id)), index: .init(), actions: [])
+        do {
+            try await Backup.validateMergedExport(books: books, categories: [], progress: [], coverURLs: [:], recent: [],
+                                                  addingProgress: [], addingCovers: [], appVersion: nil)
+            fatalError("accepted a merged file over 64 MiB")
+        } catch Backup.Failure.mergedSize {}
+        // Replaying the same half must not sum two file sizes. Local novel progress wins
+        // over an incompatible incoming position and off-shelf rows do not enter the file.
+        let local = Backup.Progress(work: books[0].id, chapterKey: "1", completed: false, pageIndex: nil,
+                                    pageCount: nil, textOffset: 42, dateRead: nil)
+        let hidden = [books[0], books.last!].map {
+            Backup.Progress(work: $0.id, chapterKey: "1", completed: false, pageIndex: -1, pageCount: nil, textOffset: nil, dateRead: nil)
+        }
+        try await Backup.validateMergedExport(books: Array(books.prefix(5_000)), categories: [], progress: [local], coverURLs: [:],
+                                              recent: [], addingProgress: hidden, addingCovers: [], appVersion: nil)
+        do {
+            try await Backup.validateMergedExport(books: [books[0]], categories: [], progress: [], coverURLs: [:], recent: [],
+                                                  addingProgress: hidden, addingCovers: [], appVersion: nil)
+            fatalError("trial export ignored a new position")
+        } catch Backup.Failure.invalid {}
+        print("PASS: individually valid 5,000-book backups, oversized trial export, overlap, local progress and off-shelf exclusions")
+    }
+
     static func main() async throws {
+        try await verifyMergedFileSize()
         try verifyMergedProgressLimits()
         try await verifyMergedShelfLimits()
         try await verifyPortableImport()

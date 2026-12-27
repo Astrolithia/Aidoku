@@ -2,7 +2,7 @@ import AidokuMacRunner
 import Combine
 import Foundation
 
-struct CommunityLibraryEntry: Codable, Identifiable {
+struct CommunityLibraryEntry: Codable, Identifiable, Equatable {
     typealias ID = CommunityLibraryCategories.WorkID
 
     let sourceID: String
@@ -180,7 +180,7 @@ final class CommunityLibrary: ObservableObject {
     }
 
     /// Only apply the additions shown in the preview, against the latest readable library.
-    func importBackup(_ plan: CommunityBackupLibraryMerge, covers: CommunityCoverOverrides) throws -> Int {
+    func importBackup(_ plan: CommunityBackupLibraryMerge, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Int {
         if let loadError { throw loadError }
         guard !plan.additions.isEmpty else { return 0 }
 
@@ -198,8 +198,13 @@ final class CommunityLibrary: ObservableObject {
             let works = Set(merged.entries.map(\.id))
             _ = try CommunityMacBackup.mergingShelf(works: works, index: state.categories, actions: [])
             // Re-adding a work also makes any retained local cover part of the next export.
-            _ = try covers.backupFiles(for: works, adding: [])
-            try CommunityChapterProgress.validateBackupMerge(for: works, adding: [])
+            try await CommunityLocalBackups.validateMerge(
+                state: .init(entries: merged.entries, categories: state.categories), history: history, covers: covers
+            )
+            let currentSources = try CommunitySourceLoader.installedSources()
+            guard try macBackupState() == state,
+                  Dictionary(currentSources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }) == names
+            else { throw CommunityMacBackup.Failure.changedDuringCheck }
             try save(merged.entries)
         } else {
             entries = state.entries
@@ -207,7 +212,7 @@ final class CommunityLibrary: ObservableObject {
         return merged.added
     }
 
-    struct MacBackupState {
+    struct MacBackupState: Equatable {
         let entries: [CommunityLibraryEntry]
         let categories: CommunityLibraryCategories
     }
@@ -229,8 +234,8 @@ final class CommunityLibrary: ObservableObject {
 
     func applyMacBackup(
         books: [CommunityMacBackup.Book], categories: [CommunityLibraryCategories.MissingCategory],
-        validateAdditions: (Set<CommunityMacBackup.Work>) throws -> Void
-    ) throws -> CommunityMacBackupRestore.Summary {
+        validateAdditions: (MacBackupState) async throws -> Void
+    ) async throws -> CommunityMacBackupRestore.Summary {
         // Preserve live records from another window or process. Write append-only changes, never the backup's original index.
         let state = try macBackupState()
         var known = Set(state.entries.map(\.id))
@@ -241,7 +246,8 @@ final class CommunityLibrary: ObservableObject {
             next.append(.init(backupBook: .init(id: work, title: book.title, url: nil, cover: nil, viewer: book.viewer), sourceName: book.sourceName))
         }
         let added = try CommunityMacBackup.mergingShelf(works: known, index: state.categories, actions: categories)
-        try validateAdditions(known)
+        try await validateAdditions(.init(entries: next, categories: added.index))
+        guard try macBackupState() == state else { throw CommunityMacBackup.Failure.changedDuringCheck }
         var report = CommunityMacBackupRestore.Summary()
         if next.count > state.entries.count {
             try save(next)

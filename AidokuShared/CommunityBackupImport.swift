@@ -65,29 +65,58 @@ enum CommunityBackupImport {
         }
     }
 
+    private func progress(
+        _ id: CommunityBackupReconciliation.ChapterID, hint: CommunityBackupResumePages.Position?
+    ) -> CommunityMacBackup.Progress {
+        .init(work: .init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey), chapterKey: id.chapterKey,
+              completed: hint == nil, pageIndex: hint?.pageIndex, pageCount: hint?.pageCount, textOffset: nil, dateRead: hint?.dateRead)
+    }
+
+    private func validateProgress(
+        _ rows: [CommunityMacBackup.Progress], library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides
+    ) async throws -> (Set<String>, Set<CommunityMacBackup.Work>) {
+        let state = try library.macBackupState()
+        let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
+        try await CommunityLocalBackups.validateMerge(state: state, history: history, covers: covers,
+            addingProgress: rows.filter { installed.contains($0.work.sourceID) })
+        guard try library.macBackupState() == state, try Set(CommunitySourceLoader.installedSources().map(\.id)) == installed else {
+            throw CommunityMacBackup.Failure.changedDuringCheck
+        }
+        return (installed, Set(state.entries.map(\.id)))
+    }
+
     func apply(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Int {
         try await CommunityLocalBackups.shared.protect(library: library, history: history, covers: covers) {
             switch self {
             case .library(let plan):
-                return try library.importBackup(plan, covers: covers)
+                return try await library.importBackup(plan, history: history, covers: covers)
             case .categories(let rows):
                 let state = try library.macBackupState()
                 let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
                 let actions = state.categories.upstreamActions(rows, installedSourceIDs: installed)
-                let result = try library.applyMacBackup(books: [], categories: actions) { _ in
-                    // Category-only changes cannot reattach progress or cover files.
+                let result = try await library.applyMacBackup(books: [], categories: actions) { projected in
+                    try await CommunityLocalBackups.validateMerge(state: projected, history: history, covers: covers)
+                    guard try Set(CommunitySourceLoader.installedSources().map(\.id)) == installed else {
+                        throw CommunityMacBackup.Failure.changedDuringCheck
+                    }
                 }
                 guard result.failures.isEmpty else { throw CocoaError(.fileWriteUnknown) }
                 return result.categories + result.memberships
             case .readMarks(let plan):
-                let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
-                let works = try Set(library.macBackupState().entries.map(\.id))
+                let rows = plan.chapters.map { progress($0, hint: nil) }
+                let (installed, works) = try await validateProgress(rows, library: library, history: history, covers: covers)
                 return try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, works: works, in: .standard)
             case .resumePages(let plan):
-                let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
-                let works = try Set(library.macBackupState().entries.map(\.id))
+                let rows = plan.entries.map { progress($0.chapter, hint: $0.position) }
+                let (installed, works) = try await validateProgress(rows, library: library, history: history, covers: covers)
                 return try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, works: works, in: .standard)
             case .history(let plan):
+                let state = try library.macBackupState()
+                let merged = try history.projectedHistory(plan, library: nil)
+                try await CommunityLocalBackups.validateMerge(state: state, history: history, covers: covers, mergedHistory: merged)
+                guard try library.macBackupState() == state, try history.projectedHistory(plan, library: nil) == merged else {
+                    throw CommunityMacBackup.Failure.changedDuringCheck
+                }
                 return try history.importHistory(plan)
             }
         }
