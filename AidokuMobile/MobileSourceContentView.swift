@@ -115,11 +115,6 @@ struct MobileSourceContentView: View {
     @State private var loadToken = UUID()
     @State private var showsSettings = false
 
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
-
     init(
         loaded: LoadedCommunitySource,
         initialSearchSeed: CommunitySourceSearchSeed<AidokuMacRunner.Manga>? = nil
@@ -351,18 +346,20 @@ struct MobileSourceContentView: View {
         Task { await reloadResults() }
     }
 
-    @ViewBuilder
     private var contentArea: some View {
-        switch mode {
-        case .home:
-            homeView
-        case .listing, .search:
-            resultsGridView
+        GeometryReader { proxy in
+            let layout = MobileSourceBookLayout(width: proxy.size.width, isPad: ShioriTheme.isPad)
+            switch mode {
+            case .home:
+                homeView(layout: layout)
+            case .listing, .search:
+                resultsGridView(layout: layout)
+            }
         }
     }
 
     @ViewBuilder
-    private var homeView: some View {
+    private func homeView(layout: MobileSourceBookLayout) -> some View {
         if isLoadingHome && home == nil {
             ProgressView("正在加载图源首页…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -384,7 +381,7 @@ struct MobileSourceContentView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
                         ForEach(shelves) { shelf in
-                            homeShelfView(shelf)
+                            homeShelfView(shelf, layout: layout)
                         }
                     }
                     .padding(.top, 6)
@@ -398,7 +395,7 @@ struct MobileSourceContentView: View {
         }
     }
 
-    private func homeShelfView(_ shelf: HomeShelf) -> some View {
+    private func homeShelfView(_ shelf: HomeShelf, layout: MobileSourceBookLayout) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let title = shelf.title, !title.isEmpty {
                 HStack(alignment: .center) {
@@ -453,13 +450,14 @@ struct MobileSourceContentView: View {
                 )
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
+                    LazyHStack(alignment: .top, spacing: layout.spacing) {
                         ForEach(shelf.links.indices, id: \.self) { index in
                             let rank = shelf.isRanking ? (index + 1) : nil
                             homeMangaCardLink(shelf.links[index], rank: rank)
+                                .frame(width: layout.shelfCardWidth, alignment: .leading)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, layout.sideMargin)
                     .padding(.vertical, 2)
                 }
             }
@@ -544,7 +542,7 @@ struct MobileSourceContentView: View {
                 Text(cleanedTitle.isEmpty ? loaded.source.name : cleanedTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(ShioriTheme.isPad ? 2 : 1, reservesSpace: ShioriTheme.isPad)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 5) {
@@ -567,12 +565,11 @@ struct MobileSourceContentView: View {
             .padding(.bottom, 2)
         }
         .padding(7)
-        .frame(width: 152, alignment: .leading)
         .shioriCardTray(cornerRadius: 17)
     }
 
     @ViewBuilder
-    private var resultsGridView: some View {
+    private func resultsGridView(layout: MobileSourceBookLayout) -> some View {
         if isLoadingPage && entries.isEmpty {
             ProgressView("正在加载内容…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -593,8 +590,9 @@ struct MobileSourceContentView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: layout.spacing, alignment: .top), count: layout.columns)
             ScrollView {
-                LazyVGrid(columns: ShioriTheme.isPad ? ShioriTheme.padBookColumns : gridColumns, spacing: 14) {
+                LazyVGrid(columns: columns, spacing: layout.rowSpacing) {
                     ForEach(entries.indices, id: \.self) { index in
                         let manga = entries[index]
                         let workID = CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: manga.key)
@@ -626,7 +624,7 @@ struct MobileSourceContentView: View {
                                     Text(CommunityMangaTitle.cleaned(manga.title, sourceID: loaded.source.key))
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
-                                        .lineLimit(1)
+                                        .lineLimit(ShioriTheme.isPad ? 2 : 1, reservesSpace: ShioriTheme.isPad)
                                         .frame(maxWidth: .infinity, alignment: .leading)
 
                                     ShioriTagPill(
@@ -648,7 +646,7 @@ struct MobileSourceContentView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, layout.sideMargin)
                 .padding(.vertical, 8)
 
                 if isLoadingPage {
