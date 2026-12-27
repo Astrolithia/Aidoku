@@ -62,6 +62,7 @@ struct CommunityVocabularyView: View {
     @State private var exportNotice: String?
     @State private var exportFailed = false
     @State private var confirmingClearAll = false
+    @State private var showingDictionary = false
     #if os(iOS)
     @State private var lookupTerm: LookupSession?
     private struct LookupSession: Identifiable {
@@ -108,6 +109,7 @@ struct CommunityVocabularyView: View {
                     selectedWorkID = scopedWorkID
                 }
             }
+            .sheet(isPresented: $showingDictionary) { CommunityOfflineDictionaryView() }
             .sheet(item: $editorDraft) { session in
                 CommunityVocabularyEditorSheet(
                     initialDraft: session.draft,
@@ -435,6 +437,8 @@ struct CommunityVocabularyView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            Button("离线查词", systemImage: "books.vertical") { showingDictionary = true }
+                .help("离线查词与词典管理")
             Button("新建", systemImage: "plus") {
                 openNewDraft(kind: filter == .note ? .note : .vocabulary)
             }
@@ -531,6 +535,7 @@ struct CommunityVocabularyEditorSheet: View {
 
     @State private var draft: CommunityVocabularyBook.Draft
     @State private var saveError: String?
+    @State private var showingDictionary = false
     #if os(iOS)
     @State private var lookupTerm: LookupSession?
     private struct LookupSession: Identifiable {
@@ -638,6 +643,7 @@ struct CommunityVocabularyEditorSheet: View {
 
                 if draft.kind == .vocabulary && !draft.normalizedTerm.isEmpty {
                     Section {
+                        Button("离线查词与填入释义", systemImage: "books.vertical") { showingDictionary = true }
                         #if os(macOS)
                         VocabularyLookupButton(term: draft.normalizedTerm)
                         #else
@@ -651,6 +657,11 @@ struct CommunityVocabularyEditorSheet: View {
             #if os(macOS)
             .formStyle(.grouped)
             #endif
+            .sheet(isPresented: $showingDictionary) {
+                CommunityOfflineDictionaryView(term: draft.normalizedTerm) { match in
+                    match.fill(&draft)
+                }
+            }
             .navigationTitle(draft.existingID == nil ? (draft.kind == .vocabulary ? "加入生词本" : "新建笔记") : "编辑记录")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

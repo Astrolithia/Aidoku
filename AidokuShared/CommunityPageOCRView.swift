@@ -204,13 +204,15 @@ private struct OCRResultText: View {
     @State private var copied = false
     @State private var savedBanner: String?
     @State private var vocabularyDraft: VocabularySheetItem?
+    @State private var offlineTerm: LookupTerm?
+    @State private var pendingDraft: VocabularySheetItem?
     #if os(iOS)
     @State private var lookup: LookupTerm?
+    #endif
     private struct LookupTerm: Identifiable {
         let id = UUID()
         let value: String
     }
-    #endif
 
     private struct VocabularySheetItem: Identifiable {
         let id = UUID()
@@ -253,23 +255,34 @@ private struct OCRResultText: View {
                 }
 
                 Button {
-                    openVocabularyEditor()
+                    vocabularyDraft = makeDraft(for: selection)
                 } label: {
                     Label(selection.isEmpty ? "存笔记" : "记生词", systemImage: "text.badge.plus")
                 }
 
                 Spacer()
                 #if os(macOS)
+                Button("离线查词") { offlineTerm = LookupTerm(value: selection) }
+                    .disabled(selection.isEmpty)
                 OCRDictionaryButton(term: selection).fixedSize()
                 #else
-                Button("查词", systemImage: "book.closed") {
-                    lookup = LookupTerm(value: selection)
+                Menu("查词", systemImage: "book.closed") {
+                    Button("离线查词", systemImage: "books.vertical") { offlineTerm = LookupTerm(value: selection) }
+                    Button("系统词典", systemImage: "book.closed") { lookup = LookupTerm(value: selection) }
                 }
                 .disabled(selection.isEmpty)
                 .sheet(item: $lookup) { OCRDictionary(term: $0.value) }
                 #endif
             }
             .buttonStyle(.bordered)
+        }
+        .sheet(item: $offlineTerm, onDismiss: {
+            vocabularyDraft = pendingDraft
+            pendingDraft = nil
+        }) { selection in
+            CommunityOfflineDictionaryView(term: selection.value, actionTitle: "填入生词草稿") { match in
+                pendingDraft = makeDraft(for: selection.value, match: match)
+            }
         }
         .sheet(item: $vocabularyDraft) { item in
             CommunityVocabularyEditorSheet(
@@ -281,11 +294,11 @@ private struct OCRResultText: View {
         }
     }
 
-    private func openVocabularyEditor() {
+    private func makeDraft(for selection: String, match: CommunityOfflineDictionary.Match? = nil) -> VocabularySheetItem {
         let citation = sourceContext?.vocabularySource(pageNumber: pageNumber)
         let isPrivate = sourceContext?.isPrivate ?? false
         let languageLabel = language == .automatic ? "" : language.rawValue
-        let draft: CommunityVocabularyBook.Draft
+        var draft: CommunityVocabularyBook.Draft
         if selection.isEmpty {
             draft = CommunityVocabularyBook.Draft(
                 kind: .note,
@@ -305,7 +318,8 @@ private struct OCRResultText: View {
                 includeSource: citation != nil && !isPrivate
             )
         }
-        vocabularyDraft = VocabularySheetItem(draft: draft, isPrivateOrigin: isPrivate)
+        match?.fill(&draft)
+        return VocabularySheetItem(draft: draft, isPrivateOrigin: isPrivate)
     }
 }
 
