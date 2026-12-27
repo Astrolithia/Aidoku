@@ -8,6 +8,9 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     static let fileExtension = "aib"
     static let maxFileBytes = 128 * 1024 * 1024
     static let maxCoverBytes = 48 * 1024 * 1024
+    static let maxBooks = 20_000
+    static let maxCategories = 1_000
+    static let maxMemberships = 100_000
     static let maxPageIndex = 1_000_000
     static let maxTextOffset = 64 * 1024 * 1024
 
@@ -90,13 +93,14 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     var recent: [Recent]? = nil
 
     enum Failure: LocalizedError {
-        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData
+        case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData, shelfLimit
 
         var errorDescription: String? {
             switch self {
             case .empty: "图源书库没有可备份的资料。"
             case .tooLarge: "备份或其中的图片、记录数超过安全上限；新导出的 .aib 最多 64 MiB。"
             case .invalid: "这不是有效的 Aidoku .aib 备份，或 Mac 扩展与书库记录不一致。"
+            case .shelfLimit: "合并后的作品、分类或归属数量会超过备份上限。为保留再次备份的能力，本次未导入，请换用较小的备份。"
             case .unsupportedVersion: "此 Mac 备份使用了不支持的版本，请先更新应用。"
             case .invalidCover: "至少有一张自定义封面无法读取，未继续处理备份。"
             case .unreadableLocalData: "无法完整读取本机书库、分类或历史，未继续处理备份。"
@@ -158,8 +162,29 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         return try decodeAIB(bytes)
     }
 
+    /// Check the actual union, not the two input sizes. Both files must still be untouched on failure.
+    static func mergingShelf(
+        works: Set<Work>, index: CommunityLibraryCategories, actions: [CommunityLibraryCategories.MissingCategory]
+    ) throws -> (index: CommunityLibraryCategories, categories: Int, memberships: Int) {
+        guard works.count <= maxBooks else { throw Failure.shelfLimit }
+        var merged = index
+        let added = merged.restoreMissingCategories(actions, allowing: works)
+        guard merged.categories.count <= maxCategories else { throw Failure.shelfLimit }
+        var remaining = maxMemberships
+        for category in merged.categories {
+            // Only memberships of works in the resulting shelf are exported. Adding a work can
+            // make an old membership count again, even during a library-only import.
+            guard isText(category.name, maxBytes: 1024) else { throw Failure.invalid }
+            for work in category.members where works.contains(work) {
+                guard remaining > 0 else { throw Failure.shelfLimit }
+                remaining -= 1
+            }
+        }
+        return (merged, added.categories, added.memberships)
+    }
+
     func validate(legacy: Bool = false) throws {
-        guard books.count <= 20_000, categories.count <= 1_000, progress.count <= 250_000, covers.count <= 1_000 else {
+        guard books.count <= Self.maxBooks, categories.count <= Self.maxCategories, progress.count <= 250_000, covers.count <= 1_000 else {
             throw Failure.tooLarge
         }
         guard format == Self.identifier, version == Self.currentVersion, createdAt.timeIntervalSinceReferenceDate.isFinite,
@@ -186,7 +211,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
             try Task.checkCancellation()
             guard categoryIDs.insert(category.id).inserted, Self.isText(category.name, maxBytes: 1024), category.name.count <= 40,
                   category.name == category.name.trimmingCharacters(in: .whitespacesAndNewlines) else { throw Failure.invalid }
-            guard category.members.count <= 100_000 - memberCount else { throw Failure.tooLarge }
+            guard category.members.count <= Self.maxMemberships - memberCount else { throw Failure.tooLarge }
             memberCount += category.members.count
             let membership = Set(category.members)
             guard membership.count == category.members.count, membership.isSubset(of: works) else { throw Failure.invalid }

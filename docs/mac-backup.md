@@ -28,6 +28,7 @@ Shiori 的 Mac 和 iPhone 版（原 AidokuMac 与 Aidoku+）共用「设置 → 
 - 没有扩展的原版 `.aib`：建议按 **书库 → 分类 → 已读标记 → 续读页码 → 阅读历史** 的顺序分项导入。先导入历史可能使对应进度被保护。漫画页码只在打开章节并确认实际总页数一致后使用。历史最多 100 条，按日期填补空位，不挤掉本机记录。
 - 原版导入时，作品与章节标识须符合本机备份格式，标识和标题最多 4096 个 UTF-8 字节且不含空字符。不截短标识；跳过不兼容的标识或作品资料，章节标题可回退到章节号或“未命名章节”，避免导入后无法再次备份。
 - 原版普通分类按名称匹配（忽略大小写和全半角差异），只归类已入库、图源可用且尚未分类的作品。确认导入时再次检查图源，跳过预览后被卸载的图源所对应的作品归属。仅创建缺失分类，不清空或替换原分类。分组、规则分类与不合法名称不导入。导入结果按新增分类数与新增归属数之和统计。
+- 写入书库或分类前，按本机最新数据试合并。合并后最多 20,000 部作品、1,000 个分类、100,000 条在库归属；超过任一项就停止本次导入，不截断，也不先写入部分作品。以去重和保留本机归类后的实际数量为准。原版分项导入逐项检查，不撤销之前已完成的分项。文件大小、进度和封面仍有独立限制。
 - 未知字段、图源设置、订阅列表、追踪与内置服务等不直接写入本机；预览会提示未支持的内容和缺失图源。
 - 初期 `.aidokumacbackup`：仅保留读取兼容，不再导出。不能只改扩展名来转换。
 
@@ -35,22 +36,7 @@ Shiori 的 Mac 和 iPhone 版（原 AidokuMac 与 Aidoku+）共用「设置 → 
 
 ## 验证
 
-在仓库根目录运行以下隔离检查（Xcode 27，zsh）。测试使用临时目录和独立的 UserDefaults suite，不读取个人备份。
-
-```zsh
-(
-  set -e
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  for check in CommunityBackupPreviewChecks CommunityBackupArchiveChecks CommunityLibraryCategoriesChecks; do
-    xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
-      AidokuShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-      AidokuShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
-      "Tests/$check.swift" -o "$tmp/$check"
-    "$tmp/$check"
-  done
-)
-```
+在仓库根目录运行 `./scripts/check-backup.sh`（Xcode 27）。测试使用临时目录和独立的 UserDefaults suite，不读取个人备份。覆盖预览、分类、进度、历史、归档轮换、合并超限拒绝、恰好达到上限时的再次导出及重复恢复。
 
 隔离样例的手动验收见 `docs/shelf-acceptance.md` 第 23 节。正式文件选择和保存面板使用正常 App 验收；独立验收版只能在自身沙盒内读写。
 

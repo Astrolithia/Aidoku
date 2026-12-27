@@ -299,7 +299,7 @@ nonisolated private extension CommunityBackupPreview {
             let categories = try root.decodeIfPresent([Category].self, forKey: .categories) ?? []
             let history = try root.decodeIfPresent([History].self, forKey: .history) ?? []
             let sources = try root.decodeIfPresent([Source].self, forKey: .sources) ?? []
-            guard categories.count <= 1_000 else { throw ReadError.tooLarge }
+            guard categories.count <= CommunityMacBackup.maxCategories else { throw ReadError.tooLarge }
             var indexes: [String: Int] = [:]
             var rows: [CommunityLibraryCategories.UpstreamCategory] = []
             for category in categories {
@@ -310,7 +310,7 @@ nonisolated private extension CommunityBackupPreview {
                 indexes[key] = rows.count
                 rows.append(.init(name: name))
             }
-            var remaining = 100_000
+            var remaining = CommunityMacBackup.maxMemberships
             for entry in library {
                 guard let work = entry.workID, let names = entry.categories else { continue }
                 guard names.count <= remaining else { throw ReadError.tooLarge }

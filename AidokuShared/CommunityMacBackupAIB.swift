@@ -121,9 +121,9 @@ nonisolated extension CommunityMacBackup {
         guard probe.version == currentVersion else { throw Failure.unsupportedVersion }
         guard let root = try? decoder.decode(AIB.self, from: data) else { throw Failure.invalid }
         let extra = root.aidokuMac
-        guard root.library.count <= 20_000, root.manga.count <= 20_000, root.categories.count <= 1_000,
+        guard root.library.count <= maxBooks, root.manga.count <= maxBooks, root.categories.count <= maxCategories,
               (root.history?.count ?? 0) <= 250_000, extra.positions.count <= 250_000,
-              extra.sourceNames.count <= 20_000, extra.categoryIDs.count <= 1_000 else { throw Failure.tooLarge }
+              extra.sourceNames.count <= maxBooks, extra.categoryIDs.count <= maxCategories else { throw Failure.tooLarge }
         var names: [String: String] = [:]
         for source in extra.sourceNames {
             guard names[source.sourceId] == nil, !source.name.isEmpty, source.name.utf8.count <= 1024 else { throw Failure.invalid }
@@ -138,7 +138,7 @@ nonisolated extension CommunityMacBackup {
         var works: Set<Work> = []
         var memberships: [String: [Work]] = [:]
         for row in root.library {
-            guard works.insert(row.work).inserted, let manga = details[row.work], (row.categories?.count ?? 0) <= 1_000 else { throw Failure.invalid }
+            guard works.insert(row.work).inserted, let manga = details[row.work], (row.categories?.count ?? 0) <= maxCategories else { throw Failure.invalid }
             books.append(.init(id: row.work, title: manga.title, sourceName: names[row.sourceId] ?? row.sourceId, viewer: manga.viewer))
             for name in row.categories ?? [] { memberships[name, default: []].append(row.work) }
         }

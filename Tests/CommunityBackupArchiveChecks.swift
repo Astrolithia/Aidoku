@@ -49,7 +49,57 @@ struct CommunityBackupArchiveChecks {
         precondition(plan.historySummary[.invalidIdentity] == 2)
     }
 
+    static func verifyMergedShelfLimits() async throws {
+        typealias Index = CommunityLibraryCategories
+        func reject(_ works: Set<Backup.Work>, _ index: Index, _ actions: [Index.MissingCategory]) throws {
+            do {
+                _ = try Backup.mergingShelf(works: works, index: index, actions: actions)
+                fatalError("accepted an unexportable merged shelf")
+            } catch Backup.Failure.shelfLimit {}
+        }
+
+        // Both inputs are valid alone. The earlier merge wrote 1,001 categories and blocked
+        // not only export, but also the mandatory safety snapshot on the next import.
+        let names = (1...1_000).map { "分类\($0)" }
+        let fixture = try PropertyListSerialization.data(fromPropertyList: ["date": Date(), "categories": names] as [String: Any],
+                                                         format: .binary, options: 0)
+        let incoming = try CommunityBackupPreview.decode(fixture, installedSourceIDs: []).categories
+        var local = Index()
+        let existing = try local.create(named: "本机")
+        try reject([], local, local.upstreamActions(incoming, installedSourceIDs: []))
+        precondition(local.categories.map(\.id) == [existing])
+        try local.rename(existing, to: names[0])
+        let full = try Backup.mergingShelf(works: [], index: local, actions: local.upstreamActions(incoming, installedSourceIDs: []))
+        precondition(full.categories == 999 && full.index.categories.count == 1_000)
+        let snapshot = try await Backup.encode(books: [], categories: full.index.categories.map {
+            .init(id: $0.id, name: $0.name, members: [])
+        }, progress: [], coverURLs: [:])
+        let decoded = try Backup.decodeIfSupported(snapshot)!
+        let replay = decoded.categories.map { Index.MissingCategory(id: $0.id, name: $0.name, canCreate: true, members: []) }
+        let repeated = try Backup.mergingShelf(works: [], index: full.index, actions: replay)
+        precondition(repeated.index == full.index && repeated.categories == 0)
+        try reject([], full.index, [.init(id: UUID(), name: "新分类", canCreate: true, members: [])])
+
+        let works = (0...20_000).map { Backup.Work(sourceID: "zh.test", mangaKey: String($0)) }
+        _ = try Backup.mergingShelf(works: Set(works.dropLast()), index: Index(), actions: [])
+        try reject(Set(works), Index(), [])
+        let members = Set(works.prefix(100))
+        let actions = replay.map { Index.MissingCategory(id: $0.id, name: $0.name, canCreate: false, members: members) }
+        let filled = try Backup.mergingShelf(works: members, index: full.index, actions: actions)
+        precondition(filled.memberships == 100_000)
+        let extra = works[100]
+        let oneMore = Index.MissingCategory(id: existing, name: names[0], canCreate: false, members: [extra])
+        try reject(members.union([extra]), filled.index, [oneMore])
+        // A stale membership does not count until its missing work returns to the shelf.
+        var stale = filled.index
+        try stale.assign([existing], to: extra)
+        _ = try Backup.mergingShelf(works: members, index: stale, actions: [])
+        try reject(members.union([extra]), stale, [])
+        print("PASS: merged shelf limits, upstream overlap, unified replay, exact-limit re-export and restored memberships")
+    }
+
     static func main() async throws {
+        try await verifyMergedShelfLimits()
         try await verifyPortableImport()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let archive = Archive(folder: root)

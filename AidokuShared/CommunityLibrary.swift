@@ -184,26 +184,21 @@ final class CommunityLibrary: ObservableObject {
         if let loadError { throw loadError }
         guard !plan.additions.isEmpty else { return 0 }
 
-        let file = try Self.fileURL()
-        let current: [CommunityLibraryEntry]
-        do {
-            current = try Self.readEntries(from: file)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile && entries.isEmpty {
-            current = []
-        }
+        let state = try macBackupState()
 
         let sources = try CommunitySourceLoader.installedSources()
         let names = Dictionary(sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let merged = plan.merge(into: current, installedSources: Set(names.keys)) { entry in
+        let merged = plan.merge(into: state.entries, installedSources: Set(names.keys)) { entry in
             .init(sourceID: entry.sourceID, mangaKey: entry.mangaKey)
         } makeEntry: { book in
             CommunityLibraryEntry(backupBook: book, sourceName: names[book.id.sourceID] ?? book.id.sourceID)
         }
         guard let merged else { throw CocoaError(.fileReadUnknown) }
         if merged.added > 0 {
-            try save(merged.entries, to: file)
+            _ = try CommunityMacBackup.mergingShelf(works: Set(merged.entries.map(\.id)), index: state.categories, actions: [])
+            try save(merged.entries)
         } else {
-            entries = current
+            entries = state.entries
         }
         return merged.added
     }
@@ -240,13 +235,13 @@ final class CommunityLibrary: ObservableObject {
                   known.insert(book.id).inserted else { continue }
             next.append(.init(backupBook: .init(id: work, title: book.title, url: nil, cover: nil, viewer: book.viewer), sourceName: book.sourceName))
         }
+        let added = try CommunityMacBackup.mergingShelf(works: known, index: state.categories, actions: categories)
         var report = CommunityMacBackupRestore.Summary()
         if next.count > state.entries.count {
             try save(next)
             report.books = next.count - state.entries.count
         } else { entries = state.entries }
-        var index = state.categories
-        let added = index.restoreMissingCategories(categories, allowing: known)
+        let index = added.index
         if index != state.categories {
             do {
                 try index.write(to: Self.fileURL(.categories))
