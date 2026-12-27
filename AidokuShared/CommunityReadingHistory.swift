@@ -108,6 +108,22 @@ final class CommunityReadingHistory: ObservableObject {
         guard storageError == nil else { throw DAVFailure.localData }
     }
 
+    /// Redirect matched rows in place: no extra slots, no eviction of unrelated history.
+    func prepareMigration(from original: CommunityLibraryEntry.ID, to target: CommunityLibraryEntry,
+                          chapters: [String: (key: String, title: String)]) throws -> () -> Void {
+        guard canSaveHistory, storageError == nil else { throw DAVFailure.localData }
+        let updated = entries.map { entry in
+            guard entry.manga.id == original, let chapter = chapters[entry.chapterKey] else { return entry }
+            return CommunityHistoryEntry(manga: target, chapterKey: chapter.key, chapterTitle: chapter.title,
+                                         lastReadAt: entry.lastReadAt)
+        }
+        let data = try JSONEncoder().encode(updated)
+        return {
+            self.defaults.set(data, forKey: Self.storageKey)
+            self.entries = updated
+        }
+    }
+
     private func save(_ updated: [CommunityHistoryEntry]) {
         // Never overwrite existing history data we could not decode.
         guard canSaveHistory else { return }

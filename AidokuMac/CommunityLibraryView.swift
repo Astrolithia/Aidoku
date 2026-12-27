@@ -45,6 +45,7 @@ struct CommunityLibraryView: View {
     @Binding var scope: ShelfScope
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
     @State private var searchText = ""
+    @State private var migrationScope: CommunityMigrationScope?
     @State private var sourceFilter: String?
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var unreadProgressRevision = 0
@@ -121,6 +122,9 @@ struct CommunityLibraryView: View {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
             guard request.showingLibrary, !Task.isCancelled else { return }
             unreadCounts = updates.unreadCounts(for: request.ids)
+        }
+        .sheet(item: $migrationScope) { scope in
+            CommunityMigrationView(scope: scope)
         }
         .sheet(item: $latestDownloadScope) { scope in
             CommunityLatestDownloadSelectionView(scope: scope) { count in
@@ -251,6 +255,7 @@ struct CommunityLibraryView: View {
                     Text(filter.title).tag(filter)
                 }
             }
+            CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
             if hasMissingCatalogues {
                 Button("补齐章节目录", systemImage: "list.bullet") {
                     Task { await updates.fillMissingCatalogues(in: library) }
@@ -561,6 +566,7 @@ struct CommunityLibraryView: View {
             }
             .disabled(coverURL == nil || coverExportRequest != nil)
             Divider()
+            Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
             Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
             if newCount > 0 {
                 Button("清除累计新章提示", systemImage: "checkmark.circle") {

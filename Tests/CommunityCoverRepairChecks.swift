@@ -124,5 +124,24 @@ struct CommunityCoverRepairChecks {
         precondition(CommunitySourceLoader.calls == ["volume-60"] + Array(large.prefix(24)))
         precondition(CommunityLibrary().entries.compactMap(\.cover).count == 25)
         print("PASS: visible rows take priority, duplicate refreshes coalesce, no unbounded prefetch")
+
+        // Migration uses the same on-disk shelf writer as WebDAV. Keep the destination's metadata.
+        let old = work("volume-60")
+        let new = Work(sourceID: "other", mangaKey: "target")
+        let originalCategory = try library.createCategory(named: "Original")
+        let targetCategory = try library.createCategory(named: "Destination")
+        try library.assignCategories([originalCategory], to: old)
+        let id = CommunityBackupReconciliation.WorkID(sourceID: new.sourceID, mangaKey: new.mangaKey)!
+        let target = CommunityLibraryEntry(backupBook: .init(id: id, title: "Target", url: nil, cover: nil, viewer: 1), sourceName: "Other")
+        try library.migrate(old, to: target, replacing: false)
+        precondition(library.entries.map(\.id).filter { $0 == old || $0 == new } == [old, new])
+        precondition(library.categoryIndex.categoryIDs(for: new) == [originalCategory])
+        try library.assignCategories([targetCategory], to: new)
+        try library.migrate(old, to: target, replacing: true)
+        let restarted = CommunityLibrary()
+        precondition(!restarted.contains(old) && restarted.entries.filter { $0.id == new }.count == 1)
+        precondition(restarted.categoryIndex.categoryIDs(for: new) == [originalCategory, targetCategory])
+        precondition(restarted.categoryIndex.categoryIDs(for: old).isEmpty)
+        print("PASS: migration copy, replacement, category union and restart")
     }
 }

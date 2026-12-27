@@ -61,6 +61,9 @@ final class WebDAVSync: ObservableObject {
         guard let account else { return [] }
         return account.pendingSources.filter { !CommunitySourceLoader.isInstalled($0) }
     }
+    var canMigrate: Bool {
+        readers.isEmpty && !busy && !installingSources && pending == nil && !CommunityLocalBackups.shared.busy
+    }
     private var readers: Set<UUID> = []
     private var scheduled: Task<Void, Never>?
     private var sourceInstallTask: Task<Void, Never>?

@@ -280,10 +280,30 @@ final class CommunityLibrary: ObservableObject {
         _ = index.restoreMissingCategories(categories.map {
             .init(id: $0.id, name: $0.name, canCreate: true, members: Set($0.members))
         }, allowing: allowed)
+        try saveShelf(next, categories: index, previous: state)
+    }
+
+    func migrate(_ original: CommunityLibraryEntry.ID, to target: CommunityLibraryEntry, replacing: Bool) throws {
+        let state = try macBackupState()
+        guard let position = state.entries.firstIndex(where: { $0.id == original }),
+              original.sourceID != target.sourceID else { throw DAVFailure.localChanged }
+        var next = state.entries
+        if replacing { next.remove(at: position) }
+        if !next.contains(where: { $0.id == target.id }) {
+            next.insert(target, at: replacing ? position : position + 1)
+        }
+        var index = state.categories
+        try index.assign(index.categoryIDs(for: original).union(index.categoryIDs(for: target.id)), to: target.id)
+        if replacing { try index.assign([], to: original) }
+        try saveShelf(next, categories: index, previous: state)
+    }
+
+    private func saveShelf(_ next: [CommunityLibraryEntry], categories index: CommunityLibraryCategories,
+                           previous state: MacBackupState) throws {
         let changed = index != state.categories
         if changed { try index.write(to: Self.fileURL(.categories)) }
         do {
-            if existing != allowed { try save(next) } else { entries = state.entries }
+            if next.map(\.id) != state.entries.map(\.id) { try save(next) } else { entries = state.entries }
             categoryIndex = index
         } catch {
             if changed { try state.categories.write(to: Self.fileURL(.categories)) }
