@@ -1,7 +1,6 @@
 import Foundation
 import Darwin
 import AidokuMacRunner
-import ZIPFoundation
 
 nonisolated struct LoadedCommunitySource: Sendable {
     let source: AidokuMacRunner.Source
@@ -99,7 +98,7 @@ enum CommunitySourceLoader {
             includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles]
         )
-        let decoder = JSONDecoder()
+
 
         return folders.compactMap { folder -> InstalledCommunitySource? in
             guard let values = try? folder.resourceValues(forKeys: keys),
@@ -109,7 +108,7 @@ enum CommunitySourceLoader {
 
             let manifest = folder.appendingPathComponent("source.json")
             guard let data = try? Data(contentsOf: manifest),
-                  let source = try? decoder.decode(AidokuMacRunner.SourceInfo.self, from: data),
+                  let source = try? CommunitySourceManifest(data),
                   source.info.id == folder.lastPathComponent else { return nil }
 
             return InstalledCommunitySource(
@@ -139,6 +138,13 @@ enum CommunitySourceLoader {
         if CommunityShelfFixture.isActive { return try CommunityShelfAcceptance.open(sourceID) }
 #endif
         let folder = try installedFolder(for: sourceID)
+        let manifest = try sourceInfo(in: folder, matching: sourceID)
+        if manifest.legacy {
+            let source = try await openLegacy(folder, info: manifest.info)
+            try Task.checkCancellation()
+            try CommunitySourcePolicy.requireEnabled(sourceID)
+            return LoadedCommunitySource(source: source, session: .legacyOffline())
+        }
         let session = CommunitySourceSession.forSource(sourceID)
         let source = try await AidokuMacRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
         guard source.key == sourceID else { throw CocoaError(.fileReadCorruptFile) }
@@ -184,12 +190,10 @@ enum CommunitySourceLoader {
         try package.write(to: staging)
         if customIndex { try Data().write(to: staging.appendingPathComponent(manualMarker)) }
         do {
-            let source = try await AidokuMacRunner.Source(url: staging, interpreterConfig: .init(requestHandler: { _ in
-                throw URLError(.notConnectedToInternet)
-            }))
+            let source = try await validateStaged(staging)
             guard source.key == package.id, source.version == package.version else { throw CommunityLocalSourcePackage.Failure.invalid }
         } catch is CancellationError { throw CancellationError() }
-        catch { throw CommunityLocalSourcePackage.Failure.incompatible }
+        catch { throw package.legacy ? CommunityLocalSourcePackage.Failure.legacy : CommunityLocalSourcePackage.Failure.incompatible }
         try checkDestination()
         try manager.moveItem(at: staging, to: destination)
         notifySourcesChanged(package.id)
@@ -210,7 +214,7 @@ enum CommunitySourceLoader {
         let manager = FileManager.default
         defer { try? manager.removeItem(at: staged.folder) }
 
-        _ = try await AidokuMacRunner.Source(url: staged.folder)
+        _ = try await validateStaged(staged.folder)
         try Task.checkCancellation()
 
         // Another window or manual action may have installed the same source while downloading.
@@ -263,7 +267,7 @@ enum CommunitySourceLoader {
         defer { try? FileManager.default.removeItem(at: staged.folder) }
         try CommunitySourcePolicy.requireEnabled(sourceID)
         guard staged.version == expectedVersion else { throw UpdateError.versionMismatch }
-        _ = try await AidokuMacRunner.Source(url: staged.folder)
+        _ = try await validateStaged(staged.folder)
         try Task.checkCancellation()
 
         // The installed version may have changed while downloading in another window.
@@ -302,7 +306,8 @@ enum CommunitySourceLoader {
             throw URLError(.badServerResponse)
         }
 
-        let archive = try Archive(data: data, accessMode: .read)
+        let package = try CommunityLocalSourcePackage.inspect(data)
+        guard package.id == sourceID else { throw CocoaError(.fileReadCorruptFile) }
         let manager = FileManager.default
         let staging = try installedSourcesRoot().appendingPathComponent(
             ".\(UUID().uuidString)",
@@ -311,31 +316,39 @@ enum CommunitySourceLoader {
         try manager.createDirectory(at: staging, withIntermediateDirectories: true)
 
         do {
-            let files = ["source.json", "main.wasm", "icon.png", "filters.json", "settings.json"]
-            for name in files {
-                guard let entry = archive["Payload/\(name)"] else { continue }
-                guard entry.type == .file, entry.uncompressedSize <= 10_000_000 else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-
-                let file = staging.appendingPathComponent(name)
-                _ = try archive.extract(entry, to: file)
-            }
-
-            let info = try sourceInfo(in: staging, matching: sourceID)
-            return StagedSource(folder: staging, version: info.info.version)
+            try package.write(to: staging)
+            return StagedSource(folder: staging, version: package.version)
         } catch {
             try? manager.removeItem(at: staging)
             throw error
         }
     }
 
-    private static func sourceInfo(in folder: URL, matching sourceID: String) throws -> AidokuMacRunner.SourceInfo {
+    private static func validateStaged(_ folder: URL) async throws -> AidokuMacRunner.Source {
+        let manifest = try CommunitySourceManifest(Data(contentsOf: folder.appendingPathComponent("source.json")))
+        if !manifest.legacy {
+            let config = AidokuMacRunner.InterpreterConfiguration(printHandler: { _ in }, requestHandler: { _ in
+                throw URLError(.notConnectedToInternet)
+            })
+            return try await AidokuMacRunner.Source(url: folder, interpreterConfig: config)
+        }
+        return try await openLegacy(folder, info: manifest.info)
+    }
+
+    @concurrent private static func openLegacy(_ folder: URL, info: SourceInfo.Info) async throws -> AidokuMacRunner.Source {
+        try Task.checkCancellation()
+        do {
+            let module = try CommunityLegacyModule(Data(contentsOf: folder.appendingPathComponent("main.wasm")))
+            let runner = try CommunityLegacyRunner(module)
+            return AidokuMacRunner.Source(url: folder, key: info.id, name: info.name, version: info.version,
+                                         languages: info.languages, contentRating: info.contentRating ?? .safe,
+                                         imageUrl: folder.appendingPathComponent("icon.png"), runner: runner)
+        } catch { throw CommunityLocalSourcePackage.Failure.legacy }
+    }
+
+    private static func sourceInfo(in folder: URL, matching sourceID: String) throws -> CommunitySourceManifest {
         let manifest = folder.appendingPathComponent("source.json")
-        let info = try JSONDecoder().decode(
-            AidokuMacRunner.SourceInfo.self,
-            from: Data(contentsOf: manifest)
-        )
+        let info = try CommunitySourceManifest(Data(contentsOf: manifest))
         guard info.info.id == sourceID else { throw CocoaError(.fileReadCorruptFile) }
         return info
     }

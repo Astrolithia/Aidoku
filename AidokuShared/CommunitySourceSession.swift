@@ -33,7 +33,13 @@ final class CommunitySourceSession: ObservableObject {
     private var pendingSignIn: URLSession?
     private var generation = 0
 
+    private let offline: Bool
+
+    // Never look up an existing session or vault by an untrusted legacy manifest ID.
+    static func legacyOffline() -> CommunitySourceSession { CommunitySourceSession(sourceID: "") }
+
     private init(sourceID: String) {
+        offline = sourceID.isEmpty
         let kind = CommunityTokenLogin(rawValue: sourceID)
         tokenVault = kind.map(CommunityTokenVault.init)
         copyDefaults = kind == .copy ? CommunityCopyDefaults(live: true) : nil
@@ -71,6 +77,7 @@ final class CommunitySourceSession: ObservableObject {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard !offline else { throw URLError(.notConnectedToInternet) }
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfFixture.response(for: request) }
 #endif
@@ -134,7 +141,7 @@ final class CommunitySourceSession: ObservableObject {
         password: String,
         rememberSession: Bool = false
     ) async throws {
-        guard !isSigningIn, source.features.handlesBasicLogin,
+        guard !offline, !isSigningIn, source.features.handlesBasicLogin,
               case .login(let login) = setting.value, login.method == .basic,
               let folder = source.url else { throw SignInError.unavailable }
 

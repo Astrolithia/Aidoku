@@ -12,8 +12,8 @@ nonisolated struct CommunityLocalSourcePackage: Sendable {
             case .file: "无法读取文件，请在本机选择一个可访问的 .aix 文件。"
             case .tooLarge: "图源包超出限制：文件和解压内容分别最多 20 MB，单个组件最多 10 MB。"
             case .invalid: "图源包不完整、已损坏或标识无效。请选择包含 Payload/source.json 和 main.wasm 的 .aix。"
-            case .legacy: "这是旧版图源，暂不支持旧版接口。请使用新版 .aix。"
-            case .incompatible: "无法加载此图源的新版搜索、章节或阅读接口。请检查版本或重新获取文件。"
+            case .legacy: "此旧版图源损坏或使用了不支持的接口。旧版仅支持离线读取，请优先使用新版 .aix。"
+            case .incompatible: "无法加载此图源的搜索、章节或阅读接口。请检查版本或重新获取文件。"
             case .conflict: "本机已有同一标识的图源或目录。为保护现有插件，本次没有覆盖任何内容。"
             }
         }
@@ -22,6 +22,7 @@ nonisolated struct CommunityLocalSourcePackage: Sendable {
     let id: String
     let name: String
     let version: Int
+    let legacy: Bool
     private let files: [String: Data]
     private static let limit = 20_000_000
 
@@ -75,19 +76,15 @@ nonisolated struct CommunityLocalSourcePackage: Sendable {
             extracted[name] = contents
         }
         guard let json = extracted["source.json"], let wasm = extracted["main.wasm"] else { throw Failure.invalid }
-        guard let manifest = try? JSONDecoder().decode(AidokuMacRunner.SourceInfo.self, from: json) else {
-            if let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-               let info = object["info"] as? [String: Any], info["lang"] is String, info["languages"] == nil {
-                throw Failure.legacy
-            }
-            throw Failure.invalid
-        }
+        let manifest = try CommunitySourceManifest(json)
         let info = manifest.info
         let title = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard CommunitySourceLoader.validSourceID(info.id), !info.id.hasPrefix("."),
               info.version >= 0, !title.isEmpty, info.name.utf8.count <= 512,
               info.name.rangeOfCharacter(from: .controlCharacters) == nil else { throw Failure.invalid }
-        try Self.checkExports(wasm)
+        legacy = manifest.legacy
+        if legacy { _ = try CommunityLegacyModule(wasm) }
+        else { try Self.checkExports(wasm) }
         id = info.id
         name = title
         version = info.version

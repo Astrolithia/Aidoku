@@ -52,13 +52,18 @@ struct SourcePackagePreview: View {
                         Text(verbatim: package.name).font(.headline)
                         Text(verbatim: package.id).font(.body.monospaced()).textSelection(.enabled)
                         Text("版本 \(package.version.formatted(.number.grouping(.never)))").foregroundStyle(.secondary)
+                        if package.legacy {
+                            Text("旧版离线模式：支持标题搜索、章节、文字和内嵌图片。不能登录、联网或加载远程封面和图片。")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         if installed {
                             Text("可在「浏览」的已安装图源中打开。")
                         } else {
                             Divider()
                             Text(library.sourceImpact(package.id))
                             Label("请只安装你信任的作者提供的文件", systemImage: "exclamationmark.shield").font(.headline)
-                            Text("名称、标识与版本由文件自行声明，未验证作者身份。安装会运行插件代码，使用时可联网并使用此图源的登录状态。不会覆盖已有插件。")
+                            Text("名称、标识与版本由文件自行声明，未验证作者身份。安装会运行插件代码，不会覆盖已有插件。")
+                            if !package.legacy { Text("使用时插件可联网并使用此图源的登录状态。") }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

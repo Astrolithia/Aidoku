@@ -9,10 +9,14 @@ enum CommunityMacStorage {
 }
 enum CommunityZeroLogin { static let sourceID = "unused" }
 final class CommunitySourceSession {
-    static func forSource(_ id: String) -> CommunitySourceSession { .init() }
+    static func legacyOffline() -> CommunitySourceSession { .init() }
+    static func forSource(_ id: String) -> CommunitySourceSession {
+        precondition(id != "en.old", "looked up a logged-in session for a legacy source")
+        return .init()
+    }
     static func discard(_ id: String) {}
     var interpreterConfiguration: AidokuMacRunner.InterpreterConfiguration { .init() }
-    func prepareTokenSession(for source: AidokuMacRunner.Source) async {}
+    func prepareTokenSession(for source: AidokuMacRunner.Source) async { precondition(source.key != "en.old") }
     func restoreZeroIfNeeded() async {}
 }
 
@@ -21,6 +25,8 @@ nonisolated private final class Fixture: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let url = request.url!
+        precondition(request.value(forHTTPHeaderField: "Cookie") == nil && request.value(forHTTPHeaderField: "Authorization") == nil)
+        precondition(!["example.invalid", "localhost", "192.168.1.1", "[::1]", "::1"].contains(url.host ?? ""), "legacy network request")
         do {
             let data = try Data(contentsOf: CommunityMacStorage.folder.appendingPathComponent(url.lastPathComponent))
             let status = url.lastPathComponent == "redirect.json" ? 302 : 200
@@ -35,6 +41,88 @@ nonisolated private final class Fixture: URLProtocol, @unchecked Sendable {
 
 @main
 struct CommunitySourceLoaderChecks {
+    static func checkLegacy(root: URL, sources: URL, session: URLSession) async throws {
+        typealias Loader = CommunitySourceLoader
+        typealias Package = CommunityLocalSourcePackage
+        let fixtures = URL(fileURLWithPath: CommandLine.arguments[2])
+        let fm = FileManager.default
+        func file(_ variant: String) -> URL { fixtures.appendingPathComponent(variant + ".aix") }
+        for variant in ["network", "defaults", "export", "oversize", "trap", "signature"] {
+            do {
+                let preview = try await Package.read(file(variant))
+                precondition(variant == "trap" || variant == "signature")
+                try await Loader.installLocal(preview)
+                fatalError("accepted \(variant)")
+            } catch Package.Failure.legacy {} catch Package.Failure.invalid {}
+            let leftovers = try fm.contentsOfDirectory(atPath: sources.path)
+            precondition(leftovers.isEmpty)
+        }
+        for variant in ["bounds", "descriptor", "nan"] {
+            let preview = try await Package.read(file(variant))
+            try await Loader.installLocal(preview)
+            let source = try await Loader.openInstalled(preview.id).source
+            do {
+                let result = try await source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
+                guard variant == "nan", let hit = result.entries.first else { fatalError("missing error: \(variant)") }
+                _ = try await source.getMangaUpdate(manga: hit, needsDetails: true, needsChapters: true)
+                fatalError("invalid chapter number")
+            } catch { precondition(error.localizedDescription.contains("旧版图源")) }
+            try fm.removeItem(at: sources.appendingPathComponent(preview.id))
+        }
+        print("PASS: legacy import/export signatures, forbidden network and defaults, oversized memory, trap cleanup, invalid descriptor, bounds and NaN")
+        for variant in ["remote", "private", "loopback", "userinfo", "redirect", "badimage", "wide"] {
+            let preview = try await Package.read(file(variant))
+            try await Loader.installLocal(preview)
+            let source = try await Loader.openInstalled(preview.id).source
+            let hits = try await source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
+            guard let book = hits.entries.first, book.cover == nil, book.url == nil else { fatalError("remote cover or link") }
+            let details = try await source.getMangaUpdate(manga: book, needsDetails: true, needsChapters: true)
+            guard let chapter = details.chapters?.first, chapter.url == nil else { fatalError("remote chapter link") }
+            do {
+                _ = try await source.getPageList(manga: details, chapter: chapter)
+                fatalError("accepted page: \(variant)")
+            } catch {
+                let reason = ["badimage", "wide"].contains(variant) ? "无效数据" : "远程图片"
+                precondition(error.localizedDescription.contains(reason))
+            }
+            try fm.removeItem(at: sources.appendingPathComponent(preview.id))
+        }
+        print("PASS: legacy offline only; no token/session lookup, no remote covers, links, private, loopback, userinfo or redirect pages; malformed/oversize inline images rejected")
+        let preview = try await Package.read(file("text"))
+        precondition(preview.legacy && preview.id == "en.old" && !Loader.isInstalled(preview.id))
+        try await Loader.installLocal(preview)
+        let installed = try Loader.installedSources()
+        precondition(installed.map(\.id) == [preview.id] && installed.first?.languages == ["en"])
+        for variant in ["trap", "image"] {
+            try fm.copyItem(at: file(variant), to: root.appendingPathComponent(variant + ".aix"))
+            do {
+                try await Loader.update(downloadPath: "sources/" + variant + ".aix", sourceID: preview.id,
+                                        expectedVersion: 2, session: session)
+                precondition(variant == "image")
+            } catch { if variant != "trap" { throw error } }
+            let source = try await Loader.openInstalled(preview.id).source
+            precondition(source.version == (variant == "trap" ? 1 : 2))
+            let empty = try await source.getSearchMangaList(query: nil, page: 1, filters: [])
+            precondition(empty.entries.isEmpty)
+            for (page, title) in ["Lantern", "灯笼"].enumerated() {
+                let result = try await source.getSearchMangaList(query: title, page: page + 1, filters: [])
+                guard let book = result.entries.first, book.title == title, book.sourceKey == preview.id,
+                      book.viewer == .rightToLeft, result.hasNextPage == (page == 0) else { fatalError("legacy search") }
+                let details = try await source.getMangaUpdate(manga: book, needsDetails: true, needsChapters: true)
+                guard let chapter = details.chapters?.first, chapter.key == "one", chapter.title == "Light",
+                      chapter.volumeNumber == 2, chapter.chapterNumber == 1 else { fatalError("legacy chapters") }
+                let pages = try await source.getPageList(manga: details, chapter: chapter)
+                switch pages.first?.content {
+                case .text("Hello") where variant == "trap": break
+                case .image(let value) where variant == "image" && value.size.width == 2 && value.size.height == 1: break
+                default: fatalError("legacy first page")
+                }
+            }
+        }
+        try fm.removeItem(at: sources.appendingPathComponent(preview.id))
+        print("PASS: legacy .aix → reopen → UTF-8 query, pagination → details → Light → Hello / inline PNG; trap rollback and valid update")
+    }
+
     static func main() async throws {
         typealias Loader = CommunitySourceLoader
         if CommandLine.arguments.count == 4 {
@@ -101,7 +189,7 @@ struct CommunitySourceLoaderChecks {
         try await reject(bad, .invalid)
         try await reject(archive.appendingPathComponent("main.wasm"), .file)
         precondition(!fm.fileExists(atPath: sources.path))
-        print("PASS: rejected invalid IDs, bad ZIP, oversized member, wrong file type, legacy manifest and missing or malformed WASM exports")
+        print("PASS: rejected invalid IDs, bad ZIP, oversized member, wrong file type, mismatched ABI and missing or malformed WASM exports")
 
         let settings = archive.appendingPathComponent("settings.json")
         try Data("not-json".utf8).write(to: settings)
@@ -135,6 +223,8 @@ struct CommunitySourceLoaderChecks {
         print("PASS: local .aix → real interpreter → search Lantern → chapter Light → first text page Hello")
         try fm.removeItem(at: sources.appendingPathComponent(first.id))
         try fm.removeItem(at: unrelated)
+
+        try await checkLegacy(root: root, sources: sources, session: session)
 
         // Two independent catalogs; all transport is intercepted by Fixture, including failed requests.
         typealias Index = CommunityCustomIndex
