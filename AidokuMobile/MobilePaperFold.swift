@@ -43,14 +43,51 @@ nonisolated struct MobilePaperFold {
     }
 
     static func fraction(distance: CGFloat, width: CGFloat) -> CGFloat {
-        min(max(distance / max(1, width), 0), 0.995)
+        let p = min(max(distance / max(1, width), 0), 1)
+        // A short thumb drag should visibly lift a wide sheet, without snapping
+        // to a fully turned page at the (much shorter) release threshold.
+        let boost = min(1, max(0, width / 600 - 1))
+        return min(p + boost * p * (1 - p), 0.995)
+    }
+}
+
+/// One physical drag, shared by paper, slide and instant navigation. The start
+/// side can shorten the available travel, but never determines page direction.
+nonisolated struct MobilePageSwipe {
+    private var leftward: Bool?
+    private var peak: CGFloat = 0
+    private var cancelled = false
+
+    mutating func cancel() { cancelled = true }
+
+    mutating func track(_ translation: CGSize, rtl: Bool) -> Bool? {
+        guard !cancelled else { return nil }
+        let dx = translation.width, dy = translation.height
+        if leftward == nil {
+            // Allow a thumb's curved path; don't turn a vertical drag into a
+            // page change just because it hooks sideways near the end.
+            if abs(dy) >= 28 && abs(dy) > abs(dx) * 2 { cancel(); return nil }
+            guard abs(dx) >= 8, abs(dx) >= abs(dy) * 0.85 else { return nil }
+            leftward = dx < 0
+        }
+        guard let leftward else { return nil }
+        peak = max(peak, leftward ? -dx : dx)
+        return leftward != rtl
     }
 
-    static func commits(distance: CGFloat, predicted: CGFloat, width: CGFloat) -> Bool {
-        guard width > 0, distance > 10 else { return false }
-        // A flick can finish a short turn, but a deliberate pull back takes
-        // precedence over the distance reached earlier in the gesture.
-        if predicted < distance - width * 0.18 && distance < width * 0.72 { return false }
-        return distance >= width * 0.34 || (distance >= 22 && predicted >= width * 0.54)
+    mutating func release(translation: CGSize, predicted: CGSize, startX: CGFloat, width: CGFloat, rtl: Bool) -> Bool? {
+        guard width > 0, let forward = track(translation, rtl: rtl), let leftward else { return nil }
+        let distance = leftward ? -translation.width : translation.width
+        let projected = leftward ? -predicted.width : predicted.width
+        guard distance >= 16, distance >= abs(translation.height) * 0.85 else { return nil }
+
+        // Pulling back cancels even after a pause (zero release velocity).
+        let retreat = min(48, max(16, peak * 0.3))
+        if peak - distance >= retreat || projected < distance - 32 { return nil }
+
+        let room = leftward ? startX : width - startX
+        let threshold = min(44, max(24, room * 0.45))
+        let flick = projected >= 64 && projected >= abs(predicted.height) * 0.75
+        return distance >= threshold || flick ? forward : nil
     }
 }

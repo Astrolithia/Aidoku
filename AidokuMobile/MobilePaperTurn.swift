@@ -30,6 +30,7 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
     @ViewBuilder let face: (Int) -> Face
 
     @GestureState private var dragging = false
+    @State private var swipe = MobilePageSwipe()
     @State private var amount: CGFloat = 0
     @State private var pull: CGFloat = 0
     @State private var showWait = false
@@ -79,16 +80,23 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
             .onChange(of: dragging) {
                 guard !dragging else { return }
                 if turn?.phase == .tracking { turn?.phase = .returning }
+                swipe = MobilePageSwipe()
                 slideEnded()
             }
             .onChange(of: turn?.id) { if turn == nil { amount = 0; pull = 0 } }
-            .onChange(of: index) { turn = nil }
-            .onChange(of: size) { turn = nil }
-            .onChange(of: rtl) { turn = nil }
-            .onChange(of: enabled) { turn = nil }
-            .onChange(of: zoomed) { turn = nil }
-            .onChange(of: scenePhase) { if scenePhase != .active { turn = nil } }
-            .onDisappear { turn = nil }
+            .onChange(of: index) { cancelDrag() }
+            .onChange(of: size) { cancelDrag() }
+            .onChange(of: rtl) { cancelDrag() }
+            .onChange(of: enabled) { cancelDrag() }
+            .onChange(of: zoomed) { cancelDrag() }
+            .onChange(of: scenePhase) { if scenePhase != .active { cancelDrag() } }
+            .onDisappear { turn = nil; swipe = MobilePageSwipe() }
+    }
+
+    private func cancelDrag() {
+        if dragging { swipe.cancel() }
+        turn = nil
+        slideEnded()
     }
 
     private func leaf(_ page: Int) -> some View {
@@ -99,15 +107,17 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
     }
 
     private var gesture: some Gesture {
-        DragGesture(minimumDistance: enabled ? 8 : 28)
+        DragGesture(minimumDistance: 8)
             .updating($dragging) { _, active, _ in active = true }
             .onChanged { value in
-                guard !zoomed else { return }
+                guard !zoomed, scenePhase == .active, turn == nil || turn?.phase == .tracking else {
+                    swipe.cancel()
+                    return
+                }
+                guard let forward = swipe.track(value.translation, rtl: rtl) else { return }
                 let dx = value.translation.width, dy = value.translation.height
                 if turn == nil {
-                    guard abs(dx) > abs(dy) * 1.1 else { return }
                     guard enabled else { slideChanged(dx); return }
-                    let forward = (dx < 0) != rtl
                     guard let next = target(forward) else { return }
                     turn = MobilePaperTurn(from: index, to: next,
                                            grip: value.startLocation.y / max(1, size.height), phase: .tracking)
@@ -117,17 +127,20 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
                 pull = dy / max(1, size.height)
             }
             .onEnded { value in
-                guard !zoomed else { return }
+                defer { swipe = MobilePageSwipe() }
+                guard !zoomed, scenePhase == .active else { return }
+                let direction = swipe.release(translation: value.translation, predicted: value.predictedEndTranslation,
+                                              startX: value.startLocation.x, width: size.width, rtl: rtl)
                 if let current = turn {
                     guard current.phase == .tracking else { return }
-                    let sign: CGFloat = current.forward != rtl ? -1 : 1
-                    let finish = MobilePaperFold.commits(distance: sign * value.translation.width,
-                                                        predicted: sign * value.predictedEndTranslation.width,
-                                                        width: size.width)
-                    turn?.phase = finish ? .waiting : .returning
-                } else if abs(value.translation.width) > 48,
-                          abs(value.translation.width) > abs(value.translation.height) * 1.2 {
-                    navigate((value.translation.width < 0) != rtl)
+                    turn?.phase = direction == current.forward ? .waiting : .returning
+                } else if let forward = direction {
+                    // A very short flick can end before its first preview frame.
+                    if enabled, let next = target(forward) {
+                        turn = MobilePaperTurn(from: index, to: next, grip: value.startLocation.y / max(1, size.height))
+                    } else {
+                        navigate(forward)
+                    }
                 }
             }
     }

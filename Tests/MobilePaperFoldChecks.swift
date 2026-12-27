@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 @main
@@ -27,11 +28,50 @@ struct MobilePaperFoldChecks {
                 precondition(abs(fold.top.x - size.width * (1 - p)) < 0.001 && fold.width < 0.001)
             }
         }
-        precondition(MobilePaperFold.commits(distance: 165, predicted: 165, width: 400))
-        precondition(MobilePaperFold.commits(distance: 44, predicted: 300, width: 400))
-        precondition(!MobilePaperFold.commits(distance: 165, predicted: 40, width: 400))
-        precondition(!MobilePaperFold.commits(distance: 68, predicted: 70, width: 400))
-        precondition(!MobilePaperFold.commits(distance: -60, predicted: -120, width: 400))
-        print("Paper fold checks passed: mirror, endpoints, crease, drag, flick and reversal")
+        for width: CGFloat in [375, 400, 590, 834, 1194, 1376] {
+            for rtl in [false, true] {
+                for start in [width * 0.18, width / 2, width * 0.82] {
+                    for sign: CGFloat in [-1, 1] {
+                        let expected = (sign < 0) != rtl
+                        func result(_ dx: CGFloat, _ predicted: CGFloat, dy: CGFloat = 0,
+                                    peak: CGFloat = 10, cancel: Bool = false) -> Bool? {
+                            var swipe = MobilePageSwipe()
+                            precondition(swipe.track(CGSize(width: sign * peak, height: 4), rtl: rtl) == expected)
+                            if cancel { swipe.cancel() }
+                            return swipe.release(translation: CGSize(width: sign * dx, height: dy),
+                                                 predicted: CGSize(width: sign * predicted, height: dy),
+                                                 startX: start, width: width, rtl: rtl)
+                        }
+                        // Both hands, both directions, with identical physical gestures on wide iPads.
+                        precondition(result(44, 44, dy: 38) == expected)
+                        precondition(result(18, 85, dy: 12) == expected)
+                        precondition(result(68, 70) == expected) // formerly rejected by the width-based rule
+                        precondition(result(12, 300) == nil && result(22, 23) == nil)
+                        precondition(result(52, 130, dy: 92) == nil)
+                        precondition(result(60, 60, peak: 110) == nil)
+                        precondition(result(65, 10, peak: 65) == nil)
+                        precondition(result(-60, -120) == nil)
+                        precondition(result(55, 95, cancel: true) == nil)
+                    }
+                }
+                var vertical = MobilePageSwipe()
+                precondition(vertical.track(CGSize(width: 6, height: 35), rtl: rtl) == nil)
+                precondition(vertical.release(translation: CGSize(width: 60, height: 42), predicted: CGSize(width: 180, height: 42),
+                                              startX: width / 2, width: width, rtl: rtl) == nil)
+                for sign: CGFloat in [-1, 1] {
+                    var nearEdge = MobilePageSwipe()
+                    let short = CGSize(width: sign * 26, height: 6)
+                    precondition(nearEdge.release(translation: short, predicted: short, startX: sign < 0 ? 48 : width - 48,
+                                                  width: width, rtl: rtl) == ((sign < 0) != rtl))
+                }
+            }
+            var last: CGFloat = 0
+            for step in 0...100 {
+                let fraction = MobilePaperFold.fraction(distance: CGFloat(step) * width / 100, width: width)
+                precondition(fraction >= last && fraction < 1)
+                last = fraction
+            }
+        }
+        print("Paper fold checks passed: geometry, both hands, LTR/RTL, short drags, flicks, vertical veto and cancellation")
     }
 }
