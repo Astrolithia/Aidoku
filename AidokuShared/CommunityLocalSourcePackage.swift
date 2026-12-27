@@ -40,6 +40,11 @@ nonisolated struct CommunityLocalSourcePackage: Sendable {
             guard data.count <= limit else { throw Failure.tooLarge }
         } catch let failure as Failure { throw failure }
         catch { throw Failure.file }
+        return try inspect(data)
+    }
+
+    static func inspect(_ data: Data) throws -> Self {
+        guard data.count <= limit else { throw Failure.tooLarge }
         do { return try Self(data: data) }
         catch is CancellationError { throw CancellationError() }
         catch let failure as Failure { throw failure }

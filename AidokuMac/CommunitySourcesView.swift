@@ -21,6 +21,7 @@ struct CommunitySourcesView: View {
     @State private var policy = CommunitySourcePolicy()
     @State private var showsInstaller = false
     @State private var selectingPackage = false
+    @State private var showsIndexes = false
     @State private var installQuery = ""
 
     private var isBusy: Bool { loadingID != nil || installingID != nil || updatingID != nil }
@@ -45,6 +46,8 @@ struct CommunitySourcesView: View {
         .toolbar {
             if loadedSource == nil {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
+                        .disabled(isBusy).help("管理自定义图源索引")
                     Button("导入 .aix", systemImage: "square.and.arrow.down") { selectingPackage = true }
                         .disabled(isBusy)
                         .help("从本机导入 .aix 图源包")
@@ -56,6 +59,7 @@ struct CommunitySourcesView: View {
                 }
             }
         }
+        .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
         .modifier(CommunitySourceImporter(selecting: $selectingPackage))
         .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .sheet(isPresented: $showsInstaller) {
@@ -109,7 +113,7 @@ struct CommunitySourcesView: View {
                 Section("已安装") {
                     ForEach(installedSources) { source in
                         let candidate = catalogByID[source.id].flatMap { entry in
-                            !policy.disabled.contains(source.id) && entry.version > source.version ? entry : nil
+                            source.allowsCommunityUpdates && !policy.disabled.contains(source.id) && entry.version > source.version ? entry : nil
                         }
                         installedSourceRow(source, update: candidate)
                     }

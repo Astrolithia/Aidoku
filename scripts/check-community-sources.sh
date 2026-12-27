@@ -12,9 +12,13 @@ for test in Policy Catalog; do
     "${swift[@]}" "AidokuShared/CommunitySource$test.swift" "Tests/CommunitySource${test}Checks.swift" -o "$tmp/check$test"
     "$tmp/check$test"
 done
-"${swift[@]}" AidokuShared/CommunitySource{Loader,Policy,Catalog}.swift AidokuShared/CommunityLocalSourcePackage.swift \
+"${swift[@]}" AidokuShared/CommunitySource{Loader,Policy,Catalog}.swift AidokuShared/CommunityLocalSourcePackage.swift AidokuShared/CommunityCustomIndex.swift \
     Tests/CommunitySource{Fixture,LoaderChecks}.swift \
     -I "$p" -Xcc -I"$packages/checkouts/Wasm3/Sources/wasm3-c/include" \
     -Xcc -fmodule-map-file="$m/wasm3-c.modulemap" -Xcc -fmodule-map-file="$m/wasm3-support.modulemap" \
     "$p"/{AidokuMacRunner,SwiftSoup,Wasm3,wasm3-c,wasm3-support,ZIPFoundation}.o -lz -o "$tmp/checkLoader"
-"$tmp/checkLoader" "$packages/checkouts/AidokuMacRunner/Tests/AidokuRunnerTests/Resources/Payload/main.wasm"
+wasm="$packages/checkouts/AidokuMacRunner/Tests/AidokuRunnerTests/Resources/Payload/main.wasm"
+suite="test.shiori.indexes.$(uuidgen)"
+"$tmp/checkLoader" "$wasm" save "$suite"
+"$tmp/checkLoader" "$wasm" load "$suite"
+"$tmp/checkLoader" "$wasm"

@@ -30,8 +30,9 @@ struct CommunitySourceImporter: ViewModifier {
     }
 }
 
-private struct SourcePackagePreview: View {
+struct SourcePackagePreview: View {
     let url: URL
+    var remote: CommunitySourceCatalog.Entry? = nil
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: CommunityLibrary
     @State private var package: CommunityLocalSourcePackage?
@@ -41,12 +42,13 @@ private struct SourcePackagePreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(installed ? "已安装图源" : "导入本地图源").font(.title2.bold())
+            Text(installed ? "已安装图源" : (remote == nil ? "导入本地图源" : "从自定义索引安装")).font(.title2.bold())
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             } else if let package {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if remote != nil { Text(verbatim: url.absoluteString).font(.caption).foregroundStyle(.secondary) }
                         Text(verbatim: package.name).font(.headline)
                         Text(verbatim: package.id).font(.body.monospaced()).textSelection(.enabled)
                         Text("版本 \(package.version.formatted(.number.grouping(.never)))").foregroundStyle(.secondary)
@@ -83,7 +85,9 @@ private struct SourcePackagePreview: View {
         .interactiveDismissDisabled(installing)
         .task {
             do {
-                let candidate = try await CommunityLocalSourcePackage.read(url)
+                let candidate: CommunityLocalSourcePackage
+                if let remote { candidate = try await CommunityCustomIndex.package(remote, from: url) }
+                else { candidate = try await CommunityLocalSourcePackage.read(url) }
                 try Task.checkCancellation()
                 guard !CommunitySourceLoader.isInstalled(candidate.id) else {
                     throw CommunityLocalSourcePackage.Failure.conflict
@@ -96,7 +100,7 @@ private struct SourcePackagePreview: View {
             guard installing, let package else { return }
             defer { installing = false }
             do {
-                try await CommunitySourceLoader.installLocal(package)
+                try await CommunitySourceLoader.installLocal(package, customIndex: remote != nil)
                 installed = true
             } catch is CancellationError { return }
             catch { failure = error.localizedDescription }

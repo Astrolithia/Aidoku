@@ -17,6 +17,7 @@ struct MobileSourcesView: View {
     @State private var filter: BrowseFilter = .all
     @State private var showsSearchField = false
     @State private var selectingPackage = false
+    @State private var showsIndexes = false
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
 
@@ -44,7 +45,7 @@ struct MobileSourcesView: View {
 
     private var updatableEntries: [CommunitySourceCatalog.Entry] {
         installed.compactMap { local in
-            guard !policy.disabled.contains(local.id), let entry = catalogByID[local.id], entry.version > local.version else { return nil }
+            guard local.allowsCommunityUpdates, !policy.disabled.contains(local.id), let entry = catalogByID[local.id], entry.version > local.version else { return nil }
             return entry
         }
     }
@@ -114,6 +115,7 @@ struct MobileSourcesView: View {
                 triggerCatalogFetch()
             }
         }
+        .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
         .modifier(CommunitySourceImporter(selecting: $selectingPackage))
         .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
@@ -165,6 +167,8 @@ struct MobileSourcesView: View {
                         .disabled(isLoadingCatalog || isUpdatingAll)
                 }
                 Menu {
+                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
+                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
                     Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
                         .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
                     Button("Komga", systemImage: "server.rack") { readingServer = .komga }
@@ -188,7 +192,7 @@ struct MobileSourcesView: View {
 
     private var padGallery: some View {
         let sources = filteredInstalled().filter { source in
-            filter != .updates || (!policy.disabled.contains(source.id) && (catalogByID[source.id]?.version ?? 0) > source.version)
+            filter != .updates || (source.allowsCommunityUpdates && !policy.disabled.contains(source.id) && (catalogByID[source.id]?.version ?? 0) > source.version)
         }
         let entries = filteredDiscoveryCatalog()
         return List {
@@ -224,7 +228,7 @@ struct MobileSourcesView: View {
     }
 
     private func padInstalledSource(_ source: InstalledCommunitySource) -> some View {
-        let entry = catalogByID[source.id]
+        let entry = source.allowsCommunityUpdates ? catalogByID[source.id] : nil
         let disabled = policy.disabled.contains(source.id)
         return VStack(spacing: 6) {
             Button { Task { await openInstalled(source.id) } } label: {
@@ -277,8 +281,12 @@ struct MobileSourcesView: View {
     private var headerBar: some View {
         ShioriPageHeader(title: "浏览") {
             if filter != .opds {
-                ShioriCircleIconButton(systemImage: "square.and.arrow.down", accessibilityLabel: "导入 .aix 图源包") {
-                    selectingPackage = true
+                Menu {
+                    Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
+                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
+                } label: {
+                    Image(systemName: "square.and.arrow.down").frame(width: 36, height: 36)
+                        .background(.regularMaterial, in: Circle()).accessibilityLabel("添加图源")
                 }
                 .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
 
@@ -425,7 +433,7 @@ struct MobileSourcesView: View {
 
     private func updatesOnlySection(_ items: [InstalledCommunitySource]) -> some View {
         let outdated = items.filter { local in
-            if let entry = catalogByID[local.id] { return !policy.disabled.contains(local.id) && entry.version > local.version }
+            if let entry = catalogByID[local.id] { return local.allowsCommunityUpdates && !policy.disabled.contains(local.id) && entry.version > local.version }
             return false
         }
         return VStack(alignment: .leading, spacing: 12) {
@@ -505,7 +513,7 @@ struct MobileSourcesView: View {
     }
 
     private func installedBentoTile(_ source: InstalledCommunitySource) -> some View {
-        let catalogMatch = catalogByID[source.id]
+        let catalogMatch = source.allowsCommunityUpdates ? catalogByID[source.id] : nil
         let disabled = policy.disabled.contains(source.id)
         let hasUpdate = !disabled && (catalogMatch?.version ?? 0) > source.version
         let isBusy = activeSourceIDs.contains(source.id)
@@ -851,7 +859,9 @@ struct MobileSourcesView: View {
     private func filteredDiscoveryCatalog() -> [CommunitySourceCatalog.Entry] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let installedIDs = Set(installed.map(\.id))
+        let custom = Set(installed.filter { !$0.allowsCommunityUpdates }.map(\.id))
         return catalogEntries.filter { entry in
+            guard !custom.contains(entry.id) else { return false }
             guard matchesLanguageFilter(entry.languages), !policy.disabled.contains(entry.id) else { return false }
             if keyword.isEmpty {
                 // In the default gallery view, installed sources already live in "我的图源" above.

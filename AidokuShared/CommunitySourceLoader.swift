@@ -14,6 +14,7 @@ nonisolated struct InstalledCommunitySource: Identifiable, Sendable {
     let version: Int
     let languages: [String]
     let iconURL: URL
+    var allowsCommunityUpdates = true
 }
 
 enum CommunitySourceLoader {
@@ -116,7 +117,8 @@ enum CommunitySourceLoader {
                 name: source.info.name,
                 version: source.info.version,
                 languages: source.info.languages,
-                iconURL: folder.appendingPathComponent("icon.png")
+                iconURL: folder.appendingPathComponent("icon.png"),
+                allowsCommunityUpdates: !manager.fileExists(atPath: folder.appendingPathComponent(manualMarker).path)
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -165,7 +167,7 @@ enum CommunitySourceLoader {
     }
 
     /// Local files are explicit new installs only. Never replace an existing plugin or session.
-    static func installLocal(_ package: CommunityLocalSourcePackage) async throws {
+    static func installLocal(_ package: CommunityLocalSourcePackage, customIndex: Bool = false) async throws {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
 #endif
@@ -180,6 +182,7 @@ enum CommunitySourceLoader {
         try manager.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: staging) }
         try package.write(to: staging)
+        if customIndex { try Data().write(to: staging.appendingPathComponent(manualMarker)) }
         do {
             let source = try await AidokuMacRunner.Source(url: staging, interpreterConfig: .init(requestHandler: { _ in
                 throw URLError(.notConnectedToInternet)
@@ -272,7 +275,12 @@ enum CommunitySourceLoader {
         notifySourcesChanged(sourceID, fromSync: false)
     }
 
+    private static let manualMarker = ".custom-index"
+
     private static func installedVersion(_ sourceID: String, at folder: URL) throws -> Int {
+        guard !FileManager.default.fileExists(atPath: folder.appendingPathComponent(manualMarker).path) else {
+            throw CommunityLocalSourcePackage.Failure.conflict
+        }
         guard isInstalled(sourceID) else { throw UpdateError.notInstalled }
         return try sourceInfo(in: folder, matching: sourceID).info.version
     }

@@ -23,7 +23,8 @@ nonisolated private final class Fixture: URLProtocol, @unchecked Sendable {
         let url = request.url!
         do {
             let data = try Data(contentsOf: CommunityMacStorage.folder.appendingPathComponent(url.lastPathComponent))
-            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let status = url.lastPathComponent == "redirect.json" ? 302 : 200
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
@@ -36,6 +37,22 @@ nonisolated private final class Fixture: URLProtocol, @unchecked Sendable {
 struct CommunitySourceLoaderChecks {
     static func main() async throws {
         typealias Loader = CommunitySourceLoader
+        if CommandLine.arguments.count == 4 {
+            let arguments = CommandLine.arguments
+            let suite = arguments[3]
+            precondition(suite.hasPrefix("test.shiori.indexes.") && UUID(uuidString: String(suite.dropFirst("test.shiori.indexes.".count))) != nil)
+            let isolated = UserDefaults(suiteName: suite)!
+            let urls = try ["https://a.example.org/i.json", "https://b.example.org/i.json"].map(CommunityCustomIndex.address)
+            if arguments[2] == "save" {
+                for url in urls { try CommunityCustomIndex.set(url, included: true, in: isolated) }
+                precondition(isolated.synchronize())
+            } else {
+                defer { isolated.removePersistentDomain(forName: suite) }
+                precondition(arguments[2] == "load" && CommunityCustomIndex.saved(in: isolated) == urls)
+                print("PASS: two saved index URLs survived a separate process launch")
+            }
+            return
+        }
         let fm = FileManager.default, root = CommunityMacStorage.folder
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Fixture.self]
@@ -118,6 +135,69 @@ struct CommunitySourceLoaderChecks {
         print("PASS: local .aix → real interpreter → search Lantern → chapter Light → first text page Hello")
         try fm.removeItem(at: sources.appendingPathComponent(first.id))
         try fm.removeItem(at: unrelated)
+
+        // Two independent catalogs; all transport is intercepted by Fixture, including failed requests.
+        typealias Index = CommunityCustomIndex
+        let suite = "source-index-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for invalid in ["http://example.org/a", "https://user@example.org/a", "https://example.org/a?x=1",
+                        "https://example.org/a#b", "https://example.org:7443/a", "file:///tmp/a", "https://127.0.0.1/a"] {
+            precondition((try? Index.address(invalid)) == nil)
+        }
+        let a = try Index.address("https://a.example.org/first.json")
+        let b = try Index.address("https://b.example.org/plugins/second.json")
+        for path in ["//a.example.org/test.aix", "https://b.example.org:1234/test.aix", "http://b.example.org/test.aix",
+                     "file:///tmp/test.aix", "test.zip", "test.aix?secret=1", "https://user@b.example.org/test.aix"] {
+            precondition((try? Index.download(path, from: b)) == nil)
+        }
+        let expected = try Index.download("payload/custom.aix", from: b)
+        precondition(expected.absoluteString == "https://b.example.org/plugins/payload/custom.aix")
+        let row = #"{"id":"en.remote","name":"Test","version":8,"downloadURL":"payload/custom.aix"}"#
+        func indexFile(_ name: String, entries: String) throws {
+            let body = "{\"name\":\"Custom\",\"sources\":[\(entries)]}"
+            try Data(body.utf8).write(to: root.appendingPathComponent(name))
+        }
+        try indexFile("first.json", entries: "")
+        try indexFile("second.json", entries: row)
+        try indexFile("redirect.json", entries: row)
+        try indexFile("duplicates.json", entries: row + "," + row)
+        for name in ["redirect.json", "duplicates.json"] {
+            let badURL = b.deletingLastPathComponent().appendingPathComponent(name)
+            let rejected = try? await Index.catalog(badURL, session: session)
+            precondition(rejected == nil)
+        }
+        for url in [a, b, b] {
+            _ = try await Index.catalog(url, session: session)
+            try Index.set(url, included: true, in: defaults)
+        }
+        let reloaded = Index.saved(in: UserDefaults(suiteName: suite)!)
+        precondition(reloaded == [a, b])
+        let secondCatalog = try await Index.catalog(reloaded[1], session: session)
+        let entry = secondCatalog.sources[0]
+        let custom = try localFile("custom", key: entry.id, module: CommunitySourceFixture.module())
+        for mismatch in [row.replacingOccurrences(of: "en.remote", with: "en.other"), row.replacingOccurrences(of: "8", with: "9")] {
+            try indexFile("first.json", entries: mismatch)
+            let wrong = try await Index.catalog(a, session: session)
+            do { _ = try await Index.package(wrong.sources[0], from: a, session: session); fatalError("index mismatch") }
+            catch Index.Failure.mismatch {}
+        }
+        let remote = try await Index.package(entry, from: b, session: session)
+        try await Loader.installLocal(remote, customIndex: true)
+        try Index.set(b, included: false, in: defaults)
+        precondition(Index.saved(in: defaults) == [a])
+        let indexed = try Loader.installedSources()
+        precondition(indexed.count == 1 && indexed[0].id == entry.id && !indexed[0].allowsCommunityUpdates)
+        do {
+            try await Loader.update(downloadPath: "sources/custom.aix", sourceID: entry.id, expectedVersion: 9, session: session)
+            fatalError("default catalog replaced a custom source")
+        } catch Package.Failure.conflict {}
+        let stillInstalled = try await Loader.openInstalled(entry.id)
+        let search = try await stillInstalled.source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
+        precondition(search.entries.first?.title == "Lantern")
+        try fm.removeItem(at: sources.appendingPathComponent(entry.id))
+        try fm.removeItem(at: custom)
+        print("PASS: persisted two indexes, validated origin/status, rejected ID and version mismatches, installed from second, removed URL, blocked default update, reopened and searched")
         try prepare(original, key: id, version: 1, binary: wasm)
         let previous = try Data(contentsOf: original.appendingPathComponent("source.json"))
         func check(_ v: Int) async throws {
