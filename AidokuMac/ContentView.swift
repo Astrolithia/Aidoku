@@ -11,6 +11,7 @@ struct ContentView: View {
         case opds
         case komga
         case kavita
+        case suwayomi
         case settings
 
         var title: String {
@@ -24,6 +25,7 @@ struct ContentView: View {
             case .opds: "OPDS"
             case .komga: "Komga"
             case .kavita: "Kavita"
+            case .suwayomi: "Suwayomi"
             case .settings: "设置"
             }
         }
@@ -39,6 +41,7 @@ struct ContentView: View {
             case .opds: "externaldrive.connected.to.line.below"
             case .komga: "server.rack"
             case .kavita: "books.vertical.fill"
+            case .suwayomi: "book.pages"
             case .settings: "gearshape"
             }
         }
@@ -102,6 +105,7 @@ struct ContentView: View {
                     sidebarRow(.opds)
                     sidebarRow(.komga)
                     sidebarRow(.kavita)
+                    sidebarRow(.suwayomi)
                 }
                 Section("应用") {
                     sidebarRow(.settings).badge(sync.preview == nil ? 0 : 1)
@@ -129,6 +133,8 @@ struct ContentView: View {
                 NavigationStack { ReadingServerView(service: .komga) }
             case .kavita:
                 NavigationStack { ReadingServerView(service: .kavita) }
+            case .suwayomi:
+                NavigationStack { ReadingServerView(service: .suwayomi) }
             case .opds:
                 OPDSServersView(workspace: opdsWorkspace) {
                     shelfScope = .local

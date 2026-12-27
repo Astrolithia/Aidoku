@@ -12,6 +12,9 @@ struct ReadingServerView: View {
     @State private var email = ""
     @State private var secret = ""
     @State private var apiKey = true
+    @State private var anonymous = false
+    private var usesKey: Bool { service == .kavita || (service == .komga && apiKey) }
+    private var username: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var remember = false
     @State private var saved: ReadingServerClient.Account?
     @State private var client: ReadingServerClient?
@@ -73,25 +76,33 @@ struct ReadingServerView: View {
                             }
                             .onChange(of: apiKey) { secret = "" }
                         }
-                        if !apiKey {
-                            TextField("邮箱", text: $email)
+                        if service == .suwayomi {
+                            Toggle("匿名连接", isOn: $anonymous)
+                                .onChange(of: anonymous) { secret = "" }
+                        }
+                        if !usesKey && !anonymous {
+                            TextField(service == .suwayomi ? "用户名" : "邮箱", text: $email)
                                 #if os(iOS)
-                                .keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                                .keyboardType(service == .suwayomi ? .default : .emailAddress).textInputAutocapitalization(.never)
                                 #endif
                         }
-                        SecureField(service == .kavita ? "Auth Key（认证密钥）" : (apiKey ? "API 密钥" : "密码"), text: $secret)
-                        Toggle(saved == nil ? "用钥匙串记住连接" : "用此连接替换钥匙串中的记录", isOn: $remember)
-                        Button("登录并浏览", systemImage: "arrow.right.circle") {
-                            connect(.init(address: address.trimmingCharacters(in: .whitespacesAndNewlines),
-                                          email: email.trimmingCharacters(in: .whitespacesAndNewlines),
-                                          secret: secret, apiKey: apiKey), save: remember)
+                        if !anonymous {
+                            SecureField(service == .kavita ? "Auth Key（认证密钥）" : (usesKey ? "API 密钥" : "密码"), text: $secret)
                         }
-                        .disabled(address.isEmpty || secret.isEmpty || (!apiKey && email.isEmpty))
+                        Toggle(saved == nil ? "用钥匙串记住连接" : "用此连接替换钥匙串中的记录", isOn: $remember)
+                        Button(anonymous ? "连接并浏览" : "登录并浏览", systemImage: "arrow.right.circle") {
+                            connect(.init(address: address.trimmingCharacters(in: .whitespacesAndNewlines),
+                                          email: anonymous || usesKey ? "" : username,
+                                          secret: anonymous ? "" : secret, apiKey: usesKey), save: remember)
+                        }
+                        .disabled(address.isEmpty || (!anonymous && (secret.isEmpty || (!usesKey && username.isEmpty))))
                     } header: {
                         Text("连接 \(service.rawValue)")
                     } footer: {
                         if service == .kavita {
                             Text("请填写 HTTPS 根地址，在 Kavita 用户设置中为 Shiori 单独创建 Auth Key。读图接口要求在请求网址中携带密钥，请确认代理日志已隐藏查询参数。")
+                        } else if service == .suwayomi {
+                            Text("填写 HTTPS 根地址。支持 Basic Auth 用户名与密码；仅在服务器无需认证时选择匿名连接。暂不支持网页登录。")
                         } else {
                             Text("填写 HTTPS 根地址，可包含反向代理路径。仅本机回环地址支持 HTTP。API 密钥可在 Komga 的账户设置中创建。")
                         }
@@ -256,7 +267,7 @@ private struct ReadingServerBooksView: View {
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!book.readable)
+                    .disabled(!book.canOpen)
                 }
                 ReadingServerPagination(page: $page, last: results.last)
             } else if let error {

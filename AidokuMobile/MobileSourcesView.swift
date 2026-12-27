@@ -159,6 +159,7 @@ struct MobileSourcesView: View {
                 Menu {
                     Button("Komga", systemImage: "server.rack") { readingServer = .komga }
                     Button("Kavita", systemImage: "books.vertical.fill") { readingServer = .kavita }
+                    Button("Suwayomi", systemImage: "book.pages") { readingServer = .suwayomi }
                     Picker("筛选", selection: $filter) {
                         Text("全部图源").tag(BrowseFilter.all)
                         Text("可更新 (\(updatableEntries.count))").tag(BrowseFilter.updates)
@@ -313,7 +314,7 @@ struct MobileSourcesView: View {
                     }
                 }
 
-                ForEach([ReadingServer.komga, .kavita], id: \.self) { service in
+                ForEach([ReadingServer.komga, .kavita, .suwayomi], id: \.self) { service in
                     ShioriSmartPill(title: service.rawValue, isSelected: false) {
                         isSearchFocused = false
                         MobileKeyboard.dismiss()

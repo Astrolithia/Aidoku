@@ -10,6 +10,7 @@ private nonisolated final class ReadingServerTransport: NSObject, URLSessionTask
 nonisolated enum ReadingServer: String, Sendable {
     case komga = "Komga"
     case kavita = "Kavita"
+    case suwayomi = "Suwayomi"
 
     var identifier: String { rawValue.lowercased() }
     var keychainService: String { CommunityAppIdentity.bundleIdentifier + "." + identifier + ".v1" }
@@ -23,7 +24,7 @@ nonisolated struct ReadingServerClient: Sendable {
             switch self {
             case .address: "请填写完整的服务器根地址，不要包含账号、密码、查询参数或片段。"
             case .insecure: "请使用 HTTPS。仅本机回环地址可使用 HTTP。"
-            case .login: "认证失败，请检查邮箱和密码或 API 密钥。"
+            case .login: "认证失败，请检查登录方式、账号和密码或密钥。"
             case .access: "当前账户没有访问权限。"
             case .redirect: "为保护凭据，未跟随重定向。请填写最终的服务器地址。"
             case .connection: "无法连接阅读服务器，请检查地址、网络和证书。"
@@ -39,15 +40,19 @@ nonisolated struct ReadingServerClient: Sendable {
         let secret: String
         let apiKey: Bool
 
-        func root() throws -> URL {
+        func root(for service: ReadingServer = .komga) throws -> URL {
             guard let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
                   let host = parts.host?.lowercased(), !host.isEmpty,
                   parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
                   let scheme = parts.scheme?.lowercased(), ["https", "http"].contains(scheme),
                   let root = parts.url else { throw Failure.address }
             guard scheme == "https" || ["127.0.0.1", "[::1]", "::1"].contains(host) else { throw Failure.insecure }
+            if service == .suwayomi {
+                guard !apiKey else { throw Failure.login }
+                if email.isEmpty && secret.isEmpty { return root } // Explicit anonymous connection
+            }
             guard !secret.isEmpty, !secret.contains(where: \.isNewline),
-                  apiKey || (!email.isEmpty && !email.contains(":")) else { throw Failure.login }
+                  apiKey || (!email.isEmpty && !email.contains(":") && !email.contains(where: \.isNewline)) else { throw Failure.login }
             return root
         }
     }
@@ -94,15 +99,20 @@ nonisolated struct ReadingServerClient: Sendable {
         let media: Media
         var readProgress: Progress?
         var kavita: KavitaChapterReference? = nil
+        var suwayomi: SuwayomiChapterReference? = nil
         var title: String { metadata.displayTitle(fallback: name) }
         var readable: Bool {
             media.status == "READY" && media.pagesCount > 0 &&
                 (media.mediaProfile != "EPUB" || media.epubDivinaCompatible == true)
         }
+        var canOpen: Bool { readable || (suwayomi != nil && media.status == "PENDING") }
         var completed: Bool { readProgress?.completed == true }
         var startPage: Int { completed ? 1 : max(1, min(readProgress?.page ?? 1, media.pagesCount)) }
         var status: String {
-            if !readable { return "暂不可逐页阅读" }
+            if !readable {
+                guard canOpen else { return "暂不可逐页阅读" }
+                return completed ? "已读" : "打开时加载页数"
+            }
             if completed { return "已读 · \(media.pagesCount) 页" }
             if let page = readProgress?.page { return "读至第 \(page) / \(media.pagesCount) 页" }
             return "未读 · \(media.pagesCount) 页"
@@ -121,9 +131,9 @@ nonisolated struct ReadingServerClient: Sendable {
     private let session: URLSession
 
     init(service: ReadingServer = .komga, account: Account) throws {
-        guard service == .komga || account.apiKey else { throw Failure.login }
+        guard service != .kavita || account.apiKey else { throw Failure.login }
         self.service = service
-        root = try account.root()
+        root = try account.root(for: service)
         self.account = account
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -159,7 +169,7 @@ nonisolated struct ReadingServerClient: Sendable {
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if account.apiKey {
             request.setValue(account.secret, forHTTPHeaderField: "X-API-Key")
-        } else {
+        } else if !account.secret.isEmpty {
             let encoded = Data("\(account.email):\(account.secret)".utf8).base64EncodedString()
             request.setValue("Basic " + encoded, forHTTPHeaderField: "Authorization")
         }
@@ -171,6 +181,9 @@ nonisolated struct ReadingServerClient: Sendable {
             case 200..<300: break
             case 300..<400: throw Failure.redirect
             case 401: throw Failure.login
+            // Suwayomi with its WebUI disabled can return 404 with a Basic challenge.
+            case 404 where service == .suwayomi && http.value(forHTTPHeaderField: "WWW-Authenticate") != nil:
+                throw Failure.login
             case 403: throw Failure.access
             default: throw Failure.unavailable
             }
@@ -189,11 +202,13 @@ nonisolated struct ReadingServerClient: Sendable {
     }
 
     func libraries() async throws -> [Library] {
+        if service == .suwayomi { return try await suwayomiLibraries() }
         if service == .kavita { return try await kavitaLibraries() }
         return try decode(await request(["libraries"]))
     }
 
     func series(library: String, search: String, page: Int) async throws -> Page<Series> {
+        if service == .suwayomi { return try await suwayomiSeries(library: library, search: search, page: page) }
         if service == .kavita { return try await kavitaSeries(library: library, search: search, page: page) }
         var filter: [String: Any] = ["condition": ["allOf": [
             ["libraryId": ["operator": "is", "value": library]], ["deleted": ["operator": "isFalse"]]
@@ -206,26 +221,35 @@ nonisolated struct ReadingServerClient: Sendable {
     }
 
     func books(series: String, page: Int) async throws -> Page<Book> {
+        if service == .suwayomi { return try await suwayomiBooks(series: series, page: page) }
         if service == .kavita { return try await kavitaBooks(series: series, page: page) }
         let query = [URLQueryItem(name: "page", value: String(page)), .init(name: "size", value: "60"),
                      .init(name: "sort", value: "metadata.numberSort,asc"), .init(name: "deleted", value: "false")]
         return try decode(await request(["series", series, "books"], query: query))
     }
 
-    func refresh(_ book: Book) async throws -> Book {
+    func refresh(_ book: Book, policy: CommunityReadingPolicy = .init()) async throws -> Book {
+        if service == .suwayomi { return try await suwayomiRefresh(book, policy: policy) }
         if service == .kavita { return try await kavitaRefresh(book) }
         return try decode(await request(["books", book.id]))
     }
 
     func cover(_ series: String) async throws -> Data {
+        if service == .suwayomi { return try await request(["v1", "manga", series, "thumbnail"], image: true) }
         if service == .kavita {
             return try await request(["Image", "series-cover"], query: [.init(name: "seriesId", value: series)], image: true)
         }
         return try await request(["series", series, "thumbnail"], image: true)
     }
 
+    func image(_ book: Book, page: Int) async throws -> Data {
+        guard book.readable, page > 0, page <= book.media.pagesCount else { throw Failure.invalid }
+        if service == .suwayomi { return try await suwayomiImage(book, page: page) }
+        return try await image(book.id, page: page)
+    }
+
     func image(_ id: String, page: Int) async throws -> Data {
-        guard page > 0 else { throw Failure.invalid }
+        guard service != .suwayomi, page > 0 else { throw Failure.invalid }
         if service == .kavita {
             return try await request(["Reader", "image"], query: [
                 .init(name: "chapterId", value: id), .init(name: "page", value: String(page - 1))
@@ -238,6 +262,7 @@ nonisolated struct ReadingServerClient: Sendable {
     func record(_ book: Book, page: Int, policy: CommunityReadingPolicy) async throws {
         guard policy.recordsActivity, !book.completed else { return }
         guard book.readable, page >= 1, page <= book.media.pagesCount else { throw Failure.invalid }
+        if service == .suwayomi { return try await suwayomiRecord(book, page: page) }
         if service == .kavita { return try await kavitaRecord(book, page: page) }
         _ = try await request(["books", book.id, "read-progress"], method: "PATCH", body: JSONEncoder().encode(["page": page]))
     }
@@ -246,15 +271,17 @@ nonisolated struct ReadingServerClient: Sendable {
 /// One saved connection. Keep the address and credential in the same Keychain item;
 /// changing preferences or restoring a backup cannot redirect an existing secret.
 nonisolated struct ReadingServerAccountStore: Sendable {
+    private let service: ReadingServer
     private let vault: LocalKeychainStore
     private let id = UUID(uuidString: "B132E16C-2E37-4842-A088-48D6F7849753")!
 
     init(service: ReadingServer = .komga, vault: LocalKeychainStore? = nil) {
+        self.service = service
         self.vault = vault ?? LocalKeychainStore(service: service.keychainService, label: "Shiori · " + service.rawValue)
     }
 
     func save(_ account: ReadingServerClient.Account) async throws {
-        _ = try account.root()
+        _ = try account.root(for: service)
         try await vault.save(String(decoding: JSONEncoder().encode(account), as: UTF8.self), for: id)
     }
 

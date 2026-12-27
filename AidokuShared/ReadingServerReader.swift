@@ -20,7 +20,7 @@ struct ReadingServerReader: View {
     @GestureState private var magnification: CGFloat = 1
     @GestureState private var drag: CGSize = .zero
 
-    private var count: Int { current?.media.pagesCount ?? book.media.pagesCount }
+    private var count: Int { max(1, current?.media.pagesCount ?? book.media.pagesCount) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -79,7 +79,7 @@ struct ReadingServerReader: View {
                         .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
                         .accessibilityLabel("页码")
                 }
-                Text("\(page) / \(count)").font(.callout.monospacedDigit()).fixedSize()
+                Text(current == nil && !book.readable ? "—" : "\(page) / \(count)").font(.callout.monospacedDigit()).fixedSize()
                 if writer.syncing { ProgressView().controlSize(.small) }
                 arrow(left: false)
             }
@@ -107,7 +107,7 @@ struct ReadingServerReader: View {
         offset = .zero
         do {
             if current == nil {
-                let latest = try await client.refresh(book)
+                let latest = try await client.refresh(book, policy: policy)
                 try Task.checkCancellation()
                 guard latest.readable else { throw ReadingServerClient.Failure.unavailable }
                 current = latest
@@ -119,7 +119,7 @@ struct ReadingServerReader: View {
             }
             guard let current else { return }
             let requested = page
-            let data = try await client.image(book.id, page: requested)
+            let data = try await client.image(current, page: requested)
             try Task.checkCancellation()
             guard requested == page else { return }
             guard let decoded = ReaderPlatformImage(imageData: data) else { throw ReadingServerClient.Failure.invalid }
