@@ -4,6 +4,7 @@ import Foundation
 @main
 struct MobilePaperFoldChecks {
     static func main() {
+        checkEdgeDrag()
         for size in [CGSize(width: 402, height: 874), CGSize(width: 932, height: 430)] {
             for p in stride(from: CGFloat(0), through: 1, by: 0.05) {
                 for grip in [CGFloat(0), 0.2, 0.5, 0.9, 1] {
@@ -73,5 +74,46 @@ struct MobilePaperFoldChecks {
             }
         }
         print("Paper fold checks passed: geometry, both hands, LTR/RTL, short drags, flicks, vertical veto and cancellation")
+    }
+
+    static func checkEdgeDrag() {
+        for size in [CGSize(width: 1194, height: 834), CGSize(width: 834, height: 1194),
+                     CGSize(width: 507, height: 768), CGSize(width: 1366, height: 1024)] {
+            let w = size.width, h = size.height
+            for rtl in [false, true] {
+                for fromLeft in [false, true] {
+                    let forward = fromLeft == rtl
+                    let start: CGFloat = fromLeft ? 32 : w - 32
+                    let sign: CGFloat = fromLeft ? 1 : -1
+                    let edge = MobileEdgeDrag(startX: start, width: w, forward: forward, rtl: rtl)!
+                    precondition(edge.fromLeft == fromLeft && edge.inset == 32)
+                    precondition(MobileEdgeDrag(startX: start, width: w, forward: !forward, rtl: rtl) == nil)
+                    precondition(MobileEdgeDrag(startX: w / 2, width: w, forward: forward, rtl: rtl) == nil)
+                    precondition(edge.progress(dx: -sign * 12, width: w) == 0)
+                    var last: CGFloat = 0
+                    for distance in 0...Int(w) {
+                        let p = edge.progress(dx: sign * CGFloat(distance), width: w)
+                        precondition(p >= last && p <= 0.5)
+                        last = p
+                    }
+                    let p = edge.progress(dx: sign * 140, width: w)
+                    let fold = MobilePaperFold(size: size, progress: p, rtl: fromLeft, grip: 0.5, pull: 0, edgeDrag: true)
+                    let freeEdge = CGPoint(x: fromLeft ? 0 : w, y: h / 2).applying(fold.reflection)
+                    precondition(abs(freeEdge.x - (start + sign * 140)) < 0.001)
+                    for y: CGFloat in [0, 0.2, 0.8, 1] {
+                        let corner = MobilePaperFold(size: size, progress: p, rtl: fromLeft, grip: y, pull: 0, edgeDrag: true)
+                        let crease = corner.top.x + (corner.bottom.x - corner.top.x) * y
+                        precondition(abs(crease - fold.middle.x) < 0.001 && corner.edge == w)
+                        precondition(abs(corner.top.x - corner.bottom.x) > 1)
+                    }
+                    var swipe = MobilePageSwipe()
+                    precondition(swipe.track(CGSize(width: sign * 140, height: 10), rtl: rtl) == forward)
+                    let returned = CGSize(width: sign * 76, height: 2)
+                    precondition(swipe.release(translation: returned, predicted: returned, startX: start, width: w, rtl: rtl) == nil)
+                    precondition(edge.progress(dx: 0, width: w) == 0)
+                }
+            }
+        }
+        print("iPad edge curls passed: left/right grip, free-edge tracking, corner folds, RTL, split view and pullback")
     }
 }

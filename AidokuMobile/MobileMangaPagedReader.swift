@@ -138,12 +138,12 @@ struct MobileMangaPagedReader: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .modifier(MobilePaperInteraction(
-                turn: $curl, enabled: canCurl, zoomed: isZoomed, index: currentIndex,
+                turn: $curl, enabled: canCurl, canPreview: ready && turn == nil, zoomed: isZoomed, index: currentIndex,
                 rtl: rightToLeft, size: proxy.size, insets: proxy.safeAreaInsets, paper: paper,
                 ready: previewKey != nil && prepared == previewKey,
                 failed: prepared == previewKey && preview?.contains { loadErrors[$0] != nil } == true,
                 target: { target($0, from: spread) },
-                navigate: { navigate(forward: $0, from: spread, pairPages: pairPages) },
+                navigate: { navigate(forward: $0, from: spread, pairPages: pairPages, afterCurl: $1) },
                 slideChanged: { distance in
                     if animationStyle == .slide, turn == nil {
                         let limit = proxy.size.width * 0.32
@@ -305,7 +305,7 @@ struct MobileMangaPagedReader: View {
         }
     }
 
-    private func navigate(forward: Bool, from visible: ClosedRange<Int>, pairPages: Bool) {
+    private func navigate(forward: Bool, from visible: ClosedRange<Int>, pairPages: Bool, afterCurl: Bool = false) {
         guard turn == nil, !isZoomed else { return }
         // A second tap while waiting for the next image must not skip a page or chapter.
         let next = forward ? visible.upperBound + 1 : visible.lowerBound - 1
@@ -314,7 +314,7 @@ struct MobileMangaPagedReader: View {
         }
         guard next >= 0 else { return onPreviousChapter() }
         guard next < pageCount else { return onNextChapter() }
-        if let style = animationStyle, style == .slide, visible.allSatisfy({ loadedImages[$0] != nil }) {
+        if !afterCurl, let style = animationStyle, style == .slide, visible.allSatisfy({ loadedImages[$0] != nil }) {
             turn = CommunityMangaTurn(
                 from: visible, to: spread(containing: next, pairPages: pairPages),
                 rightToLeft: rightToLeft, style: style
@@ -322,7 +322,7 @@ struct MobileMangaPagedReader: View {
         } else {
             turn = nil
         }
-        if animationStyle == .pageFlip { widePages.formUnion(previewSingles) }
+        if afterCurl { widePages.formUnion(previewSingles) }
         currentIndex = next
     }
 

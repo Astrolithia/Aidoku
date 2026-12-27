@@ -143,6 +143,8 @@ struct MobileReaderSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("reader.mobile.imageCacheLimitMiB") private var mobileCacheLimit = MobileReaderCacheLimit.mib128
     @AppStorage("reader.mobile.keepScreenAwake") private var keepScreenAwake = true
+    @AppStorage(MobileEdgeDrag.preferenceKey) private var edgeCurl = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var fontStore = CommunityNovelFontStore.shared
     @State private var showsFontImporter = false
     @State private var isImportingFont = false
@@ -180,6 +182,12 @@ struct MobileReaderSettingsView: View {
 
                 Section("通用") {
                     Toggle("阅读时保持屏幕常亮", isOn: $keepScreenAwake)
+                    if ShioriTheme.isPad {
+                        Toggle("边缘拖动翻页", isOn: $edgeCurl)
+                        Text(reduceMotion ? "系统已开启「减少动态效果」，边缘卷页动画已暂停。" : "从屏幕左、右边缘向内拖动，让书页跟随手指卷起。拉回可取消。仅用于分页小说和漫画，独立于普通翻页动画。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if showsMangaSettings {

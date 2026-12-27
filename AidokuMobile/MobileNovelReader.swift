@@ -101,7 +101,8 @@ struct MobileNovelReader: View {
                     )
                     let rtl = prefs.direction == .rightToLeft
                     let paper = Color(uiColor: paperUI)
-                    let canCurl = animationStyle == .pageFlip && !spreads.isEmpty
+                    let canPreview = !spreads.isEmpty && turn == nil
+                    let canCurl = animationStyle == .pageFlip && canPreview
                     let reflowKey = ReflowKey(
                         chapterKey: chapter.key,
                         layout: bookLayout,
@@ -126,7 +127,7 @@ struct MobileNovelReader: View {
                             }
                         }
                         .modifier(MobilePaperInteraction(
-                            turn: $curl, enabled: canCurl, index: currentSpreadIndex,
+                            turn: $curl, enabled: canCurl, canPreview: canPreview, index: currentSpreadIndex,
                             rtl: rtl, size: proxy.size, insets: proxy.safeAreaInsets,
                             paper: paper, ready: true, target: target, navigate: navigate
                         ) { leaf($0, in: attributed, layout: bookLayout, rtl: rtl) })
@@ -444,7 +445,7 @@ struct MobileNovelReader: View {
         .padding(.bottom, 10)
     }
 
-    private func navigate(forward: Bool) {
+    private func navigate(forward: Bool, afterCurl: Bool = false) {
         guard turn == nil, !spreads.isEmpty else { return }
         let next = currentSpreadIndex + (forward ? 1 : -1)
         guard next >= 0 else { return onPreviousChapter() }
@@ -453,7 +454,7 @@ struct MobileNovelReader: View {
             return onNextChapter()
         }
         turn = animationStyle.flatMap { style in
-            guard style == .slide else { return nil }
+            guard !afterCurl, style == .slide else { return nil }
             return CommunityMangaTurn(from: currentSpreadIndex...currentSpreadIndex, to: next...next,
                                       rightToLeft: prefs.direction == .rightToLeft, style: style)
         }

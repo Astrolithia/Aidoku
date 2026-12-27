@@ -1,9 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// Physical sheet coordinates: progress is the fraction of the *earlier* page
-/// that has rolled away. Going back runs the same sheet in reverse, not a
-/// different sheet hinged on the other side of the display.
+/// A physical edge drag always lifts the current sheet from the touched side.
+/// Ordinary page-flip transitions run the earlier sheet backwards on return.
 nonisolated struct MobilePaperFold {
     let top: CGPoint
     let bottom: CGPoint
@@ -14,7 +13,7 @@ nonisolated struct MobilePaperFold {
     let middle: CGPoint
     let lift: CGFloat
 
-    init(size: CGSize, progress: CGFloat, rtl: Bool, grip: CGFloat, pull: CGFloat) {
+    init(size: CGSize, progress: CGFloat, rtl: Bool, grip: CGFloat, pull: CGFloat, edgeDrag: Bool = false) {
         let w = max(1, size.width), h = max(1, size.height)
         let p = min(max(progress, 0), 1)
         let side: CGFloat = rtl ? -1 : 1
@@ -25,7 +24,8 @@ nonisolated struct MobilePaperFold {
         // even a nearly horizontal drag leaves a narrow strip of visible paper.
         let lean = min(max((0.5 - y) * 1.10 + pull * 1.85, -0.74), 0.74)
         let dx = span * lean * envelope
-        let cx = w * (1 - p) + (0.5 - y) * dx * 0.48
+        // Pin the crease at the grip height for a direct edge manipulation.
+        let cx = w * (1 - p) + (0.5 - y) * dx * (edgeDrag ? 1 : 0.48)
         let x = rtl ? w - cx : cx
         let length = hypot(h, dx)
         let nx = side * h / length, ny = -dx / length
@@ -38,7 +38,8 @@ nonisolated struct MobilePaperFold {
                                        c: -2 * nx * ny, d: 1 - 2 * ny * ny,
                                        tx: 2 * nx * d, ty: 2 * ny * d)
         width = span * (0.162 + abs(lean) * 0.075) * envelope
-        edge = min(w, max(0, cx + width))
+        // Reflect the entire lifted portion, not just the narrow decorative roll.
+        edge = edgeDrag ? w : min(w, max(0, cx + width))
         lift = min(1, envelope * 3)
     }
 
@@ -48,6 +49,31 @@ nonisolated struct MobilePaperFold {
         // to a fully turned page at the (much shorter) release threshold.
         let boost = min(1, max(0, width / 600 - 1))
         return min(p + boost * p * (1 - p), 0.995)
+    }
+}
+
+/// Only an inward drag from the outer margin gets the iPad edge animation.
+/// `forward` is a reading direction; the physical side need not match it.
+nonisolated struct MobileEdgeDrag: Equatable {
+    static let preferenceKey = "reader.mobile.padEdgeCurl"
+    let fromLeft: Bool
+    let inset: CGFloat
+
+    init?(startX: CGFloat, width: CGFloat, forward: Bool, rtl: Bool) {
+        guard width > 0 else { return nil }
+        fromLeft = forward == rtl
+        inset = fromLeft ? startX : width - startX
+        let margin = min(width / 4, min(96, max(44, width * 0.08)))
+        guard inset >= 0, inset <= margin else { return nil }
+    }
+
+    func progress(dx: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        let travel = max(0, fromLeft ? dx : -dx)
+        // The reflected free edge moves twice as far as the crease. Ease in the
+        // initial finger inset so the sheet doesn't jump on the first sample.
+        let reach = travel + inset * min(1, travel / 48)
+        return min(0.5, reach / (2 * width))
     }
 }
 

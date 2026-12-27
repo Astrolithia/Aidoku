@@ -13,6 +13,7 @@ check() {
 check CommunityReadingLog AidokuShared/CommunityReadingLog.swift
 check CommunityReadingMeter AidokuShared/CommunityReading{Meter,Log}.swift
 "$tmp/CommunityReadingMeter" --corrupt
+check MobilePaperFold AidokuMobile/MobilePaperFold.swift
 check MobileSourceBookLayout AidokuMobile/MobileSourceBookLayout.swift
 check MobileBannerLayout AidokuMobile/MobileBannerLayout.swift
 check MobileNovelBookLayout AidokuShared/CommunityNovelBookLayout.swift AidokuMobile/MobileNovelBookLayout.swift

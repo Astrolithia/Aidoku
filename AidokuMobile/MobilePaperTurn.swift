@@ -6,6 +6,7 @@ struct MobilePaperTurn: Identifiable, Equatable {
     let from: Int
     let to: Int
     let grip: CGFloat
+    var edge: MobileEdgeDrag? = nil
     var phase: Phase = .waiting
     var forward: Bool { to > from }
 }
@@ -15,6 +16,7 @@ struct MobilePaperTurn: Identifiable, Equatable {
 struct MobilePaperInteraction<Face: View>: ViewModifier {
     @Binding var turn: MobilePaperTurn?
     let enabled: Bool
+    let canPreview: Bool
     var zoomed = false
     let index: Int
     let rtl: Bool
@@ -24,7 +26,8 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
     let ready: Bool
     var failed = false
     let target: (Bool) -> Int?
-    let navigate: (Bool) -> Void
+    // A completed paper animation must not start a second slide on landing.
+    let navigate: (_ forward: Bool, _ afterCurl: Bool) -> Void
     var slideChanged: (CGFloat) -> Void = { _ in }
     var slideEnded: () -> Void = {}
     @ViewBuilder let face: (Int) -> Face
@@ -35,6 +38,10 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
     @State private var pull: CGFloat = 0
     @State private var showWait = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MobileEdgeDrag.preferenceKey) private var edgeCurl = true
+
+    private var edgeEnabled: Bool { ShioriTheme.isPad && edgeCurl && !reduceMotion }
 
     private var landing: UUID? {
         guard let turn else { return nil }
@@ -42,31 +49,28 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
         return nil
     }
 
+    // Invalidate a drag once when its page or presentation changes, even if
+    // several inputs change together (e.g. rotation and repagination).
+    private struct DragContext: Equatable {
+        let index: Int
+        let size: CGSize
+        let rtl, enabled, edgeEnabled, canPreview, zoomed: Bool
+    }
+
     func body(content: Content) -> some View {
+        let context = DragContext(index: index, size: size, rtl: rtl, enabled: enabled,
+                                  edgeEnabled: edgeEnabled, canPreview: canPreview, zoomed: zoomed)
+        interactivePage(content)
+            .onChange(of: turn?.id) { if turn == nil { amount = 0; pull = 0 } }
+            .onChange(of: context) { cancelDrag() }
+            .onChange(of: scenePhase) { if scenePhase != .active { cancelDrag() } }
+            .onDisappear { turn = nil; swipe = MobilePageSwipe() }
+    }
+
+    private func interactivePage(_ content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .overlay {
-                if let turn, ready, !failed {
-                    // Extend just the paper into the safe areas. Keep text, artwork and
-                    // page numbers exactly where they were before lifting the edge.
-                    let sheet = CGSize(width: size.width + insets.leading + insets.trailing,
-                                       height: size.height + insets.top + insets.bottom)
-                    ZStack {
-                        leaf(turn.forward ? turn.to : turn.from)
-                        MobileTurningLeaf(size: sheet, rtl: rtl, paper: paper,
-                                          grip: turn.grip, pull: pull,
-                                          progress: turn.forward ? amount : 1 - amount,
-                                          content: leaf(turn.forward ? turn.from : turn.to))
-                    }
-                    .frame(width: sheet.width, height: sheet.height)
-                    .clipped()
-                    .offset(x: (insets.trailing - insets.leading) / 2, y: (insets.bottom - insets.top) / 2)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                } else if showWait && turn != nil {
-                    ProgressView().padding().background(.regularMaterial, in: Circle()).allowsHitTesting(false)
-                }
-            }
+            .overlay { paperOverlay }
             .highPriorityGesture(gesture, including: zoomed ? .subviews : .all)
             .task(id: ready || failed ? nil : turn?.id) {
                 showWait = false
@@ -83,14 +87,31 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
                 swipe = MobilePageSwipe()
                 slideEnded()
             }
-            .onChange(of: turn?.id) { if turn == nil { amount = 0; pull = 0 } }
-            .onChange(of: index) { cancelDrag() }
-            .onChange(of: size) { cancelDrag() }
-            .onChange(of: rtl) { cancelDrag() }
-            .onChange(of: enabled) { cancelDrag() }
-            .onChange(of: zoomed) { cancelDrag() }
-            .onChange(of: scenePhase) { if scenePhase != .active { cancelDrag() } }
-            .onDisappear { turn = nil; swipe = MobilePageSwipe() }
+    }
+
+    @ViewBuilder
+    private var paperOverlay: some View {
+        if let turn, ready, !failed {
+            // Extend just the paper into the safe areas. Keep text, artwork and
+            // page numbers exactly where they were before lifting the edge.
+            let sheet = CGSize(width: size.width + insets.leading + insets.trailing,
+                               height: size.height + insets.top + insets.bottom)
+            let liftCurrent = turn.edge != nil || turn.forward
+            ZStack {
+                leaf(liftCurrent ? turn.to : turn.from)
+                MobileTurningLeaf(size: sheet, rtl: turn.edge?.fromLeft ?? rtl, paper: paper,
+                                  grip: turn.grip, pull: pull, edgeDrag: turn.edge != nil,
+                                  progress: liftCurrent ? amount : 1 - amount,
+                                  content: leaf(liftCurrent ? turn.from : turn.to))
+            }
+            .frame(width: sheet.width, height: sheet.height)
+            .clipped()
+            .offset(x: (insets.trailing - insets.leading) / 2, y: (insets.bottom - insets.top) / 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        } else if showWait && turn != nil {
+            ProgressView().padding().background(.regularMaterial, in: Circle()).allowsHitTesting(false)
+        }
     }
 
     private func cancelDrag() {
@@ -106,6 +127,15 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
             .background(paper)
     }
 
+    private func dragTurn(forward: Bool, start: CGPoint, phase: MobilePaperTurn.Phase) -> MobilePaperTurn? {
+        guard canPreview else { return nil }
+        let edge = edgeEnabled ? MobileEdgeDrag(startX: start.x, width: size.width, forward: forward, rtl: rtl) : nil
+        guard enabled || edge != nil, let next = target(forward) else { return nil }
+        let grip = edge == nil ? start.y / max(1, size.height)
+            : (start.y + insets.top) / max(1, size.height + insets.top + insets.bottom)
+        return MobilePaperTurn(from: index, to: next, grip: grip, edge: edge, phase: phase)
+    }
+
     private var gesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .updating($dragging) { _, active, _ in active = true }
@@ -117,13 +147,18 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
                 guard let forward = swipe.track(value.translation, rtl: rtl) else { return }
                 let dx = value.translation.width, dy = value.translation.height
                 if turn == nil {
-                    guard enabled else { slideChanged(dx); return }
-                    guard let next = target(forward) else { return }
-                    turn = MobilePaperTurn(from: index, to: next,
-                                           grip: value.startLocation.y / max(1, size.height), phase: .tracking)
+                    guard let request = dragTurn(forward: forward, start: value.startLocation, phase: .tracking) else {
+                        slideChanged(dx)
+                        return
+                    }
+                    turn = request
                 }
                 guard let turn, turn.phase == .tracking else { return }
-                amount = MobilePaperFold.fraction(distance: turn.forward != rtl ? -dx : dx, width: size.width)
+                if let edge = turn.edge {
+                    amount = edge.progress(dx: dx, width: size.width)
+                } else {
+                    amount = MobilePaperFold.fraction(distance: turn.forward != rtl ? -dx : dx, width: size.width)
+                }
                 pull = dy / max(1, size.height)
             }
             .onEnded { value in
@@ -136,10 +171,10 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
                     turn?.phase = direction == current.forward ? .waiting : .returning
                 } else if let forward = direction {
                     // A very short flick can end before its first preview frame.
-                    if enabled, let next = target(forward) {
-                        turn = MobilePaperTurn(from: index, to: next, grip: value.startLocation.y / max(1, size.height))
+                    if let request = dragTurn(forward: forward, start: value.startLocation, phase: .waiting) {
+                        turn = request
                     } else {
-                        navigate(forward)
+                        navigate(forward, false)
                     }
                 }
             }
@@ -151,7 +186,7 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
             // A cancelled fetch is never a new page. A confirmed failure, on the
             // other hand, must expose the reader's normal retry controls.
             turn = nil
-            if finish && failed { navigate(request.forward) }
+            if finish && failed { navigate(request.forward, true) }
             return
         }
         turn?.phase = .settling
@@ -164,7 +199,7 @@ struct MobilePaperInteraction<Face: View>: ViewModifier {
         } completion: {
             guard turn?.id == request.id else { return }
             turn = nil
-            if finish { navigate(request.forward) }
+            if finish { navigate(request.forward, true) }
         }
     }
 }
@@ -177,6 +212,7 @@ private struct MobileTurningLeaf<Content: View>: View, Animatable {
     let paper: Color
     let grip: CGFloat
     let pull: CGFloat
+    let edgeDrag: Bool
     var progress: CGFloat
     let content: Content
     @Environment(\.colorScheme) private var scheme
@@ -187,7 +223,7 @@ private struct MobileTurningLeaf<Content: View>: View, Animatable {
     }
 
     var body: some View {
-        let fold = MobilePaperFold(size: size, progress: progress, rtl: rtl, grip: grip, pull: pull)
+        let fold = MobilePaperFold(size: size, progress: progress, rtl: rtl, grip: grip, pull: pull, edgeDrag: edgeDrag)
         let inside: CGFloat = rtl ? size.width : 0
         let front = Path { path in
             path.move(to: CGPoint(x: inside, y: 0))
