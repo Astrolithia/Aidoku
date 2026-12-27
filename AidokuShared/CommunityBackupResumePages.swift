@@ -42,14 +42,17 @@ nonisolated struct CommunityBackupResumePages: Sendable {
 
     @MainActor
     func apply(
-        installedSources: Set<String>, localHistory: Set<CommunityBackupReconciliation.ChapterID>?, in defaults: UserDefaults
+        installedSources: Set<String>, localHistory: Set<CommunityBackupReconciliation.ChapterID>?,
+        works: Set<CommunityMacBackup.Work>, in defaults: UserDefaults
     ) throws -> Int {
         guard let localHistory else { throw ImportError.localHistoryUnavailable }
+        let candidates = entries.filter { installedSources.contains($0.chapter.work.sourceID) && !localHistory.contains($0.chapter) }
+        try CommunityChapterProgress.validateBackupMerge(for: works, adding: candidates.map(\.chapter), in: defaults)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         var prepared: [(key: String, data: Data)] = []
         var seen = Set<CommunityBackupReconciliation.ChapterID>()
-        for entry in entries where installedSources.contains(entry.chapter.work.sourceID) && !localHistory.contains(entry.chapter) {
+        for entry in candidates {
             let id = entry.chapter
             let progress = CommunityChapterProgress(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
             guard seen.insert(id).inserted, !progress.hasSavedProgress(in: defaults) else { continue }

@@ -342,19 +342,19 @@ struct CommunityBackupPreviewChecks {
         defaults.set(3, forKey: storage(newProgress).pageKey)
         let before = defaults.persistentDomain(forName: suite) ?? [:]
         do {
-            _ = try plan.readMarks.apply(installedSources: installed, localHistory: nil, in: defaults)
+            _ = try plan.readMarks.apply(installedSources: installed, localHistory: nil, works: [.init(sourceID: "zh.ready", mangaKey: "work")], in: defaults)
             throw Failure(reason: "unreadable current history was treated as empty")
         } catch CommunityBackupReadMarks.ImportError.localHistoryUnavailable { }
         try expect(defaults.persistentDomain(forName: suite) as NSDictionary? == before as NSDictionary, "blocked import is read-only")
 
-        let added = try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], in: defaults)
+        let added = try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], works: [.init(sourceID: "zh.ready", mangaKey: "work")], in: defaults)
         try expect(added == 2, "recheck late local progress, late history and removed sources")
         var expected = before
         expected[storage(fresh).completedKey] = true
         expected[storage(duplicate).completedKey] = true
         try expect(defaults.persistentDomain(forName: suite) as NSDictionary? == expected as NSDictionary,
                    "write only the two completion flags; don't write resume pages, offsets, or history")
-        try expect(try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], in: defaults) == 0,
+        try expect(try plan.readMarks.apply(installedSources: ["zh.ready"], localHistory: [oldHistory, newHistory], works: [.init(sourceID: "zh.ready", mangaKey: "work")], in: defaults) == 0,
                    "reapplying read marks is idempotent")
     }
 
@@ -407,11 +407,11 @@ struct CommunityBackupPreviewChecks {
         defaults.set(2, forKey: storage(newProgress).pageKey)
         let before = defaults.persistentDomain(forName: suite) ?? [:]
         do {
-            _ = try plan.apply(installedSources: installed, localHistory: nil, in: defaults)
+            _ = try plan.apply(installedSources: installed, localHistory: nil, works: [.init(sourceID: "zh.ready", mangaKey: "work")], in: defaults)
             throw Failure(reason: "unknown history was treated as empty")
         } catch CommunityBackupResumePages.ImportError.localHistoryUnavailable { }
         try expect(defaults.persistentDomain(forName: suite) as NSDictionary? == before as NSDictionary, "blocked resume import writes nothing")
-        let added = try plan.apply(installedSources: ["zh.ready"], localHistory: [localHistory], in: defaults)
+        let added = try plan.apply(installedSources: ["zh.ready"], localHistory: [localHistory], works: [.init(sourceID: "zh.ready", mangaKey: "work")], in: defaults)
         let after = defaults.persistentDomain(forName: suite) ?? [:]
         try expect(added == 2 && Set(after.keys).subtracting(before.keys) == [storage(first).importedResumeKey, storage(middle).importedResumeKey],
                    "recheck late progress and source removal, then write only pending hints")
@@ -422,7 +422,7 @@ struct CommunityBackupPreviewChecks {
         try expect(pending.resumePageIndex(pageCount: 12, allowsImportedResume: true, in: defaults) == 7, "match actual image count")
         try expect(pending.resumePageIndex(pageCount: 13, allowsImportedResume: true, in: defaults) == 0, "changed count must not clamp to a different page")
         try expect(pending.resumePageIndex(pageCount: 12, allowsImportedResume: false, in: defaults) == 0, "ignore hints for non-image chapters")
-        try expect(try plan.apply(installedSources: ["zh.ready"], localHistory: [localHistory], in: defaults) == 0,
+        try expect(try plan.apply(installedSources: ["zh.ready"], localHistory: [localHistory], works: [.init(sourceID: "zh.ready", mangaKey: "work")], in: defaults) == 0,
                    "repeat import preserves existing pending and local progress")
 
         pending.recordDisplayedPage(8, pageCount: 12, in: defaults)
@@ -480,7 +480,7 @@ struct CommunityBackupPreviewChecks {
         storage("outside", source: "zh.other").recordDisplayedPage(5, pageCount: 12, isImageChapter: true, in: defaults)
         let hint = CommunityBackupResumePages.Position(pageNumber: 8, totalPages: 12, dateRead: date)!
         let waiting = CommunityBackupResumePages(entries: [.init(chapter: chapter("pending"), position: hint)])
-        _ = try waiting.apply(installedSources: [work.sourceID], localHistory: [], in: defaults)
+        _ = try waiting.apply(installedSources: [work.sourceID], localHistory: [], works: [.init(sourceID: work.sourceID, mangaKey: work.mangaKey)], in: defaults)
 
         let before = defaults.persistentDomain(forName: suite) as NSDictionary?
         let records = CommunityChapterProgress.backupProgress(for: [work], in: defaults)
@@ -498,8 +498,8 @@ struct CommunityBackupPreviewChecks {
 
         let preview = try CommunityBackupPreview.decode(data, installedSourceIDs: [work.sourceID], local: .init(library: [], history: []))
         guard let plan = preview.reconciliation else { throw Failure(reason: "exported data did not produce an import plan") }
-        let marks = try plan.readMarks.apply(installedSources: [work.sourceID], localHistory: [], in: restored)
-        let positions = try plan.resumePages.apply(installedSources: [work.sourceID], localHistory: [], in: restored)
+        let marks = try plan.readMarks.apply(installedSources: [work.sourceID], localHistory: [], works: [.init(sourceID: work.sourceID, mangaKey: work.mangaKey)], in: restored)
+        let positions = try plan.resumePages.apply(installedSources: [work.sourceID], localHistory: [], works: [.init(sourceID: work.sourceID, mangaKey: work.mangaKey)], in: restored)
         try expect(marks == 3 && positions == 2 && restored.bool(forKey: storage("manual").completedKey), "round-trip both supported progress types")
         try expect(storage("middle").resumePageIndex(pageCount: 12, allowsImportedResume: true, in: restored) == 7,
                    "round-trip resumes at the same physical page")

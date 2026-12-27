@@ -35,8 +35,9 @@ struct CommunityBackupArchiveChecks {
         let suite = "portable-backup-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let added = try plan.readMarks.apply(installedSources: [source], localHistory: [], in: defaults)
-        let repeated = try plan.readMarks.apply(installedSources: [source], localHistory: [], in: defaults)
+        let works = Set(books.map(\.id))
+        let added = try plan.readMarks.apply(installedSources: [source], localHistory: [], works: works, in: defaults)
+        let repeated = try plan.readMarks.apply(installedSources: [source], localHistory: [], works: works, in: defaults)
         precondition(added == 1 && repeated == 0)
         let progress = CommunityChapterProgress.macBackupProgress(for: Set(books.map(\.id)), in: defaults)
         let next = try await Backup.encode(books: books, categories: [], progress: progress, coverURLs: [:], recent: recent)
@@ -98,7 +99,48 @@ struct CommunityBackupArchiveChecks {
         print("PASS: merged shelf limits, upstream overlap, unified replay, exact-limit re-export and restored memberships")
     }
 
+    static func verifyMergedProgressLimits() throws {
+        typealias State = CommunityChapterProgress
+        typealias Chapter = CommunityBackupReconciliation.ChapterID
+        let suite = "progress-limit-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let work = Backup.Work(sourceID: "zh.test", mangaKey: "novel")
+        let id = CommunityBackupReconciliation.WorkID(sourceID: work.sourceID, mangaKey: work.mangaKey)!
+        let local = State(sourceID: work.sourceID, mangaKey: work.mangaKey, chapterKey: "local")
+        local.recordTextPosition(42, reachedEnd: false, in: defaults)
+        let before = defaults.persistentDomain(forName: suite)! as NSDictionary
+        let ids = (1...Backup.maxProgress).map { Chapter(work: id, chapterKey: String($0))! }
+        let duplicate = Chapter(work: id, chapterKey: "local")!
+        let outside = Chapter(work: .init(sourceID: work.sourceID, mangaKey: "other"), chapterKey: "1")!
+        // Exact limit, even when the preview includes duplicates, a newer local position
+        // and a chapter of an unfavorited work. No 250,000 writes to UserDefaults.
+        try State.validateBackupMerge(for: [work], adding: Array(ids.dropLast()) + [ids[0], duplicate, outside], in: defaults)
+        let sources: Set<String> = [work.sourceID]
+        do {
+            _ = try CommunityBackupReadMarks(chapters: ids).apply(
+                installedSources: sources, localHistory: [], works: [work], in: defaults
+            )
+            fatalError("accepted a read-mark merge above the export limit")
+        } catch Backup.Failure.progressLimit {}
+        let hint = CommunityBackupResumePages.Position(pageNumber: 2, totalPages: 10, dateRead: nil)!
+        let resumes = CommunityBackupResumePages(entries: ids.map { .init(chapter: $0, position: hint) })
+        do {
+            _ = try resumes.apply(installedSources: sources, localHistory: [], works: [work], in: defaults)
+            fatalError("accepted a resume merge above the export limit")
+        } catch Backup.Failure.progressLimit {}
+        precondition(defaults.persistentDomain(forName: suite)! as NSDictionary == before)
+        let protected = try CommunityBackupReadMarks(chapters: [ids[0], ids[1], duplicate]).apply(
+            installedSources: sources, localHistory: [ids[0]], works: [work], in: defaults
+        )
+        precondition(protected == 1)
+        let records = State.macBackupProgress(for: [work], in: defaults)
+        precondition(records.count == 2 && records.contains { $0.textOffset == 42 })
+        print("PASS: merged progress limit, protected local novel, duplicates, read marks and resume rejection before writes")
+    }
+
     static func main() async throws {
+        try verifyMergedProgressLimits()
         try await verifyMergedShelfLimits()
         try await verifyPortableImport()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

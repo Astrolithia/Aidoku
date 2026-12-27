@@ -122,7 +122,7 @@ nonisolated extension CommunityMacBackup {
         guard let root = try? decoder.decode(AIB.self, from: data) else { throw Failure.invalid }
         let extra = root.aidokuMac
         guard root.library.count <= maxBooks, root.manga.count <= maxBooks, root.categories.count <= maxCategories,
-              (root.history?.count ?? 0) <= 250_000, extra.positions.count <= 250_000,
+              (root.history?.count ?? 0) <= maxProgress, extra.positions.count <= maxProgress,
               extra.sourceNames.count <= maxBooks, extra.categoryIDs.count <= maxCategories else { throw Failure.tooLarge }
         var names: [String: String] = [:]
         for source in extra.sourceNames {

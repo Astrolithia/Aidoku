@@ -69,7 +69,15 @@ struct CommunityMacBackupRestore {
     }
 
     private func merge(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Summary {
-        var result = try library.applyMacBackup(books: books, categories: categories, covers: covers, adding: self.covers)
+        var result = try library.applyMacBackup(books: books, categories: categories) { works in
+            _ = try covers.backupFiles(for: works, adding: self.covers)
+            let protected = history.backupChapterIDs
+            let candidates = progress.compactMap { record -> CommunityBackupReconciliation.ChapterID? in
+                guard let protected, let id = record.chapterID, !protected.contains(id) else { return nil }
+                return id
+            }
+            try CommunityChapterProgress.validateBackupMerge(for: works, adding: candidates)
+        }
         var works = Set(library.entries.map(\.id))
         var localHistory = history.backupChapterIDs
         for (index, record) in progress.enumerated() {

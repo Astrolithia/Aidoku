@@ -74,15 +74,19 @@ enum CommunityBackupImport {
                 let state = try library.macBackupState()
                 let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
                 let actions = state.categories.upstreamActions(rows, installedSourceIDs: installed)
-                let result = try library.applyMacBackup(books: [], categories: actions, covers: covers, adding: [])
+                let result = try library.applyMacBackup(books: [], categories: actions) { _ in
+                    // Category-only changes cannot reattach progress or cover files.
+                }
                 guard result.failures.isEmpty else { throw CocoaError(.fileWriteUnknown) }
                 return result.categories + result.memberships
             case .readMarks(let plan):
                 let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
-                return try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
+                let works = try Set(library.macBackupState().entries.map(\.id))
+                return try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, works: works, in: .standard)
             case .resumePages(let plan):
                 let installed = try Set(CommunitySourceLoader.installedSources().map(\.id))
-                return try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, in: .standard)
+                let works = try Set(library.macBackupState().entries.map(\.id))
+                return try plan.apply(installedSources: installed, localHistory: history.backupChapterIDs, works: works, in: .standard)
             case .history(let plan):
                 return try history.importHistory(plan)
             }

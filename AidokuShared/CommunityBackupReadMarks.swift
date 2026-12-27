@@ -12,11 +12,14 @@ nonisolated struct CommunityBackupReadMarks: Sendable {
 
     @MainActor
     func apply(
-        installedSources: Set<String>, localHistory: Set<CommunityBackupReconciliation.ChapterID>?, in defaults: UserDefaults
+        installedSources: Set<String>, localHistory: Set<CommunityBackupReconciliation.ChapterID>?,
+        works: Set<CommunityMacBackup.Work>, in defaults: UserDefaults
     ) throws -> Int {
         guard let localHistory else { throw ImportError.localHistoryUnavailable }
+        let candidates = chapters.filter { installedSources.contains($0.work.sourceID) && !localHistory.contains($0) }
+        try CommunityChapterProgress.validateBackupMerge(for: works, adding: candidates, in: defaults)
         var added = 0
-        for chapter in chapters where installedSources.contains(chapter.work.sourceID) && !localHistory.contains(chapter) {
+        for chapter in candidates {
             let progress = CommunityChapterProgress(
                 sourceID: chapter.work.sourceID, mangaKey: chapter.work.mangaKey, chapterKey: chapter.chapterKey
             )

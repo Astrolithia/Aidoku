@@ -227,11 +227,44 @@ nonisolated struct CommunityChapterProgress {
 }
 
 extension CommunityChapterProgress {
+    /// Check the union before writing even the first mark or book. A restored work can
+    /// bring back old progress that was outside the pre-import safety snapshot.
+    nonisolated static func validateBackupMerge(
+        for works: Set<CommunityMacBackup.Work>, adding candidates: [CommunityBackupReconciliation.ChapterID],
+        in defaults: UserDefaults = .standard
+    ) throws {
+        guard !works.isEmpty else { return }
+        let limit = CommunityMacBackup.maxProgress
+        // Each exportable chapter owns at least one key. Most imports need no chapter scan.
+        let values = defaults.dictionaryRepresentation()
+        guard values.count > limit - candidates.count else { return }
+        let local = macBackupProgress(for: works, in: defaults, values: values)
+        guard local.count <= limit else { throw CommunityMacBackup.Failure.progressLimit }
+        guard candidates.count > limit - local.count else { return }
+        var known = Set(local.compactMap(\.chapterID))
+        for id in candidates {
+            try Task.checkCancellation()
+            guard works.contains(.init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey)), !known.contains(id) else { continue }
+            let state = Self(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
+            // Some saved local positions are protected even when they cannot be exported.
+            guard values[state.pageKey] == nil, values[state.textOffsetKey] == nil,
+                  values[state.completedKey] as? Bool != true,
+                  values[state.importedResumeKey] == nil || state.importedResume(in: defaults) == nil else { continue }
+            known.insert(id)
+            guard known.count <= limit else { throw CommunityMacBackup.Failure.progressLimit }
+        }
+    }
+
     nonisolated static func macBackupProgress(
         for works: Set<CommunityMacBackup.Work>, in defaults: UserDefaults = .standard
     ) -> [CommunityMacBackup.Progress] {
         guard !works.isEmpty else { return [] }
-        let values = defaults.dictionaryRepresentation()
+        return macBackupProgress(for: works, in: defaults, values: defaults.dictionaryRepresentation())
+    }
+
+    nonisolated private static func macBackupProgress(
+        for works: Set<CommunityMacBackup.Work>, in defaults: UserDefaults, values: [String: Any]
+    ) -> [CommunityMacBackup.Progress] {
         let ids = Set(values.keys.lazy.compactMap { key -> CommunityBackupReconciliation.ChapterID? in
             let supplement = [".textOffset", ".importedResume"].first(where: key.hasSuffix)
             let base = supplement.map { String(key.dropLast($0.count)) } ?? key
