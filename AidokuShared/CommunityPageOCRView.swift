@@ -46,10 +46,34 @@ struct CommunityPageOCRButton: View {
     }
 }
 
+struct CommunityPageOCRSourceContext: Sendable {
+    let workKey: String
+    let workTitle: String
+    let chapterTitle: String
+    let isPrivate: Bool
+
+    init(sourceID: String, mangaKey: String, workTitle: String, chapterTitle: String, isPrivate: Bool) {
+        self.workKey = CommunityVocabularyBook.opaqueWorkKey(sourceID: sourceID, mangaKey: mangaKey)
+        self.workTitle = workTitle
+        self.chapterTitle = chapterTitle
+        self.isPrivate = isPrivate
+    }
+
+    func vocabularySource(pageNumber: Int) -> CommunityVocabularyBook.Source {
+        CommunityVocabularyBook.Source(
+            workKey: workKey,
+            workTitle: workTitle,
+            chapterTitle: chapterTitle,
+            pageNumber: pageNumber
+        )
+    }
+}
+
 /// Own the sheet above the lazy rows and their short-lived context menus.
 struct CommunityPageOCRPresenter: ViewModifier {
     let chapter: String
     let pageIndex: Int?
+    var sourceContext: CommunityPageOCRSourceContext? = nil
     var pause: () -> Void = {}
     @State private var page: OCRPage?
 
@@ -60,13 +84,14 @@ struct CommunityPageOCRPresenter: ViewModifier {
             .onChange(of: chapter) { page = nil }
             .onChange(of: pageIndex) { page = nil }
             .sheet(item: $page) { selected in
-                OCRSheet(page: selected).id(selected.id)
+                OCRSheet(page: selected, sourceContext: sourceContext).id(selected.id)
             }
     }
 }
 
 private struct OCRSheet: View {
     let page: OCRPage
+    let sourceContext: CommunityPageOCRSourceContext?
     @Environment(\.dismiss) private var dismiss
     @State private var language = CommunityPageOCR.Language.automatic
     @State private var attempt = 0
@@ -84,11 +109,11 @@ private struct OCRSheet: View {
                     .fixedSize()
                 }
                 Divider()
-                OCRRecognition(page: page, language: language, retry: { attempt += 1 })
+                OCRRecognition(page: page, language: language, sourceContext: sourceContext, retry: { attempt += 1 })
                     .id("\(language.rawValue):\(attempt)")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
-                Label("在本机识别，不保存识别历史。竖排文字的顺序可能有误。", systemImage: "lock")
+                Label("在本机识别，不自动保存识别历史；仅在你点击「记生词」时写入本机生词本。竖排文字的顺序可能有误。", systemImage: "lock")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -121,6 +146,7 @@ private struct OCRRecognition: View {
 
     let page: OCRPage
     let language: CommunityPageOCR.Language
+    let sourceContext: CommunityPageOCRSourceContext?
     let retry: () -> Void
     @State private var result = Result.running
 
@@ -130,7 +156,12 @@ private struct OCRRecognition: View {
             case .running:
                 ProgressView("正在识别本页文字…")
             case .text(let text):
-                OCRResultText(text: text)
+                OCRResultText(
+                    text: text,
+                    pageNumber: page.number,
+                    language: language,
+                    sourceContext: sourceContext
+                )
             case .unavailable(let title, let reason):
                 ContentUnavailableView {
                     Label(title, systemImage: "text.viewfinder")
@@ -165,8 +196,14 @@ private struct OCRRecognition: View {
 
 private struct OCRResultText: View {
     let text: String
+    let pageNumber: Int
+    let language: CommunityPageOCR.Language
+    let sourceContext: CommunityPageOCRSourceContext?
+
     @State private var selection = ""
     @State private var copied = false
+    @State private var savedBanner: String?
+    @State private var vocabularyDraft: VocabularySheetItem?
     #if os(iOS)
     @State private var lookup: LookupTerm?
     private struct LookupTerm: Identifiable {
@@ -175,12 +212,28 @@ private struct OCRResultText: View {
     }
     #endif
 
+    private struct VocabularySheetItem: Identifiable {
+        let id = UUID()
+        let draft: CommunityVocabularyBook.Draft
+        let isPrivateOrigin: Bool
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("选中一段文字可复制或查词").font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Text("选中一段文字可复制、查词或加入生词本")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let savedBanner {
+                    Label(savedBanner, systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                }
+            }
             OCRSelectableText(text: text, selection: $selection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack {
+            HStack(spacing: 8) {
                 Button {
                     let value = selection.isEmpty ? text : selection
                     #if os(macOS)
@@ -194,7 +247,17 @@ private struct OCRResultText: View {
                     Label(copied ? "已复制" : (selection.isEmpty ? "复制全部" : "复制选区"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
-                .onChange(of: selection) { copied = false }
+                .onChange(of: selection) {
+                    copied = false
+                    savedBanner = nil
+                }
+
+                Button {
+                    openVocabularyEditor()
+                } label: {
+                    Label(selection.isEmpty ? "存笔记" : "记生词", systemImage: "text.badge.plus")
+                }
+
                 Spacer()
                 #if os(macOS)
                 OCRDictionaryButton(term: selection).fixedSize()
@@ -208,6 +271,41 @@ private struct OCRResultText: View {
             }
             .buttonStyle(.bordered)
         }
+        .sheet(item: $vocabularyDraft) { item in
+            CommunityVocabularyEditorSheet(
+                initialDraft: item.draft,
+                isPrivateOrigin: item.isPrivateOrigin
+            ) { saved in
+                savedBanner = saved.kind == .vocabulary ? "已加入生词本" : "已保存笔记"
+            }
+        }
+    }
+
+    private func openVocabularyEditor() {
+        let citation = sourceContext?.vocabularySource(pageNumber: pageNumber)
+        let isPrivate = sourceContext?.isPrivate ?? false
+        let languageLabel = language == .automatic ? "" : language.rawValue
+        let draft: CommunityVocabularyBook.Draft
+        if selection.isEmpty {
+            draft = CommunityVocabularyBook.Draft(
+                kind: .note,
+                term: "",
+                context: text,
+                language: languageLabel,
+                source: citation,
+                includeSource: citation != nil && !isPrivate
+            )
+        } else {
+            draft = CommunityVocabularyBook.Draft(
+                kind: .vocabulary,
+                term: selection,
+                context: CommunityVocabularyBook.extractContextLine(for: selection, in: text),
+                language: languageLabel,
+                source: citation,
+                includeSource: citation != nil && !isPrivate
+            )
+        }
+        vocabularyDraft = VocabularySheetItem(draft: draft, isPrivateOrigin: isPrivate)
     }
 }
 

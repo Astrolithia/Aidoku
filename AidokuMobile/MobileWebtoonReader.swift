@@ -179,7 +179,17 @@ struct MobileWebtoonReader: View {
                 bridgeTask?.cancel()
             }
         }
-        .modifier(CommunityPageOCRPresenter(chapter: chapter.key, pageIndex: nil) {
+        .modifier(CommunityPageOCRPresenter(
+            chapter: chapter.key,
+            pageIndex: nil,
+            sourceContext: CommunityPageOCRSourceContext(
+                sourceID: pageSource.sourceID,
+                mangaKey: manga.key,
+                workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: pageSource.sourceID),
+                chapterTitle: chapter.communityDisplayTitle,
+                isPrivate: policy.isPrivate
+            )
+        ) {
             isAutoScrolling = false
         })
     }

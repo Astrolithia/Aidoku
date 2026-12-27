@@ -80,6 +80,7 @@ struct MobileImmersiveReader: View {
     @State private var showsTools = false
     @State private var showsSettings = false
     @State private var showsChapterList = false
+    @State private var showsVocabulary = false
     @State private var edgeNotice: String?
 
     init(
@@ -184,6 +185,21 @@ struct MobileImmersiveReader: View {
         .sheet(isPresented: $showsChapterList) {
             chapterListSheet
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showsVocabulary) {
+            NavigationStack {
+                CommunityVocabularyView(
+                    scopedSource: CommunityVocabularyBook.Source(
+                        workKey: CommunityVocabularyBook.opaqueWorkKey(sourceID: activeOrigin.sourceID, mangaKey: manga.key),
+                        workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
+                        chapterTitle: activeChapter.communityDisplayTitle,
+                        pageNumber: novelText == nil ? currentIndex + 1 : nil
+                    ),
+                    isPrivateOrigin: policy.isPrivate,
+                    presentedAsSheet: true
+                )
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -343,6 +359,14 @@ struct MobileImmersiveReader: View {
                     }
                     .accessibilityLabel("保存或分享当前页")
                 }
+
+                Button {
+                    showsVocabulary = true
+                } label: {
+                    Image(systemName: "text.book.closed")
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("生词与笔记")
 
                 Button {
                     showsChapterList = true

@@ -57,6 +57,7 @@ struct MobileLibraryView: View {
     @State private var padFilter = PadFilter.all
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var showsCategoryManager = false
+    @State private var showsVocabulary = false
     @State private var bangumiEntry: CommunityLibraryEntry?
     @State private var migrationScope: CommunityMigrationScope?
     @State private var assigningEntry: CommunityLibraryEntry?
@@ -159,6 +160,11 @@ struct MobileLibraryView: View {
         }
         .sheet(isPresented: $showsCategoryManager) {
             MobileCategoryManagementView()
+        }
+        .sheet(isPresented: $showsVocabulary) {
+            NavigationStack {
+                CommunityVocabularyView(presentedAsSheet: true)
+            }
         }
         .sheet(item: $assigningEntry) { entry in
             MobileCategoryAssignmentSheet(entry: entry)
@@ -371,6 +377,9 @@ struct MobileLibraryView: View {
             Divider()
 
             CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
+            Button("生词本与阅读笔记", systemImage: "text.book.closed") {
+                showsVocabulary = true
+            }
             Button("管理分类", systemImage: "folder.badge.gearshape") {
                 showsCategoryManager = true
             }

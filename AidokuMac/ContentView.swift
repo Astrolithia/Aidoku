@@ -6,6 +6,7 @@ struct ContentView: View {
         case browse
         case search
         case history
+        case vocabulary
         case downloads
         case opds
         case settings
@@ -16,6 +17,7 @@ struct ContentView: View {
             case .browse: "浏览"
             case .search: "搜索"
             case .history: "历史"
+            case .vocabulary: "生词与笔记"
             case .downloads: "下载"
             case .opds: "OPDS"
             case .settings: "设置"
@@ -28,6 +30,7 @@ struct ContentView: View {
             case .browse: "globe"
             case .search: "magnifyingglass"
             case .history: "clock"
+            case .vocabulary: "text.book.closed"
             case .downloads: "arrow.down.circle"
             case .opds: "externaldrive.connected.to.line.below"
             case .settings: "gearshape"
@@ -84,6 +87,7 @@ struct ContentView: View {
                 Section("资料库") {
                     sidebarRow(.library)
                     sidebarRow(.history)
+                    sidebarRow(.vocabulary)
                     sidebarRow(.downloads)
                 }
                 Section("来源") {
@@ -109,6 +113,8 @@ struct ContentView: View {
                 CommunityGlobalSearchView()
             case .history:
                 CommunityHistoryView()
+            case .vocabulary:
+                CommunityVocabularyView()
             case .downloads:
                 CommunityDownloadsView()
             case .opds:

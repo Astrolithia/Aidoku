@@ -193,7 +193,17 @@ struct MobileMangaPagedReader: View {
                 updatePreload(for: spread)
             }
         }
-        .modifier(CommunityPageOCRPresenter(chapter: chapter.key, pageIndex: currentIndex))
+        .modifier(CommunityPageOCRPresenter(
+            chapter: chapter.key,
+            pageIndex: currentIndex,
+            sourceContext: CommunityPageOCRSourceContext(
+                sourceID: pageSource.sourceID,
+                mangaKey: manga.key,
+                workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: pageSource.sourceID),
+                chapterTitle: chapter.communityDisplayTitle,
+                isPrivate: policy.isPrivate
+            )
+        ))
     }
 
     @ViewBuilder

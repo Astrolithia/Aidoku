@@ -162,6 +162,7 @@ struct CommunityPageView: View {
     @GestureState private var isDraggingPage = false
     @State private var webtoonVisibleRange: ClosedRange<Int>?
     @State private var spreadRetry = 0
+    @State private var showsVocabulary = false
     @State private var status = "正在加载章节…"
 
     init(
@@ -344,9 +345,34 @@ struct CommunityPageView: View {
         ))
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
-        .modifier(CommunityPageOCRPresenter(chapter: chapter.key, pageIndex: readingMode == .webtoon ? nil : pageIndex) {
+        .modifier(CommunityPageOCRPresenter(
+            chapter: chapter.key,
+            pageIndex: readingMode == .webtoon ? nil : pageIndex,
+            sourceContext: CommunityPageOCRSourceContext(
+                sourceID: origin.sourceID,
+                mangaKey: manga.key,
+                workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID),
+                chapterTitle: chapter.communityDisplayTitle,
+                isPrivate: policy.isPrivate
+            )
+        ) {
             isAutoScrolling = false
         })
+        .sheet(isPresented: $showsVocabulary) {
+            NavigationStack {
+                CommunityVocabularyView(
+                    scopedSource: CommunityVocabularyBook.Source(
+                        workKey: CommunityVocabularyBook.opaqueWorkKey(sourceID: origin.sourceID, mangaKey: manga.key),
+                        workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID),
+                        chapterTitle: chapter.communityDisplayTitle,
+                        pageNumber: novel == nil ? pageIndex.map { $0 + 1 } : nil
+                    ),
+                    isPrivateOrigin: policy.isPrivate,
+                    presentedAsSheet: true
+                )
+            }
+            .frame(minWidth: 500, idealWidth: 560, minHeight: 460, idealHeight: 620)
+        }
         .environment(\.mangaEnhancement, enhancement)
         .onChange(of: enhancement) { pageDrag = nil }
         .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
@@ -454,7 +480,7 @@ struct CommunityPageView: View {
                 readerButton("退出阅读", systemImage: "xmark", action: onBack)
                 if !isLocal { chapterMenu }
             }
-            .frame(width: 80, alignment: .leading)
+            .frame(minWidth: 112, alignment: .leading)
 
             if policy.isPrivate { Label("无痕", systemImage: "eye.slash").font(.caption.bold()) }
             chapterHeading
@@ -463,6 +489,10 @@ struct CommunityPageView: View {
                 .allowsHitTesting(false)
 
             HStack(spacing: 6) {
+                readerButton("生词与笔记", systemImage: "text.book.closed") {
+                    isAutoScrolling = false
+                    showsVocabulary = true
+                }
                 if novel == nil { imageReaderSettings } else { novelReaderSettings }
                 if case .local(let local) = origin {
                     if !local.document.managed, local.shelfID.map(localShelf.contains) != true, pageIndex != nil {
@@ -475,7 +505,7 @@ struct CommunityPageView: View {
                     readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
                 }
             }
-            .frame(width: 80, alignment: .trailing)
+            .frame(minWidth: 112, alignment: .trailing)
         }
         .foregroundStyle(novel == nil ? Color.primary : Color(nsColor: novelPreferences.theme.inkColor))
     }

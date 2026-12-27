@@ -92,6 +92,7 @@ struct MobileRootView: View {
     private enum PadDestination: Hashable {
         case main(Destination)
         case shelf(MobileLibraryView.SmartScope)
+        case vocabulary
 
         var isCategory: Bool {
             if case .shelf(.category) = self { return true }
@@ -99,6 +100,7 @@ struct MobileRootView: View {
         }
 
         var isShortcut: Bool {
+            if case .vocabulary = self { return true }
             if case .shelf = self { return !isCategory }
             return false
         }
@@ -117,6 +119,9 @@ struct MobileRootView: View {
                 TabSection("快捷访问") {
                     Tab("阅读历史", systemImage: "clock", value: PadDestination.shelf(.history)) {
                         NavigationStack { MobileLibraryView(initialScope: .history) }
+                    }
+                    Tab("生词与笔记", systemImage: "text.book.closed", value: PadDestination.vocabulary) {
+                        NavigationStack { CommunityVocabularyView() }
                     }
                     Tab("本地书架", systemImage: "folder", value: PadDestination.shelf(.local)) {
                         NavigationStack { MobileLibraryView(initialScope: .local) }
@@ -204,6 +209,7 @@ private struct MobileSettingsView: View {
 
     @ObservedObject private var sync = WebDAVSync.shared
     @ObservedObject private var backups = CommunityLocalBackups.shared
+    @ObservedObject private var vocabulary = CommunityVocabularyStore.shared
     private var mangaPrefs = CommunityMangaPreferences()
 
     @State private var measuredDownloadBytes: Int64 = 0
@@ -268,6 +274,15 @@ private struct MobileSettingsView: View {
                     MobileReaderSettingsView(scope: .global)
                         .navigationTitle("漫画与小说排版").navigationBarTitleDisplayMode(.inline)
                 } label: { Label("阅读与排版", systemImage: "book.pages") }
+                NavigationLink {
+                    CommunityVocabularyView()
+                } label: {
+                    LabeledContent {
+                        Text("\(vocabulary.book.entries.count) 条")
+                    } label: {
+                        Label("生词本与阅读笔记", systemImage: "text.book.closed")
+                    }
+                }
             }
             Section {
                 NavigationLink { WebDAVSettingsView() } label: {
@@ -572,6 +587,29 @@ private struct MobileSettingsView: View {
                 .tint(Color.accentColor)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+
+                Divider()
+                    .padding(.leading, 16)
+
+                NavigationLink {
+                    CommunityVocabularyView()
+                        .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    HStack {
+                        Label("生词本与阅读笔记", systemImage: "text.book.closed")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(vocabulary.book.entries.count) 条")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
                 Divider()
                     .padding(.leading, 16)
