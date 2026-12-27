@@ -191,6 +191,7 @@ struct MobileReaderSettingsView: View {
                 }
 
                 if showsMangaSettings {
+                    if case .global = scope { CommunityImageDefaultsSection() }
                     Section("漫画阅读") {
                         Picker("默认阅读方式", selection: manga.$mode) {
                             ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
@@ -491,6 +492,7 @@ struct MobileReaderSettingsView: View {
 }
 
 private struct MobileMangaOverrideSection: View {
+    private var defaults = CommunityMangaPreferences()
     private var overrides: CommunityMangaOverrides
 
     init(sourceID: String, mangaKey: String) {
@@ -518,6 +520,13 @@ private struct MobileMangaOverrideSection: View {
             }
         } header: {
             Text("当前作品独立设置")
+        }
+        Section {
+            overrides.imageSettings(defaults: defaults)
+        } header: {
+            Text("本作品图像增强")
+        } footer: {
+            Text("只改变阅读画面。条漫保留原始边距，保存与分享不应用增强。")
         }
     }
 }

@@ -137,6 +137,7 @@ struct MobileImmersiveReader: View {
         .modifier(DAVReaderTrigger(policy: policy))
         .preferredColorScheme(effectiveColorScheme(for: mode))
         .environment(\.colorScheme, effectiveColorScheme(for: mode))
+        .environment(\.mangaEnhancement, overrides.enhancement ?? mangaPrefs.enhancement)
         .statusBarHidden(!showsTools)
         .persistentSystemOverlays(showsTools ? .automatic : .hidden)
         .task(id: activeChapter.key) {

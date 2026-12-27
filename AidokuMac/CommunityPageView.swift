@@ -7,6 +7,7 @@ struct CommunityPageView: View {
         let pages: ClosedRange<Int>
         let retry: Int
         let rotations: [Int: CommunityPageRotation]
+        let enhancement: CommunityImageEnhancement
     }
 
     private struct DisplayedSpread {
@@ -17,7 +18,15 @@ struct CommunityPageView: View {
         var rotations: [Int: CommunityPageRotation] = [:]
         var orientedImages: [Int: NSImage] = [:]
 
+        var enhancement = CommunityImageEnhancement()
+        var enhancedImages: [Int: NSImage] = [:]
+
         func presentedPage(at index: Int) -> Result<CommunityReaderPage, Error>? {
+            if let image = enhancedImages[index] { return .success(.image(image)) }
+            return exportPage(at: index)
+        }
+
+        func exportPage(at index: Int) -> Result<CommunityReaderPage, Error>? {
             if let image = orientedImages[index] { return .success(.image(image)) }
             return content[index]
         }
@@ -228,6 +237,7 @@ struct CommunityPageView: View {
         guard preferredReadingMode == .automatic else { return preferredReadingMode }
         return detectedReadingMode == .webtoon ? .webtoon : .rightToLeft
     }
+    private var enhancement: CommunityImageEnhancement { overrides.enhancement ?? defaults.enhancement }
     private var pagedLayout: CommunityMangaPreferences.PagedLayout { overrides.layout ?? defaults.layout }
     private var firstPageAlone: Bool { overrides.firstPageAlone ?? defaults.firstPageAlone }
     private var mangaPaperColor: Color { defaults.background.color(following: systemColorScheme) }
@@ -334,6 +344,8 @@ struct CommunityPageView: View {
         ))
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
+        .environment(\.mangaEnhancement, enhancement)
+        .onChange(of: enhancement) { pageDrag = nil }
         .environment(\.colorScheme, novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme)
         .alert("本地书库", isPresented: Binding(get: { localShelfError != nil }, set: { if !$0 { localShelfError = nil } })) {
             Button("好") { localShelfError = nil }
@@ -568,6 +580,9 @@ struct CommunityPageView: View {
                     Text("关").tag(Optional(false))
                 }
             }
+            Menu("本作品图像增强", systemImage: "slider.horizontal.3") {
+                overrides.imageSettings(defaults: defaults)
+            }
             if !overrides.isEmpty {
                 Divider()
                 Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
@@ -793,7 +808,7 @@ struct CommunityPageView: View {
     }
 
     private func pagedContent(_ indices: ClosedRange<Int>, pairPages: Bool) -> some View {
-        let request = SpreadRequest(pages: indices, retry: spreadRetry, rotations: rotations(in: indices))
+        let request = SpreadRequest(pages: indices, retry: spreadRetry, rotations: rotations(in: indices), enhancement: enhancement)
         return GeometryReader { viewport in
             if let displayedSpread, displayedSpread.indices == indices {
                 spreadPages(displayedSpread, pairPages: pairPages, interactive: true)
@@ -912,7 +927,9 @@ struct CommunityPageView: View {
                         CommunityZoomableImage(image: image, zoom: zoomBinding(for: index), alignment: side, onClick: onClick)
                             .frame(width: width, height: geometry.size.height)
                             .contextMenu {
-                                CommunitySavePageImageButton(image: image, pageNumber: index + 1)
+                                if case .success(.image(let original))? = displayed.exportPage(at: index) {
+                                    CommunitySavePageImageButton(image: original, pageNumber: index + 1)
+                                }
                                 Divider()
                                 rotationMenu(for: index)
                                 if pairPages {
@@ -1257,6 +1274,7 @@ struct CommunityPageView: View {
         indices: ClosedRange<Int>, content: [Int: Result<CommunityReaderPage, Error>],
         rotations: [Int: CommunityPageRotation], reusing previous: DisplayedSpread? = nil
     ) async -> DisplayedSpread {
+        let recipe = enhancement
         var images: [Int: NSImage] = [:]
         for (index, rotation) in rotations {
             guard !Task.isCancelled else { break }
@@ -1271,14 +1289,27 @@ struct CommunityPageView: View {
             let size = rotation.swapsAxes ? NSSize(width: original.size.height, height: original.size.width) : original.size
             images[index] = NSImage(cgImage: pixels, size: size)
         }
-        return .init(indices: indices, content: content, rotations: rotations, orientedImages: images)
+        var result = DisplayedSpread(indices: indices, content: content, rotations: rotations,
+                                     orientedImages: images, enhancement: recipe)
+        guard recipe != .init() else { return result }
+        for index in indices {
+            guard !Task.isCancelled, case .success(.image(let source))? = result.exportPage(at: index) else { continue }
+            if let previous, previous.enhancement == recipe,
+               case .success(.image(let prior))? = previous.exportPage(at: index), prior === source {
+                result.enhancedImages[index] = previous.enhancedImages[index]
+            } else {
+                let output = await recipe.apply(to: source)
+                if output !== source { result.enhancedImages[index] = output }
+            }
+        }
+        return result
     }
 
     private func showSpread(_ request: SpreadRequest, pairPages: Bool) async {
         let indices = request.pages
         guard !Task.isCancelled, readingMode != .webtoon else { return }
         if let current = displayedSpread, current.indices == indices {
-            if current.rotations != request.rotations {
+            if current.rotations != request.rotations || current.enhancement != request.enhancement {
                 let presentation = await presentedSpread(indices: indices, content: current.content,
                                                          rotations: request.rotations, reusing: current)
                 guard !Task.isCancelled, displayedSpread?.id == current.id, let pageIndex, indices.contains(pageIndex),

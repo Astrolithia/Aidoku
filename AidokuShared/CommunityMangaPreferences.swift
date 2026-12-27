@@ -57,6 +57,7 @@ struct CommunityMangaPreferences: DynamicProperty {
     }
 
     // Keep explicit saved modes. Readers without a saved choice get automatic detection.
+    @AppStorage("reader.community.enhancement") var enhancement = CommunityImageEnhancement()
     @AppStorage("reader.community.direction") var mode = ReadingMode.automatic
     @AppStorage("reader.community.mangaBackground") var background = ReadingBackground.system
     @AppStorage("reader.community.pagedLayout") var layout = PagedLayout.single
@@ -71,6 +72,7 @@ struct CommunityMangaOverrides: DynamicProperty {
     @AppStorage var mode: CommunityMangaPreferences.ReadingMode?
     @AppStorage var layout: CommunityMangaPreferences.PagedLayout?
     @AppStorage var firstPageAlone: Bool?
+    @AppStorage var enhancement: CommunityImageEnhancement?
 
     init(sourceID: String, mangaKey: String) {
         // Applied to this title across chapters and across online/offline entry points.
@@ -80,14 +82,23 @@ struct CommunityMangaOverrides: DynamicProperty {
         _mode = AppStorage("\(prefix).mode")
         _layout = AppStorage("\(prefix).layout")
         _firstPageAlone = AppStorage("\(prefix).firstPageAlone")
+        _enhancement = AppStorage("\(prefix).enhancement")
     }
 
-    var isEmpty: Bool { mode == nil && layout == nil && firstPageAlone == nil }
+    var isEmpty: Bool { mode == nil && layout == nil && firstPageAlone == nil && enhancement == nil }
+
+    func imageSettings(defaults: CommunityMangaPreferences) -> some View {
+        CommunityImageControls(
+            settings: Binding(get: { enhancement ?? defaults.enhancement }, set: { enhancement = $0 }),
+            resetOverride: { enhancement = nil }, isOverride: enhancement != nil
+        )
+    }
 
     func reset() {
         mode = nil
         layout = nil
         firstPageAlone = nil
+        enhancement = nil
     }
 }
 

@@ -170,6 +170,8 @@ struct CommunityReadingSettingsView: View {
                 Text("这些是全局默认值。阅读器里单独设过的作品会保留自己的设置。")
             }
 
+            CommunityImageDefaultsSection()
+
             Section {
                 Toggle("两侧留白（Pillarbox）", isOn: webtoon.$pillarbox)
                 if webtoon.pillarbox {

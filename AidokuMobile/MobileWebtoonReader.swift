@@ -188,9 +188,9 @@ struct MobileWebtoonReader: View {
 
         Group {
             if let image = images[index] {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                CommunityStripImage(original: image) { displayed in
+                    Image(uiImage: displayed).resizable().scaledToFit()
+                }
                     .frame(width: width)
                     .contextMenu {
                         Button("保存图片", systemImage: "square.and.arrow.down") {

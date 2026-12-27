@@ -1,6 +1,6 @@
 # Shiori · 栞
 
-[下载 Shiori（iPhone / Mac）](https://github.com/Astrolithia/Aidoku/releases/latest) · [版本与构建](docs/mac-dmg.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md) · [Bangumi 追踪](docs/bangumi.md)
+[下载 Shiori（iPhone / Mac）](https://github.com/Astrolithia/Aidoku/releases/latest) · [版本与构建](docs/mac-dmg.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md) · [Bangumi 追踪](docs/bangumi.md) · [漫画图像增强](docs/image-enhancement.md)
 
 Shiori 是本分支的独立阅读器，原名 Aidoku+（iPhone）和 AidokuMac（Mac）。升级请保留旧数据，iPhone 使用原签名身份和应用标识覆盖安装，不要先卸载。下方的原版 Aidoku 截图、TestFlight 和 AltStore 链接不适用于 Shiori。
 

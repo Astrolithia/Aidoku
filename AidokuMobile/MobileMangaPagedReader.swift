@@ -86,6 +86,8 @@ struct MobileMangaPagedReader: View {
     let onPreviousChapter: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.mangaEnhancement) private var enhancement
+    @State private var enhancedPages: [Int: Presentation] = [:]
     @State private var loadedImages: [Int: UIImage] = [:]
     @State private var orientedImages: [Int: UIImage] = [:]
     @State private var loadErrors: [Int: String] = [:]
@@ -114,7 +116,7 @@ struct MobileMangaPagedReader: View {
             let ready = spread.allSatisfy { loadedImages[$0] != nil }
             let displayed = ready && turn == nil ? spread : nil
             let preview = curl.map { self.spread(containing: $0.to, pairPages: pairPages, preview: true) }
-            let previewKey = preview.map { LoadKey(spread: $0, retry: retryNonce, rotations: spreadRotations($0)) }
+            let previewKey = preview.map { LoadKey(spread: $0, retry: retryNonce, rotations: spreadRotations($0), enhancement: enhancement) }
             let canCurl = animationStyle == .pageFlip && ready && turn == nil
 
             HStack(spacing: 4) {
@@ -173,7 +175,7 @@ struct MobileMangaPagedReader: View {
             .onChange(of: displayed, initial: true) { _, visible in
                 if let visible { recordProgress(for: visible) }
             }
-            .task(id: LoadKey(spread: spread, retry: retryNonce, rotations: spreadRotations(spread))) {
+            .task(id: LoadKey(spread: spread, retry: retryNonce, rotations: spreadRotations(spread), enhancement: enhancement)) {
                 await loadSpread(spread)
             }
             .onChange(of: turn) { if turn == nil { swipeOffset = 0 } }
@@ -199,7 +201,7 @@ struct MobileMangaPagedReader: View {
             let turn = rotations[index] ?? .original
             MobileZoomablePageView(
                 pageID: "\(chapter.key)-\(index)-\(turn.rawValue)",
-                image: image,
+                image: displayedImage(image, at: index),
                 onTap: onTap,
                 onZoomChange: { zoomed in
                     if zoomed { zoomedPages.insert(index); swipeOffset = 0 }
@@ -301,7 +303,7 @@ struct MobileMangaPagedReader: View {
         HStack(spacing: 4) {
             ForEach(rightToLeft ? Array(old.reversed()) : Array(old), id: \.self) { index in
                 if let image = orientedImages[index] ?? loadedImages[index] {
-                    Image(uiImage: image).resizable().scaledToFit()
+                    Image(uiImage: displayedImage(image, at: index)).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -343,12 +345,13 @@ struct MobileMangaPagedReader: View {
         guard !Task.isCancelled else { return }
         for index in spread {
             guard (0..<pageCount).contains(index) else { continue }
-            if loadedImages[index] == nil {
+            var decoded = loadedImages[index]
+            if decoded == nil {
                 do {
                     let loaded = try await pageSource.loadPage(at: index, chapterKey: chapter.key, preloader: preloader)
                     try Task.checkCancellation()
                     if case .image(let image) = loaded {
-                        loadedImages[index] = image
+                        decoded = image
                         loadErrors[index] = nil
                     } else {
                         loadErrors[index] = "该页面不是图片格式。"
@@ -359,17 +362,26 @@ struct MobileMangaPagedReader: View {
                 }
             }
 
-            guard let base = loadedImages[index] else { continue }
+            guard let base = decoded else { continue }
             if CommunityMangaLayoutRules.isWidePage(base.pixelSize) {
                 if preview { previewSingles.insert(index) } else { widePages.insert(index) }
             }
             let rotation = rotations[index] ?? .original
-            if rotation == .original {
-                orientedImages.removeValue(forKey: index)
-            } else if let cg = base.cgImageRepresentation, let rotatedCG = await rotation.pixels(from: cg) {
-                guard !Task.isCancelled else { return }
-                orientedImages[index] = UIImage(cgImage: rotatedCG)
+            if let ready = enhancedPages[index], ready.matches(base, rotation, enhancement) { continue }
+            var oriented: UIImage?
+            if rotation != .original, let cg = base.cgImageRepresentation, let rotatedCG = await rotation.pixels(from: cg) {
+                oriented = UIImage(cgImage: rotatedCG)
             }
+            var presentation: Presentation?
+            if enhancement != .init() {
+                let output = await enhancement.apply(to: oriented ?? base)
+                presentation = Presentation(base: base, rotation: rotation, recipe: enhancement, image: output)
+            }
+            guard !Task.isCancelled else { return }
+            // Publish the decoded page and its presentation together, including curl previews.
+            loadedImages[index] = base
+            orientedImages[index] = oriented
+            enhancedPages[index] = presentation
         }
 
         guard !preview, !Task.isCancelled else { return }
@@ -381,6 +393,7 @@ struct MobileMangaPagedReader: View {
         loadErrors = loadErrors.filter { keep.contains($0.key) }
         loadedImages = loadedImages.filter { keep.contains($0.key) }
         orientedImages = orientedImages.filter { keep.contains($0.key) }
+        enhancedPages = enhancedPages.filter { keep.contains($0.key) && $0.value.recipe == enhancement }
     }
 
     private func updatePreload(for spread: ClosedRange<Int>) {
@@ -399,9 +412,27 @@ struct MobileMangaPagedReader: View {
         policy.record { pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapter: chapter, policy: policy) }
     }
 
+    private struct Presentation {
+        let base: UIImage
+        let rotation: CommunityPageRotation
+        let recipe: CommunityImageEnhancement
+        let image: UIImage
+
+        func matches(_ original: UIImage, _ turn: CommunityPageRotation, _ settings: CommunityImageEnhancement) -> Bool {
+            base === original && rotation == turn && recipe == settings
+        }
+    }
+
+    private func displayedImage(_ source: UIImage, at index: Int) -> UIImage {
+        guard let page = enhancedPages[index], let base = loadedImages[index],
+              page.matches(base, rotations[index] ?? .original, enhancement) else { return source }
+        return page.image
+    }
+
     private struct LoadKey: Equatable {
         let spread: ClosedRange<Int>
         let retry: Int
         let rotations: [Int: CommunityPageRotation]
+        let enhancement: CommunityImageEnhancement
     }
 }
