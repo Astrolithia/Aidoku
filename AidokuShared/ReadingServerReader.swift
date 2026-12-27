@@ -1,13 +1,13 @@
 import SwiftUI
 
-struct KomgaReader: View {
-    let client: KomgaClient
-    let series: KomgaClient.Series
-    let book: KomgaClient.Book
+struct ReadingServerReader: View {
+    let client: ReadingServerClient
+    let series: ReadingServerClient.Series
+    let book: ReadingServerClient.Book
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var writer = KomgaProgressWriter()
+    @StateObject private var writer = ReadingServerProgressWriter()
     @State private var policy = CommunityReadingPolicy()
-    @State private var current: KomgaClient.Book?
+    @State private var current: ReadingServerClient.Book?
     @State private var image: ReaderPlatformImage?
     @State private var page = 1
     @State private var displayedPage: Int?
@@ -94,7 +94,7 @@ struct KomgaReader: View {
             Button("退出", role: .destructive) { dismiss() }
         }
         .modifier(CommunityPageOCRPresenter(chapter: book.id, pageIndex: page, sourceContext: .init(
-            sourceID: "komga:" + client.root.absoluteString, mangaKey: series.id, workTitle: series.title,
+            sourceID: client.service.identifier + ":" + client.root.absoluteString, mangaKey: series.id, workTitle: series.title,
             chapterTitle: book.title, isPrivate: policy.isPrivate
         )))
         .task(id: "\(page):\(revision)") { await load() }
@@ -107,9 +107,9 @@ struct KomgaReader: View {
         offset = .zero
         do {
             if current == nil {
-                let latest = try await client.book(book.id)
+                let latest = try await client.refresh(book)
                 try Task.checkCancellation()
-                guard latest.readable else { throw KomgaClient.Failure.unavailable }
+                guard latest.readable else { throw ReadingServerClient.Failure.unavailable }
                 current = latest
                 rightToLeft = series.metadata.readingDirection == "RIGHT_TO_LEFT"
                 if page != latest.startPage {
@@ -122,7 +122,7 @@ struct KomgaReader: View {
             let data = try await client.image(book.id, page: requested)
             try Task.checkCancellation()
             guard requested == page else { return }
-            guard let decoded = ReaderPlatformImage(imageData: data) else { throw KomgaClient.Failure.invalid }
+            guard let decoded = ReaderPlatformImage(imageData: data) else { throw ReadingServerClient.Failure.invalid }
             let opening = displayedPage == nil
             image = decoded
             displayedPage = requested

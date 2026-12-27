@@ -1,15 +1,21 @@
 import SwiftUI
 
-struct KomgaView: View {
-    private let store = KomgaAccountStore()
+struct ReadingServerView: View {
+    let service: ReadingServer
+    private let store: ReadingServerAccountStore
+
+    init(service: ReadingServer) {
+        self.service = service
+        store = ReadingServerAccountStore(service: service)
+    }
     @State private var address = ""
     @State private var email = ""
     @State private var secret = ""
     @State private var apiKey = true
     @State private var remember = false
-    @State private var saved: KomgaClient.Account?
-    @State private var client: KomgaClient?
-    @State private var libraries: [KomgaClient.Library] = []
+    @State private var saved: ReadingServerClient.Account?
+    @State private var client: ReadingServerClient?
+    @State private var libraries: [ReadingServerClient.Library] = []
     @State private var busy = false
     @State private var error: String?
     @State private var loaded = false
@@ -22,7 +28,7 @@ struct KomgaView: View {
                         if libraries.isEmpty { Text("此账户没有可访问的书库").foregroundStyle(.secondary) }
                         ForEach(libraries) { library in
                             NavigationLink {
-                                KomgaSeriesView(client: client, library: library)
+                                ReadingServerSeriesView(client: client, library: library)
                             } label: {
                                 Label(library.name, systemImage: "books.vertical")
                             }
@@ -56,22 +62,24 @@ struct KomgaView: View {
                         }
                     }
                     Section {
-                        TextField("服务器地址", text: $address, prompt: Text("https://example.org/komga"))
+                        TextField("服务器地址", text: $address, prompt: Text("https://example.org/\(service.identifier)"))
                             #if os(iOS)
                             .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
-                        Picker("登录方式", selection: $apiKey) {
-                            Text("API 密钥").tag(true)
-                            Text("邮箱与密码").tag(false)
+                        if service == .komga {
+                            Picker("登录方式", selection: $apiKey) {
+                                Text("API 密钥").tag(true)
+                                Text("邮箱与密码").tag(false)
+                            }
+                            .onChange(of: apiKey) { secret = "" }
                         }
-                        .onChange(of: apiKey) { secret = "" }
                         if !apiKey {
                             TextField("邮箱", text: $email)
                                 #if os(iOS)
                                 .keyboardType(.emailAddress).textInputAutocapitalization(.never)
                                 #endif
                         }
-                        SecureField(apiKey ? "API 密钥" : "密码", text: $secret)
+                        SecureField(service == .kavita ? "Auth Key（认证密钥）" : (apiKey ? "API 密钥" : "密码"), text: $secret)
                         Toggle(saved == nil ? "用钥匙串记住连接" : "用此连接替换钥匙串中的记录", isOn: $remember)
                         Button("登录并浏览", systemImage: "arrow.right.circle") {
                             connect(.init(address: address.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -80,9 +88,13 @@ struct KomgaView: View {
                         }
                         .disabled(address.isEmpty || secret.isEmpty || (!apiKey && email.isEmpty))
                     } header: {
-                        Text("连接 Komga")
+                        Text("连接 \(service.rawValue)")
                     } footer: {
-                        Text("填写 HTTPS 根地址，可包含反向代理路径。仅本机回环地址支持 HTTP。API 密钥可在 Komga 的账户设置中创建。")
+                        if service == .kavita {
+                            Text("请填写 HTTPS 根地址，在 Kavita 用户设置中为 Shiori 单独创建 Auth Key。读图接口要求在请求网址中携带密钥，请确认代理日志已隐藏查询参数。")
+                        } else {
+                            Text("填写 HTTPS 根地址，可包含反向代理路径。仅本机回环地址支持 HTTP。API 密钥可在 Komga 的账户设置中创建。")
+                        }
                     }
                     if busy { ProgressView() }
                     if let error { Text(error).foregroundStyle(.red) }
@@ -92,7 +104,7 @@ struct KomgaView: View {
                 .disabled(busy)
             }
         }
-        .navigationTitle("Komga")
+        .navigationTitle(service.rawValue)
         .task {
             guard !loaded else { return }
             busy = true
@@ -102,13 +114,13 @@ struct KomgaView: View {
         }
     }
 
-    private func connect(_ account: KomgaClient.Account, save: Bool) {
+    private func connect(_ account: ReadingServerClient.Account, save: Bool) {
         busy = true
         error = nil
         Task {
             defer { busy = false }
             do {
-                let connection = try KomgaClient(account: account)
+                let connection = try ReadingServerClient(service: service, account: account)
                 let result = try await connection.libraries()
                 if save {
                     try await store.save(account)
@@ -123,12 +135,12 @@ struct KomgaView: View {
     }
 }
 
-private struct KomgaSeriesView: View {
-    let client: KomgaClient
-    let library: KomgaClient.Library
+private struct ReadingServerSeriesView: View {
+    let client: ReadingServerClient
+    let library: ReadingServerClient.Library
     @State private var search = ""
     @State private var page = 0
-    @State private var results: KomgaClient.Page<KomgaClient.Series>?
+    @State private var results: ReadingServerClient.Page<ReadingServerClient.Series>?
     @State private var error: String?
     @State private var retry = 0
 
@@ -141,12 +153,12 @@ private struct KomgaSeriesView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 154, maximum: 250), spacing: 20)], spacing: 20) {
                         ForEach(results.content) { series in
                             NavigationLink {
-                                KomgaBooksView(client: client, series: series)
+                                ReadingServerBooksView(client: client, series: series)
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
-                                    KomgaCover(client: client, id: series.id)
+                                    ReadingServerCover(client: client, id: series.id)
                                     Text(series.title).font(.headline).lineLimit(2, reservesSpace: true)
-                                    Text("已读 \(series.booksReadCount ?? 0) / \(series.booksCount)")
+                                    Text(series.pageSummary ?? "已读 \(series.booksReadCount ?? 0) / \(series.booksCount)")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -154,7 +166,7 @@ private struct KomgaSeriesView: View {
                         }
                     }
                 }
-                KomgaPagination(page: $page, last: results.last)
+                ReadingServerPagination(page: $page, last: results.last)
             } else if let error {
                 Text(error).foregroundStyle(.secondary)
                 Button("重试") { retry += 1 }
@@ -179,8 +191,8 @@ private struct KomgaSeriesView: View {
     }
 }
 
-private struct KomgaCover: View {
-    let client: KomgaClient
+private struct ReadingServerCover: View {
+    let client: ReadingServerClient
     let id: String
     @State private var image: ReaderPlatformImage?
 
@@ -198,7 +210,7 @@ private struct KomgaCover: View {
     }
 }
 
-private struct KomgaPagination: View {
+private struct ReadingServerPagination: View {
     @Binding var page: Int
     let last: Bool
 
@@ -216,14 +228,14 @@ private struct KomgaPagination: View {
     }
 }
 
-private struct KomgaBooksView: View {
-    let client: KomgaClient
-    let series: KomgaClient.Series
+private struct ReadingServerBooksView: View {
+    let client: ReadingServerClient
+    let series: ReadingServerClient.Series
     @State private var page = 0
-    @State private var results: KomgaClient.Page<KomgaClient.Book>?
+    @State private var results: ReadingServerClient.Page<ReadingServerClient.Book>?
     @State private var error: String?
     @State private var revision = 0
-    @State private var selected: KomgaClient.Book?
+    @State private var selected: ReadingServerClient.Book?
 
     var body: some View {
         List {
@@ -246,7 +258,7 @@ private struct KomgaBooksView: View {
                     .buttonStyle(.plain)
                     .disabled(!book.readable)
                 }
-                KomgaPagination(page: $page, last: results.last)
+                ReadingServerPagination(page: $page, last: results.last)
             } else if let error {
                 Text(error).foregroundStyle(.secondary)
                 Button("重试") { revision += 1 }
@@ -268,11 +280,11 @@ private struct KomgaBooksView: View {
         }
         #if os(macOS)
         .sheet(item: $selected, onDismiss: { revision += 1 }) { book in
-            KomgaReader(client: client, series: series, book: book)
+            ReadingServerReader(client: client, series: series, book: book)
         }
         #else
         .fullScreenCover(item: $selected, onDismiss: { revision += 1 }) { book in
-            KomgaReader(client: client, series: series, book: book)
+            ReadingServerReader(client: client, series: series, book: book)
         }
         #endif
     }

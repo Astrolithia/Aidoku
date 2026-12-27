@@ -1,25 +1,33 @@
 import Foundation
 
-private nonisolated final class KomgaTransport: NSObject, URLSessionTaskDelegate {
+private nonisolated final class ReadingServerTransport: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
 }
 
-nonisolated struct KomgaClient: Sendable {
+nonisolated enum ReadingServer: String, Sendable {
+    case komga = "Komga"
+    case kavita = "Kavita"
+
+    var identifier: String { rawValue.lowercased() }
+    var keychainService: String { CommunityAppIdentity.bundleIdentifier + "." + identifier + ".v1" }
+}
+
+nonisolated struct ReadingServerClient: Sendable {
     enum Failure: LocalizedError {
         case address, insecure, login, access, redirect, connection, invalid, unavailable
 
         var errorDescription: String? {
             switch self {
-            case .address: "请填写完整的 Komga 根地址，不要包含账号、密码、查询参数或片段。"
+            case .address: "请填写完整的服务器根地址，不要包含账号、密码、查询参数或片段。"
             case .insecure: "请使用 HTTPS。仅本机回环地址可使用 HTTP。"
             case .login: "认证失败，请检查邮箱和密码或 API 密钥。"
             case .access: "当前账户没有访问权限。"
             case .redirect: "为保护凭据，未跟随重定向。请填写最终的服务器地址。"
-            case .connection: "无法连接 Komga，请检查地址、网络和证书。"
-            case .invalid: "服务器返回了无法识别的数据，请确认地址和 Komga 版本。"
+            case .connection: "无法连接阅读服务器，请检查地址、网络和证书。"
+            case .invalid: "服务器返回了无法识别的数据，请确认地址和服务器版本。"
             case .unavailable: "服务器暂时无法提供此内容，请稍后重试。"
             }
         }
@@ -65,6 +73,7 @@ nonisolated struct KomgaClient: Sendable {
         let metadata: Metadata
         let booksCount: Int
         let booksReadCount: Int?
+        var pageSummary: String? = nil
         var title: String { metadata.displayTitle(fallback: name) }
     }
 
@@ -83,7 +92,8 @@ nonisolated struct KomgaClient: Sendable {
         let name: String
         let metadata: Metadata
         let media: Media
-        let readProgress: Progress?
+        var readProgress: Progress?
+        var kavita: KavitaChapterReference? = nil
         var title: String { metadata.displayTitle(fallback: name) }
         var readable: Bool {
             media.status == "READY" && media.pagesCount > 0 &&
@@ -105,11 +115,14 @@ nonisolated struct KomgaClient: Sendable {
         let number: Int
     }
 
+    let service: ReadingServer
     private let account: Account
     let root: URL
     private let session: URLSession
 
-    init(account: Account) throws {
+    init(service: ReadingServer = .komga, account: Account) throws {
+        guard service == .komga || account.apiKey else { throw Failure.login }
+        self.service = service
         root = try account.root()
         self.account = account
         let config = URLSessionConfiguration.ephemeral
@@ -121,14 +134,25 @@ nonisolated struct KomgaClient: Sendable {
         session = URLSession(configuration: config)
     }
 
-    private func request(_ path: [String], query: [URLQueryItem] = [], method: String = "GET",
-                         body: Data? = nil, image: Bool = false) async throws -> Data {
-        var url = root.appendingPathComponent("api/v1")
+    func request(_ path: [String], query: [URLQueryItem] = [], method: String = "GET",
+                 body: Data? = nil, image: Bool = false) async throws -> Data {
+        try await response(path, query: query, method: method, body: body, image: image).data
+    }
+
+    func response(_ path: [String], query: [URLQueryItem], method: String, body: Data?,
+                  image: Bool = false) async throws -> (data: Data, pagination: String?) {
+        var url = root.appendingPathComponent(service == .komga ? "api/v1" : "api")
         for part in path {
             guard !part.isEmpty, part != ".", part != "..", !part.contains("/"), !part.contains("\\") else { throw Failure.invalid }
             url.appendPathComponent(part)
         }
-        var request = URLRequest(url: url.appending(queryItems: query))
+        var items = query
+        // Kavita 0.9.2 requires the real key on this route even with a valid header.
+        // Keep it out of reusable URLs, redirects, caches and surfaced errors.
+        if service == .kavita, path == ["Reader", "image"] {
+            items.append(.init(name: "apiKey", value: account.secret))
+        }
+        var request = URLRequest(url: url.appending(queryItems: items))
         request.httpMethod = method
         request.httpBody = body
         request.setValue(image ? "image/jpeg,image/png,image/webp" : "application/json", forHTTPHeaderField: "Accept")
@@ -140,7 +164,7 @@ nonisolated struct KomgaClient: Sendable {
             request.setValue("Basic " + encoded, forHTTPHeaderField: "Authorization")
         }
         do {
-            let (data, response) = try await session.data(for: request, delegate: KomgaTransport())
+            let (data, response) = try await session.data(for: request, delegate: ReadingServerTransport())
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw Failure.invalid }
             switch http.statusCode {
@@ -151,7 +175,7 @@ nonisolated struct KomgaClient: Sendable {
             default: throw Failure.unavailable
             }
             guard data.count <= (image ? 64 : 16) * 1024 * 1024 else { throw Failure.invalid }
-            return data
+            return (data, http.value(forHTTPHeaderField: "Pagination"))
         } catch let failure as Failure { throw failure }
         catch {
             try Task.checkCancellation()
@@ -159,14 +183,18 @@ nonisolated struct KomgaClient: Sendable {
         }
     }
 
-    private func decode<T: Decodable>(_ data: Data) throws -> T {
+    func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw Failure.invalid }
     }
 
-    func libraries() async throws -> [Library] { try decode(await request(["libraries"])) }
+    func libraries() async throws -> [Library] {
+        if service == .kavita { return try await kavitaLibraries() }
+        return try decode(await request(["libraries"]))
+    }
 
     func series(library: String, search: String, page: Int) async throws -> Page<Series> {
+        if service == .kavita { return try await kavitaSeries(library: library, search: search, page: page) }
         var filter: [String: Any] = ["condition": ["allOf": [
             ["libraryId": ["operator": "is", "value": library]], ["deleted": ["operator": "isFalse"]]
         ]]]
@@ -178,48 +206,62 @@ nonisolated struct KomgaClient: Sendable {
     }
 
     func books(series: String, page: Int) async throws -> Page<Book> {
+        if service == .kavita { return try await kavitaBooks(series: series, page: page) }
         let query = [URLQueryItem(name: "page", value: String(page)), .init(name: "size", value: "60"),
                      .init(name: "sort", value: "metadata.numberSort,asc"), .init(name: "deleted", value: "false")]
         return try decode(await request(["series", series, "books"], query: query))
     }
 
-    func book(_ id: String) async throws -> Book { try decode(await request(["books", id])) }
+    func refresh(_ book: Book) async throws -> Book {
+        if service == .kavita { return try await kavitaRefresh(book) }
+        return try decode(await request(["books", book.id]))
+    }
 
     func cover(_ series: String) async throws -> Data {
-        try await request(["series", series, "thumbnail"], image: true)
+        if service == .kavita {
+            return try await request(["Image", "series-cover"], query: [.init(name: "seriesId", value: series)], image: true)
+        }
+        return try await request(["series", series, "thumbnail"], image: true)
     }
 
     func image(_ id: String, page: Int) async throws -> Data {
-        try await request(["books", id, "pages", String(page)], query: [.init(name: "convert", value: "png")], image: true)
+        guard page > 0 else { throw Failure.invalid }
+        if service == .kavita {
+            return try await request(["Reader", "image"], query: [
+                .init(name: "chapterId", value: id), .init(name: "page", value: String(page - 1))
+            ], image: true)
+        }
+        return try await request(["books", id, "pages", String(page)], query: [.init(name: "convert", value: "png")], image: true)
     }
 
     /// Komga uses 1-based pages and infers completion on the last page.
     func record(_ book: Book, page: Int, policy: CommunityReadingPolicy) async throws {
         guard policy.recordsActivity, !book.completed else { return }
         guard book.readable, page >= 1, page <= book.media.pagesCount else { throw Failure.invalid }
+        if service == .kavita { return try await kavitaRecord(book, page: page) }
         _ = try await request(["books", book.id, "read-progress"], method: "PATCH", body: JSONEncoder().encode(["page": page]))
     }
 }
 
 /// One saved connection. Keep the address and credential in the same Keychain item;
 /// changing preferences or restoring a backup cannot redirect an existing secret.
-nonisolated struct KomgaAccountStore: Sendable {
+nonisolated struct ReadingServerAccountStore: Sendable {
     private let vault: LocalKeychainStore
     private let id = UUID(uuidString: "B132E16C-2E37-4842-A088-48D6F7849753")!
 
-    init(vault: LocalKeychainStore = LocalKeychainStore(service: CommunityAppIdentity.bundleIdentifier + ".komga.v1", label: "Shiori · Komga")) {
-        self.vault = vault
+    init(service: ReadingServer = .komga, vault: LocalKeychainStore? = nil) {
+        self.vault = vault ?? LocalKeychainStore(service: service.keychainService, label: "Shiori · " + service.rawValue)
     }
 
-    func save(_ account: KomgaClient.Account) async throws {
+    func save(_ account: ReadingServerClient.Account) async throws {
         _ = try account.root()
         try await vault.save(String(decoding: JSONEncoder().encode(account), as: UTF8.self), for: id)
     }
 
-    func load() async throws -> KomgaClient.Account? {
+    func load() async throws -> ReadingServerClient.Account? {
         guard let value = try await vault.value(for: id) else { return nil }
-        guard let result = try? JSONDecoder().decode(KomgaClient.Account.self, from: Data(value.utf8)) else {
-            throw KomgaClient.Failure.invalid
+        guard let result = try? JSONDecoder().decode(ReadingServerClient.Account.self, from: Data(value.utf8)) else {
+            throw ReadingServerClient.Failure.invalid
         }
         return result
     }

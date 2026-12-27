@@ -10,7 +10,7 @@ struct MobileSourcesView: View {
         case multilingual
     }
 
-    @State private var showsKomga = false
+    @State private var readingServer: ReadingServer?
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
@@ -96,8 +96,8 @@ struct MobileSourcesView: View {
                 .toolbar(.hidden, for: .navigationBar)
             }
         }
-        .navigationDestination(isPresented: $showsKomga) {
-            KomgaView().toolbar(.visible, for: .navigationBar)
+        .navigationDestination(item: $readingServer) { service in
+            ReadingServerView(service: service).id(service).toolbar(.visible, for: .navigationBar)
         }
         .navigationDestination(item: Binding(
             get: { openingSource.map(MobileOpenedSourceRoute.init) },
@@ -157,7 +157,8 @@ struct MobileSourcesView: View {
                         .disabled(isLoadingCatalog || isUpdatingAll)
                 }
                 Menu {
-                    Button("Komga", systemImage: "server.rack") { showsKomga = true }
+                    Button("Komga", systemImage: "server.rack") { readingServer = .komga }
+                    Button("Kavita", systemImage: "books.vertical.fill") { readingServer = .kavita }
                     Picker("筛选", selection: $filter) {
                         Text("全部图源").tag(BrowseFilter.all)
                         Text("可更新 (\(updatableEntries.count))").tag(BrowseFilter.updates)
@@ -312,10 +313,12 @@ struct MobileSourcesView: View {
                     }
                 }
 
-                ShioriSmartPill(title: "Komga", isSelected: false) {
-                    isSearchFocused = false
-                    MobileKeyboard.dismiss()
-                    showsKomga = true
+                ForEach([ReadingServer.komga, .kavita], id: \.self) { service in
+                    ShioriSmartPill(title: service.rawValue, isSelected: false) {
+                        isSearchFocused = false
+                        MobileKeyboard.dismiss()
+                        readingServer = service
+                    }
                 }
 
                 ShioriSmartPill(
