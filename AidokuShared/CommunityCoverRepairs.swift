@@ -33,7 +33,7 @@ final class CommunityCoverRepairs {
                   CommunityImageURL.coverAddress(entry.cover) == nil,
                   overrides.customURL(for: entry.id) == nil,
                   !pendingShelf.contains(entry.id) else { continue }
-            let installed = available[entry.sourceID] ?? CommunitySourceLoader.isInstalled(entry.sourceID)
+            let installed = available[entry.sourceID] ?? CommunitySourceLoader.isAvailable(entry.sourceID)
             available[entry.sourceID] = installed
             if installed { pendingShelf.append(entry.id) }
         }
@@ -53,7 +53,7 @@ final class CommunityCoverRepairs {
                 pendingShelf.removeAll { $0 == id }
                 if let failure = failedAt[id], (0..<30).contains(Date.now.timeIntervalSince(failure)) { continue }
                 guard let entry = missing(id, in: library, overrides: overrides),
-                      CommunitySourceLoader.isInstalled(id.sourceID) else { continue }
+                      CommunitySourceLoader.isAvailable(id.sourceID) else { continue }
                 if loaded?.source.key != id.sourceID {
                     loaded = try? await CommunitySourceLoader.openInstalled(id.sourceID)
                 }
@@ -67,7 +67,7 @@ final class CommunityCoverRepairs {
                 // Never adopt a different edition, overwrite a manual edit, or
                 // resurrect an item removed while its source was responding.
                 guard missing(id, in: library, overrides: overrides) != nil,
-                      CommunitySourceLoader.isInstalled(id.sourceID) else { continue }
+                      CommunitySourceLoader.isAvailable(id.sourceID) else { continue }
                 let candidate = CommunityWorkRecovery.CoverCandidate(
                     work: .init(sourceID: details.sourceKey, mangaKey: details.key), address: address
                 )

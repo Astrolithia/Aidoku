@@ -163,7 +163,7 @@ private struct CommunityMigrationPicker: View {
         }
         .task {
             query = original.title
-            do { sources = try CommunitySourceLoader.installedSources().filter { $0.id != original.sourceID } }
+            do { sources = try CommunitySourceLoader.enabledSources().filter { $0.id != original.sourceID } }
             catch { message = error.localizedDescription }
         }
         .task(id: request) {

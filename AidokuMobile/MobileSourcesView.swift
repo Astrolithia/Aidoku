@@ -21,6 +21,8 @@ struct MobileSourcesView: View {
 
     @State private var installed: [InstalledCommunitySource] = []
     @State private var removing: InstalledCommunitySource?
+    @State private var disableCandidate: InstalledCommunitySource?
+    @State private var policy = CommunitySourcePolicy()
     @State private var catalogEntries: [CommunitySourceCatalog.Entry] = []
     @State private var isLoadingCatalog = false
     @State private var isUpdatingAll = false
@@ -41,7 +43,7 @@ struct MobileSourcesView: View {
 
     private var updatableEntries: [CommunitySourceCatalog.Entry] {
         installed.compactMap { local in
-            guard let entry = catalogByID[local.id], entry.version > local.version else { return nil }
+            guard !policy.disabled.contains(local.id), let entry = catalogByID[local.id], entry.version > local.version else { return nil }
             return entry
         }
     }
@@ -111,6 +113,10 @@ struct MobileSourcesView: View {
                 triggerCatalogFetch()
             }
         }
+        .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
+            reloadInstalled()
+        }
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
             reloadInstalled()
         }
@@ -126,7 +132,7 @@ struct MobileSourcesView: View {
                 uninstall(source.id)
             }
         } message: { source in
-            Text("将移除「\(source.name)」。收藏、历史、阅读进度和已下载章节会保留。重新安装前无法在线阅读或检查新章。")
+            Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」。收藏、历史、阅读进度和已下载章节会保留。重新安装前无法在线阅读或检查新章。")
         }
         .alert("图源操作失败", isPresented: Binding(
             get: { errorMessage != nil },
@@ -178,7 +184,7 @@ struct MobileSourcesView: View {
 
     private var padGallery: some View {
         let sources = filteredInstalled().filter { source in
-            filter != .updates || (catalogByID[source.id]?.version ?? 0) > source.version
+            filter != .updates || (!policy.disabled.contains(source.id) && (catalogByID[source.id]?.version ?? 0) > source.version)
         }
         let entries = filteredDiscoveryCatalog()
         return List {
@@ -215,23 +221,26 @@ struct MobileSourcesView: View {
 
     private func padInstalledSource(_ source: InstalledCommunitySource) -> some View {
         let entry = catalogByID[source.id]
+        let disabled = policy.disabled.contains(source.id)
         return VStack(spacing: 6) {
             Button { Task { await openInstalled(source.id) } } label: {
                 VStack(spacing: 8) {
                     sourceIcon(url: source.iconURL, size: 88)
+                        .overlay(alignment: .topTrailing) { pinBadge(source.id) }
                     Text(source.name).font(.headline).lineLimit(1)
                 }
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).disabled(disabled)
             if activeSourceIDs.contains(source.id) {
                 ProgressView().controlSize(.small)
             } else {
                 Menu {
-                    if let entry, entry.version > source.version {
+                    CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
+                    if !disabled, let entry, entry.version > source.version {
                         Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") { Task { await updateSource(entry) } }
                     }
                     Button("卸载图源", systemImage: "trash", role: .destructive) { removing = source }
                 } label: {
-                    Text((entry?.version ?? 0) > source.version ? "可更新" : "v\(source.version)")
+                    Text(disabled ? "已停用" : ((entry?.version ?? 0) > source.version ? "可更新" : "v\(source.version)"))
                     Image(systemName: "ellipsis")
                 }.font(.subheadline).buttonStyle(.borderless)
             }
@@ -407,7 +416,7 @@ struct MobileSourcesView: View {
 
     private func updatesOnlySection(_ items: [InstalledCommunitySource]) -> some View {
         let outdated = items.filter { local in
-            if let entry = catalogByID[local.id] { return entry.version > local.version }
+            if let entry = catalogByID[local.id] { return !policy.disabled.contains(local.id) && entry.version > local.version }
             return false
         }
         return VStack(alignment: .leading, spacing: 12) {
@@ -479,14 +488,23 @@ struct MobileSourcesView: View {
         }
     }
 
+    @ViewBuilder private func pinBadge(_ id: String) -> some View {
+        if policy.pinned.contains(id) {
+            Image(systemName: "pin.fill").font(.caption2).padding(4)
+                .background(.regularMaterial, in: Circle()).accessibilityLabel("已置顶")
+        }
+    }
+
     private func installedBentoTile(_ source: InstalledCommunitySource) -> some View {
         let catalogMatch = catalogByID[source.id]
-        let hasUpdate = (catalogMatch?.version ?? 0) > source.version
+        let disabled = policy.disabled.contains(source.id)
+        let hasUpdate = !disabled && (catalogMatch?.version ?? 0) > source.version
         let isBusy = activeSourceIDs.contains(source.id)
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 sourceIcon(url: source.iconURL, size: 42)
+                    .overlay(alignment: .topTrailing) { pinBadge(source.id) }
 
                 Spacer(minLength: 6)
 
@@ -494,6 +512,9 @@ struct MobileSourcesView: View {
                     ProgressView()
                         .controlSize(.small)
                         .frame(width: 28, height: 28)
+                } else if disabled {
+                    Button("启用") { CommunitySourcePolicy.apply(.disable(false), to: source.id) }
+                        .font(.caption.bold()).buttonStyle(.bordered).controlSize(.small)
                 } else if hasUpdate, let entry = catalogMatch {
                     Button {
                         Task { await updateSource(entry) }
@@ -529,7 +550,7 @@ struct MobileSourcesView: View {
                     tone: .forSource(id: source.id, name: source.name)
                 )
                 Spacer(minLength: 4)
-                Text("v\(source.version)")
+                Text(disabled ? "已停用" : "v\(source.version)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -539,14 +560,18 @@ struct MobileSourcesView: View {
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shioriCardTray(cornerRadius: 18)
         .onTapGesture {
-            guard !isBusy else { return }
+            guard !isBusy, !disabled else { return }
             Task { await openInstalled(source.id) }
         }
         .contextMenu {
-            Button("打开图源", systemImage: "arrow.up.right.square") {
-                guard !isBusy else { return }
-                Task { await openInstalled(source.id) }
+            if !disabled {
+                Button("打开图源", systemImage: "arrow.up.right.square") {
+                    guard !isBusy else { return }
+                    Task { await openInstalled(source.id) }
+                }
             }
+            CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
+                .disabled(isBusy)
             if hasUpdate, let entry = catalogMatch {
                 Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") {
                     guard !isBusy else { return }
@@ -818,7 +843,7 @@ struct MobileSourcesView: View {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let installedIDs = Set(installed.map(\.id))
         return catalogEntries.filter { entry in
-            guard matchesLanguageFilter(entry.languages) else { return false }
+            guard matchesLanguageFilter(entry.languages), !policy.disabled.contains(entry.id) else { return false }
             if keyword.isEmpty {
                 // In the default gallery view, installed sources already live in "我的图源" above.
                 return !installedIDs.contains(entry.id)
@@ -831,7 +856,8 @@ struct MobileSourcesView: View {
 
     private func reloadInstalled() {
         do {
-            installed = try CommunitySourceLoader.installedSources()
+            policy = CommunitySourcePolicy()
+            installed = policy.ordered(try CommunitySourceLoader.installedSources())
         } catch {
             errorMessage = "读取已安装图源失败：\(error.localizedDescription)"
         }

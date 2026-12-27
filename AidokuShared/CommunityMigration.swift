@@ -62,7 +62,7 @@ struct CommunityMigration {
         guard WebDAVSync.shared.canMigrate else { throw Plan.Failure.busy }
         let original = preview.original.id
         let target = preview.target
-        guard try CommunitySourceLoader.installedSources().contains(where: {
+        guard try CommunitySourceLoader.enabledSources().contains(where: {
             $0.id == target.sourceID && $0.version == preview.version
         }) else { throw Plan.Failure.stale }
         try preview.plan.validate(current: snapshot(from: original, to: target.id), replacing: preview.replacing)

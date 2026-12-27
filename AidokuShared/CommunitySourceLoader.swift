@@ -122,20 +122,31 @@ enum CommunitySourceLoader {
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Physical installation remains visible to backups, WebDAV and the management UI.
+    static func isAvailable(_ id: String) -> Bool {
+        CommunitySourcePolicy.isEnabled(id) && isInstalled(id)
+    }
+
+    static func enabledSources() throws -> [InstalledCommunitySource] {
+        CommunitySourcePolicy().ordered(try installedSources(), enabledOnly: true)
+    }
+
     static func openInstalled(_ sourceID: String) async throws -> LoadedCommunitySource {
+        try CommunitySourcePolicy.requireEnabled(sourceID)
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfAcceptance.open(sourceID) }
 #endif
         let folder = try installedFolder(for: sourceID)
         let session = CommunitySourceSession.forSource(sourceID)
         let source = try await AidokuMacRunner.Source(url: folder, interpreterConfig: session.interpreterConfiguration)
-        if source.key == sourceID {
-            await session.prepareTokenSession(for: source)
-            if sourceID == CommunityZeroLogin.sourceID, source.features.handlesBasicLogin {
-                await session.restoreZeroIfNeeded()
-            }
-            try Task.checkCancellation()
+        guard source.key == sourceID else { throw CocoaError(.fileReadCorruptFile) }
+        try CommunitySourcePolicy.requireEnabled(sourceID)
+        await session.prepareTokenSession(for: source)
+        if sourceID == CommunityZeroLogin.sourceID, source.features.handlesBasicLogin {
+            await session.restoreZeroIfNeeded()
         }
+        try Task.checkCancellation()
+        try CommunitySourcePolicy.requireEnabled(sourceID)
         return LoadedCommunitySource(source: source, session: session)
     }
 
@@ -149,6 +160,7 @@ enum CommunitySourceLoader {
             try manager.removeItem(at: folder)
         }
         CommunitySourceSession.discard(sourceID)
+        CommunitySourcePolicy.apply(.uninstall, to: sourceID)
         notifySourcesChanged(sourceID, fromSync: fromSync)
     }
 
@@ -206,16 +218,19 @@ enum CommunitySourceLoader {
     static func update(
         downloadPath: String,
         sourceID: String,
-        expectedVersion: Int
+        expectedVersion: Int,
+        session: URLSession = .shared
     ) async throws {
         let destination = try installedFolder(for: sourceID)
+        try CommunitySourcePolicy.requireEnabled(sourceID)
         guard try installedVersion(sourceID, at: destination) < expectedVersion else {
             throw UpdateError.notNewer
         }
 
-        let staged = try await stageSource(downloadPath: downloadPath, sourceID: sourceID)
+        let staged = try await stageSource(downloadPath: downloadPath, sourceID: sourceID, session: session)
         // After a successful swap, the staging path contains the old plugin.
         defer { try? FileManager.default.removeItem(at: staged.folder) }
+        try CommunitySourcePolicy.requireEnabled(sourceID)
         guard staged.version == expectedVersion else { throw UpdateError.versionMismatch }
         _ = try await AidokuMacRunner.Source(url: staged.folder)
         try Task.checkCancellation()
@@ -224,6 +239,7 @@ enum CommunitySourceLoader {
         guard try installedVersion(sourceID, at: destination) < staged.version else {
             throw UpdateError.notNewer
         }
+        try CommunitySourcePolicy.requireEnabled(sourceID)
         try swapDirectories(staged.folder, destination)
         notifySourcesChanged(sourceID, fromSync: false)
     }
@@ -233,7 +249,7 @@ enum CommunitySourceLoader {
         return try sourceInfo(in: folder, matching: sourceID).info.version
     }
 
-    private static func stageSource(downloadPath: String, sourceID: String) async throws -> StagedSource {
+    private static func stageSource(downloadPath: String, sourceID: String, session: URLSession = .shared) async throws -> StagedSource {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw URLError(.notConnectedToInternet) }
 #endif
@@ -243,7 +259,7 @@ enum CommunitySourceLoader {
             throw URLError(.badURL)
         }
 
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await session.data(from: url)
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
               http.url?.scheme == "https", http.url?.host == catalogURL.host else {

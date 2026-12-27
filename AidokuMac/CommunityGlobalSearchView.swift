@@ -93,14 +93,14 @@ struct CommunityGlobalSearchView: View {
             ContentUnavailableView {
                 Label("搜索漫画与小说", systemImage: "magnifyingglass")
             } description: {
-                Text("在已安装的图源中按标题搜索。")
+                Text("在已启用的图源中按标题搜索。")
             } actions: {
                 Button("开始搜索") { isSearchPresented = true }
             }
         case .preparing:
             ProgressView("正在读取已安装图源…")
         case .noSources:
-            ContentUnavailableView("还没有已安装的图源", systemImage: "puzzlepiece.extension", description: Text("先到「浏览」安装扩展，再回来搜索。"))
+            ContentUnavailableView("暂无已启用的图源", systemImage: "puzzlepiece.extension", description: Text("先到「浏览」安装或启用扩展，再回来搜索。"))
         case .failed(let message):
             ContentUnavailableView("无法开始搜索", systemImage: "exclamationmark.triangle", description: Text(message))
         case .results:
@@ -217,7 +217,7 @@ struct CommunityGlobalSearchView: View {
         guard request?.id == active.id, !Task.isCancelled else { return }
         let installed: [InstalledCommunitySource]
         do {
-            installed = try CommunitySourceLoader.installedSources()
+            installed = try CommunitySourceLoader.enabledSources()
         } catch {
             phase = .failed("读取已安装图源失败，请稍后重试。")
             return

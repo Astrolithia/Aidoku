@@ -45,9 +45,10 @@ enum CommunitySourceLoader {
     static var duringLookup: ((String) throws -> Void)?
     static func installedSources() throws -> [(id: String, name: String)] { [("test", "Fixture")] }
     static var installed: Set<String> = ["test"]
-    static func isInstalled(_ id: String) -> Bool { installed.contains(id) }
+    static func isAvailable(_ id: String) -> Bool { installed.contains(id) && !disabled.contains(id) }
+    static var disabled: Set<String> = []
     static func openInstalled(_ id: String) async throws -> LoadedCommunitySource {
-        precondition(isInstalled(id))
+        precondition(isAvailable(id))
         return .init(source: .init(key: id))
     }
 }
@@ -102,6 +103,11 @@ struct CommunityCoverRepairChecks {
 
         // Install after sync. A parallel row disappearing must not cancel the repair.
         CommunitySourceLoader.installed.insert("uninstalled")
+        CommunitySourceLoader.disabled.insert("uninstalled")
+        library.coverRepairs.prepareShelf(library: library, overrides: overrides, installedSource: "uninstalled")
+        await library.coverRepairs.worker?.value
+        precondition(CommunitySourceLoader.calls == ["hidden"])
+        CommunitySourceLoader.disabled.remove("uninstalled")
         library.refreshMissingCovers(overrides: overrides, installedSource: "uninstalled")
         let row = UUID()
         library.coverRepairs.request(work("absent"), row: row, library: library, overrides: overrides)

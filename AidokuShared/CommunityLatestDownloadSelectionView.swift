@@ -114,7 +114,7 @@ struct CommunityLatestDownloadSelectionView: View {
             guard seen.insert(id).inserted, let entry = entries[id] else { return nil }
             let chapters = updates.latestReadableNewChapters(for: id)
             guard !chapters.isEmpty else { return nil }
-            if installed[id.sourceID] == nil { installed[id.sourceID] = CommunitySourceLoader.isInstalled(id.sourceID) }
+            if installed[id.sourceID] == nil { installed[id.sourceID] = CommunitySourceLoader.isAvailable(id.sourceID) }
             guard installed[id.sourceID] == true else { return nil }
             let keys = approved?[id]
             let eligible = chapters.filter { chapter in

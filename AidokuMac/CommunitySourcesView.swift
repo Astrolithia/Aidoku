@@ -17,6 +17,8 @@ struct CommunitySourcesView: View {
     @State private var isLoadingCatalog = false
     @State private var loadedSource: LoadedCommunitySource?
     @State private var uninstallCandidate: InstalledCommunitySource?
+    @State private var disableCandidate: InstalledCommunitySource?
+    @State private var policy = CommunitySourcePolicy()
     @State private var showsInstaller = false
     @State private var installQuery = ""
 
@@ -50,6 +52,7 @@ struct CommunitySourcesView: View {
                 }
             }
         }
+        .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .sheet(isPresented: $showsInstaller) {
             installer
         }
@@ -64,7 +67,7 @@ struct CommunitySourcesView: View {
             Button("卸载", role: .destructive) { uninstall(source) }
             Button("取消", role: .cancel) { }
         } message: { source in
-            Text("将移除「\(source.name)」的插件。收藏、阅读历史和进度会保留。")
+            Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」的插件。收藏、历史、进度和下载会保留，重新安装前无法在线阅读。")
         }
         .task {
             refreshInstalled()
@@ -73,6 +76,10 @@ struct CommunitySourcesView: View {
 #endif
             // Check for updates without mixing the catalog into the installed list.
             await loadCatalog()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
+            sourceNotice = nil
+            refreshInstalled()
         }
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
             refreshInstalled()
@@ -97,7 +104,7 @@ struct CommunitySourcesView: View {
                 Section("已安装") {
                     ForEach(installedSources) { source in
                         let candidate = catalogByID[source.id].flatMap { entry in
-                            entry.version > source.version ? entry : nil
+                            !policy.disabled.contains(source.id) && entry.version > source.version ? entry : nil
                         }
                         installedSourceRow(source, update: candidate)
                     }
@@ -111,14 +118,21 @@ struct CommunitySourcesView: View {
         _ source: InstalledCommunitySource,
         update: CommunitySourceCatalog.Entry?
     ) -> some View {
-        Button {
-            Task { await openSource(source) }
+        let disabled = policy.disabled.contains(source.id)
+        return Button {
+            if disabled {
+                sourceError = nil
+                sourceNotice = "「\(source.name)」已停用。右键点按此图源，选择“启用图源”即可恢复。"
+            } else {
+                Task { await openSource(source) }
+            }
         } label: {
             HStack(spacing: 10) {
                 sourceIcon(source.iconURL)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if policy.pinned.contains(source.id) { Image(systemName: "pin.fill").accessibilityLabel("已置顶") }
                         Text(source.name).lineLimit(1)
                         Text("v\(source.version)")
                             .font(.caption)
@@ -133,7 +147,10 @@ struct CommunitySourcesView: View {
                     }
                 }
                 Spacer()
-                if loadingID == source.id || updatingID == source.id {
+                if disabled {
+                    Text("已停用").font(.caption).foregroundStyle(.secondary)
+                        .padding(.trailing, 56)
+                } else if loadingID == source.id || updatingID == source.id {
                     ProgressView().controlSize(.small)
                 } else {
                     if update != nil {
@@ -149,8 +166,17 @@ struct CommunitySourcesView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if disabled {
+                Button("启用") { CommunitySourcePolicy.apply(.disable(false), to: source.id) }
+                    .controlSize(.small)
+            }
+        }
         .disabled(isBusy)
         .contextMenu {
+            CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
+                .disabled(isBusy)
+            Divider()
             if let update {
                 Button("更新到 v\(update.version)", systemImage: "arrow.clockwise") {
                     Task { await updateSource(source, using: update) }
@@ -389,7 +415,8 @@ struct CommunitySourcesView: View {
 
     private func refreshInstalled() {
         do {
-            installedSources = try CommunitySourceLoader.installedSources()
+            policy = CommunitySourcePolicy()
+            installedSources = policy.ordered(try CommunitySourceLoader.installedSources())
         } catch {
             sourceError = "读取已安装扩展失败：\(error.localizedDescription)"
         }

@@ -126,6 +126,9 @@ struct MobileGlobalSearchView: View {
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
             refreshInstalledCount()
         }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
+            refreshInstalledCount()
+        }
         .onChange(of: keyboardTrigger, initial: true) { _, trigger in
             guard trigger > lastHandledKeyboardTrigger else { return }
             lastHandledKeyboardTrigger = trigger
@@ -234,9 +237,9 @@ struct MobileGlobalSearchView: View {
             )
         } else if hasNoSources {
             ContentUnavailableView(
-                "尚未安装图源",
+                "暂无已启用的图源",
                 systemImage: "puzzlepiece.extension",
-                description: Text("请先前往「浏览」获取图源，再来跨源搜索漫画与轻小说。")
+                description: Text("请先前往「浏览」安装或启用图源，再来跨源搜索。")
             )
         } else if activeRequest == nil {
             idlePromptView
@@ -286,7 +289,7 @@ struct MobileGlobalSearchView: View {
                     if isAnyPending {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("正在并发检索已安装图源…")
+                            Text("正在并发检索已启用图源…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -530,7 +533,7 @@ struct MobileGlobalSearchView: View {
     }
 
     private func refreshInstalledCount() {
-        if let installed = try? CommunitySourceLoader.installedSources() {
+        if let installed = try? CommunitySourceLoader.enabledSources() {
             installedSourcesCount = installed.count
             hasNoSources = installed.isEmpty
         }
@@ -541,7 +544,7 @@ struct MobileGlobalSearchView: View {
         hasNoSources = false
         let installed: [InstalledCommunitySource]
         do {
-            installed = try CommunitySourceLoader.installedSources()
+            installed = try CommunitySourceLoader.enabledSources()
         } catch {
             loadError = error.localizedDescription
             return

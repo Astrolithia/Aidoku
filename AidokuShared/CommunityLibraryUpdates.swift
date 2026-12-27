@@ -237,10 +237,12 @@ final class CommunityLibraryUpdates: ObservableObject {
         for entry in entries {
             if !visited.isEmpty, let deadline, .now >= deadline { break }
             guard visited.insert(entry.id).inserted else { continue }
-            if purpose.automatic, let previous = lastRequest[entry.sourceID] {
+            // Keep the scheduler cursor aligned with the original batch, even for disabled entries.
+            if purpose.automatic, let previous = lastRequest[entry.sourceID], CommunitySourcePolicy.isEnabled(entry.sourceID) {
                 try? await Task.sleep(until: previous.advanced(by: .milliseconds(750)), clock: .continuous)
             }
             guard !Task.isCancelled else { return nil }
+            guard CommunitySourcePolicy.isEnabled(entry.sourceID) else { continue }
             do {
                 let loaded: LoadedCommunitySource
                 if let existing = sourceCache[entry.sourceID] {
