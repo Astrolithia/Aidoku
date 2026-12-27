@@ -9,6 +9,7 @@ struct MobileNovelReader: View {
         let typography: MobileNovelPreferences.Typography
     }
 
+    let policy: CommunityReadingPolicy
     let sourceID: String
     let mangaKey: String
     let bookTitle: String
@@ -79,6 +80,7 @@ struct MobileNovelReader: View {
                         initialUTF16Offset: currentOffset,
                         onProgress: { offset, reachedEnd in
                             readingAnchor = offset
+                            guard policy.recordsActivity else { return }
                             if let onTextOffsetChange {
                                 onTextOffsetChange(offset)
                             } else {
@@ -152,7 +154,7 @@ struct MobileNovelReader: View {
             hasOpened = true
             let anchor = currentOffset
             readingAnchor = anchor
-            if onTextOffsetChange == nil && !rawText.isEmpty {
+            if policy.recordsActivity && onTextOffsetChange == nil && !rawText.isEmpty {
                 progress.recordTextPosition(anchor, reachedEnd: false)
             }
         }
@@ -447,7 +449,7 @@ struct MobileNovelReader: View {
         let next = currentSpreadIndex + (forward ? 1 : -1)
         guard next >= 0 else { return onPreviousChapter() }
         guard next < spreads.count else {
-            if onTextOffsetChange == nil { progress.recordTextPosition(currentOffset, reachedEnd: true) }
+            if policy.recordsActivity && onTextOffsetChange == nil { progress.recordTextPosition(currentOffset, reachedEnd: true) }
             return onNextChapter()
         }
         turn = animationStyle.flatMap { style in
@@ -463,6 +465,7 @@ struct MobileNovelReader: View {
         guard spreads.indices.contains(currentSpreadIndex) else { return }
         let offset = spreads[currentSpreadIndex].range.location
         readingAnchor = offset
+        guard policy.recordsActivity else { return }
         if let onTextOffsetChange {
             onTextOffsetChange(offset)
         } else {

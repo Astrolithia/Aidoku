@@ -61,6 +61,7 @@ enum MobileReaderPageSource {
 }
 
 struct MobileMangaPagedReader: View {
+    let policy: CommunityReadingPolicy
     let pageSource: MobileReaderPageSource
     let manga: AidokuMacRunner.Manga
     let chapter: AidokuMacRunner.Chapter
@@ -266,6 +267,7 @@ struct MobileMangaPagedReader: View {
         currentIndex = index
         if enabled { singlePageOverrides.insert(index) }
         else { singlePageOverrides.remove(index) }
+        guard policy.recordsActivity else { return }
         CommunityChapterProgress(sourceID: pageSource.sourceID, mangaKey: manga.key, chapterKey: chapter.key)
             .saveSinglePageOverrides(singlePageOverrides)
     }
@@ -391,7 +393,7 @@ struct MobileMangaPagedReader: View {
 
     private func recordProgress(for spread: ClosedRange<Int>) {
         guard pageCount > 0 else { return }
-        pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapterKey: chapter.key)
+        policy.record { pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapterKey: chapter.key) }
     }
 
     private struct LoadKey: Equatable {

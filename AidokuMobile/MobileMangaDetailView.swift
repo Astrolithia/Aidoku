@@ -122,7 +122,7 @@ struct MobileMangaDetailView: View {
             Text(downloadNotice ?? "")
         }
         .task {
-            if isSaved {
+            if isSaved && CommunityReadingPolicy().recordsActivity {
                 libraryUpdates.clearBadge(for: workID)
             }
             await loadDetails()

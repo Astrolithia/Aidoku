@@ -60,6 +60,7 @@ struct MobileImmersiveReader: View {
     @AppStorage("reader.mobile.imageCacheLimitMiB") private var mobileCacheLimit = MobileReaderCacheLimit.mib128
     @AppStorage("reader.mobile.keepScreenAwake") private var keepScreenAwake = true
 
+    @State private var policy = CommunityReadingPolicy()
     @State private var sessionID = UUID()
     @State private var activeOrigin: MobileReaderOrigin
     @State private var activeChapter: AidokuMacRunner.Chapter
@@ -130,10 +131,10 @@ struct MobileImmersiveReader: View {
         .modifier(CommunityReadingTime(
             sourceID: activeOrigin.sourceID, mangaKey: manga.key,
             title: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
-            ready: !isLoadingChapter && !showsSettings && !showsChapterList &&
+            ready: policy.recordsActivity && !isLoadingChapter && !showsSettings && !showsChapterList &&
                 (novelText?.isEmpty == false || currentPageImage != nil)
         ))
-        .modifier(DAVReaderTrigger())
+        .modifier(DAVReaderTrigger(policy: policy))
         .preferredColorScheme(effectiveColorScheme(for: mode))
         .environment(\.colorScheme, effectiveColorScheme(for: mode))
         .statusBarHidden(!showsTools)
@@ -219,6 +220,7 @@ struct MobileImmersiveReader: View {
             case .novel:
                 if let text = novelText {
                     MobileNovelReader(
+                        policy: policy,
                         sourceID: activeOrigin.sourceID,
                         mangaKey: manga.key,
                         bookTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
@@ -234,6 +236,7 @@ struct MobileImmersiveReader: View {
             case .webtoon:
                 if let pageSource {
                     MobileWebtoonReader(
+                        policy: policy,
                         pageSource: pageSource,
                         manga: manga,
                         chapter: activeChapter,
@@ -250,6 +253,7 @@ struct MobileImmersiveReader: View {
             case .paged(let rightToLeft):
                 if let pageSource {
                     MobileMangaPagedReader(
+                        policy: policy,
                         pageSource: pageSource,
                         manga: manga,
                         chapter: activeChapter,
@@ -290,6 +294,9 @@ struct MobileImmersiveReader: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
+                        if policy.isPrivate {
+                            Label("无痕", systemImage: "eye.slash").font(.caption2.bold()).fixedSize()
+                        }
                         Text(CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID))
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
@@ -569,7 +576,7 @@ struct MobileImmersiveReader: View {
         let next = (rotations[currentIndex] ?? .original).turnedClockwise
         rotations[currentIndex] = next == .original ? nil : next
         let progress = CommunityChapterProgress(sourceID: activeOrigin.sourceID, mangaKey: manga.key, chapterKey: activeChapter.key)
-        progress.savePageRotation(next, at: currentIndex)
+        policy.record { progress.savePageRotation(next, at: currentIndex) }
     }
 
     private func switchChapter(_ target: AidokuMacRunner.Chapter?, emptyNotice: String?) {
@@ -654,13 +661,13 @@ struct MobileImmersiveReader: View {
                             .joined(separator: "\n\n")
                     }.value
                     try Task.checkCancellation()
-                    history.record(manga: verified.manga, chapter: activeChapter)
+                    policy.record { history.record(manga: verified.manga, chapter: activeChapter) }
                     lastLoadedWasNovel = true
                     novelText = text
                     isLoadingChapter = false
                     return
                 }
-                history.record(manga: verified.manga, chapter: activeChapter)
+                policy.record { history.record(manga: verified.manga, chapter: activeChapter) }
                 lastLoadedWasNovel = false
                 let offlineSource = MobileReaderPageSource.downloaded(copy: verified, folder: folder)
                 pageSource = offlineSource
@@ -688,7 +695,7 @@ struct MobileImmersiveReader: View {
                     return
                 }
 
-                history.record(manga: CommunityLibraryEntry(source: loaded.source, manga: manga), chapter: activeChapter)
+                policy.record { history.record(manga: CommunityLibraryEntry(source: loaded.source, manga: manga), chapter: activeChapter) }
                 let textParts = fetched.compactMap { page -> String? in
                     if case .text(let value) = page.content { return value }
                     return nil

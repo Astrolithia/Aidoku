@@ -36,6 +36,7 @@ struct DAVTriggers: ViewModifier {
 }
 
 struct DAVReaderTrigger: ViewModifier {
+    let policy: CommunityReadingPolicy
     @State private var id = UUID()
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
@@ -45,6 +46,7 @@ struct DAVReaderTrigger: ViewModifier {
         content.onAppear { WebDAVSync.shared.reader(id, active: true) }
             .onDisappear {
                 WebDAVSync.shared.reader(id, active: false)
+                guard policy.recordsActivity else { return }
                 WebDAVSync.shared.schedule(.init(library: library, history: history, covers: covers))
             }
     }

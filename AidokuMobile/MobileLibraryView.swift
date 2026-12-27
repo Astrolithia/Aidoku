@@ -749,7 +749,7 @@ struct MobileLibraryView: View {
            CommunityDownloadContinuation.canResume(latestHistory, in: history),
            let copy = downloads.completed(for: entry.id, chapterKey: latestHistory.chapterKey),
            let verified = try? downloads.readableCopy(folderID: copy.folderID) {
-            libraryUpdates.clearBadge(for: entry.id)
+            CommunityReadingPolicy().record { libraryUpdates.clearBadge(for: entry.id) }
             quickLaunch = QuickReadLaunch(
                 entry: entry,
                 origin: .downloaded(verified),
@@ -775,7 +775,7 @@ struct MobileLibraryView: View {
                     return
                 }
                 libraryUpdates.recordCatalogue(chapters, for: entry.id)
-                libraryUpdates.clearBadge(for: entry.id)
+                CommunityReadingPolicy().record { libraryUpdates.clearBadge(for: entry.id) }
 
                 if let target = preferredReadableChapter(in: chapters, for: entry, latestHistory: latestHistory) {
                     if let copy = downloads.completed(for: entry.id, chapterKey: target.key),

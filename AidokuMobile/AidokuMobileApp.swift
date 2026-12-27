@@ -3,6 +3,7 @@ import UIKit
 
 @main
 struct AidokuMobileApp: App {
+    @Environment(\.scenePhase) private var phase
     @StateObject private var library: CommunityLibrary
     @StateObject private var history = CommunityReadingHistory()
     @StateObject private var libraryUpdates: CommunityLibraryUpdates
@@ -20,45 +21,53 @@ struct AidokuMobileApp: App {
         _library = StateObject(wrappedValue: library)
         _libraryUpdates = StateObject(wrappedValue: updates)
         updates.automation.register(library: library, updates: updates)
+        _ = MobilePrivacyShield.shared
     }
 
     var body: some Scene {
         WindowGroup {
-            MobileRootView()
-                .modifier(DAVTriggers())
-                .environmentObject(library)
-                .environmentObject(history)
-                .environmentObject(libraryUpdates)
-                .environmentObject(downloads)
-                .environmentObject(coverOverrides)
-                .environmentObject(localShelf)
-                .environmentObject(opdsServers)
-                .onAppear {
-                    CommunityNovelFontStore.ensureDropInFontsDirectory()
-                    if UIApplication.shared.applicationState != .background {
-                        libraryUpdates.scheduleStartupCheck(in: library)
-                        libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
-                    }
-                    CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                    coverOverrides.reload()
+            CommunityPrivacyGate { unlockedContent }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { CommunityPrivacy.shared.lock() }
+        }
+    }
+
+    private var unlockedContent: some View {
+        MobileRootView()
+            .modifier(DAVTriggers())
+            .environmentObject(library)
+            .environmentObject(history)
+            .environmentObject(libraryUpdates)
+            .environmentObject(downloads)
+            .environmentObject(coverOverrides)
+            .environmentObject(localShelf)
+            .environmentObject(opdsServers)
+            .onAppear {
+                CommunityNovelFontStore.ensureDropInFontsDirectory()
+                if UIApplication.shared.applicationState != .background {
                     libraryUpdates.scheduleStartupCheck(in: library)
                     libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
-                    CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
                 }
-                .onOpenURL { url in
-                    Task { await handleIncomingURL(url) }
-                }
-                .alert(incomingFontAlertTitle, isPresented: Binding(
-                    get: { incomingFontAlertMessage != nil },
-                    set: { if !$0 { incomingFontAlertMessage = nil } }
-                )) {
-                    Button("好", role: .cancel) { incomingFontAlertMessage = nil }
-                } message: {
-                    Text(incomingFontAlertMessage ?? "")
-                }
-        }
+                CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                coverOverrides.reload()
+                libraryUpdates.scheduleStartupCheck(in: library)
+                libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
+                CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
+            }
+            .onOpenURL { url in
+                Task { await handleIncomingURL(url) }
+            }
+            .alert(incomingFontAlertTitle, isPresented: Binding(
+                get: { incomingFontAlertMessage != nil },
+                set: { if !$0 { incomingFontAlertMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { incomingFontAlertMessage = nil }
+            } message: {
+                Text(incomingFontAlertMessage ?? "")
+            }
     }
 
     private func handleIncomingURL(_ url: URL) async {

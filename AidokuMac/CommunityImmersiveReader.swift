@@ -19,6 +19,7 @@ enum CommunityReaderChapterHandoff {
 final class CommunityReaderPresentation {
     struct Session: Identifiable {
         let id = UUID()
+        let policy = CommunityReadingPolicy()
         let origin: CommunityPageView.Origin
         let manga: AidokuMacRunner.Manga
         let chapter: AidokuMacRunner.Chapter
@@ -93,6 +94,7 @@ struct CommunityImmersiveReader: View {
     var body: some View {
         let current = route
         CommunityPageView(
+            policy: session.policy,
             origin: current.origin,
             originForChapter: session.originForChapter,
             manga: session.manga,
@@ -117,7 +119,7 @@ struct CommunityImmersiveReader: View {
         .navigationTitle(CommunityMangaTitle.cleaned(session.manga.title, sourceID: session.origin.sourceID))
         .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
         .onExitCommand(perform: onClose)
-        .modifier(DAVReaderTrigger())
+        .modifier(DAVReaderTrigger(policy: session.policy))
         .onChange(of: currentCopyID, initial: true) { _, id in downloads.trackReader(session.id, folderID: id) }
         .onDisappear { downloads.trackReader(session.id, folderID: nil) }
     }

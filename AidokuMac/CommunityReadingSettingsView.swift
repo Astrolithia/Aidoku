@@ -253,6 +253,8 @@ struct CommunityReadingSettingsView: View {
                 Toggle("首行缩进（两字）", isOn: preferences.$firstLineIndent)
             }
 
+            CommunityPrivacySettings()
+
             Section("下载与存储") {
                 Button("管理离线章节与清理（\(downloads.entries.count) 话）", systemImage: "arrow.down.circle", action: showDownloads)
                 Text("离线章节只在本机保存，不随书库同步或备份。")

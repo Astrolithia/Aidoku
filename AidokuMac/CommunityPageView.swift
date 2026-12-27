@@ -104,6 +104,7 @@ struct CommunityPageView: View {
         }
     }
 
+    let policy: CommunityReadingPolicy
     let origin: Origin
     let originForChapter: (AidokuMacRunner.Chapter) -> Origin
     let manga: AidokuMacRunner.Manga
@@ -155,6 +156,7 @@ struct CommunityPageView: View {
     @State private var status = "正在加载章节…"
 
     init(
+        policy: CommunityReadingPolicy,
         origin: Origin,
         originForChapter: @escaping (AidokuMacRunner.Chapter) -> Origin,
         manga: AidokuMacRunner.Manga,
@@ -169,6 +171,7 @@ struct CommunityPageView: View {
         onBack: @escaping () -> Void,
         onShowSynopsis: @escaping () -> Void
     ) {
+        self.policy = policy
         self.origin = origin
         self.originForChapter = originForChapter
         self.manga = manga
@@ -327,7 +330,7 @@ struct CommunityPageView: View {
         .modifier(CommunityReadingTime(
             sourceID: origin.sourceID, mangaKey: manga.key,
             title: CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID),
-            ready: novel?.isEmpty == false || (readingMode == .webtoon ? displayedWebtoonPage : displayedSpread?.hasAllImages == true)
+            ready: policy.recordsActivity && (novel?.isEmpty == false || (readingMode == .webtoon ? displayedWebtoonPage : displayedSpread?.hasAllImages == true))
         ))
         .background(novel == nil ? mangaPaperColor : .clear)
         // Keep the controls legible on this canvas without changing the window's appearance.
@@ -438,6 +441,7 @@ struct CommunityPageView: View {
             }
             .frame(width: 80, alignment: .leading)
 
+            if policy.isPrivate { Label("无痕", systemImage: "eye.slash").font(.caption.bold()) }
             chapterHeading
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
@@ -697,7 +701,7 @@ struct CommunityPageView: View {
         } else {
             singlePageOverrides.remove(index)
         }
-        progress.saveSinglePageOverrides(singlePageOverrides)
+        policy.record { progress.saveSinglePageOverrides(singlePageOverrides) }
         // Keep the clicked page visible, including when it was the second page of a spread.
         pageIndex = index
         pagedFocusRequest &+= 1
@@ -710,7 +714,7 @@ struct CommunityPageView: View {
         pendingChapterTurn = nil
         imageZooms[index] = nil
         pageRotations[index] = rotation == .original ? nil : rotation
-        progress.savePageRotation(rotation, at: index)
+        policy.record { progress.savePageRotation(rotation, at: index) }
         pagedFocusRequest &+= 1
     }
 
@@ -1203,6 +1207,7 @@ struct CommunityPageView: View {
     }
 
     private func recordNovelPosition(_ offset: Int, _ reachedEnd: Bool) {
+        guard policy.recordsActivity else { return }
         if case .local(let local) = origin {
             let entry = local.shelfID.flatMap { id in localShelf.entries.first { $0.id == id } }
             LocalComicReadingPosition.recordText(offset, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID)
@@ -1381,6 +1386,7 @@ struct CommunityPageView: View {
     }
 
     private func recordPage(_ index: Int, marksCompletion: Bool = true) {
+        guard policy.recordsActivity else { return }
         if case .local(let local) = origin {
             let entry = local.shelfID.flatMap { id in localShelf.entries.first { $0.id == id } }
             LocalComicReadingPosition.record(index, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID)

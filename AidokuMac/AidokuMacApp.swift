@@ -42,7 +42,7 @@ struct AidokuMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { windowContent }
+        WindowGroup { CommunityPrivacyGate { windowContent } }
             .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
             .commands {
                 CommunityReaderCommands()

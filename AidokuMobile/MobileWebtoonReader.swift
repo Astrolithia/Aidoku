@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct MobileWebtoonReader: View {
+    let policy: CommunityReadingPolicy
     let pageSource: MobileReaderPageSource
     let manga: AidokuMacRunner.Manga
     let chapter: AidokuMacRunner.Chapter
@@ -272,7 +273,7 @@ struct MobileWebtoonReader: View {
         onCurrentImageChange(images[high])
         if images[high] != nil, lastRecorded != high {
             lastRecorded = high
-            pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapterKey: chapter.key)
+            policy.record { pageSource.recordDisplayedPage(high, mangaKey: manga.key, chapterKey: chapter.key) }
         }
 
         if let source = pageSource.onlineSource {
