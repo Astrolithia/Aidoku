@@ -10,13 +10,24 @@ import AppKit
 
 /// Each Source owns an interpreter. Calls never suspend while guest descriptors are live.
 actor CommunityLegacyRunner: AidokuMacRunner.Runner {
-    nonisolated let features = SourceFeatures()
+    nonisolated let features: SourceFeatures
+    nonisolated let listings: [Listing]
     private let host: LegacyHost
     private let hasDetails: Bool
 
-    init(_ module: CommunityLegacyModule) throws {
+    init(_ module: CommunityLegacyModule, listingNames: [String]) throws {
+        listings = module.hasListing ? listingNames.map { Listing(id: $0, name: $0) } : []
+        features = SourceFeatures(providesListings: !listings.isEmpty)
         host = try LegacyHost(module)
         hasDetails = module.hasDetails
+    }
+
+    func getMangaList(listing: Listing, page: Int) async throws -> MangaPageResult {
+        guard let page = Int32(exactly: page), page > 0,
+              let declared = listings.first(where: { $0 == listing }) else { throw LegacyFailure.result }
+        // Upstream constructs a Listing by name; its unused flags default to zero.
+        let fields: [String: Any] = ["name": declared.name, "flags": Int64(0)]
+        return try host.invoke("get_manga_listing", fields, page: page)
     }
 
     func getSearchMangaList(query: String?, page: Int, filters: [FilterValue]) async throws -> MangaPageResult {

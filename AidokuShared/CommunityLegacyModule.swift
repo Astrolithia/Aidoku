@@ -6,6 +6,7 @@ nonisolated struct CommunitySourceManifest {
     typealias Failure = CommunityLocalSourcePackage.Failure
     let info: SourceInfo.Info
     let legacy: Bool
+    let legacyListings: [String]
 
     private struct OldManifest: Decodable {
         struct Info: Decodable {
@@ -23,6 +24,7 @@ nonisolated struct CommunitySourceManifest {
         if let current = try? decoder.decode(SourceInfo.self, from: data) {
             info = current.info
             legacy = false
+            legacyListings = []
         } else {
             guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let metadata = raw["info"] as? [String: Any], metadata["languages"] == nil,
@@ -33,6 +35,15 @@ nonisolated struct CommunitySourceManifest {
                   let rating = SourceContentRating(rawValue: old.info.nsfw ?? 0) else { throw Failure.legacy }
             info = .init(id: old.info.id, name: old.info.name, altNames: nil, version: old.info.version,
                          url: nil, urls: nil, contentRating: rating, languages: languages)
+            // Listings were previously ignored. Bad optional metadata must not disable search.
+            var seen = Set<String>()
+            let entries = raw["listings"] as? [Any] ?? []
+            legacyListings = entries.prefix(128).compactMap { entry in
+                guard let name = (entry as? [String: Any])?["name"] as? String,
+                      name.utf8.count <= 256, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      name.rangeOfCharacter(from: .controlCharacters) == nil, seen.insert(name).inserted else { return nil }
+                return name
+            }
             legacy = true
         }
     }
@@ -43,6 +54,7 @@ nonisolated struct CommunityLegacyModule {
     private typealias Failure = CommunityLocalSourcePackage.Failure
     let imports: Set<String>
     let hasDetails: Bool
+    let hasListing: Bool
     let bytes: [UInt8]
 
     private struct Cursor {
@@ -152,9 +164,12 @@ nonisolated struct CommunityLegacyModule {
             cursor.end = wasm.endIndex
         }
         guard let memory, codeCount == functions.count - bindings.count else { throw Failure.legacy }
-        let required = ["initialize": 0, "get_manga_list": 2, "get_chapter_list": 1, "get_page_list": 1]
+        var required = ["initialize": 0, "get_manga_list": 2, "get_chapter_list": 1, "get_page_list": 1]
         hasDetails = exports["get_manga_details"] != nil
-        for (name, count) in required.merging(hasDetails ? ["get_manga_details": 1] : [:], uniquingKeysWith: { a, _ in a }) {
+        hasListing = exports["get_manga_listing"] != nil
+        if hasDetails { required["get_manga_details"] = 1 }
+        if hasListing { required["get_manga_listing"] = 2 }
+        for (name, count) in required {
             guard let index = exports[name], types[index].0 == Array(repeating: 0x7f, count: count),
                   types[index].1 == (name == "initialize" ? [] : [0x7f]) else { throw Failure.legacy }
         }

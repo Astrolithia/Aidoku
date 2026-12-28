@@ -212,10 +212,10 @@ struct MobileSourceContentView: View {
                     }
                 }
                 modeChip(title: "筛选 / 搜索", selected: mode == .search) {
+                    // Listings and search share the result buffer, but not their page cursors.
+                    guard mode != .search || (entries.isEmpty && !isLoadingPage) else { return }
                     mode = .search
-                    if entries.isEmpty && !isLoadingPage {
-                        Task { await reloadResults() }
-                    }
+                    Task { await reloadResults() }
                 }
             }
             .padding(.horizontal, 16)

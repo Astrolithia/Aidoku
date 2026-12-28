@@ -47,7 +47,7 @@ struct CommunitySourceLoaderChecks {
         let fixtures = URL(fileURLWithPath: CommandLine.arguments[2])
         let fm = FileManager.default
         func file(_ variant: String) -> URL { fixtures.appendingPathComponent(variant + ".aix") }
-        for variant in ["network", "defaults", "export", "oversize", "trap", "signature"] {
+        for variant in ["network", "defaults", "export", "oversize", "trap", "signature", "listingSignature"] {
             do {
                 let preview = try await Package.read(file(variant))
                 precondition(variant == "trap" || variant == "signature")
@@ -88,6 +88,46 @@ struct CommunitySourceLoaderChecks {
             try fm.removeItem(at: sources.appendingPathComponent(preview.id))
         }
         print("PASS: legacy offline only; no token/session lookup, no remote covers, links, private, loopback, userinfo or redirect pages; malformed/oversize inline images rejected")
+        for variant in ["listing", "listingDescriptor", "listingNoNames", "text"] {
+            let preview = try await Package.read(file(variant))
+            try await Loader.installLocal(preview)
+            let source = try await Loader.openInstalled(preview.id).source
+            let listings = try await source.getListings()
+            let available = variant == "listing" || variant == "listingDescriptor"
+            precondition(source.hasListings == available && source.features.providesListings == available)
+            precondition(listings.map(\.name) == (available ? ["热门", "New"] : []))
+            if available {
+                for (listing, page) in [(listings[0], 0), (listings[1], Int.max), (.init(id: "New", name: "other"), 1)] {
+                    do {
+                        _ = try await source.getMangaList(listing: listing, page: page)
+                        fatalError("accepted invalid listing request")
+                    } catch { precondition(error.localizedDescription.contains("旧版图源")) }
+                }
+                if variant == "listingDescriptor" {
+                    do {
+                        _ = try await source.getMangaList(listing: listings[0], page: 1)
+                        fatalError("accepted invalid listing result")
+                    } catch { precondition(error.localizedDescription.contains("旧版图源")) }
+                } else {
+                    for listing in listings {
+                        for page in 1...2 {
+                            let result = try await source.getMangaList(listing: listing, page: page)
+                            guard let book = result.entries.first, book.title == listing.name, book.sourceKey == preview.id,
+                                  book.key == (page == 1 ? "book" : "next"), result.hasNextPage == (page == 1),
+                                  book.cover == nil, book.url == nil else { fatalError("legacy listing") }
+                            let details = try await source.getMangaUpdate(manga: book, needsDetails: true, needsChapters: true)
+                            guard let chapter = details.chapters?.first, chapter.url == nil else { fatalError("listing chapter") }
+                            let pages = try await source.getPageList(manga: details, chapter: chapter)
+                            guard case .text("Hello") = pages.first?.content else { fatalError("listing page") }
+                        }
+                    }
+                }
+            }
+            let search = try await source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
+            precondition(search.entries.first?.title == "Lantern")
+            try fm.removeItem(at: sources.appendingPathComponent(preview.id))
+        }
+        print("PASS: legacy UTF-8 listings, distinct pages, chapters, offline reading, optional export, bad signature/result and search fallback")
         let preview = try await Package.read(file("text"))
         precondition(preview.legacy && preview.id == "en.old" && !Loader.isInstalled(preview.id))
         try await Loader.installLocal(preview)

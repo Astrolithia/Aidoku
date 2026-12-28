@@ -82,6 +82,8 @@ def build(case):
         namespace, symbol = name.split('.')
         imports.append(vec(namespace.encode()) + vec(symbol.encode()) + b'\0' + uint(index))
     names = ['initialize', 'get_manga_list', 'get_chapter_list', 'get_page_list', 'get_manga_details']
+    if case.startswith('listing'):
+        names.append('get_manga_listing')
     exports = [vec(n.encode()) + b'\0' + uint(len(links) + i) for i, n in enumerate(names)]
     strings = bytearray()
 
@@ -103,12 +105,14 @@ def build(case):
     # Empty query returns no hits. Otherwise use the host's Title filter value as the title.
     query = local(0) + call(10) + b'\x45\x04\x40' + call(0) + constant(0) + call(3) + b'\x0f\x0b'
     query += local(0) + constant(0) + call(6) + text('value') + call(7) + b'\x21\x03'
-    query += local(3) + constant(512) + local(3) + call(8) + call(9)
+    copy_title = local(3) + constant(512) + local(3) + call(8) + call(9)
+    query += copy_title
     key = constant(65535, 4) if case == 'bounds' else text('book')
     cover = text('https://localhost/cover')
-    book = key + cover + constant(512) + local(3) + call(8) + constant(*([0] * 6))
-    book += text('https://example.invalid/book') + constant(0, 0, 0, 0, 0, 1) + call(2)
-    search = list_body(2, book, query, local(1) + constant(1) + b'\x46' + call(3))
+    metadata = cover + constant(512) + local(3) + call(8) + constant(*([0] * 6))
+    metadata += text('https://example.invalid/book') + constant(0, 0, 0, 0, 0, 1) + call(2)
+    first_page = local(1) + constant(1) + b'\x46'
+    search = list_body(2, key + metadata, query, first_page + call(3))
     if case == 'descriptor':
         search = body(constant(4000))
     chapter = text('one') + text('Light') + b'\x43' + struct.pack('<f', 2)
@@ -128,15 +132,29 @@ def build(case):
     pages = list_body(1, page, verify('id', 3) + verify('mangaId', 4))
     code = [body(b'\x00' if case == 'trap' else b''), search, chapters, pages, body(local(0))]
     wasm = b'\0asm\1\0\0\0' + section(1, items(types)) + section(2, items(imports))
-    wasm += section(3, bytes([5, 7, 6 if case == 'export' else 3, 6, 6, 6]))
+    signatures = [7, 6 if case == 'export' else 3, 6, 6, 6]
+    if case.startswith('listing'):
+        signatures.append(6 if case == 'listingSignature' else 3)
+        # Read the listing object, not a search filter. Return a distinct key on page two.
+        name = local(0) + text('name') + call(7) + b'\x21\x03' + copy_title
+        first = constant(len(strings))
+        strings.extend(b'booknext')
+        listing_key = first + first + constant(4) + b'\x6a' + first_page + b'\x1b' + constant(4)
+        code.append(list_body(2, listing_key + metadata, name, first_page + call(3))
+                    if case in ('listing', 'listingNoNames') else body(constant(4000)))
+    wasm += section(3, uint(len(signatures)) + bytes(signatures))
     wasm += section(5, b'\1\0' + uint(513 if case == 'oversize' else 1)) + section(7, items(exports))
     wasm += section(10, items(code)) + section(11, b'\1\0' + constant(0) + b'\x0b' + vec(strings))
     info = dict(id='en.old', lang='en', name='Offline legacy', version=2 if case in ('image', 'trap') else 1)
+    manifest = {'info': info}
+    if case in ('listing', 'listingSignature', 'listingDescriptor', 'text'):
+        manifest['listings'] = [{'name': name} for name in ('热门', '', 'New', '热门', '  ', 'a\0b', 'x' * 257)]
     with ZipFile(OUT / f'{case}.aix', 'w') as archive:
-        archive.writestr('Payload/source.json', json.dumps({'info': info}))
+        archive.writestr('Payload/source.json', json.dumps(manifest))
         archive.writestr('Payload/main.wasm', wasm)
 
 
 for variant in ['text', 'image', 'badimage', 'wide', *REMOTE, 'network', 'defaults', 'trap', 'export',
-                'bounds', 'descriptor', 'nan', 'signature', 'oversize']:
+                'bounds', 'descriptor', 'nan', 'signature', 'oversize',
+                'listing', 'listingSignature', 'listingDescriptor', 'listingNoNames']:
     build(variant)

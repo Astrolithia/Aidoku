@@ -140,7 +140,7 @@ enum CommunitySourceLoader {
         let folder = try installedFolder(for: sourceID)
         let manifest = try sourceInfo(in: folder, matching: sourceID)
         if manifest.legacy {
-            let source = try await openLegacy(folder, info: manifest.info)
+            let source = try await openLegacy(folder, manifest: manifest)
             try Task.checkCancellation()
             try CommunitySourcePolicy.requireEnabled(sourceID)
             return LoadedCommunitySource(source: source, session: .legacyOffline())
@@ -332,17 +332,19 @@ enum CommunitySourceLoader {
             })
             return try await AidokuMacRunner.Source(url: folder, interpreterConfig: config)
         }
-        return try await openLegacy(folder, info: manifest.info)
+        return try await openLegacy(folder, manifest: manifest)
     }
 
-    @concurrent private static func openLegacy(_ folder: URL, info: SourceInfo.Info) async throws -> AidokuMacRunner.Source {
+    @concurrent private static func openLegacy(_ folder: URL, manifest: CommunitySourceManifest) async throws -> AidokuMacRunner.Source {
         try Task.checkCancellation()
         do {
             let module = try CommunityLegacyModule(Data(contentsOf: folder.appendingPathComponent("main.wasm")))
-            let runner = try CommunityLegacyRunner(module)
+            let info = manifest.info
+            let runner = try CommunityLegacyRunner(module, listingNames: manifest.legacyListings)
             return AidokuMacRunner.Source(url: folder, key: info.id, name: info.name, version: info.version,
                                          languages: info.languages, contentRating: info.contentRating ?? .safe,
-                                         imageUrl: folder.appendingPathComponent("icon.png"), runner: runner)
+                                         imageUrl: folder.appendingPathComponent("icon.png"),
+                                         staticListings: runner.listings, runner: runner)
         } catch { throw CommunityLocalSourcePackage.Failure.legacy }
     }
 
