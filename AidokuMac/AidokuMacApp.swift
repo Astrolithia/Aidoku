@@ -45,6 +45,12 @@ struct AidokuMacApp: App {
         WindowGroup { CommunityPrivacyGate { windowContent } }
             .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
             .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("设置…") {
+                        NotificationCenter.default.post(name: .shioriOpenSettings, object: nil)
+                    }
+                    .keyboardShortcut(",", modifiers: .command)
+                }
                 CommunityReaderCommands()
 #if DEBUG
                 if CommunityShelfFixture.isActive { CommunityShelfAcceptanceCommands() }

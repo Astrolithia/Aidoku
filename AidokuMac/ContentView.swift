@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension Notification.Name {
+    static let shioriOpenSettings = Notification.Name("com.astrolithia.AidokuMac.openSettings")
+}
+
 struct ContentView: View {
     private enum Destination: String {
         case library
@@ -82,6 +86,10 @@ struct ContentView: View {
         .onChange(of: globalSearchNavigation.pending?.id) { _, id in
             if id != nil { selection = .search }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .shioriOpenSettings)) { _ in
+            if reader.session != nil { reader.close() }
+            selection = .settings
+        }
         .frame(minWidth: 660, minHeight: 440)
         .onDisappear {
             reader.close()
@@ -108,7 +116,7 @@ struct ContentView: View {
                     sidebarRow(.suwayomi)
                 }
                 Section("应用") {
-                    sidebarRow(.settings).badge(sync.preview == nil ? 0 : 1)
+                    sidebarRow(.settings, badge: sync.preview == nil ? 0 : 1)
                 }
             }
             .listStyle(.sidebar)
@@ -146,8 +154,9 @@ struct ContentView: View {
         }
     }
 
-    private func sidebarRow(_ destination: Destination) -> some View {
+    private func sidebarRow(_ destination: Destination, badge: Int = 0) -> some View {
         Label(destination.title, systemImage: destination.icon)
+            .badge(badge)
             .tag(destination)
     }
 }

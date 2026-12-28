@@ -59,8 +59,20 @@ struct CommunityLibraryView: View {
     @State private var selection: Selection?
     @State private var errorMessage: String?
 
+    private struct ContinueReadingItem: Identifiable {
+        let entry: CommunityLibraryEntry
+        let chapterTitle: String
+        let lastReadAt: Date
+
+        var id: CommunityLibraryEntry.ID { entry.id }
+    }
+
     private let coverColumns = [
-        GridItem(.adaptive(minimum: 128, maximum: 184), spacing: 20, alignment: .top)
+        GridItem(.adaptive(minimum: 184, maximum: 232), spacing: 26, alignment: .top)
+    ]
+
+    private let continueColumns = [
+        GridItem(.adaptive(minimum: 276, maximum: 420), spacing: 16, alignment: .top)
     ]
 
     init(scope: Binding<ShelfScope>) {
@@ -73,25 +85,29 @@ struct CommunityLibraryView: View {
         let unread = CommunityLibraryUnreadSummary(ids.lazy.map { unreadCounts[$0] })
         let request = UnreadRequest(ids: ids, catalogueRevision: updates.catalogueRevision,
                                     progressRevision: unreadProgressRevision, showingLibrary: scope == .community && selection == nil)
-        VStack(spacing: 8) {
-            if selection == nil {
-                shelfScopeBar
-            }
-
+        Group {
             if scope == .local {
                 LocalComicShelfView(columns: coverColumns)
             } else {
                 communityContent
             }
         }
-        .padding()
         .navigationTitle(selection?.entry.title ?? "书库")
+        .navigationSubtitle(navigationSubtitle(workCount: ids.count, unread: unread))
         .toolbar {
-            if scope == .community && selection == nil {
-                if !ids.isEmpty {
-                    ToolbarItem(placement: .primaryAction) { unreadTotal(unread) }
-                        .sharedBackgroundVisibility(.hidden)
+            if selection == nil {
+                ToolbarItem(placement: .principal) {
+                    Picker("书库范围", selection: $scope) {
+                        Text("图源").tag(ShelfScope.community)
+                        Text("本地").tag(ShelfScope.local)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 148)
+                    .accessibilityLabel("书库范围")
                 }
+            }
+            if scope == .community && selection == nil {
                 ToolbarItem(placement: .primaryAction) {
                     categoryOptions
                 }
@@ -145,29 +161,17 @@ struct CommunityLibraryView: View {
         }
     }
 
-    private var shelfScopeBar: some View {
-        HStack(spacing: 6) {
-            shelfScopeButton("图源", .community)
-            shelfScopeButton("本地", .local)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("书库范围")
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func shelfScopeButton(_ title: String, _ destination: ShelfScope) -> some View {
-        if scope == destination {
-            Button(title) { }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .accessibilityAddTraits(.isSelected)
+    private func navigationSubtitle(workCount: Int, unread: CommunityLibraryUnreadSummary) -> String {
+        guard scope == .community, selection == nil, workCount > 0 else { return "" }
+        let works = "\(workCount.formatted()) 部作品"
+        if unread.knownWorks == 0 {
+            return works
+        } else if unread.unknownWorks > 0 {
+            return "\(works) · 已统计 \(unread.chapterCount.formatted()) 话未读"
+        } else if unread.chapterCount > 0 {
+            return "\(works) · 未读 \(unread.chapterCount.formatted()) 话"
         } else {
-            Button(title) { scope = destination }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+            return "\(works) · 全部已读"
         }
     }
 
@@ -189,6 +193,7 @@ struct CommunityLibraryView: View {
                 ) {
                     self.selection = nil
                 }
+                .padding()
             } else {
                 Color.clear
                     .frame(width: 0, height: 0)
@@ -219,25 +224,24 @@ struct CommunityLibraryView: View {
         .help(activeCategory.map { "当前分类：\($0.name)" } ?? "筛选或管理书库分类")
     }
 
-    private func unreadTotal(_ unread: CommunityLibraryUnreadSummary) -> some View {
-        let title = if unread.knownWorks == 0 {
-            "未读章节待统计"
-        } else if unread.unknownWorks > 0 {
-            "已统计 \(unread.chapterCount.formatted()) 话未读"
-        } else {
-            "未读 \(unread.chapterCount.formatted()) 话"
-        }
-        let hint = if unread.unknownWorks > 0 {
-            "还有 \(unread.unknownWorks) 本作品的目录缺失或原版本不可用。可在书库筛选菜单重新检查。"
-        } else {
-            "整个书库的未读章节数，不随当前筛选变化。"
-        }
-        return Text(title)
-            .font(.caption.weight(.medium))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .help(hint)
-            .accessibilityHint(hint)
+    private var latestHistoryByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry] {
+        Dictionary(history.latestWorks.map { ($0.manga.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var continueReadingItems: [ContinueReadingItem] {
+        let booksByID = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return history.latestWorks.compactMap { item in
+            guard let entry = booksByID[item.manga.id] else { return nil }
+            return ContinueReadingItem(entry: entry, chapterTitle: item.chapterTitle, lastReadAt: item.lastReadAt)
+        }.prefix(3).map { $0 }
+    }
+
+    private var showsContinueReading: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && sourceFilter == nil
+            && activeCategory == nil
+            && chapterFilter == .all
+            && !continueReadingItems.isEmpty
     }
 
     private func libraryOptions(_ sources: [CommunityLibraryQuery.SourceOption], hasMissingCatalogues: Bool) -> some View {
@@ -291,14 +295,16 @@ struct CommunityLibraryView: View {
     }
 
     private var libraryList: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
-            }
-
+        let matches = visibleEntries
+        let historyByWork = latestHistoryByWork
+        let continueItems = showsContinueReading ? continueReadingItems : []
+        return Group {
             if let loadError = library.loadError {
-                Text("读取书库失败：\(loadError.localizedDescription)")
-                    .foregroundStyle(.red)
+                ContentUnavailableView(
+                    "读取书库失败",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(loadError.localizedDescription)
+                )
             } else if library.entries.isEmpty {
                 ContentUnavailableView(
                     "书库还是空的",
@@ -306,44 +312,147 @@ struct CommunityLibraryView: View {
                     description: Text("在「浏览」中打开一本漫画，再点「加入书库」。")
                 )
             } else {
-                updateStatus
                 let withoutCatalogue = chapterFilter == .unread ? library.entries.filter {
                     !updates.hasCatalogue(for: $0.id) || updates.unavailableWorks.contains($0.id)
                 }.count : 0
-                let matches = visibleEntries
-                if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
-                if chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
-                if matches.isEmpty && chapterFilter == .latestUpdates {
-                    latestUpdateEmpty
-                } else if matches.isEmpty && chapterFilter == .unread {
-                    ContentUnavailableView {
-                        Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
-                    } description: {
-                        Text(withoutCatalogue > 0
-                             ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
-                             : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
-                    } actions: {
-                        Button("清除搜索与筛选", action: clearFilters)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if matches.isEmpty {
-                    let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
-                    ContentUnavailableView {
-                        Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
-                              systemImage: isEmptyCategory ? "tag" : "magnifyingglass")
-                    } description: {
-                        Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
-                    } actions: {
-                        Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: clearFilters)
-                    }
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
-                            ForEach(matches) { entry in
-                                coverTile(entry)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if let errorMessage {
+                            Text(errorMessage).foregroundStyle(.red)
+                        }
+
+                        if !library.categoryIndex.categories.isEmpty {
+                            categoryQuickBar
+                        }
+
+                        updateStatus
+
+                        if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
+                        if chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
+
+                        if matches.isEmpty && chapterFilter == .latestUpdates {
+                            latestUpdateEmpty
+                                .padding(.top, 48)
+                        } else if matches.isEmpty && chapterFilter == .unread {
+                            ContentUnavailableView {
+                                Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
+                            } description: {
+                                Text(withoutCatalogue > 0
+                                     ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
+                                     : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
+                            } actions: {
+                                Button("清除搜索与筛选", action: clearFilters)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                        } else if matches.isEmpty {
+                            let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
+                            ContentUnavailableView {
+                                Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
+                                      systemImage: isEmptyCategory ? "tag" : "magnifyingglass")
+                            } description: {
+                                Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
+                            } actions: {
+                                Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: clearFilters)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                        } else {
+                            if !continueItems.isEmpty {
+                                continueReadingSection(continueItems)
+                                Divider()
+                            }
+
+                            VStack(alignment: .leading, spacing: 16) {
+                                if !continueItems.isEmpty {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text("全部书库")
+                                            .font(.title3.weight(.bold))
+                                        Spacer()
+                                        Text("\(matches.count.formatted()) 部作品")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+
+                                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 30) {
+                                    ForEach(matches) { entry in
+                                        coverTile(entry, lastChapterTitle: historyByWork[entry.id]?.chapterTitle)
+                                    }
+                                }
                             }
                         }
-                        .padding(.vertical, 6)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 16)
+                    .padding(.bottom, 32)
+                }
+            }
+        }
+    }
+
+    private var categoryQuickBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                categoryChip("全部", selected: categoryFilter == nil) {
+                    categoryFilter = nil
+                }
+                ForEach(library.categoryIndex.categories) { category in
+                    categoryChip(category.name, selected: categoryFilter == category.id) {
+                        categoryFilter = category.id
+                    }
+                }
+            }
+        }
+    }
+
+    private func categoryChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func continueReadingSection(_ items: [ContinueReadingItem]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("继续阅读")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                Text("最近阅读 · 一键续看")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            LazyVGrid(columns: continueColumns, alignment: .leading, spacing: 16) {
+                ForEach(items) { item in
+                    let total = updates.readableChapterKeys(for: item.entry.id).count
+                    let unread = unreadCounts[item.entry.id]
+                    let unavailable = updates.unavailableWorks.contains(item.entry.id)
+                    ContinueReadingCard(
+                        entry: item.entry,
+                        chapterTitle: item.chapterTitle,
+                        lastReadAt: item.lastReadAt,
+                        totalChapters: unavailable ? 0 : total,
+                        unreadCount: unavailable ? nil : unread,
+                        unavailable: unavailable
+                    ) {
+                        errorMessage = nil
+                        selection = Selection(entry: item.entry, showsLatestUpdates: false)
+                    }
+                    .contextMenu {
+                        entryContextMenu(for: item.entry)
                     }
                 }
             }
@@ -511,78 +620,49 @@ struct CommunityLibraryView: View {
         }
     }
 
-    private func coverTile(_ entry: CommunityLibraryEntry) -> some View {
+    private func coverTile(_ entry: CommunityLibraryEntry, lastChapterTitle: String?) -> some View {
         let newCount = updates.newChapterCount(for: entry.id)
         let badgeCount = chapterFilter == .latestUpdates ? updates.latestChapterCheck?.newChaptersByWork[entry.id]?.count ?? 0 : newCount
         let unreadCount = unreadCounts[entry.id]
         let unavailable = updates.unavailableWorks.contains(entry.id)
         let unreadLabel = unavailable ? "原版本不可用" : unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
-        return Button {
+        return LibraryCoverTile(
+            entry: entry,
+            badgeCount: unavailable ? 0 : badgeCount,
+            unreadCount: unavailable ? nil : unreadCount,
+            unavailable: unavailable,
+            lastChapterTitle: lastChapterTitle,
+            unreadLabel: unreadLabel
+        ) {
             errorMessage = nil
             selection = Selection(entry: entry, showsLatestUpdates: chapterFilter == .latestUpdates)
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                CommunityLibraryCover(entry: entry)
-                    .accessibilityHidden(true)
-                    .overlay(alignment: .topLeading) {
-                        if badgeCount > 0 && !unavailable {
-                            Text("\(badgeCount) 话新章")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(.regularMaterial, in: Capsule())
-                                .padding(5)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if let unreadCount, unreadCount > 0, !unavailable {
-                            Text(unreadCount.formatted())
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(.blue, in: Capsule())
-                                .padding(5)
-                                .accessibilityHidden(true)
-                        }
-                    }
-
-                Text(entry.title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(2, reservesSpace: true)
-                Text(unavailable ? "\(entry.sourceName) · 原版本不可用" : entry.sourceName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .help(unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help("\(entry.title) · \(unreadLabel)")
-        .accessibilityValue(unreadLabel)
         .contextMenu {
-            let coverURL = coverOverrides.customURL(for: entry.id) ?? CommunityImageURL.coverAddress(entry.cover)
-            Button("保存封面原图…", systemImage: "square.and.arrow.down") {
-                if let coverURL { coverExportRequest = .init(title: entry.title, url: coverURL) }
+            entryContextMenu(for: entry)
+        }
+    }
+
+    @ViewBuilder
+    private func entryContextMenu(for entry: CommunityLibraryEntry) -> some View {
+        let newCount = updates.newChapterCount(for: entry.id)
+        let coverURL = coverOverrides.customURL(for: entry.id) ?? CommunityImageURL.coverAddress(entry.cover)
+        Button("保存封面原图…", systemImage: "square.and.arrow.down") {
+            if let coverURL { coverExportRequest = .init(title: entry.title, url: coverURL) }
+        }
+        .disabled(coverURL == nil || coverExportRequest != nil)
+        Divider()
+        Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
+        Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
+        Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
+        if newCount > 0 {
+            Button("清除累计新章提示", systemImage: "checkmark.circle") {
+                updates.clearBadge(for: entry.id)
             }
-            .disabled(coverURL == nil || coverExportRequest != nil)
-            Divider()
-            Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
-            Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
-            Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
-            if newCount > 0 {
-                Button("清除累计新章提示", systemImage: "checkmark.circle") {
-                    updates.clearBadge(for: entry.id)
-                }
-            }
-            Button(role: .destructive) {
-                remove(entry)
-            } label: {
-                Label("移出书库", systemImage: "bookmark.slash")
-            }
+        }
+        Button(role: .destructive) {
+            remove(entry)
+        } label: {
+            Label("移出书库", systemImage: "bookmark.slash")
         }
     }
 
@@ -594,5 +674,201 @@ struct CommunityLibraryView: View {
         } catch {
             errorMessage = "移出书库失败：\(error.localizedDescription)"
         }
+    }
+}
+
+private struct ContinueReadingCard: View {
+    let entry: CommunityLibraryEntry
+    let chapterTitle: String
+    let lastReadAt: Date
+    let totalChapters: Int
+    let unreadCount: Int?
+    let unavailable: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    private var readChapters: Int {
+        guard totalChapters > 0, let unreadCount else { return 0 }
+        return max(0, min(totalChapters, totalChapters - unreadCount))
+    }
+
+    private var footerText: String {
+        if unavailable {
+            return "原版本不可用"
+        }
+        if let unreadCount {
+            return unreadCount > 0 ? "余 \(unreadCount.formatted()) 话未读" : "已读完"
+        }
+        return lastReadAt.formatted(.relative(presentation: .named))
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 8)
+                    .frame(width: 68, height: 102)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
+                    }
+                    .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(entry.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    Text("\(entry.sourceName) · \(chapterTitle)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if totalChapters > 0, unreadCount != nil {
+                        ProgressView(value: Double(readChapters), total: Double(totalChapters))
+                            .progressViewStyle(.linear)
+                            .tint(.accentColor)
+                            .controlSize(.small)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(footerText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        HStack(spacing: 2) {
+                            Text("继续")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+            }
+            .padding(12)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.quaternary.opacity(isHovered ? 0.65 : 0.42))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.primary.opacity(isHovered ? 0.14 : 0.08), lineWidth: 0.75)
+            }
+            .shadow(color: .black.opacity(isHovered ? 0.12 : 0.04), radius: isHovered ? 10 : 4, y: isHovered ? 4 : 2)
+            .offset(y: isHovered && !reduceMotion ? -2 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("继续阅读《\(entry.title)》· \(chapterTitle)")
+    }
+}
+
+private struct LibraryCoverTile: View {
+    let entry: CommunityLibraryEntry
+    let badgeCount: Int
+    let unreadCount: Int?
+    let unavailable: Bool
+    let lastChapterTitle: String?
+    let unreadLabel: String
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 10)
+                    .accessibilityHidden(true)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if badgeCount > 0 {
+                            Text("+\(badgeCount.formatted()) 新章")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.accentColor.opacity(0.94), in: Capsule())
+                                .shadow(color: Color.accentColor.opacity(0.35), radius: 4, y: 2)
+                                .padding(8)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let unreadCount, unreadCount > 0 {
+                            Text(unreadCount.formatted())
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.72), in: Capsule())
+                                .overlay {
+                                    Capsule()
+                                        .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
+                                }
+                                .padding(8)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if isHovered, let lastChapterTitle, !unavailable {
+                            HStack(spacing: 4) {
+                                Text("续看 · \(lastChapterTitle)")
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .padding(8)
+                            .transition(.opacity)
+                        }
+                    }
+                    .shadow(
+                        color: .black.opacity(isHovered ? 0.22 : 0.12),
+                        radius: isHovered ? 12 : 6,
+                        y: isHovered ? 6 : 3
+                    )
+                    .offset(y: isHovered && !reduceMotion ? -2 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2, reservesSpace: true)
+                    Text(unavailable ? "\(entry.sourceName) · 原版本不可用" : entry.sourceName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("\(entry.title) · \(unreadLabel)")
+        .accessibilityValue(unreadLabel)
     }
 }

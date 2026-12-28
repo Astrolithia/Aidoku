@@ -94,7 +94,7 @@ struct LocalComicShelfView: View {
                     ContentUnavailableView("没有符合条件的本地漫画", systemImage: "magnifyingglass")
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 30) {
                             ForEach(matches) { item in
                                 switch item {
                                 case .single(let entry): tile(entry)
@@ -102,7 +102,9 @@ struct LocalComicShelfView: View {
                                 }
                             }
                         }
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 28)
+                        .padding(.top, 18)
+                        .padding(.bottom, 32)
                     }
                 }
             }
