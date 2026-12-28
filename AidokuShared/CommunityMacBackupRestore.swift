@@ -53,7 +53,7 @@ struct CommunityMacBackupRestore {
         let candidates = (backup.recent ?? []).sorted { $0.date > $1.date }
         let additions = candidates.compactMap { item -> CommunityBackupHistoryMerge.Entry? in
             guard let id = item.chapterID, let localHistory, !localHistory.contains(id), let book = metadata[item.work] else { return nil }
-            return .init(id: id, book: .init(id: id.work, title: book.title, url: nil, cover: nil, viewer: book.viewer),
+            return .init(id: id, book: .init(id: id.work, title: book.title, url: nil, cover: nil, viewer: book.aidokuViewer),
                          chapterTitle: item.title, dateRead: item.date)
         }
         recent = .init(additions: Array(additions.prefix(available)))

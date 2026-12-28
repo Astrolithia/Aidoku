@@ -9,6 +9,8 @@ nonisolated extension CommunityMacBackup {
 
         let format: String
         let version: Int
+        enum ViewerEncoding: String, Codable, Sendable { case aidoku }
+        let viewerEncoding: ViewerEncoding?
         let sourceNames: [SourceName]
         let categoryIDs: [CategoryID]
         let positions: [Progress]
@@ -84,7 +86,7 @@ nonisolated extension CommunityMacBackup {
         var sourceNames: [String: String] = [:]
         for book in books {
             guard let work = CommunityBackupReconciliation.WorkID(sourceID: book.id.sourceID, mangaKey: book.id.mangaKey) else { throw Failure.invalid }
-            metadata.append(.init(id: work, title: book.title, url: nil, cover: nil, viewer: book.viewer))
+            metadata.append(.init(id: work, title: book.title, url: nil, cover: nil, viewer: book.aidokuViewer))
             sourceNames[book.id.sourceID] = sourceNames[book.id.sourceID] ?? book.sourceName
         }
         for category in categories {
@@ -100,7 +102,7 @@ nonisolated extension CommunityMacBackup {
             return .init(chapter: chapter, dateRead: record.dateRead ?? .distantPast, kind: .resume(pageNumber: index + 1, totalPages: total))
         }
         let extra = AIBExtension(
-            format: Self.identifier, version: Self.currentVersion,
+            format: Self.identifier, version: Self.currentVersion, viewerEncoding: .aidoku,
             sourceNames: sourceNames.keys.sorted().map { .init(sourceId: $0, name: sourceNames[$0]!) },
             categoryIDs: categories.map { .init(title: $0.name, id: $0.id) },
             positions: progress.filter { $0.textOffset != nil || ($0.pageIndex != nil && ($0.completed || $0.pageCount == nil)) },
@@ -139,7 +141,10 @@ nonisolated extension CommunityMacBackup {
         var memberships: [String: [Work]] = [:]
         for row in root.library {
             guard works.insert(row.work).inserted, let manga = details[row.work], (row.categories?.count ?? 0) <= maxCategories else { throw Failure.invalid }
-            books.append(.init(id: row.work, title: manga.title, sourceName: names[row.sourceId] ?? row.sourceId, viewer: manga.viewer))
+            // Unmarked Shiori extensions predate portable viewer encoding. Plain Aidoku files
+            // never enter this path and are always interpreted as standard values.
+            let viewer = extra.viewerEncoding == .aidoku ? Book.swapHorizontalViewer(manga.viewer) : manga.viewer
+            books.append(.init(id: row.work, title: manga.title, sourceName: names[row.sourceId] ?? row.sourceId, viewer: viewer))
             for name in row.categories ?? [] { memberships[name, default: []].append(row.work) }
         }
         var categoryIDs: [String: UUID] = [:]

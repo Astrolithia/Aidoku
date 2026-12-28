@@ -205,5 +205,60 @@ struct CommunityCoverRepairChecks {
         precondition(added == 1 && repeated == 0 && saved.contains(incoming) && !saved.contains(removed))
         precondition(saved.categoryIndex == afterCategory.categoryIndex)
         print("PASS: upstream and unified trial exports reject concurrent shelf edits before writing; retry and replay persisted")
+        try await checkReadingDirections(library: saved)
+    }
+
+    @MainActor private static func checkReadingDirections(library: CommunityLibrary) async throws {
+        typealias Backup = CommunityMacBackup
+        let directions: [AidokuMacRunner.Viewer] = [.unknown, .rightToLeft, .leftToRight, .vertical, .webtoon]
+        func books(_ prefix: String) -> [Backup.Book] {
+            directions.enumerated().map { index, direction in
+                .init(id: .init(sourceID: "test", mangaKey: "\(prefix)-\(index)"), title: "Direction \(index)",
+                      sourceName: "Fixture", viewer: Int(direction.rawValue))
+            }
+        }
+        func verify(_ expected: [Backup.Book]) throws {
+            let reopened = CommunityLibrary()
+            for (item, direction) in zip(expected, directions) {
+                let matches = reopened.entries.filter { $0.id == item.id }
+                guard matches.count == 1, matches.first?.viewer == direction else {
+                    throw NSError(domain: "WrongRestoredDirection.\(item.id.mangaKey)", code: item.viewer)
+                }
+            }
+        }
+        let original = books("unified")
+        let data = try await Backup.encode(books: original, categories: [], progress: [], coverURLs: [:])
+        var root = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+        var manga = root["manga"] as! [[String: Any]]
+        let raw = manga.compactMap { $0["viewer"] as? Int }
+        guard raw == [0, 1, 2, 3, 4] else { throw NSError(domain: "WrongAidokuViewer.\(raw)", code: 1) }
+        let decoded = try Backup.decodeIfSupported(data)!
+        precondition(decoded.books == original)
+        func apply(_ items: [Backup.Book]) async throws {
+            let first = try await library.applyMacBackup(books: items, categories: []) { _ in }
+            let again = try await library.applyMacBackup(books: items, categories: []) { _ in }
+            precondition(first.books == items.count && again.books == 0)
+            try verify(items)
+        }
+        try await apply(decoded.books)
+
+        // Before the direction marker, both the standard field and WebDAV stored runner raw values.
+        var extra = root["aidokuMac"] as! [String: Any]
+        extra["viewerEncoding"] = nil
+        root["aidokuMac"] = extra
+        for i in manga.indices { manga[i]["viewer"] = original[i].viewer }
+        root["manga"] = manga
+        let legacy = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        let old = try Backup.decodeIfSupported(legacy)!
+        precondition(old.books == original)
+        let synced = books("webdav")
+        let shelf = DAVShelf(books: library.entries.map {
+            .init(id: $0.id, title: $0.title, sourceName: $0.sourceName, viewer: Int($0.viewer.rawValue))
+        } + synced)
+        try library.installSyncedShelf(shelf)
+        try library.installSyncedShelf(shelf)
+        try verify(synced)
+        try verify(original)
+        print("PASS: all five reading directions across upstream fields, old/new unified backups, WebDAV, replay and restart")
     }
 }

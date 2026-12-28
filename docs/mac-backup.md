@@ -14,6 +14,7 @@ Shiori 的 Mac 和 iPhone 版（原 AidokuMac 与 Aidoku+）共用「设置 → 
 标准字段按上游 Aidoku v0.9.1（`40e3311a597e2debfb1b530da63b883248a68a04`）的 `Aidoku/Core/Backup/Models/` 模型写入：
 
 - `library`、`manga`、`sources`、`date`：精确的图源／作品 ID、显示资料和时间。
+- `manga[].viewer`：原版用 1 表示从右向左读，2 表示从左向右读。从 Shiori 1.26.1 起，统一备份按此标准输出，并在 `aidokuMac.viewerEncoding` 标注 `aidoku`。旧版未标注的 Shiori 扩展和 `.aidokumacbackup` 仍按原运行库编码读取。原版无扩展的备份始终按原版标准读取。已丢失扩展的旧 Shiori 文件无法自动判断方向，不会猜测或修改在库作品。
 - `categories[].title/sort/group` 与 `library[].categories`：分类及按分类名称建立的作品归属。
 - `history`：章节已读标记，或有实际总页数的漫画续读（标准的一基页码）。不伪造小说页码，也不把小说文字偏移写成漫画页码。
 

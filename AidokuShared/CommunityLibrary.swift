@@ -243,7 +243,7 @@ final class CommunityLibrary: ObservableObject {
         for book in books {
             guard let work = CommunityBackupReconciliation.WorkID(sourceID: book.id.sourceID, mangaKey: book.id.mangaKey),
                   known.insert(book.id).inserted else { continue }
-            next.append(.init(backupBook: .init(id: work, title: book.title, url: nil, cover: nil, viewer: book.viewer), sourceName: book.sourceName))
+            next.append(.init(backupBook: .init(id: work, title: book.title, url: nil, cover: nil, viewer: book.aidokuViewer), sourceName: book.sourceName))
         }
         let added = try CommunityMacBackup.mergingShelf(works: known, index: state.categories, actions: categories)
         try await validateAdditions(.init(entries: next, categories: added.index))
@@ -278,7 +278,7 @@ final class CommunityLibrary: ObservableObject {
         for book in shelf.books where !existing.contains(book.id) {
             guard let id = CommunityBackupReconciliation.WorkID(sourceID: book.id.sourceID, mangaKey: book.id.mangaKey)
             else { throw DAVFailure.invalid }
-            let item = CommunityBackupLibraryMerge.Book(id: id, title: book.title, url: nil, cover: nil, viewer: book.viewer)
+            let item = CommunityBackupLibraryMerge.Book(id: id, title: book.title, url: nil, cover: nil, viewer: book.aidokuViewer)
             next.append(.init(backupBook: item, sourceName: book.sourceName))
         }
         let order = Dictionary(uniqueKeysWithValues: state.categories.categories.enumerated().map { ($0.element.id, $0.offset) })

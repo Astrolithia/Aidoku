@@ -26,7 +26,7 @@ struct CommunityBackupArchiveChecks {
         let plan = preview.reconciliation!
         let books = plan.libraryMerge.additions.map {
             Backup.Book(id: .init(sourceID: $0.id.sourceID, mangaKey: $0.id.mangaKey), title: $0.title,
-                        sourceName: "示例", viewer: $0.viewer.rawValue)
+                        sourceName: "示例", viewer: Backup.Book.swapHorizontalViewer($0.viewer.rawValue))
         }
         let recent = plan.historyMerge.additions.map {
             Backup.Recent(work: .init(sourceID: $0.id.work.sourceID, mangaKey: $0.id.work.mangaKey),
@@ -202,6 +202,20 @@ struct CommunityBackupArchiveChecks {
                                            coverURLs: [:], recent: [recent])
         let original = try CommunityBackupPreview.decode(data, installedSourceIDs: [work.sourceID])
         precondition(original.counts.library == 1 && original.counts.history == 1)
+        var portable = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+        var extensionFields = portable.removeValue(forKey: "aidokuMac") as! [String: Any]
+        let stripped = try PropertyListSerialization.data(fromPropertyList: portable, format: .binary, options: 0)
+        let standard = try CommunityBackupPreview.decode(stripped, installedSourceIDs: [work.sourceID],
+                                                         local: .init(library: [], history: []))
+        precondition(standard.reconciliation?.libraryMerge.additions.first?.viewer == .leftToRight)
+        let roundTrip = try Backup.decodeIfSupported(data)
+        precondition(roundTrip?.books == [book])
+        extensionFields["viewerEncoding"] = "future"
+        portable["aidokuMac"] = extensionFields
+        let unsupported = try PropertyListSerialization.data(fromPropertyList: portable, format: .binary, options: 0)
+        do { _ = try Backup.decodeIfSupported(unsupported); fatalError("unknown viewer encoding") }
+        catch Backup.Failure.invalid {}
+        print("PASS: portable reader direction after stripping the extension, native round trip and unknown encoding rejection")
         let upstream: [String: Any] = [
             "date": date,
             "categories": ["Shelf", ["title": "待读"], ["title": "智能", "group": true], "SHELF"] as [Any],

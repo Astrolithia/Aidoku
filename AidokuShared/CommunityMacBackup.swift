@@ -41,7 +41,18 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         let id: Work
         let title: String
         let sourceName: String
+        // The original snapshots and WebDAV both store runner values (1 LTR, 2 RTL).
+        // Keep that wire format. Only upstream .aib and library import use 1 RTL, 2 LTR.
         let viewer: Int
+        var aidokuViewer: Int { Self.swapHorizontalViewer(viewer) }
+
+        static func swapHorizontalViewer(_ value: Int) -> Int {
+            switch value {
+            case 1: 2
+            case 2: 1
+            default: value
+            }
+        }
     }
 
     struct Category: Codable, Equatable, Sendable, Identifiable {
