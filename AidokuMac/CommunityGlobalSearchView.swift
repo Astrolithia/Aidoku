@@ -35,8 +35,10 @@ struct CommunityGlobalSearchView: View {
         var id: String { source.id }
     }
 
-    private let contentInset: CGFloat = 24
+    private let contentInset: CGFloat = 28
 
+    @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var library: CommunityLibrary
     @Environment(CommunityGlobalSearchNavigation.self) private var navigation
     @State private var searchText = ""
     @State private var isSearchPresented = false
@@ -60,7 +62,6 @@ struct CommunityGlobalSearchView: View {
                     .padding()
             case .source(let loaded, let seed):
                 CommunitySourceContentView(loaded: loaded, searchSeed: seed, backTitle: "返回跨图源搜索") { destination = nil }
-                    .padding()
             case nil:
                 searchToolbar
             }
@@ -96,7 +97,12 @@ struct CommunityGlobalSearchView: View {
                 Text("在已启用的图源中按标题搜索。")
             } actions: {
                 Button("开始搜索") { isSearchPresented = true }
+                    .buttonStyle(.glassProminent)
+                    .tint(ShioriMacPalette.crimson(for: colorScheme))
+                    .buttonBorderShape(.capsule)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ShioriMacPalette.canvas(for: colorScheme))
         case .preparing:
             ProgressView("正在读取已安装图源…")
         case .noSources:
@@ -130,25 +136,46 @@ struct CommunityGlobalSearchView: View {
                 }
             }
             .padding(.horizontal, contentInset)
-            .padding(.vertical, 20)
+            .padding(.vertical, 22)
         }
+        .background(ShioriMacPalette.canvas(for: colorScheme))
         .scrollEdgeEffectStyle(.soft, for: .top)
         .id(request?.id)
     }
 
     private func resultGroup(_ group: SourceGroup) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let tone = ShioriMacPalette.SourceTone.forSource(id: group.source.id, name: group.source.name)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
                 Text(group.source.name)
-                    .font(.headline)
+                    .font(.title3.weight(.bold))
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
+                if case .results(_, let seed) = group.phase {
+                    Text("\(seed.entries.count.formatted()) 项")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(tone.foreground(for: colorScheme))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(tone.fill(for: colorScheme), in: Capsule())
+                }
                 Spacer()
                 if case .results(let loaded, let seed) = group.phase, seed.canOpenFullResults {
-                    Button("展示更多") { open(.source(loaded, seed)) }
-                        .buttonStyle(.link)
-                        .fixedSize()
-                        .accessibilityLabel("\(group.source.name)：展示更多")
+                    Button {
+                        open(.source(loaded, seed))
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("展示更多")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .accessibilityLabel("\(group.source.name)：展示更多")
                 }
             }
             switch group.phase {
@@ -163,12 +190,13 @@ struct CommunityGlobalSearchView: View {
                     Text(seed.nextPage == nil ? "未找到结果" : "当前页没有作品")
                         .foregroundStyle(.secondary)
                 } else {
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 12) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 20) {
                             ForEach(seed.entries, id: \.key) { manga in
                                 resultTile(manga, loaded: loaded)
                             }
                         }
+                        .padding(.vertical, 6)
                     }
                 }
             }
@@ -177,23 +205,15 @@ struct CommunityGlobalSearchView: View {
     }
 
     private func resultTile(_ manga: AidokuMacRunner.Manga, loaded: LoadedCommunitySource) -> some View {
-        Button {
+        let workID = CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: manga.key)
+        return GlobalSearchPosterTile(
+            manga: manga,
+            workID: workID,
+            sourceName: loaded.source.name,
+            inLibrary: library.contains(workID)
+        ) {
             open(.manga(loaded, manga))
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                CommunityMangaCover(cover: manga.cover)
-                    .frame(width: 104, height: 156)
-                    .accessibilityHidden(true)
-                Text(manga.title)
-                    .font(.caption)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2, reservesSpace: true)
-            }
-            .frame(width: 104, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(manga.title)
     }
 
     private func open(_ route: Destination) {
@@ -261,5 +281,43 @@ struct CommunityGlobalSearchView: View {
             // The plugin can put request details in errors; never show them on the results page.
             return .failed("该图源未能完成搜索。")
         }
+    }
+}
+
+private struct GlobalSearchPosterTile: View {
+    let manga: AidokuMacRunner.Manga
+    let workID: CommunityLibraryEntry.ID
+    let sourceName: String
+    let inLibrary: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let tone = ShioriMacPalette.SourceTone.forSource(id: workID.sourceID, name: sourceName)
+        Button(action: action) {
+            ShioriMacPosterCard(
+                title: manga.title,
+                tagText: sourceName,
+                tagTone: tone,
+                isHovered: isHovered,
+                artwork: {
+                    CommunityMangaCover(cover: manga.cover, cornerRadius: 0, workID: workID)
+                },
+                topTrailingBadges: {
+                    if inLibrary {
+                        ShioriMacCornerBadge(text: "已在书库", style: .crimson)
+                    }
+                },
+                footerAccessory: {
+                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
+                }
+            )
+            .frame(width: 216)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(inLibrary ? "\(manga.title)，已在书库" : manga.title)
+        .help(manga.title)
     }
 }

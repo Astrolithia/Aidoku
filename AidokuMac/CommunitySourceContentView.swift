@@ -334,8 +334,8 @@ struct CommunitySourceContentView: View {
             .help("关闭搜索")
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(.quaternary, in: Capsule())
+        .frame(height: 34)
+        .glassEffect(.regular.interactive(), in: Capsule())
         .frame(maxWidth: 540)
         .frame(maxWidth: .infinity)
         .onAppear {
@@ -481,21 +481,11 @@ struct CommunitySourceContentView: View {
         let tone = ShioriMacPalette.SourceTone.forSource(id: loaded.source.key, name: loaded.source.name)
         return HStack(spacing: 12) {
             Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.caption.weight(.bold))
-                    Text(backTitle)
-                        .font(.callout.weight(.medium))
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme), lineWidth: 0.75)
-                }
+                Label(backTitle, systemImage: "chevron.left")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.regular)
             .keyboardShortcut(canDismissResults ? .cancelAction : nil)
             .help("\(backTitle)（Esc）")
 
@@ -533,7 +523,7 @@ struct CommunitySourceContentView: View {
                     categoryButton(destination)
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
         }
         .scrollIndicators(.hidden)
     }
@@ -548,22 +538,19 @@ struct CommunitySourceContentView: View {
         }
         let selected = tab == destination
         let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        Button {
-            if !selected { select(destination) }
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.white : Color.secondary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(selected ? crimson : Color.primary.opacity(0.06))
-                )
-                .shadow(color: selected ? crimson.opacity(0.28) : .clear, radius: 6, y: 2)
+        if selected {
+            Button(title) { }
+                .buttonStyle(.glassProminent)
+                .tint(crimson)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityAddTraits(.isSelected)
+        } else {
+            Button(title) { select(destination) }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder

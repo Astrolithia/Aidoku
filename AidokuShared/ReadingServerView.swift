@@ -149,6 +149,7 @@ struct ReadingServerView: View {
 private struct ReadingServerSeriesView: View {
     let client: ReadingServerClient
     let library: ReadingServerClient.Library
+    @Environment(\.colorScheme) private var colorScheme
     @State private var search = ""
     @State private var page = 0
     @State private var results: ReadingServerClient.Page<ReadingServerClient.Series>?
@@ -157,33 +158,73 @@ private struct ReadingServerSeriesView: View {
 
     var body: some View {
         ScrollView {
-            if let results {
-                if results.content.isEmpty {
-                    ContentUnavailableView("没有匹配的系列", systemImage: "books.vertical")
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 154, maximum: 250), spacing: 20)], spacing: 20) {
-                        ForEach(results.content) { series in
-                            NavigationLink {
-                                ReadingServerBooksView(client: client, series: series)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    ReadingServerCover(client: client, id: series.id)
-                                    Text(series.title).font(.headline).lineLimit(2, reservesSpace: true)
-                                    Text(series.pageSummary ?? "已读 \(series.booksReadCount ?? 0) / \(series.booksCount)")
-                                        .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 20) {
+                if let results {
+                    if results.content.isEmpty {
+                        ContentUnavailableView("没有匹配的系列", systemImage: "books.vertical")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                    } else {
+                        #if os(macOS)
+                        LazyVGrid(columns: ShioriMacPosterGrid.columns, alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
+                            ForEach(results.content) { series in
+                                NavigationLink {
+                                    ReadingServerBooksView(client: client, series: series)
+                                } label: {
+                                    ReadingServerMacPosterCard(client: client, series: series)
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        #else
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 154, maximum: 250), spacing: 20)], spacing: 20) {
+                            ForEach(results.content) { series in
+                                NavigationLink {
+                                    ReadingServerBooksView(client: client, series: series)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        ReadingServerCover(client: client, id: series.id)
+                                        Text(series.title).font(.headline).lineLimit(2, reservesSpace: true)
+                                        Text(series.pageSummary ?? "已读 \(series.booksReadCount ?? 0) / \(series.booksCount)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        #endif
                     }
+                    ReadingServerPagination(page: $page, last: results.last)
+                } else if let error {
+                    VStack(spacing: 10) {
+                        Text(error).foregroundStyle(.secondary)
+                        #if os(macOS)
+                        Button("重试") { retry += 1 }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.capsule)
+                        #else
+                        Button("重试") { retry += 1 }
+                        #endif
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
                 }
-                ReadingServerPagination(page: $page, last: results.last)
-            } else if let error {
-                Text(error).foregroundStyle(.secondary)
-                Button("重试") { retry += 1 }
-            } else { ProgressView() }
+            }
+            #if os(macOS)
+            .padding(.horizontal, 28)
+            .padding(.top, 18)
+            .padding(.bottom, 34)
+            #endif
         }
+        #if os(macOS)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+        #else
         .contentMargins(18, for: .scrollContent)
+        #endif
         .id(page)
         .navigationTitle(library.name)
         .searchable(text: $search, prompt: "搜索此书库中的系列")
@@ -202,18 +243,88 @@ private struct ReadingServerSeriesView: View {
     }
 }
 
+#if os(macOS)
+private struct ReadingServerMacPosterCard: View {
+    let client: ReadingServerClient
+    let series: ReadingServerClient.Series
+
+    @State private var isHovered = false
+
+    private var summaryTag: String {
+        series.pageSummary ?? "已读 \(series.booksReadCount ?? 0) / \(series.booksCount)"
+    }
+
+    private var isCompleted: Bool {
+        series.booksCount > 0 && (series.booksReadCount ?? 0) >= series.booksCount
+    }
+
+    private var unreadCount: Int? {
+        guard let read = series.booksReadCount, series.booksCount > 0 else { return nil }
+        return max(0, series.booksCount - read)
+    }
+
+    var body: some View {
+        let tone: ShioriMacPalette.SourceTone = switch client.service {
+        case .komga: .indigo
+        case .kavita: .teal
+        case .suwayomi: .amber
+        }
+        ShioriMacPosterCard(
+            title: series.title,
+            tagText: summaryTag,
+            tagTone: tone,
+            stackDepth: series.booksCount > 1 ? 2 : 0,
+            reservesStackSpace: true,
+            isHovered: isHovered,
+            artwork: {
+                ReadingServerCover(client: client, id: series.id, cornerRadius: 0)
+            },
+            topTrailingBadges: {
+                HStack(spacing: 5) {
+                    if isCompleted {
+                        ShioriMacCornerBadge(text: "已读完", style: .crimson)
+                    } else if let unread = unreadCount, unread > 0 {
+                        ShioriMacCornerBadge(text: "\(unread.formatted()) 未读", style: .darkGlass)
+                    } else if series.booksCount > 0 {
+                        ShioriMacCornerBadge(
+                            text: "\(series.booksCount.formatted()) 册",
+                            systemImage: series.booksCount > 1 ? "books.vertical" : "book.closed",
+                            style: .darkGlass
+                        )
+                    }
+                }
+            },
+            footerAccessory: {
+                ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
+            }
+        )
+        .onHover { isHovered = $0 }
+    }
+}
+#endif
+
 private struct ReadingServerCover: View {
     let client: ReadingServerClient
     let id: String
+    var cornerRadius: CGFloat = 9
     @State private var image: ReaderPlatformImage?
 
     var body: some View {
-        Rectangle().fill(.secondary.opacity(0.1)).aspectRatio(0.7, contentMode: .fit)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(.secondary.opacity(0.1)).aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
-                if let image { Image(platformImage: image).resizable().scaledToFill() }
-                else { Image(systemName: "book.closed").foregroundStyle(.secondary) }
+                if let image {
+                    GeometryReader { proxy in
+                        Image(platformImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                    }
+                } else {
+                    Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(.secondary)
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .clipShape(shape)
             .task(id: id) {
                 guard image == nil, let bytes = try? await client.cover(id), !Task.isCancelled else { return }
                 image = ReaderPlatformImage(imageData: bytes)
@@ -228,13 +339,22 @@ private struct ReadingServerPagination: View {
     var body: some View {
         if page > 0 || !last {
             HStack {
-                Button("上一页") { page -= 1 }.disabled(page == 0)
+                Button("上一页", systemImage: "chevron.left") { page -= 1 }.disabled(page == 0)
                 Spacer()
-                Text("第 \(page + 1) 页").foregroundStyle(.secondary)
+                Text("第 \(page + 1) 页")
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Button("下一页") { page += 1 }.disabled(last)
+                Button("下一页", systemImage: "chevron.right") { page += 1 }.disabled(last)
             }
+            #if os(macOS)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            #else
             .buttonStyle(.bordered)
+            #endif
         }
     }
 }

@@ -214,30 +214,16 @@ struct OPDSView: View {
     }
 
     private func opdsBreadcrumbBar(feed: OPDSCatalogue) -> some View {
-        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
-        let border = ShioriMacPalette.cardBorder(for: colorScheme)
         let crimson = ShioriMacPalette.crimson(for: colorScheme)
         let crumbs = session.route.map { $0.directory?.title ?? $0.feed.title }
         return HStack(spacing: 12) {
             if session.route.count > 1 {
-                Button(action: session.goBack) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.caption.weight(.bold))
-                        Text("返回")
-                            .font(.callout.weight(.medium))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(surface, in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(border, lineWidth: 0.75)
-                    }
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .disabled(session.isWorking)
+                Button("返回", systemImage: "chevron.left", action: session.goBack)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(session.isWorking)
             }
 
             HStack(spacing: 6) {
@@ -265,12 +251,10 @@ struct OPDSView: View {
                         .lineLimit(1)
                         .help(notice)
                     Button("查看本地书库", action: onShowLocalShelf)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(crimson)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(ShioriMacPalette.softCrimson(for: colorScheme), in: Capsule())
-                        .buttonStyle(.plain)
+                        .buttonStyle(.glassProminent)
+                        .tint(crimson)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
                 }
             } else {
                 Text("\(feed.entries.count.formatted()) 项书目")
@@ -281,11 +265,7 @@ struct OPDSView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(border, lineWidth: 0.75)
-        }
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func catalogueGrid(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {

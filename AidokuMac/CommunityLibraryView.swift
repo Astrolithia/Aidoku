@@ -404,21 +404,22 @@ struct CommunityLibraryView: View {
         }
     }
 
+    @ViewBuilder
     private func categoryChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        return Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .foregroundStyle(selected ? crimson : Color.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(selected ? ShioriMacPalette.softCrimson(for: colorScheme) : Color.primary.opacity(0.055))
-                )
+        if selected {
+            Button(title, action: action)
+                .buttonStyle(.glassProminent)
+                .tint(crimson)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .accessibilityAddTraits(.isSelected)
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func continueReadingSection(_ items: [ContinueReadingItem]) -> some View {
@@ -774,8 +775,7 @@ private struct ContinueReadingCard: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(crimson, in: Capsule())
-                            .shadow(color: crimson.opacity(0.32), radius: 6, y: 3)
+                            .glassEffect(.regular.tint(crimson).interactive(), in: Capsule())
                     }
                     .padding(.top, 4)
                 }

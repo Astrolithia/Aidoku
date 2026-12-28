@@ -93,20 +93,13 @@ struct CommunitySourceFilterBar: View {
         return content
             .font(.callout.weight(isActive ? .semibold : .regular))
             .foregroundStyle(isActive ? crimson : Color.primary)
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 12)
             .frame(height: 28)
-            .background {
-                Capsule()
-                    .fill(isActive ? ShioriMacPalette.softCrimson(for: colorScheme) : ShioriMacPalette.cardSurface(for: colorScheme))
-            }
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        isActive ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
-                        lineWidth: 0.75
-                    )
-            }
             .contentShape(Capsule())
+            .glassEffect(
+                isActive ? .regular.tint(crimson.opacity(0.24)).interactive() : .regular.interactive(),
+                in: Capsule()
+            )
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
