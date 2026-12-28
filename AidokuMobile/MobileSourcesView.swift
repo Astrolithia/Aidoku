@@ -227,9 +227,14 @@ struct MobileSourcesView: View {
                     } else if filter == .updates || entries.isEmpty {
                         Text(filter == .updates ? "暂无匹配的更新" : "没有更多匹配的图源").foregroundStyle(.secondary)
                     } else {
-                        ForEach(entries, id: \.id) { entry in
-                            padCatalogRow(entry)
+                        LazyVGrid(columns: columns, spacing: layout.rowSpacing) {
+                            ForEach(entries, id: \.id) { entry in
+                                padCatalogTile(entry, iconSize: layout.directoryIconSize)
+                            }
                         }
+                        .padding(.horizontal, layout.sideMargin)
+                        .padding(.vertical, 12)
+                        .listRowInsets(EdgeInsets())
                     }
                 } header: {
                     if filter != .updates { Text("社区目录").font(.title2.bold()).foregroundStyle(.primary) }
@@ -266,27 +271,48 @@ struct MobileSourcesView: View {
         }.disabled(activeSourceIDs.contains(source.id))
     }
 
-    private func padCatalogRow(_ entry: CommunitySourceCatalog.Entry) -> some View {
+    private func padCatalogTile(_ entry: CommunitySourceCatalog.Entry, iconSize: CGFloat) -> some View {
         let local = installed.first { $0.id == entry.id }
-        return HStack(spacing: 14) {
-            sourceIcon(url: entry.iconAddress(relativeTo: CommunitySourceLoader.catalogURL), size: 54)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.name).font(.headline)
-                Text("v\(entry.version) · \(languageDisplay(entry.languages))").font(.subheadline).foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Spacer(minLength: 0)
+                sourceIcon(url: entry.iconAddress(relativeTo: CommunitySourceLoader.catalogURL), size: iconSize)
+                Spacer(minLength: 0)
             }
-            Spacer()
+
+            Text(entry.name)
+                .font(.headline)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text("v\(entry.version) · \(languageDisplay(entry.languages))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
             if activeSourceIDs.contains(entry.id) {
                 ProgressView()
+                    .frame(maxWidth: .infinity)
             } else if let local {
-                if entry.version > local.version {
-                    Button("更新") { Task { await updateSource(entry) } }
-                } else {
-                    Button("打开") { Task { await openInstalled(entry.id) } }
+                Button(entry.version > local.version ? "更新" : "打开") {
+                    Task {
+                        if entry.version > local.version {
+                            await updateSource(entry)
+                        } else {
+                            await openInstalled(entry.id)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity)
             } else {
                 Button("获取") { Task { await installSource(entry) } }
+                    .frame(maxWidth: .infinity)
             }
-        }.buttonStyle(.bordered).buttonBorderShape(.capsule).padding(.vertical, 3)
+        }
+        .padding(10)
+        .shioriCardTray(cornerRadius: 16)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
     }
 
     private var headerBar: some View {
