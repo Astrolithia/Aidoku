@@ -167,6 +167,17 @@ nonisolated struct DAVDocument: Codable, Equatable, Sendable {
         removedSources = try container.decodeIfPresent(Set<String>.self, forKey: .removedSources) ?? []
     }
 
+    /// Only records actually installed on this device can later count as local deletions.
+    /// Private history may occupy slots and some source installs may still be pending.
+    func projectedBaseline(for installed: DAVShelf) -> Self {
+        let visible = Set(installed.recent.map(\.syncID))
+        let sources = installed.sourceIDs
+        var baseline = self
+        baseline.shelf.recent.removeAll { !visible.contains($0.syncID) }
+        baseline.shelf.sources.removeAll { !sources.contains($0) }
+        return baseline
+    }
+
     func encoded() throws -> Data {
         let writer = PropertyListEncoder()
         writer.outputFormat = .binary
@@ -276,6 +287,11 @@ nonisolated struct DAVPlan: Sendable {
     init(local: DAVShelf, base: DAVDocument?, remote: DAVDocument?) throws {
         if let base {
             guard let remote, base.libraryID == remote.libraryID, remote.generation >= base.generation else { throw DAVFailure.replaced }
+            // A restored server snapshot can be a different branch at the exact same
+            // generation. Compare the known projection, not the current edited device.
+            if remote.generation == base.generation, remote.projectedBaseline(for: base.shelf) != base {
+                throw DAVFailure.replaced
+            }
             let incoming = remote.shelf.ids
             let progressIDs = Set(remote.shelf.progress.map(\.syncID))
             guard base.shelf.progress.allSatisfy({

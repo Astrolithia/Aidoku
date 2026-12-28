@@ -264,15 +264,9 @@ final class WebDAVSync: ObservableObject {
             // While PUT was in flight the reader, another window, or an import could have changed the device.
             guard self.readers.isEmpty, try device.capture() == plan.local else { throw DAVFailure.localChanged }
             if plan.downloads { try device.install(plan) }
-            var baseline = plan.target
-            // The local history can have fewer free slots because non-library rows stay private.
-            // Uninstalled remote sources stay out of the baseline until installed locally,
-            // so a failed download can never look like a local uninstall on the next sync.
             let installed = try device.capture()
-            let visible = Set(installed.recent.map(\.syncID))
-            baseline.shelf.recent.removeAll { !visible.contains($0.syncID) }
+            let baseline = plan.target.projectedBaseline(for: installed)
             let installedSources = installed.sourceIDs
-            baseline.shelf.sources.removeAll { !installedSources.contains($0) }
             try baseline.encoded().write(to: archive, options: .atomic)
             let remainingSources = plan.target.shelf.sources.filter { !installedSources.contains($0) }
             var saved = account

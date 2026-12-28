@@ -182,6 +182,51 @@ struct WebDAVSyncChecks {
         .init(work: a, chapterKey: "1", completed: index == 9, pageIndex: index, pageCount: 10,
               textOffset: nil, dateRead: date.addingTimeInterval(time))
     }
+    static func checkGenerationConflicts() throws {
+        // Two writers started from the very same revision. A server restoring the other
+        // branch later still presents a valid file, library UUID and generation number.
+        let history = Backup.Recent(work: a, chapterKey: "1", title: "Chapter", date: date)
+        let shelf = DAVShelf(books: [book(a)], progress: [page(1, time: 1)], recent: [history], sources: ["zh.test"])
+        let seed = try DAVPlan(local: shelf, base: nil, remote: nil).target
+        func branch(_ index: Int) throws -> DAVDocument {
+            var updated = shelf
+            updated.progress = [page(index, time: Double(index))]
+            let target = try DAVPlan(local: updated, base: seed, remote: seed).target
+            return try DAVDocument.decode(target.encoded())
+        }
+        let newer = try branch(9), stale = try branch(2)
+        precondition(newer.libraryID == stale.libraryID && newer.generation == stale.generation)
+        func reject(_ changed: DAVDocument, base: DAVDocument = newer) throws {
+            do {
+                let plan = try DAVPlan(local: base.shelf, base: base, remote: changed)
+                throw NSError(domain: "AcceptedDivergentRevision.downloads=\(plan.downloads).review=\(plan.needsReview)", code: changed.generation)
+            } catch DAVFailure.replaced {}
+        }
+        try reject(stale)
+        var deleted = newer
+        deleted.shelf.progress = []
+        deleted.clearedProgress.insert(newer.shelf.progress[0].syncID)
+        try reject(deleted)
+        var changedHistory = newer
+        changedHistory.shelf.recent = []
+        changedHistory.removedHistory.insert(history.syncID)
+        try reject(changedHistory)
+
+        // Pending source installation and private history slots intentionally shorten the local projection.
+        var partial = newer
+        partial.shelf.sources = []
+        partial.shelf.recent = []
+        let retry = try DAVPlan(local: partial.shelf, base: partial, remote: newer)
+        precondition(!retry.uploads && retry.target == newer && retry.sourcesToInstall == ["zh.test"])
+        try reject(stale, base: partial)
+        let replay = try DAVPlan(local: newer.shelf, base: newer, remote: newer)
+        precondition(!replay.uploads && !replay.downloads && !replay.needsReview)
+        deleted.generation += 1
+        let legitimate = try DAVPlan(local: newer.shelf, base: newer, remote: deleted)
+        precondition(legitimate.downloads && legitimate.target == deleted)
+        print("PASS: divergent same-generation progress, tombstones and history rejected; partial baseline, replay and newer revision accepted")
+    }
+
     static func checkMoveCreation(_ first: DAVPlan, endpoint: DAVEndpoint) async throws {
         let seed = try DAVDocument.initializationFile()
         let empty = try DAVDocument.decode(seed)
@@ -568,6 +613,7 @@ struct WebDAVSyncChecks {
         let final = try await phone.read()
         precondition(final == rev4)
         try checkSources()
+        try checkGenerationConflicts()
         print("WebDAV checks passed: first union, categories, manga/novel, history, sources, concurrent 412, deletion, replay, rollback, bad data, unsafe servers, network errors")
     }
 }
