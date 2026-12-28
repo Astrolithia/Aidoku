@@ -37,6 +37,7 @@ struct CommunityLibraryView: View {
         let showingLibrary: Bool
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
@@ -68,11 +69,7 @@ struct CommunityLibraryView: View {
     }
 
     private let coverColumns = [
-        GridItem(.adaptive(minimum: 184, maximum: 232), spacing: 26, alignment: .top)
-    ]
-
-    private let continueColumns = [
-        GridItem(.adaptive(minimum: 276, maximum: 420), spacing: 16, alignment: .top)
+        GridItem(.adaptive(minimum: 226, maximum: 290), spacing: 22, alignment: .top)
     ]
 
     init(scope: Binding<ShelfScope>) {
@@ -377,7 +374,7 @@ struct CommunityLibraryView: View {
                                     }
                                 }
 
-                                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 30) {
+                                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
                                     ForEach(matches) { entry in
                                         coverTile(entry, lastChapterTitle: historyByWork[entry.id]?.chapterTitle)
                                     }
@@ -386,9 +383,10 @@ struct CommunityLibraryView: View {
                         }
                     }
                     .padding(.horizontal, 28)
-                    .padding(.top, 16)
-                    .padding(.bottom, 32)
+                    .padding(.top, 18)
+                    .padding(.bottom, 36)
                 }
+                .background(ShioriMacPalette.canvas(for: colorScheme))
             }
         }
     }
@@ -409,15 +407,16 @@ struct CommunityLibraryView: View {
     }
 
     private func categoryChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        return Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .foregroundStyle(selected ? crimson : Color.secondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                        .fill(selected ? ShioriMacPalette.softCrimson(for: colorScheme) : Color.primary.opacity(0.055))
                 )
         }
         .buttonStyle(.plain)
@@ -425,7 +424,11 @@ struct CommunityLibraryView: View {
     }
 
     private func continueReadingSection(_ items: [ContinueReadingItem]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 20, alignment: .top),
+            count: max(1, min(items.count, 3))
+        )
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("继续阅读")
                     .font(.title3.weight(.bold))
@@ -435,7 +438,7 @@ struct CommunityLibraryView: View {
                     .foregroundStyle(.secondary)
             }
 
-            LazyVGrid(columns: continueColumns, alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
                 ForEach(items) { item in
                     let total = updates.readableChapterKeys(for: item.entry.id).count
                     let unread = unreadCounts[item.entry.id]
@@ -677,6 +680,111 @@ struct CommunityLibraryView: View {
     }
 }
 
+private enum ShioriMacPalette {
+    static func crimson(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.918, green: 0.200, blue: 0.306) // #EA334E
+            : Color(red: 0.835, green: 0.125, blue: 0.231) // #D5203B
+    }
+
+    static func softCrimson(for scheme: ColorScheme) -> Color {
+        crimson(for: scheme).opacity(scheme == .dark ? 0.22 : 0.12)
+    }
+
+    static func canvas(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.086, green: 0.088, blue: 0.098)
+            : Color(red: 0.960, green: 0.962, blue: 0.970)
+    }
+
+    static func cardSurface(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.135, green: 0.137, blue: 0.152)
+            : Color.white
+    }
+
+    static func cardBorder(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+    }
+
+    struct SourceTone {
+        let lightFill: Color
+        let lightText: Color
+        let darkFill: Color
+        let darkText: Color
+        let lightGlow: Color
+        let darkGlow: Color
+
+        func fill(for scheme: ColorScheme) -> Color { scheme == .dark ? darkFill : lightFill }
+        func foreground(for scheme: ColorScheme) -> Color { scheme == .dark ? darkText : lightText }
+        func glow(for scheme: ColorScheme) -> Color { scheme == .dark ? darkGlow : lightGlow }
+
+        static let amber = SourceTone(
+            lightFill: Color(red: 0.996, green: 0.953, blue: 0.863),
+            lightText: Color(red: 0.604, green: 0.357, blue: 0.031),
+            darkFill: Color(red: 0.961, green: 0.690, blue: 0.255).opacity(0.20),
+            darkText: Color(red: 0.969, green: 0.788, blue: 0.463),
+            lightGlow: Color(red: 0.960, green: 0.720, blue: 0.280).opacity(0.14),
+            darkGlow: Color(red: 0.920, green: 0.600, blue: 0.180).opacity(0.16)
+        )
+        static let teal = SourceTone(
+            lightFill: Color(red: 0.875, green: 0.957, blue: 0.949),
+            lightText: Color(red: 0.055, green: 0.412, blue: 0.388),
+            darkFill: Color(red: 0.176, green: 0.784, blue: 0.725).opacity(0.20),
+            darkText: Color(red: 0.447, green: 0.867, blue: 0.824),
+            lightGlow: Color(red: 0.176, green: 0.680, blue: 0.620).opacity(0.13),
+            darkGlow: Color(red: 0.160, green: 0.650, blue: 0.590).opacity(0.16)
+        )
+        static let indigo = SourceTone(
+            lightFill: Color(red: 0.906, green: 0.922, blue: 0.988),
+            lightText: Color(red: 0.231, green: 0.290, blue: 0.659),
+            darkFill: Color(red: 0.447, green: 0.537, blue: 0.961).opacity(0.22),
+            darkText: Color(red: 0.663, green: 0.722, blue: 1.000),
+            lightGlow: Color(red: 0.380, green: 0.470, blue: 0.920).opacity(0.13),
+            darkGlow: Color(red: 0.360, green: 0.450, blue: 0.900).opacity(0.17)
+        )
+        static let violet = SourceTone(
+            lightFill: Color(red: 0.945, green: 0.910, blue: 0.988),
+            lightText: Color(red: 0.420, green: 0.220, blue: 0.651),
+            darkFill: Color(red: 0.698, green: 0.486, blue: 0.961).opacity(0.22),
+            darkText: Color(red: 0.831, green: 0.686, blue: 1.000),
+            lightGlow: Color(red: 0.620, green: 0.380, blue: 0.920).opacity(0.13),
+            darkGlow: Color(red: 0.580, green: 0.340, blue: 0.880).opacity(0.17)
+        )
+        static let sky = SourceTone(
+            lightFill: Color(red: 0.890, green: 0.945, blue: 0.996),
+            lightText: Color(red: 0.100, green: 0.390, blue: 0.720),
+            darkFill: Color(red: 0.240, green: 0.580, blue: 0.960).opacity(0.22),
+            darkText: Color(red: 0.540, green: 0.780, blue: 1.000),
+            lightGlow: Color(red: 0.250, green: 0.580, blue: 0.920).opacity(0.13),
+            darkGlow: Color(red: 0.220, green: 0.520, blue: 0.880).opacity(0.17)
+        )
+        static let rose = SourceTone(
+            lightFill: Color(red: 0.992, green: 0.906, blue: 0.925),
+            lightText: Color(red: 0.722, green: 0.114, blue: 0.220),
+            darkFill: Color(red: 0.918, green: 0.200, blue: 0.306).opacity(0.22),
+            darkText: Color(red: 1.000, green: 0.510, blue: 0.584),
+            lightGlow: Color(red: 0.880, green: 0.200, blue: 0.320).opacity(0.12),
+            darkGlow: Color(red: 0.860, green: 0.200, blue: 0.320).opacity(0.16)
+        )
+
+        static let palette: [SourceTone] = [.amber, .teal, .indigo, .violet, .sky, .rose]
+
+        static func forSource(id: String, name: String) -> SourceTone {
+            let token = (id + " " + name).lowercased()
+            if token.contains("copy") || token.contains("拷贝") || token.contains("拷貝") { return .rose }
+            if token.contains("baozi") || token.contains("包子") { return .amber }
+            if token.contains("wenku") || token.contains("文库") || token.contains("novel") || token.contains("轻小说") { return .indigo }
+            if token.contains("zero") { return .teal }
+            if token.contains("dmzj") || token.contains("zaimanhua") || token.contains("再漫画") || token.contains("动漫之家") { return .violet }
+            if token.contains("bili") || token.contains("哔哩") { return .sky }
+            var hash: UInt64 = 5381
+            for byte in id.utf8 { hash = ((hash << 5) &+ hash) &+ UInt64(byte) }
+            return palette[Int(hash % UInt64(palette.count))]
+        }
+    }
+}
+
 private struct ContinueReadingCard: View {
     let entry: CommunityLibraryEntry
     let chapterTitle: String
@@ -686,6 +794,7 @@ private struct ContinueReadingCard: View {
     let unavailable: Bool
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
@@ -694,10 +803,13 @@ private struct ContinueReadingCard: View {
         return max(0, min(totalChapters, totalChapters - unreadCount))
     }
 
+    private var progressFraction: Double {
+        guard totalChapters > 0 else { return 0 }
+        return Double(readChapters) / Double(totalChapters)
+    }
+
     private var footerText: String {
-        if unavailable {
-            return "原版本不可用"
-        }
+        if unavailable { return "原版本不可用" }
         if let unreadCount {
             return unreadCount > 0 ? "余 \(unreadCount.formatted()) 话未读" : "已读完"
         }
@@ -705,69 +817,102 @@ private struct ContinueReadingCard: View {
     }
 
     var body: some View {
+        let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
         Button(action: action) {
-            HStack(spacing: 14) {
-                CommunityLibraryCover(entry: entry, cornerRadius: 8)
-                    .frame(width: 68, height: 102)
+            HStack(spacing: 16) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 11)
+                    .frame(width: 118, height: 177)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(.white.opacity(colorScheme == .dark ? 0.16 : 0.45), lineWidth: 0.75)
                     }
-                    .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.18), radius: 10, y: 5)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
+                    Text(entry.sourceName)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(tone.foreground(for: colorScheme))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(tone.fill(for: colorScheme), in: Capsule())
+                        .lineLimit(1)
+
                     Text(entry.title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.headline.weight(.bold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .padding(.top, 2)
 
-                    Text("\(entry.sourceName) · \(chapterTitle)")
-                        .font(.caption)
+                    Text(chapterTitle)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 10)
 
                     if totalChapters > 0, unreadCount != nil {
-                        ProgressView(value: Double(readChapters), total: Double(totalChapters))
-                            .progressViewStyle(.linear)
-                            .tint(.accentColor)
-                            .controlSize(.small)
+                        GeometryReader { proxy in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                                Capsule()
+                                    .fill(crimson)
+                                    .frame(width: max(6, proxy.size.width * progressFraction))
+                            }
+                        }
+                        .frame(height: 5)
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text(footerText)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        HStack(spacing: 2) {
-                            Text("继续")
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                        Text("继续阅读")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(crimson, in: Capsule())
+                            .shadow(color: crimson.opacity(0.32), radius: 6, y: 3)
                     }
+                    .padding(.top, 4)
                 }
-                .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 173, alignment: .leading)
             }
-            .padding(12)
+            .padding(15)
             .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.quaternary.opacity(isHovered ? 0.65 : 0.42))
+                shape.fill(
+                    LinearGradient(
+                        colors: [tone.glow(for: colorScheme), surface],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .background(surface, in: shape)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.primary.opacity(isHovered ? 0.14 : 0.08), lineWidth: 0.75)
+                shape.strokeBorder(
+                    isHovered ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
+                    lineWidth: 0.75
+                )
             }
-            .shadow(color: .black.opacity(isHovered ? 0.12 : 0.04), radius: isHovered ? 10 : 4, y: isHovered ? 4 : 2)
-            .offset(y: isHovered && !reduceMotion ? -2 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(
+                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.48 : 0.13) : (colorScheme == .dark ? 0.30 : 0.06)),
+                radius: isHovered ? 16 : 8,
+                y: isHovered ? 8 : 3
+            )
+            .offset(y: isHovered && !reduceMotion ? -3 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -784,91 +929,112 @@ private struct LibraryCoverTile: View {
     let unreadLabel: String
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                CommunityLibraryCover(entry: entry, cornerRadius: 10)
-                    .accessibilityHidden(true)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(.primary.opacity(0.09), lineWidth: 0.75)
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if badgeCount > 0 {
-                            Text("+\(badgeCount.formatted()) 新章")
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.accentColor.opacity(0.94), in: Capsule())
-                                .shadow(color: Color.accentColor.opacity(0.35), radius: 4, y: 2)
-                                .padding(8)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if let unreadCount, unreadCount > 0 {
-                            Text(unreadCount.formatted())
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.black.opacity(0.72), in: Capsule())
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
-                                }
-                                .padding(8)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if isHovered, let lastChapterTitle, !unavailable {
-                            HStack(spacing: 4) {
-                                Text("续看 · \(lastChapterTitle)")
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.bold))
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .padding(8)
-                            .transition(.opacity)
-                        }
-                    }
-                    .shadow(
-                        color: .black.opacity(isHovered ? 0.22 : 0.12),
-                        radius: isHovered ? 12 : 6,
-                        y: isHovered ? 6 : 3
-                    )
-                    .offset(y: isHovered && !reduceMotion ? -2 : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
+        let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
-                VStack(alignment: .leading, spacing: 3) {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 0)
+                    .accessibilityHidden(true)
+                    .overlay(alignment: .topTrailing) {
+                        if badgeCount > 0 || (unreadCount ?? 0) > 0 {
+                            HStack(spacing: 5) {
+                                if badgeCount > 0 {
+                                    Text("+\(badgeCount.formatted()) 新")
+                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(crimson, in: Capsule())
+                                        .shadow(color: crimson.opacity(0.35), radius: 4, y: 2)
+                                }
+                                if let unreadCount, unreadCount > 0 {
+                                    Text(unreadCount.formatted())
+                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(Color.black.opacity(0.72), in: Capsule())
+                                        .overlay {
+                                            Capsule()
+                                                .strokeBorder(.white.opacity(0.24), lineWidth: 0.5)
+                                        }
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .padding(9)
+                        }
+                    }
+
+                Divider()
+                    .opacity(colorScheme == .dark ? 0.55 : 0.45)
+
+                VStack(alignment: .leading, spacing: 8) {
                     Text(entry.title)
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2, reservesSpace: true)
-                    Text(unavailable ? "\(entry.sourceName) · 原版本不可用" : entry.sourceName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .help(unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 6) {
+                        Text(unavailable ? "\(entry.sourceName) · 不可用" : entry.sourceName)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(unavailable ? Color.secondary : tone.foreground(for: colorScheme))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                unavailable ? Color.primary.opacity(0.07) : tone.fill(for: colorScheme),
+                                in: Capsule()
+                            )
+                            .lineLimit(1)
+                            .help(unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName)
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(isHovered ? Color.white : crimson)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                Circle().fill(isHovered ? crimson : ShioriMacPalette.softCrimson(for: colorScheme))
+                            )
+                            .accessibilityHidden(true)
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                .background(surface)
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .background(surface)
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(
+                    isHovered ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
+                    lineWidth: 0.75
+                )
+            }
+            .shadow(
+                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.52 : 0.14) : (colorScheme == .dark ? 0.30 : 0.06)),
+                radius: isHovered ? 16 : 7,
+                y: isHovered ? 8 : 3
+            )
+            .offset(y: isHovered && !reduceMotion ? -3 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("\(entry.title) · \(unreadLabel)")
+        .help(lastChapterTitle.map { "\(entry.title) · \(unreadLabel) · 上次读到 \($0)" } ?? "\(entry.title) · \(unreadLabel)")
         .accessibilityValue(unreadLabel)
     }
 }
