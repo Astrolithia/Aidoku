@@ -37,12 +37,13 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
     }
 
     enum CategoryError: LocalizedError, Equatable {
-        case emptyName, nameTooLong, duplicateName, missingCategory, missingWork, invalidFile
+        case emptyName, nameTooLong, invalidName, duplicateName, missingCategory, missingWork, invalidFile
 
         var errorDescription: String? {
             switch self {
             case .emptyName: "请输入分类名称。"
-            case .nameTooLong: "分类名称最多 40 个字。"
+            case .nameTooLong: "分类名称最多 40 个字，且不能超过 1,024 个 UTF-8 字节。请缩短名称。"
+            case .invalidName: "分类名称包含无效字符，请重新输入。"
             case .duplicateName: "已经有同名分类。"
             case .missingCategory: "这个分类已不存在。"
             case .missingWork: "这部作品已不在书库中。"
@@ -110,7 +111,11 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
                 var sequence = 2
                 while !names.insert(Self.nameKey(name)).inserted {
                     let suffix = "（备份 \(sequence)）"
-                    name = String(action.name.prefix(40 - suffix.count)) + suffix
+                    var prefix = action.name.prefix(Self.maxNameCharacters - suffix.count)
+                    while prefix.utf8.count + suffix.utf8.count > Self.maxNameBytes {
+                        prefix.removeLast()
+                    }
+                    name = String(prefix) + suffix
                     sequence += 1
                 }
                 index = categories.count
@@ -132,7 +137,8 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
         var names: Set<String> = []
         var ids: Set<UUID> = []
         for category in index.categories {
-            guard !category.name.isEmpty, category.name.count <= 40,
+            // Keep older local names readable so the user can rename them to repair export.
+            guard !category.name.isEmpty, category.name.count <= maxNameCharacters,
                   category.name == category.name.trimmingCharacters(in: .whitespacesAndNewlines),
                   names.insert(nameKey(category.name)).inserted, ids.insert(category.id).inserted else {
                 throw CategoryError.invalidFile
@@ -146,10 +152,19 @@ nonisolated struct CommunityLibraryCategories: Codable, Equatable, Sendable {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
 
+    private static let maxNameCharacters = 40
+    private static let maxNameBytes = 1024
+
+    static func nameError(_ name: String) -> CategoryError? {
+        guard !name.isEmpty else { return .emptyName }
+        guard name.utf8.count <= maxNameBytes, name.count <= maxNameCharacters else { return .nameTooLong }
+        guard !name.contains("\0"), name == name.trimmingCharacters(in: .whitespacesAndNewlines) else { return .invalidName }
+        return nil
+    }
+
     private func checkedName(_ input: String, excluding id: UUID? = nil) throws -> String {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw CategoryError.emptyName }
-        guard name.count <= 40 else { throw CategoryError.nameTooLong }
+        if let error = Self.nameError(name) { throw error }
         let key = Self.nameKey(name)
         guard !categories.contains(where: { $0.id != id && Self.nameKey($0.name) == key }) else {
             throw CategoryError.duplicateName

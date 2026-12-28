@@ -15,7 +15,7 @@ Shiori 的 Mac 和 iPhone 版（原 AidokuMac 与 Aidoku+）共用「设置 → 
 
 - `library`、`manga`、`sources`、`date`：精确的图源／作品 ID、显示资料和时间。
 - `manga[].viewer`：原版用 1 表示从右向左读，2 表示从左向右读。从 Shiori 1.26.1 起，统一备份按此标准输出，并在 `aidokuMac.viewerEncoding` 标注 `aidoku`。旧版未标注的 Shiori 扩展和 `.aidokumacbackup` 仍按原运行库编码读取。原版无扩展的备份始终按原版标准读取。已丢失扩展的旧 Shiori 文件无法自动判断方向，不会猜测或修改在库作品。
-- `categories[].title/sort/group` 与 `library[].categories`：分类及按分类名称建立的作品归属。
+- `categories[].title/sort/group` 与 `library[].categories`：分类及按分类名称建立的作品归属。分类名去除首尾空白后最多 40 个字符、1,024 个 UTF-8 字节，不能含空字符（NUL）。旧版已保存的超限名称仍可打开，请先改名再备份。统一恢复时若不同 ID 的分类重名，只缩短导入名称的前缀，为「（备份 2）」等后缀留出完整字符和字节空间。
 - `history`：章节已读标记，或有实际总页数的漫画续读（标准的一基页码）。不伪造小说页码，也不把小说文字偏移写成漫画页码。
 
 同一章节从文字改为图片后，若本机保存的页码与实际阅读时记录的图片位置、总页数匹配，导出和 WebDAV 快照使用该页码，不再让旧文字偏移遮住漫画进度。改回文字并记录位置后仍按文字保存。已有混合记录无需重新打开章节；导出不会改写本机记录。

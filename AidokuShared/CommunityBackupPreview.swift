@@ -304,7 +304,7 @@ nonisolated private extension CommunityBackupPreview {
             var rows: [CommunityLibraryCategories.UpstreamCategory] = []
             for category in categories {
                 guard let name = category.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !name.isEmpty, name.count <= 40, name.utf8.count <= 1024, !name.contains("\0") else { continue }
+                      CommunityLibraryCategories.nameError(name) == nil else { continue }
                 let key = CommunityLibraryCategories.nameKey(name)
                 guard indexes[key] == nil else { continue }
                 indexes[key] = rows.count

@@ -19,7 +19,13 @@ struct CommunityLibraryCategoriesChecks {
         try expect(index.membershipByWork == [first: [reading, later], second: [later]],
                    "multi-category membership is scoped to source and work, not title or manga key alone")
         try expectError(.missingCategory) { try index.assign([UUID()], to: first) }
-        try expect(index == assigned, "rejected edits do not change existing memberships")
+        let oversized = "a" + String(repeating: "\u{301}", count: 512)
+        try expect(oversized.count == 1 && oversized.utf8.count == 1_025, "fixture exceeds only the byte limit")
+        try expectError(.nameTooLong) { _ = try index.create(named: oversized) }
+        try expectError(.nameTooLong) { try index.rename(reading, to: oversized) }
+        try expectError(.invalidName) { _ = try index.create(named: "读\0书") }
+        try expectError(.invalidName) { try index.rename(later, to: "读\0书") }
+        try expect(index == assigned, "rejected edits do not change existing names or memberships")
         try expectError(.duplicateName) { try index.rename(reading, to: "NEXT") }
         try index.rename(later, to: "稍后读")
         try expect(index.categories.map(\.id) == [reading, later] && index.membershipByWork == assigned.membershipByWork,
@@ -42,6 +48,17 @@ struct CommunityLibraryCategoriesChecks {
         try index.assign([], to: first)
         try expect(index.categoryIDs(for: first).isEmpty && index.categoryIDs(for: second) == [later],
                    "clearing one work's assignment leaves other works alone")
+
+        // Earlier versions accepted names within 40 characters but above the backup byte limit.
+        let old = try JSONSerialization.data(withJSONObject: ["categories": [
+            ["id": later.uuidString, "name": oversized, "members": []] as [String: Any]
+        ]])
+        try old.write(to: file)
+        var repair = try CommunityLibraryCategories.read(from: file)
+        try expect(try Data(contentsOf: file) == old, "opening an old name must not silently rewrite it")
+        try repair.rename(later, to: "修复")
+        try repair.write(to: file)
+        try expect(try CommunityLibraryCategories.read(from: file) == repair, "legacy names can still be repaired")
 
         let duplicate = """
             {"categories":[{"id":"\(later.uuidString)","name":"One","members":[]},

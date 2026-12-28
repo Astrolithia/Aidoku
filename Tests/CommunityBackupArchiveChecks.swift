@@ -50,6 +50,32 @@ struct CommunityBackupArchiveChecks {
         precondition(plan.historySummary[.invalidIdentity] == 2)
     }
 
+    private static func verifyCategoryNames() async throws {
+        typealias Index = CommunityLibraryCategories
+        let family = "👨🏽‍👩🏽‍👧🏽‍👦🏽"
+        let stem = String(repeating: family, count: 24)
+        let name = stem + String(repeating: "书", count: 13) + "a"
+        precondition(name.count == 38 && name.utf8.count == 1_024)
+        var local = Index()
+        let original = try local.create(named: name)
+        let actions = (0..<2).map { _ in Index.MissingCategory(id: UUID(), name: name, canCreate: true, members: []) }
+        let merged = try Backup.mergingShelf(works: [], index: local, actions: actions)
+        let rows = merged.index.categories
+        precondition(rows.map(\.id) == [original] + actions.map(\.id) && rows.first?.name == name)
+        for (index, row) in rows.dropFirst().enumerated() {
+            precondition(row.name.hasPrefix(stem) && row.name.hasSuffix("（备份 \(index + 2)）"))
+            precondition(row.name.count <= 40 && row.name.utf8.count <= 1_024)
+        }
+        let bytes = try await Backup.encode(books: [], categories: rows.map {
+            .init(id: $0.id, name: $0.name, members: [])
+        }, progress: [], coverURLs: [:])
+        let decoded = try Backup.decodeIfSupported(bytes)!
+        precondition(decoded.categories.map(\.name) == rows.map(\.name))
+        let replay = try Backup.mergingShelf(works: [], index: merged.index, actions: actions)
+        precondition(replay.index == merged.index)
+        print("PASS: 1,024-byte category, duplicate names with intact graphemes, .aib round trip and replay")
+    }
+
     static func verifyMergedShelfLimits() async throws {
         typealias Index = CommunityLibraryCategories
         func reject(_ works: Set<Backup.Work>, _ index: Index, _ actions: [Index.MissingCategory]) throws {
@@ -208,6 +234,7 @@ struct CommunityBackupArchiveChecks {
 
     static func main() async throws {
         try await verifyChapterTypeChange()
+        try await verifyCategoryNames()
         try await verifyMergedFileSize()
         try verifyMergedProgressLimits()
         try await verifyMergedShelfLimits()

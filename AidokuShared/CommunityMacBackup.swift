@@ -223,7 +223,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         for category in merged.categories {
             // Only memberships of works in the resulting shelf are exported. Adding a work can
             // make an old membership count again, even during a library-only import.
-            guard isText(category.name, maxBytes: 1024) else { throw Failure.invalid }
+            guard CommunityLibraryCategories.nameError(category.name) == nil else { throw Failure.invalid }
             for work in category.members where works.contains(work) {
                 guard remaining > 0 else { throw Failure.shelfLimit }
                 remaining -= 1
@@ -258,8 +258,8 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         var memberCount = 0
         for category in categories {
             try Task.checkCancellation()
-            guard categoryIDs.insert(category.id).inserted, Self.isText(category.name, maxBytes: 1024), category.name.count <= 40,
-                  category.name == category.name.trimmingCharacters(in: .whitespacesAndNewlines) else { throw Failure.invalid }
+            guard categoryIDs.insert(category.id).inserted,
+                  CommunityLibraryCategories.nameError(category.name) == nil else { throw Failure.invalid }
             guard category.members.count <= Self.maxMemberships - memberCount else { throw Failure.tooLarge }
             memberCount += category.members.count
             let membership = Set(category.members)
