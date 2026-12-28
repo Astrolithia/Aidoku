@@ -191,18 +191,29 @@ struct MobileSourcesView: View {
     }
 
     private var padGallery: some View {
+        GeometryReader { proxy in
+            padGallery(width: proxy.size.width)
+        }
+    }
+
+    private func padGallery(width: CGFloat) -> some View {
         let sources = filteredInstalled().filter { source in
             filter != .updates || (source.allowsCommunityUpdates && !policy.disabled.contains(source.id) && (catalogByID[source.id]?.version ?? 0) > source.version)
         }
         let entries = filteredDiscoveryCatalog()
+        let layout = MobileSourceBookLayout(width: width, isPad: true)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: layout.spacing, alignment: .top), count: layout.columns)
         return List {
             if !sources.isEmpty {
                 Section {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 22)], spacing: 22) {
+                    LazyVGrid(columns: columns, spacing: layout.rowSpacing) {
                         ForEach(sources, id: \.id) { source in
-                            padInstalledSource(source)
+                            padInstalledSource(source, iconSize: layout.directoryIconSize)
                         }
-                    }.padding(.vertical, 12)
+                    }
+                    .padding(.horizontal, layout.sideMargin)
+                    .padding(.vertical, 12)
+                    .listRowInsets(EdgeInsets())
                 } header: {
                     Text(filter == .updates ? "可更新" : "我的图源").font(.title2.bold()).foregroundStyle(.primary)
                 }
@@ -227,13 +238,13 @@ struct MobileSourcesView: View {
         }.listStyle(.plain)
     }
 
-    private func padInstalledSource(_ source: InstalledCommunitySource) -> some View {
+    private func padInstalledSource(_ source: InstalledCommunitySource, iconSize: CGFloat = 88) -> some View {
         let entry = source.allowsCommunityUpdates ? catalogByID[source.id] : nil
         let disabled = policy.disabled.contains(source.id)
         return VStack(spacing: 6) {
             Button { Task { await openInstalled(source.id) } } label: {
                 VStack(spacing: 8) {
-                    sourceIcon(url: source.iconURL, size: 88)
+                    sourceIcon(url: source.iconURL, size: iconSize)
                         .overlay(alignment: .topTrailing) { pinBadge(source.id) }
                     Text(source.name).font(.headline).lineLimit(1)
                 }

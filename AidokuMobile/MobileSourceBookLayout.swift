@@ -9,6 +9,11 @@ nonisolated struct MobileSourceBookLayout {
     let shelfCardWidth: CGFloat
     let sideMargin: CGFloat = 16
 
+    /// Installed-source tiles can grow with the iPad pane without becoming oversized.
+    var directoryIconSize: CGFloat {
+        min(128, max(88, shelfCardWidth * 0.58))
+    }
+
     init(width: CGFloat, isPad: Bool) {
         guard isPad else {
             columns = 2

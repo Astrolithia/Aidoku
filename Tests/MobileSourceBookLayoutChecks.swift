@@ -10,9 +10,11 @@ struct MobileSourceBookLayoutChecks {
         for (width, expected) in cases {
             let pad = MobileSourceBookLayout(width: width, isPad: true)
             precondition(pad.columns == expected)
+            precondition((88...128).contains(pad.directoryIconSize))
             let phone = MobileSourceBookLayout(width: width, isPad: false)
             precondition(phone.columns == 2 && phone.shelfCardWidth == 152)
             precondition(phone.spacing == 12 && phone.rowSpacing == 14 && phone.sideMargin == 16)
+            precondition((88...128).contains(phone.directoryIconSize))
         }
         for width in 320...1440 {
             let pad = MobileSourceBookLayout(width: CGFloat(width), isPad: true)
@@ -26,6 +28,9 @@ struct MobileSourceBookLayoutChecks {
         let previousCover: CGFloat = (1194 - 32 - 6 * 22) / 7 - 16
         let newCover = landscape.shelfCardWidth - 16
         precondition(newCover > previousCover * 1.5)
-        print("Source book layout passed: 1194 pt, 7 → \(landscape.columns) columns, cover \(previousCover) → \(newCover) pt; split widths and phone defaults checked")
+        precondition(landscape.directoryIconSize > 125 && landscape.directoryIconSize < 126)
+        let wide = MobileSourceBookLayout(width: 1366, isPad: true)
+        precondition(wide.directoryIconSize == 128)
+        print("Source book layout passed: 1194 pt, 7 → \(landscape.columns) columns, cover \(previousCover) → \(newCover) pt; directory icon sizing, split widths and phone defaults checked")
     }
 }
