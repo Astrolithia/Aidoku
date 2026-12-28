@@ -330,7 +330,7 @@ private struct MobileSettingsView: View {
                     .fill(Color.accentColor)
                     .frame(width: 22, height: 22)
                 Text("栞")
-                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .font(.system(size: 13, weight: .heavy))
                     .foregroundStyle(.white)
             }
 
