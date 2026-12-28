@@ -82,6 +82,8 @@ def build(case):
         namespace, symbol = name.split('.')
         imports.append(vec(namespace.encode()) + vec(symbol.encode()) + b'\0' + uint(index))
     names = ['initialize', 'get_manga_list', 'get_chapter_list', 'get_page_list', 'get_manga_details']
+    if case == 'noDetails':
+        names.pop()
     if case.startswith('listing'):
         names.append('get_manga_listing')
     exports = [vec(n.encode()) + b'\0' + uint(len(links) + i) for i, n in enumerate(names)]
@@ -121,7 +123,15 @@ def build(case):
     # Each subsequent entry requires a correctly populated host object, not just a constant ID.
     def verify(field, expected_length):
         return local(0) + text(field) + call(7) + call(8) + constant(expected_length) + b'\x47\x04\x40\x00\x0b'
-    chapters = list_body(1, chapter, verify('id', 4))
+    details = body(local(0))
+    check_book = verify('id', 4)
+    if case in ('richDetails', 'wrongDetails'):
+        # Historical entries lack this author. Only get_manga_details supplies it.
+        detail_key = text('else' if case == 'wrongDetails' else 'book')
+        fields = detail_key + cover + text('Full title') + text('Author') + constant(*([0] * 4))
+        details = body(fields + constant(*([0] * 8)) + call(2))
+        check_book += verify('author', 6)
+    chapters = list_body(1, chapter, check_book)
     if case in REMOTE:
         page = constant(0) + text(REMOTE[case]) + constant(0, 0, 0, 0) + call(5)
     elif case in ('image', 'badimage', 'wide'):
@@ -130,9 +140,12 @@ def build(case):
     else:
         page = constant(0, 0, 0, 0, 0) + text('Hello') + call(5)
     pages = list_body(1, page, verify('id', 3) + verify('mangaId', 4))
-    code = [body(b'\x00' if case == 'trap' else b''), search, chapters, pages, body(local(0))]
+    code = [body(b'\x00' if case == 'trap' else b''), search, chapters, pages, details]
     wasm = b'\0asm\1\0\0\0' + section(1, items(types)) + section(2, items(imports))
     signatures = [7, 6 if case == 'export' else 3, 6, 6, 6]
+    if case == 'noDetails':
+        signatures.pop()
+        code.pop()
     if case.startswith('listing'):
         signatures.append(6 if case == 'listingSignature' else 3)
         # Read the listing object, not a search filter. Return a distinct key on page two.
@@ -156,5 +169,6 @@ def build(case):
 
 for variant in ['text', 'image', 'badimage', 'wide', *REMOTE, 'network', 'defaults', 'trap', 'export',
                 'bounds', 'descriptor', 'nan', 'signature', 'oversize',
-                'listing', 'listingSignature', 'listingDescriptor', 'listingNoNames']:
+                'listing', 'listingSignature', 'listingDescriptor', 'listingNoNames',
+                'richDetails', 'wrongDetails', 'noDetails']:
     build(variant)

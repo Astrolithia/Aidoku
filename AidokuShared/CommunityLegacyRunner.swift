@@ -37,13 +37,16 @@ actor CommunityLegacyRunner: AidokuMacRunner.Runner {
     }
 
     func getMangaUpdate(manga: Manga, needsDetails: Bool, needsChapters: Bool) async throws -> Manga {
-        var book = manga
-        if needsDetails && hasDetails {
-            book = try host.invoke("get_manga_details", manga)
-            guard book.key == manga.key else { throw LegacyFailure.result }
+        // LegacySource passes the details result to get_chapter_list. A saved history
+        // entry may contain only the key and title even when the plugin needs more fields.
+        var details = manga
+        if hasDetails && (needsDetails || needsChapters) {
+            details = try host.invoke("get_manga_details", manga)
+            guard details.key == manga.key else { throw LegacyFailure.result }
         }
+        var book = needsDetails ? details : manga
         if needsChapters {
-            let list: LegacyHost.List = try host.invoke("get_chapter_list", book)
+            let list: LegacyHost.List = try host.invoke("get_chapter_list", details)
             guard let chapters = list.items as? [Chapter], Set(chapters.map(\.key)).count == chapters.count else {
                 throw LegacyFailure.result
             }

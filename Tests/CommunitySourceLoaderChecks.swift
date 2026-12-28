@@ -88,6 +88,34 @@ struct CommunitySourceLoaderChecks {
             try fm.removeItem(at: sources.appendingPathComponent(preview.id))
         }
         print("PASS: legacy offline only; no token/session lookup, no remote covers, links, private, loopback, userinfo or redirect pages; malformed/oversize inline images rejected")
+        for variant in ["richDetails", "noDetails", "wrongDetails"] {
+            let preview = try await Package.read(file(variant))
+            try await Loader.installLocal(preview)
+            let source = try await Loader.openInstalled(preview.id).source
+            let hits = try await source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
+            let saved = hits.entries[0]
+            if variant == "wrongDetails" {
+                do {
+                    _ = try await source.getMangaUpdate(manga: saved, needsDetails: false, needsChapters: true)
+                    fatalError("accepted details for a different book")
+                } catch { precondition(error.localizedDescription.contains("旧版图源")) }
+            } else {
+                if variant == "richDetails" {
+                    let full = try await source.getMangaUpdate(manga: saved, needsDetails: true, needsChapters: true)
+                    precondition(full.title == "Full title" && full.authors == ["Author"] && full.chapters?.first?.key == "one")
+                }
+                // Mac and mobile history pass a saved book, asking only for its current chapters.
+                let reopened = try await Loader.openInstalled(preview.id).source
+                let refreshed = try await reopened.getMangaUpdate(manga: saved, needsDetails: false, needsChapters: true)
+                guard refreshed.title == "Lantern", refreshed.authors == saved.authors,
+                      refreshed.cover == nil, refreshed.url == nil, let chapter = refreshed.chapters?.first,
+                      chapter.key == "one" else { fatalError("legacy history refresh") }
+                let pages = try await reopened.getPageList(manga: saved, chapter: chapter)
+                guard case .text("Hello") = pages.first?.content else { fatalError("legacy history page") }
+            }
+            try fm.removeItem(at: sources.appendingPathComponent(preview.id))
+        }
+        print("PASS: legacy history → chapters → first page, required detail fields, missing export and wrong identity")
         for variant in ["listing", "listingDescriptor", "listingNoNames", "text"] {
             let preview = try await Package.read(file(variant))
             try await Loader.installLocal(preview)
