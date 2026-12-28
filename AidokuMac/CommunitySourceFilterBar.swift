@@ -7,6 +7,8 @@ struct CommunitySourceFilterBar: View {
     let onChange: (String, FilterValue?) -> Void
     let onReset: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
@@ -15,19 +17,20 @@ struct CommunitySourceFilterBar: View {
                 }
                 if !overrides.isEmpty {
                     Button(action: onReset) {
-                        pill(Label("重置筛选", systemImage: "arrow.counterclockwise"))
+                        pill(Label("重置筛选", systemImage: "arrow.counterclockwise"), isActive: false)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .controlSize(.small)
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
         }
         .scrollIndicators(.hidden)
     }
 
     @ViewBuilder
     private func filterMenu(_ filter: CommunityBrowseFilter) -> some View {
+        let isActive = overrides[filter.id] != nil
         switch filter.kind {
         case .select(let options, let defaultID):
             let selected: String = if case .select(_, let value)? = overrides[filter.id] {
@@ -36,7 +39,7 @@ struct CommunitySourceFilterBar: View {
                 defaultID
             }
             let display = options.first { $0.value == selected }?.title
-            glassMenu(display.map { "\(filter.title)：\($0)" } ?? filter.title) {
+            filterPillMenu(display.map { "\(filter.title)：\($0)" } ?? filter.title, isActive: isActive) {
                 ForEach(options.indices, id: \.self) { index in
                     let option = options[index]
                     choice(option.title, selected: option.value == selected) {
@@ -51,7 +54,7 @@ struct CommunitySourceFilterBar: View {
             let index = selected.map { Int($0.index) } ?? defaultIndex
             let ascending = selected?.ascending ?? defaultAscending
             let title = "\(filter.title)：\(options[index])" + (canAscend ? (ascending ? " ↑" : " ↓") : "")
-            glassMenu(title) {
+            filterPillMenu(title, isActive: isActive) {
                 ForEach(options.indices, id: \.self) { option in
                     choice(options[option], selected: option == index) {
                         if option != index {
@@ -75,22 +78,35 @@ struct CommunitySourceFilterBar: View {
         }
     }
 
-    private func glassMenu<Items: View>(_ title: String, @ViewBuilder items: () -> Items) -> some View {
+    private func filterPillMenu<Items: View>(_ title: String, isActive: Bool, @ViewBuilder items: () -> Items) -> some View {
         // Native macOS menus can flatten custom labels. Size the pill around the rendered menu.
         pill(
             Menu(content: items) { Text(title).lineLimit(1) }
                 .menuStyle(.borderlessButton)
-                .menuIndicator(.visible)
+                .menuIndicator(.visible),
+            isActive: isActive
         )
     }
 
-    private func pill<Content: View>(_ content: Content) -> some View {
-        content
-            .font(.callout)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
+    private func pill<Content: View>(_ content: Content, isActive: Bool) -> some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        return content
+            .font(.callout.weight(isActive ? .semibold : .regular))
+            .foregroundStyle(isActive ? crimson : Color.primary)
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background {
+                Capsule()
+                    .fill(isActive ? ShioriMacPalette.softCrimson(for: colorScheme) : ShioriMacPalette.cardSurface(for: colorScheme))
+            }
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        isActive ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
+                        lineWidth: 0.75
+                    )
+            }
             .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: Capsule())
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

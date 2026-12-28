@@ -68,9 +68,7 @@ struct CommunityLibraryView: View {
         var id: CommunityLibraryEntry.ID { entry.id }
     }
 
-    private let coverColumns = [
-        GridItem(.adaptive(minimum: 248, maximum: 320), spacing: 24, alignment: .top)
-    ]
+    private let coverColumns = ShioriMacPosterGrid.columns
 
     init(scope: Binding<ShelfScope>) {
         _scope = scope
@@ -676,111 +674,6 @@ struct CommunityLibraryView: View {
             updates.setOriginalUnavailable(false, for: entry.id)
         } catch {
             errorMessage = "移出书库失败：\(error.localizedDescription)"
-        }
-    }
-}
-
-private enum ShioriMacPalette {
-    static func crimson(for scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.918, green: 0.200, blue: 0.306) // #EA334E
-            : Color(red: 0.835, green: 0.125, blue: 0.231) // #D5203B
-    }
-
-    static func softCrimson(for scheme: ColorScheme) -> Color {
-        crimson(for: scheme).opacity(scheme == .dark ? 0.22 : 0.12)
-    }
-
-    static func canvas(for scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.086, green: 0.088, blue: 0.098)
-            : Color(red: 0.960, green: 0.962, blue: 0.970)
-    }
-
-    static func cardSurface(for scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.135, green: 0.137, blue: 0.152)
-            : Color.white
-    }
-
-    static func cardBorder(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
-    }
-
-    struct SourceTone {
-        let lightFill: Color
-        let lightText: Color
-        let darkFill: Color
-        let darkText: Color
-        let lightGlow: Color
-        let darkGlow: Color
-
-        func fill(for scheme: ColorScheme) -> Color { scheme == .dark ? darkFill : lightFill }
-        func foreground(for scheme: ColorScheme) -> Color { scheme == .dark ? darkText : lightText }
-        func glow(for scheme: ColorScheme) -> Color { scheme == .dark ? darkGlow : lightGlow }
-
-        static let amber = SourceTone(
-            lightFill: Color(red: 0.996, green: 0.953, blue: 0.863),
-            lightText: Color(red: 0.604, green: 0.357, blue: 0.031),
-            darkFill: Color(red: 0.961, green: 0.690, blue: 0.255).opacity(0.20),
-            darkText: Color(red: 0.969, green: 0.788, blue: 0.463),
-            lightGlow: Color(red: 0.960, green: 0.720, blue: 0.280).opacity(0.14),
-            darkGlow: Color(red: 0.920, green: 0.600, blue: 0.180).opacity(0.16)
-        )
-        static let teal = SourceTone(
-            lightFill: Color(red: 0.875, green: 0.957, blue: 0.949),
-            lightText: Color(red: 0.055, green: 0.412, blue: 0.388),
-            darkFill: Color(red: 0.176, green: 0.784, blue: 0.725).opacity(0.20),
-            darkText: Color(red: 0.447, green: 0.867, blue: 0.824),
-            lightGlow: Color(red: 0.176, green: 0.680, blue: 0.620).opacity(0.13),
-            darkGlow: Color(red: 0.160, green: 0.650, blue: 0.590).opacity(0.16)
-        )
-        static let indigo = SourceTone(
-            lightFill: Color(red: 0.906, green: 0.922, blue: 0.988),
-            lightText: Color(red: 0.231, green: 0.290, blue: 0.659),
-            darkFill: Color(red: 0.447, green: 0.537, blue: 0.961).opacity(0.22),
-            darkText: Color(red: 0.663, green: 0.722, blue: 1.000),
-            lightGlow: Color(red: 0.380, green: 0.470, blue: 0.920).opacity(0.13),
-            darkGlow: Color(red: 0.360, green: 0.450, blue: 0.900).opacity(0.17)
-        )
-        static let violet = SourceTone(
-            lightFill: Color(red: 0.945, green: 0.910, blue: 0.988),
-            lightText: Color(red: 0.420, green: 0.220, blue: 0.651),
-            darkFill: Color(red: 0.698, green: 0.486, blue: 0.961).opacity(0.22),
-            darkText: Color(red: 0.831, green: 0.686, blue: 1.000),
-            lightGlow: Color(red: 0.620, green: 0.380, blue: 0.920).opacity(0.13),
-            darkGlow: Color(red: 0.580, green: 0.340, blue: 0.880).opacity(0.17)
-        )
-        static let sky = SourceTone(
-            lightFill: Color(red: 0.890, green: 0.945, blue: 0.996),
-            lightText: Color(red: 0.100, green: 0.390, blue: 0.720),
-            darkFill: Color(red: 0.240, green: 0.580, blue: 0.960).opacity(0.22),
-            darkText: Color(red: 0.540, green: 0.780, blue: 1.000),
-            lightGlow: Color(red: 0.250, green: 0.580, blue: 0.920).opacity(0.13),
-            darkGlow: Color(red: 0.220, green: 0.520, blue: 0.880).opacity(0.17)
-        )
-        static let rose = SourceTone(
-            lightFill: Color(red: 0.992, green: 0.906, blue: 0.925),
-            lightText: Color(red: 0.722, green: 0.114, blue: 0.220),
-            darkFill: Color(red: 0.918, green: 0.200, blue: 0.306).opacity(0.22),
-            darkText: Color(red: 1.000, green: 0.510, blue: 0.584),
-            lightGlow: Color(red: 0.880, green: 0.200, blue: 0.320).opacity(0.12),
-            darkGlow: Color(red: 0.860, green: 0.200, blue: 0.320).opacity(0.16)
-        )
-
-        static let palette: [SourceTone] = [.amber, .teal, .indigo, .violet, .sky, .rose]
-
-        static func forSource(id: String, name: String) -> SourceTone {
-            let token = (id + " " + name).lowercased()
-            if token.contains("copy") || token.contains("拷贝") || token.contains("拷貝") { return .rose }
-            if token.contains("baozi") || token.contains("包子") { return .amber }
-            if token.contains("wenku") || token.contains("文库") || token.contains("novel") || token.contains("轻小说") { return .indigo }
-            if token.contains("zero") { return .teal }
-            if token.contains("dmzj") || token.contains("zaimanhua") || token.contains("再漫画") || token.contains("动漫之家") { return .violet }
-            if token.contains("bili") || token.contains("哔哩") { return .sky }
-            var hash: UInt64 = 5381
-            for byte in id.utf8 { hash = ((hash << 5) &+ hash) &+ UInt64(byte) }
-            return palette[Int(hash % UInt64(palette.count))]
         }
     }
 }

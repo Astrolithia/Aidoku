@@ -27,22 +27,24 @@ struct CommunitySourcesView: View {
     private var isBusy: Bool { loadingID != nil || installingID != nil || updatingID != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Group {
             if let loadedSource {
                 CommunitySourceContentView(loaded: loadedSource) {
                     self.loadedSource = nil
                 }
             } else {
-                if let sourceError {
-                    Text(sourceError).foregroundStyle(.red)
-                } else if let sourceNotice {
-                    Text(sourceNotice).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    if let sourceError {
+                        Text(sourceError).foregroundStyle(.red)
+                    } else if let sourceNotice {
+                        Text(sourceNotice).foregroundStyle(.secondary)
+                    }
+                    installedList
                 }
-                installedList
+                .padding()
             }
         }
-        .padding()
-        .navigationTitle("浏览")
+        .navigationTitle(loadedSource?.source.name ?? "浏览")
         .toolbar {
             if loadedSource == nil {
                 ToolbarItemGroup(placement: .primaryAction) {

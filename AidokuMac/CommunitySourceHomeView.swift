@@ -67,12 +67,14 @@ struct CommunitySourceHomeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 26) {
                     ForEach(shelves.indices, id: \.self) { index in
                         shelf(shelves[index])
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
         }
     }
@@ -103,12 +105,13 @@ struct CommunitySourceHomeView: View {
                                          isEnabled: isEnabled, onManga: onManga)
             } else {
                 ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 10) {
+                    LazyHStack(alignment: .top, spacing: 18) {
                         ForEach(shelf.links.indices, id: \.self) { index in
                             let link = shelf.links[index]
                             homeTile(link, bannerAspect: shelf.bannerAspect)
                         }
                     }
+                    .padding(.vertical, 4)
                 }
                 .scrollIndicators(.hidden)
             }
@@ -145,20 +148,21 @@ struct CommunitySourceHomeView: View {
             banner(link, width: 104 * bannerAspect)
                 .contentShape(Rectangle())
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                CommunityMangaCover(cover: link.imageUrl, workID: workID(for: link), fallbackCover: fallbackCover(for: link))
-                    .frame(width: 100, height: 150)
-                    .accessibilityHidden(true)
-                Text(link.title)
-                    .font(.caption)
-                    .lineLimit(2, reservesSpace: true)
-                if let subtitle = link.subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            let tone = ShioriMacPalette.SourceTone.forSource(id: sourceID, name: sourceID)
+            let subtitle = (link.subtitle?.isEmpty == false) ? link.subtitle! : "推荐"
+            ShioriMacPosterCard(
+                title: link.title,
+                tagText: subtitle,
+                tagTone: tone,
+                artwork: {
+                    CommunityMangaCover(cover: link.imageUrl, cornerRadius: 0, workID: workID(for: link), fallbackCover: fallbackCover(for: link))
+                },
+                topTrailingBadges: { EmptyView() },
+                footerAccessory: {
+                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9, isHovered: false)
                 }
-            }
-            .multilineTextAlignment(.leading)
-            .frame(width: 100, alignment: .leading)
-            .contentShape(Rectangle())
+            )
+            .frame(width: 184)
             .help(link.title)
         }
     }

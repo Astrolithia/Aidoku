@@ -5,8 +5,9 @@ struct OPDSView: View {
     @Bindable var session: OPDSWindowSession
     let onShowLocalShelf: () -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 122, maximum: 172), spacing: 16, alignment: .top)]
+    private let columns = ShioriMacPosterGrid.columns
 
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var shelf: LocalComicShelf
     @EnvironmentObject private var servers: OPDSServerStore
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
@@ -15,15 +16,22 @@ struct OPDSView: View {
     @State private var removingServer: OPDSSavedServer?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let status = session.status {
-                HStack {
-                    ProgressView(status).controlSize(.small)
-                    Button("取消", action: session.cancelWork)
+        VStack(alignment: .leading, spacing: 0) {
+            if session.status != nil || session.failure != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let status = session.status {
+                        HStack {
+                            ProgressView(status).controlSize(.small)
+                            Button("取消", action: session.cancelWork)
+                        }
+                    }
+                    if let failure = session.failure {
+                        Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                    }
                 }
-            }
-            if let failure = session.failure {
-                Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                .padding(.horizontal, 28)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
             }
             if let page = session.route.last, let client = session.client {
                 catalogue(page, client: client)
@@ -33,14 +41,36 @@ struct OPDSView: View {
                     }
             } else {
                 connectionForm
+                    .padding()
             }
         }
-        .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(session.route.last != nil ? ShioriMacPalette.canvas(for: colorScheme) : Color.clear)
         .navigationTitle(navigationTitle)
         .toolbar {
-            if let page = session.route.last, isVolumeDetail(page) {
-                ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
+            if let page = session.route.last {
+                if isVolumeDetail(page) {
+                    ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
+                }
+                if session.downloads.scheduledCount > 0 || !session.downloads.failures.isEmpty {
+                    ToolbarItem(placement: .primaryAction) { downloadQueueMenu }
+                }
+                if let directory = page.directory,
+                   page.feed.entries.contains(where: { $0.archive != nil }) {
+                    ToolbarItem(placement: .primaryAction) {
+                        if let group = shelf.index.group(forDirectory: directory.key) {
+                            Button(group.inferred == true ? "已自动归组" : "已按目录归组", systemImage: "books.vertical") { dissolving = group }
+                                .disabled(session.isWorking)
+                                .help("此目录下载的卷会进入同一个本地作品；点击可解散归组")
+                        } else {
+                            Button("按目录归组…", systemImage: "books.vertical") { grouping = directory }
+                                .disabled(session.isWorking)
+                        }
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("断开连接") { session.disconnect(using: servers) }
+                }
             }
         }
         .alert("按 OPDS 目录归组？", isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }), presenting: grouping) { directory in
@@ -169,41 +199,12 @@ struct OPDSView: View {
 
     private func catalogue(_ page: OPDSWindowSession.Page, client: OPDSClient) -> some View {
         let feed = page.feed
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if session.route.count > 1 {
-                    Button("返回", systemImage: "chevron.left", action: session.goBack)
-                    .buttonStyle(.glass)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(session.isWorking)
-                }
-                if let title = session.downloads.lastCompletedTitle {
-                    let notice = "《\(title)》已在本地书库"
-                    Label(notice, systemImage: "checkmark.circle")
-                        .font(.callout)
-                        .lineLimit(1)
-                        .help(notice)
-                    Button("查看本地书库", action: onShowLocalShelf)
-                        .buttonStyle(.glass)
-                }
-                Spacer()
-                if session.downloads.scheduledCount > 0 || !session.downloads.failures.isEmpty { downloadQueueMenu }
-                if let directory = session.route.last?.directory,
-                   feed.entries.contains(where: { $0.archive != nil }) {
-                    if let group = shelf.index.group(forDirectory: directory.key) {
-                        Button(group.inferred == true ? "已自动归组" : "已按目录归组", systemImage: "books.vertical") { dissolving = group }
-                            .buttonStyle(.glass)
-                            .disabled(session.isWorking)
-                            .help("此目录下载的卷会进入同一个本地作品；点击可解散归组")
-                    } else {
-                        Button("按目录归组…", systemImage: "books.vertical") { grouping = directory }
-                            .buttonStyle(.glass)
-                            .disabled(session.isWorking)
-                    }
-                }
-                Button("断开连接") { session.disconnect(using: servers) }
-                    .buttonStyle(.glass)
-            }
+        return VStack(alignment: .leading, spacing: 0) {
+            opdsBreadcrumbBar(feed: feed)
+                .padding(.horizontal, 28)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
             if let directory = page.directory, isVolumeDetail(page) {
                 volumes(feed, in: directory, client: client, inferred: session.recognizedSeries != nil)
             } else {
@@ -212,23 +213,103 @@ struct OPDSView: View {
         }
     }
 
-    private func catalogueGrid(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {
-        ScrollView {
-            if feed.entries.isEmpty {
-                ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
-                    .frame(maxWidth: .infinity)
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
-                    ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
-                        card(entry, client: client)
+    private func opdsBreadcrumbBar(feed: OPDSCatalogue) -> some View {
+        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
+        let border = ShioriMacPalette.cardBorder(for: colorScheme)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let crumbs = session.route.map { $0.directory?.title ?? $0.feed.title }
+        return HStack(spacing: 12) {
+            if session.route.count > 1 {
+                Button(action: session.goBack) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption.weight(.bold))
+                        Text("返回")
+                            .font(.callout.weight(.medium))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(surface, in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(border, lineWidth: 0.75)
                     }
                 }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .disabled(session.isWorking)
             }
-            if let next = feed.next {
-                nextPage(next)
-                    .padding(.top, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 6) {
+                ForEach(Array(crumbs.enumerated()), id: \.offset) { index, crumb in
+                    if index > 0 {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    Text(crumb)
+                        .font(.subheadline.weight(index == crumbs.count - 1 ? .semibold : .regular))
+                        .foregroundStyle(index == crumbs.count - 1 ? .primary : .secondary)
+                        .lineLimit(1)
+                }
             }
+
+            Spacer(minLength: 8)
+
+            if let title = session.downloads.lastCompletedTitle {
+                let notice = "《\(title)》已在本地书库"
+                HStack(spacing: 8) {
+                    Label(notice, systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(crimson)
+                        .lineLimit(1)
+                        .help(notice)
+                    Button("查看本地书库", action: onShowLocalShelf)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(crimson)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(ShioriMacPalette.softCrimson(for: colorScheme), in: Capsule())
+                        .buttonStyle(.plain)
+                }
+            } else {
+                Text("\(feed.entries.count.formatted()) 项书目")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(border, lineWidth: 0.75)
+        }
+    }
+
+    private func catalogueGrid(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if feed.entries.isEmpty {
+                    ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
+                } else {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
+                        ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
+                            card(entry, client: client)
+                        }
+                    }
+                }
+                if let next = feed.next {
+                    nextPage(next)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
         }
     }
 
@@ -256,21 +337,26 @@ struct OPDSView: View {
         let header = volumeHeader(in: directory, client: client)
         if volumeLayout == .cards {
             ScrollView {
-                header.padding(.bottom, 10)
-                if rows.isEmpty {
-                    Text("此目录没有书目。").foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
-                        ForEach(primary) { row in card(row.entry, client: client, title: row.title) }
-                        if !secondary.isEmpty {
-                            Section("其他条目") {
-                                ForEach(secondary) { row in card(row.entry, client: client, title: row.title) }
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    if rows.isEmpty {
+                        Text("此目录没有书目。").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
+                            ForEach(primary) { row in card(row.entry, client: client, title: row.title) }
+                            if !secondary.isEmpty {
+                                Section("其他条目") {
+                                    ForEach(secondary) { row in card(row.entry, client: client, title: row.title) }
+                                }
                             }
                         }
                     }
+                    if let next = feed.next { nextPage(next).frame(maxWidth: .infinity, alignment: .leading) }
                 }
-                if let next = feed.next { nextPage(next).frame(maxWidth: .infinity, alignment: .leading) }
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
         } else {
             List {
@@ -340,21 +426,43 @@ struct OPDSView: View {
         .help(entry.title)
     }
 
+    private func isDownloaded(_ entry: OPDSCatalogue.Entry) -> Bool {
+        entry.acquisitions.contains { acquisition in
+            guard let key = session.acquisitionKey(for: acquisition) else { return false }
+            if case .complete = session.downloads.state(for: key, shelf: shelf) { return true }
+            return false
+        }
+    }
+
     private func card(_ entry: OPDSCatalogue.Entry, client: OPDSClient, title: String? = nil) -> some View {
         let title = title ?? entry.title
-        return VStack(alignment: .leading, spacing: 5) {
+        let downloaded = isDownloaded(entry)
+        return VStack(alignment: .leading, spacing: 8) {
             if let directory = entry.directory {
-                Button { session.browseDirectory(directory, title: entry.title) } label: {
-                    cardFace(entry, client: client, title: title)
-                        .contentShape(Rectangle())
+                OPDSPosterTile(
+                    entry: entry,
+                    client: client,
+                    title: title,
+                    isDirectory: true,
+                    isDownloaded: downloaded,
+                    disabled: session.isWorking
+                ) {
+                    session.browseDirectory(directory, title: entry.title)
                 }
-                .buttonStyle(.plain)
-                .disabled(session.isWorking)
-                .help("打开目录：\(entry.title)")
             } else {
-                cardFace(entry, client: client, title: title)
+                OPDSPosterTile(
+                    entry: entry,
+                    client: client,
+                    title: title,
+                    isDirectory: false,
+                    isDownloaded: downloaded,
+                    disabled: false,
+                    action: nil
+                )
             }
-            downloadControls(for: entry)
+            if !entry.acquisitions.isEmpty || entry.directory == nil {
+                downloadControls(for: entry)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -464,14 +572,111 @@ struct OPDSView: View {
         }
     }
 
-    private func cardFace(_ entry: OPDSCatalogue.Entry, client: OPDSClient, title: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            OPDSCoverArtwork(entry: entry, client: client)
-            Text(title)
-                .font(.callout.weight(.medium))
-                .lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+}
+
+private struct OPDSPosterTile: View {
+    let entry: OPDSCatalogue.Entry
+    let client: OPDSClient
+    let title: String
+    let isDirectory: Bool
+    let isDownloaded: Bool
+    let disabled: Bool
+    let action: (() -> Void)?
+
+    @State private var image: CGImage?
+    @State private var preview: OPDSDirectoryPreview?
+    @State private var isHovered = false
+
+    var body: some View {
+        let folder = preview ?? client.cachedPreview(for: entry)
+        let backBooks = isDirectory ? (folder?.backgroundBooks ?? 0) : 0
+        let stackDepth = isDirectory ? max(1, min(backBooks, 2)) : 0
+        let badgeText = isDirectory ? (folder?.stackLabel ?? "目录") : nil
+        let isStack = backBooks > 0
+        let tagText: String = if isDirectory {
+            isStack ? "多册合集" : "目录"
+        } else if let format = entry.acquisitions.first?.format.label {
+            format
+        } else {
+            "书目"
+        }
+        let tagTone: ShioriMacPalette.SourceTone? = if isDirectory {
+            isStack ? .amber : .indigo
+        } else if !entry.acquisitions.isEmpty {
+            .teal
+        } else {
+            nil
+        }
+
+        let cardBody = ShioriMacPosterCard(
+            title: title,
+            tagText: tagText,
+            tagTone: tagTone,
+            stackDepth: stackDepth,
+            reservesStackSpace: true,
+            isHovered: action != nil && isHovered,
+            artwork: {
+                let shape = RoundedRectangle(cornerRadius: 0)
+                shape
+                    .fill(.quaternary)
+                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                    .overlay {
+                        if let cover = image ?? client.cachedCover(for: entry) {
+                            GeometryReader { geometry in
+                                Image(decorative: cover, scale: 1)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                            }
+                        } else {
+                            Image(systemName: !isDirectory ? "book.closed" : isStack ? "books.vertical" : "folder")
+                                .font(.largeTitle)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .clipShape(shape)
+            },
+            topTrailingBadges: {
+                if isDownloaded || badgeText != nil {
+                    HStack(spacing: 5) {
+                        if isDownloaded {
+                            ShioriMacCornerBadge(text: "已入库", style: .crimson)
+                        }
+                        if let badgeText {
+                            ShioriMacCornerBadge(
+                                text: badgeText,
+                                systemImage: isStack ? "books.vertical" : "folder",
+                                style: .darkGlass
+                            )
+                        }
+                    }
+                }
+            },
+            footerAccessory: {
+                if isDirectory {
+                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
+                } else if isDownloaded {
+                    ShioriMacActionCircle(systemImage: "checkmark", fontSize: 9.5, isHovered: false)
+                }
+            }
+        )
+        .task(id: entry) {
+            await client.loadCard(for: entry) { preview, image in
+                self.preview = preview
+                self.image = image
+            }
+        }
+
+        if let action {
+            Button(action: action) {
+                cardBody
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .onHover { isHovered = $0 }
+            .help("打开目录：\(entry.title)")
+        } else {
+            cardBody
         }
     }
 }
@@ -483,58 +688,12 @@ private struct OPDSCoverArtwork: View {
     @State private var image: CGImage?
     @State private var preview: OPDSDirectoryPreview?
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 8) }
-    private var step: CGFloat { standalone ? 0 : 5 }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
 
     var body: some View {
-        let folder = preview ?? client.cachedPreview(for: entry)
-        let backBooks = standalone ? 0 : (folder?.backgroundBooks ?? 0)
-        let badge = standalone || entry.directory == nil ? nil : (folder?.stackLabel ?? "目录")
-        Color.clear
+        shape
+            .fill(.quaternary)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay {
-                GeometryReader { geometry in
-                    // Every card reserves the same space, so loading a stack never shifts its title or neighbors.
-                    let top = step * 2
-                    let width = max(0, geometry.size.width - top)
-                    let height = width * 1.5
-                    ZStack(alignment: .topLeading) {
-                        ForEach([2, 1], id: \.self) { layer in
-                            if layer <= backBooks {
-                                backCover(layer)
-                                    .frame(width: width, height: height)
-                                    .offset(x: step * CGFloat(layer), y: top - step * CGFloat(layer))
-                            }
-                        }
-                        frontCover(badge: badge, isStack: backBooks > 0)
-                            .frame(width: width, height: height)
-                            .offset(y: top)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(badge ?? "")
-            .accessibilityHidden(badge == nil)
-            .task(id: entry) {
-                await client.loadCard(for: entry) { preview, image in
-                    self.preview = preview
-                    self.image = image
-                }
-            }
-    }
-
-    private func backCover(_ layer: Int) -> some View {
-        shape
-            .fill(.background)
-            .overlay { shape.fill(.secondary.opacity(layer == 1 ? 0.19 : 0.11)) }
-            .overlay { shape.strokeBorder(.secondary.opacity(0.38), lineWidth: 1) }
-    }
-
-    private func frontCover(badge: String?, isStack: Bool) -> some View {
-        shape
-            .fill(.background)
-            .overlay { shape.fill(.quaternary) }
             .overlay {
                 if let image = image ?? client.cachedCover(for: entry) {
                     GeometryReader { geometry in
@@ -544,21 +703,17 @@ private struct OPDSCoverArtwork: View {
                             .frame(width: geometry.size.width, height: geometry.size.height)
                     }
                 } else {
-                    Image(systemName: entry.directory == nil ? "book.closed" : isStack ? "books.vertical" : "folder")
+                    Image(systemName: entry.directory == nil ? "book.closed" : "books.vertical")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
                 }
             }
-            .overlay(alignment: .bottomLeading) {
-                if let badge {
-                    Label(badge, systemImage: isStack ? "books.vertical" : "folder")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(7)
+            .clipShape(shape)
+            .task(id: entry) {
+                await client.loadCard(for: entry) { preview, image in
+                    self.preview = preview
+                    self.image = image
                 }
             }
-            .clipShape(shape)
     }
 }
