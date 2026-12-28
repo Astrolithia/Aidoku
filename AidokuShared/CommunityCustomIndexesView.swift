@@ -10,6 +10,7 @@ struct CommunityCustomIndexesView: View {
     private struct Download: Identifiable {
         let url: URL
         let entry: CommunitySourceCatalog.Entry
+        let previous: Index.Receipt?
         var id: String { entry.id }
     }
 
@@ -22,7 +23,7 @@ struct CommunityCustomIndexesView: View {
     @State private var filter = ""
     @State private var failure: String?
     @State private var download: Download?
-    @State private var installed = Set<String>()
+    @State private var installed: [String: InstalledCommunitySource] = [:]
 
     var body: some View {
         NavigationStack {
@@ -70,12 +71,21 @@ struct CommunityCustomIndexesView: View {
                                     Text(verbatim: "\(entry.id) · v\(entry.version)").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if installed.contains(entry.id) {
-                                    Text("已安装").font(.caption)
+                                if let current = installed[entry.id] {
+                                    if let previous = current.customReceipt,
+                                       previous.permits(index: index, id: entry.id, version: entry.version),
+                                       CommunitySourcePolicy.isEnabled(entry.id),
+                                       (try? Index.download(entry.downloadURL, from: index)) != nil {
+                                        Button("预览更新") {
+                                            download = Download(url: index, entry: entry, previous: previous)
+                                        }.buttonStyle(.bordered)
+                                    } else {
+                                        Text("已安装 v\(current.version)").font(.caption)
+                                    }
                                 } else if (try? Index.download(entry.downloadURL, from: index)) == nil {
                                     Text("地址不受支持").font(.caption)
                                 } else {
-                                    Button("预览") { download = Download(url: index, entry: entry) }.buttonStyle(.bordered)
+                                    Button("预览") { download = Download(url: index, entry: entry, previous: nil) }.buttonStyle(.bordered)
                                 }
                             }
                         }
@@ -112,12 +122,13 @@ struct CommunityCustomIndexesView: View {
             catch { failure = error.localizedDescription }
         }
         .sheet(item: $download) { choice in
-            SourcePackagePreview(url: choice.url, remote: choice.entry)
+            SourcePackagePreview(url: choice.url, remote: choice.entry, previous: choice.previous)
         }
     }
 
     private func refreshInstalled() {
-        installed = Set((try? CommunitySourceLoader.installedSources())?.map(\.id) ?? [])
+        let sources = (try? CommunitySourceLoader.installedSources()) ?? []
+        installed = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func open(_ url: URL, adding: Bool) {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 private nonisolated final class IndexNoRedirect: NSObject, URLSessionTaskDelegate {
@@ -10,7 +11,7 @@ private nonisolated final class IndexNoRedirect: NSObject, URLSessionTaskDelegat
 /// Custom indexes are opt-in, never merged into the default catalog or WebDAV's automatic installer.
 nonisolated enum CommunityCustomIndex {
     enum Failure: LocalizedError {
-        case address, transport, invalid, mismatch, limit
+        case address, transport, invalid, mismatch, limit, removed, changed
         var errorDescription: String? {
             switch self {
             case .address: "请填写不含账号、查询参数或片段的 HTTPS 索引地址。只支持标准端口和同站下载。"
@@ -18,7 +19,35 @@ nonisolated enum CommunityCustomIndex {
             case .invalid: "无法读取新版图源索引，或其中的图源标识重复。"
             case .mismatch: "文件的图源标识或版本与索引不符，已取消安装。"
             case .limit: "索引数量或下载内容超过上限。"
+            case .removed: "此索引已移除，请重新添加后再预览。"
+            case .changed: "安装来源、版本或接口类型不匹配，未替换原图源。请刷新索引后重试。"
             }
+        }
+    }
+
+    // Written by the loader outside the archive allowlist. A fresh nonce invalidates
+    // outstanding previews even if another window reinstalls the very same version.
+    struct Receipt: Codable, Equatable, Sendable {
+        private let origin: Data
+        private let installation: UUID
+        let id: String
+        let version: Int
+        let legacy: Bool
+
+        init(index: URL, package: CommunityLocalSourcePackage) {
+            origin = Self.fingerprint(index)
+            installation = UUID()
+            id = package.id
+            version = package.version
+            legacy = package.legacy
+        }
+
+        private static func fingerprint(_ url: URL) -> Data {
+            Data(SHA256.hash(data: Data(url.absoluteString.utf8)))
+        }
+
+        func permits(index: URL, id: String, version: Int) -> Bool {
+            self.id == id && self.version < version && origin == Self.fingerprint(index)
         }
     }
 
@@ -73,7 +102,7 @@ nonisolated enum CommunityCustomIndex {
     @concurrent static func package(_ entry: CommunitySourceCatalog.Entry, from index: URL, session: URLSession? = nil) async throws -> CommunityLocalSourcePackage {
         let url = try download(entry.downloadURL, from: address(index.absoluteString))
         let data = try await fetch(url, limit: 20_000_000, session: session)
-        let package = try CommunityLocalSourcePackage.inspect(data)
+        let package = try CommunityLocalSourcePackage.inspect(data, from: index)
         guard package.id == entry.id, package.version == entry.version else { throw Failure.mismatch }
         return package
     }

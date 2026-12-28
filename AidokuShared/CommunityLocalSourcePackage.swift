@@ -23,6 +23,7 @@ nonisolated struct CommunityLocalSourcePackage: Sendable {
     let name: String
     let version: Int
     let legacy: Bool
+    let indexURL: URL?
     private let files: [String: Data]
     private static let limit = 20_000_000
 
@@ -44,15 +45,16 @@ nonisolated struct CommunityLocalSourcePackage: Sendable {
         return try inspect(data)
     }
 
-    static func inspect(_ data: Data) throws -> Self {
+    static func inspect(_ data: Data, from indexURL: URL? = nil) throws -> Self {
         guard data.count <= limit else { throw Failure.tooLarge }
-        do { return try Self(data: data) }
+        do { return try Self(data: data, indexURL: indexURL) }
         catch is CancellationError { throw CancellationError() }
         catch let failure as Failure { throw failure }
         catch { throw Failure.invalid }
     }
 
-    private init(data: Data) throws {
+    private init(data: Data, indexURL: URL?) throws {
+        self.indexURL = indexURL
         let archive = try Archive(data: data, accessMode: .read)
         let allowed = ["source.json", "main.wasm", "filters.json", "settings.json", "icon.png"]
         var extracted = [String: Data]()

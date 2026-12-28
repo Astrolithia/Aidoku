@@ -197,8 +197,8 @@ struct CommunitySourceLoaderChecks {
             try binary.write(to: folder.appendingPathComponent("main.wasm"))
         }
         let archive = root.appendingPathComponent("Payload")
-        func localFile(_ name: String, key: String = "en.local", module: Data? = nil) throws -> URL {
-            try prepare(archive, key: key, version: 8, binary: module ?? wasm)
+        func localFile(_ name: String, key: String = "en.local", version: Int = 8, module: Data? = nil) throws -> URL {
+            try prepare(archive, key: key, version: version, binary: module ?? wasm)
             let zip = root.appendingPathComponent(name + ".aix")
             try fm.zipItem(at: archive, to: zip)
             return zip
@@ -313,7 +313,7 @@ struct CommunitySourceLoaderChecks {
             catch Index.Failure.mismatch {}
         }
         let remote = try await Index.package(entry, from: b, session: session)
-        try await Loader.installLocal(remote, customIndex: true)
+        try await Loader.installLocal(remote, in: defaults)
         try Index.set(b, included: false, in: defaults)
         precondition(Index.saved(in: defaults) == [a])
         let indexed = try Loader.installedSources()
@@ -322,6 +322,71 @@ struct CommunitySourceLoaderChecks {
             try await Loader.update(downloadPath: "sources/custom.aix", sourceID: entry.id, expectedVersion: 9, session: session)
             fatalError("default catalog replaced a custom source")
         } catch Package.Failure.conflict {}
+        guard let receipt = indexed[0].customReceipt else { fatalError("missing origin") }
+        let folder = sources.appendingPathComponent(entry.id)
+        let marker = folder.appendingPathComponent(".custom-index")
+        let originalReceipt = try Data(contentsOf: marker)
+        let previousBytes = try Data(contentsOf: folder.appendingPathComponent("main.wasm"))
+        precondition(originalReceipt.range(of: Data(b.absoluteString.utf8)) == nil)
+        let updateRow = row.replacingOccurrences(of: "8", with: "9").replacingOccurrences(of: "custom.aix", with: "upgrade.aix")
+        try indexFile("second.json", entries: updateRow)
+        let update = try await Index.catalog(b, session: session).sources[0]
+        let upgrade = try localFile("upgrade", key: entry.id, version: 9, module: CommunitySourceFixture.module())
+        let pending = try await Index.package(update, from: b, session: session)
+        func rejectUpdate(_ candidate: Package) async throws {
+            do {
+                try await Loader.installLocal(candidate, replacing: receipt, in: defaults)
+                fatalError("untrusted or stale update")
+            } catch Index.Failure.changed {} catch Index.Failure.removed {} catch is CommunitySourcePolicy.Disabled {}
+        }
+        try await rejectUpdate(pending) // Removed after preview.
+        try Index.set(b, included: true, in: defaults)
+        let sibling = try Index.address("https://b.example.org/plugins/other.json")
+        try Index.set(sibling, included: true, in: defaults)
+        for other in [a, sibling] {
+            let otherPackage = try await Index.package(update, from: other, session: session)
+            try await rejectUpdate(otherPackage)
+        }
+        try await rejectUpdate(Package.read(upgrade))
+        try await rejectUpdate(remote) // Same version.
+        let older = try localFile("downgrade", key: entry.id, version: 7, module: CommunitySourceFixture.module())
+        try await rejectUpdate(Package.inspect(Data(contentsOf: older), from: b))
+        CommunitySourcePolicy.apply(.disable(true), to: entry.id, in: defaults)
+        try await rejectUpdate(pending)
+        CommunitySourcePolicy.apply(.disable(false), to: entry.id, in: defaults)
+        try Data().write(to: marker)
+        let unverified = try Loader.installedSources()
+        precondition(unverified.first?.customReceipt == nil && unverified.first?.allowsCommunityUpdates == false)
+        try await rejectUpdate(pending)
+        try Data("bad receipt".utf8).write(to: marker)
+        try await rejectUpdate(pending)
+        try originalReceipt.write(to: marker)
+        try Data("not-json".utf8).write(to: settings)
+        try fm.removeItem(at: upgrade)
+        _ = try localFile("upgrade", key: entry.id, version: 9)
+        try fm.removeItem(at: settings)
+        let broken = try await Index.package(update, from: b, session: session)
+        do {
+            try await Loader.installLocal(broken, replacing: receipt, in: defaults)
+            fatalError("replaced plugin with invalid settings")
+        } catch Package.Failure.incompatible {}
+        let retained = try await Loader.openInstalled(entry.id)
+        let retainedReceipt = try Data(contentsOf: marker)
+        let retainedBytes = try Data(contentsOf: folder.appendingPathComponent("main.wasm"))
+        precondition(retained.source.version == 8 && retainedReceipt == originalReceipt && retainedBytes == previousBytes)
+        let afterFailure = try fm.contentsOfDirectory(atPath: sources.path)
+        precondition(afterFailure == [entry.id])
+        try fm.removeItem(at: folder)
+        try await Loader.installLocal(remote, in: defaults)
+        try await rejectUpdate(pending) // Same origin and version but a new installation.
+        let reinstalled = try Loader.installedSources().first!.customReceipt!
+        precondition(reinstalled != receipt)
+        try await Loader.installLocal(pending, replacing: reinstalled, in: defaults)
+        let upgraded = try Loader.installedSources()
+        precondition(upgraded.first?.version == 9 && upgraded.first?.customReceipt?.version == 9 && upgraded.first?.allowsCommunityUpdates == false)
+        try await rejectUpdate(pending)
+        try Index.set(b, included: false, in: defaults)
+        print("PASS: exact index updates only, removed/disabled/local/legacy markers and stale previews blocked, invalid runtime rollback and atomic upgrade")
         let stillInstalled = try await Loader.openInstalled(entry.id)
         let search = try await stillInstalled.source.getSearchMangaList(query: "Lantern", page: 1, filters: [])
         precondition(search.entries.first?.title == "Lantern")

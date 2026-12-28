@@ -14,6 +14,7 @@ nonisolated struct InstalledCommunitySource: Identifiable, Sendable {
     let languages: [String]
     let iconURL: URL
     var allowsCommunityUpdates = true
+    var customReceipt: CommunityCustomIndex.Receipt? = nil
 }
 
 enum CommunitySourceLoader {
@@ -111,13 +112,15 @@ enum CommunitySourceLoader {
                   let source = try? CommunitySourceManifest(data),
                   source.info.id == folder.lastPathComponent else { return nil }
 
+            let custom = manager.fileExists(atPath: folder.appendingPathComponent(manualMarker).path)
             return InstalledCommunitySource(
                 id: source.info.id,
                 name: source.info.name,
                 version: source.info.version,
                 languages: source.info.languages,
                 iconURL: folder.appendingPathComponent("icon.png"),
-                allowsCommunityUpdates: !manager.fileExists(atPath: folder.appendingPathComponent(manualMarker).path)
+                allowsCommunityUpdates: !custom,
+                customReceipt: custom ? receipt(in: folder, manifest: source) : nil
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -172,8 +175,19 @@ enum CommunitySourceLoader {
         notifySourcesChanged(sourceID, fromSync: fromSync)
     }
 
-    /// Local files are explicit new installs only. Never replace an existing plugin or session.
-    static func installLocal(_ package: CommunityLocalSourcePackage, customIndex: Bool = false) async throws {
+    private static func receipt(in folder: URL, manifest: CommunitySourceManifest) -> CommunityCustomIndex.Receipt? {
+        let file = folder.appendingPathComponent(manualMarker)
+        guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink == false, let size = info.fileSize, (1...2048).contains(size),
+              let data = try? Data(contentsOf: file),
+              let value = try? JSONDecoder().decode(CommunityCustomIndex.Receipt.self, from: data),
+              value.id == manifest.info.id, value.version == manifest.info.version, value.legacy == manifest.legacy else { return nil }
+        return value
+    }
+
+    /// A local file can only install. An index update must match the exact installation the user reviewed.
+    static func installLocal(_ package: CommunityLocalSourcePackage, replacing previous: CommunityCustomIndex.Receipt? = nil,
+                             in defaults: UserDefaults = .standard) async throws {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
 #endif
@@ -181,21 +195,38 @@ enum CommunitySourceLoader {
         let destination = try installedFolder(for: package.id)
         func checkDestination() throws {
             try Task.checkCancellation()
-            guard !manager.fileExists(atPath: destination.path) else { throw CommunityLocalSourcePackage.Failure.conflict }
+            if let index = package.indexURL, !CommunityCustomIndex.saved(in: defaults).contains(index) {
+                throw CommunityCustomIndex.Failure.removed
+            }
+            guard let previous else {
+                guard !manager.fileExists(atPath: destination.path) else { throw CommunityLocalSourcePackage.Failure.conflict }
+                return
+            }
+            try CommunitySourcePolicy.requireEnabled(package.id, in: defaults)
+            guard let index = package.indexURL, previous.permits(index: index, id: package.id, version: package.version),
+                  previous.legacy == package.legacy,
+                  let info = try? destination.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  info.isDirectory == true, info.isSymbolicLink == false, isInstalled(package.id),
+                  let manifest = try? sourceInfo(in: destination, matching: package.id),
+                  receipt(in: destination, manifest: manifest) == previous else { throw CommunityCustomIndex.Failure.changed }
         }
         try checkDestination()
         let staging = try installedSourcesRoot().appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
         try manager.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: staging) }
         try package.write(to: staging)
-        if customIndex { try Data().write(to: staging.appendingPathComponent(manualMarker)) }
+        if let index = package.indexURL {
+            let receipt = CommunityCustomIndex.Receipt(index: index, package: package)
+            try JSONEncoder().encode(receipt).write(to: staging.appendingPathComponent(manualMarker), options: .withoutOverwriting)
+        }
         do {
             let source = try await validateStaged(staging)
             guard source.key == package.id, source.version == package.version else { throw CommunityLocalSourcePackage.Failure.invalid }
         } catch is CancellationError { throw CancellationError() }
         catch { throw package.legacy ? CommunityLocalSourcePackage.Failure.legacy : CommunityLocalSourcePackage.Failure.incompatible }
         try checkDestination()
-        try manager.moveItem(at: staging, to: destination)
+        if previous != nil { try swapDirectories(staging, destination) }
+        else { try manager.moveItem(at: staging, to: destination) }
         notifySourcesChanged(package.id)
     }
 
