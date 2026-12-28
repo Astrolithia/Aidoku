@@ -92,11 +92,27 @@ final class CommunityLocalBackups: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            let data = try await Self.encode(library: library, history: history, covers: covers)
-            items = try await archive.save(data, kind: .safety, keep: Self.safetyLimit)
-            listError = nil
-        } catch CommunityMacBackup.Failure.empty {
-            // First import into an empty library has nothing to snapshot.
+            let state = try library.macBackupState()
+            guard history.storageError == nil else { throw Failure.safety }
+            let before = history.entries
+            let input = ExportInput(state: state, history: before)
+            // An empty library needs no copy. Do not suspend before handing it to apply.
+            if !input.books.isEmpty || !input.categories.isEmpty {
+                let files = try covers.backupFiles(for: input.ids, adding: [])
+                let progress = await Self.collectProgress(for: input.ids)
+                let data = try await CommunityMacBackup.encode(books: input.books, categories: input.categories,
+                    progress: progress, coverURLs: files, recent: input.recent, appVersion: input.appVersion)
+                items = try await archive.save(data, kind: .safety, keep: Self.safetyLimit)
+                listError = nil
+                // The trial merge starts later and cannot detect edits made while saving this copy.
+                guard await Self.collectProgress(for: input.ids) == progress, try library.macBackupState() == state,
+                      history.entries == before, history.storageError == nil,
+                      try covers.backupFiles(for: input.ids, adding: []) == files else {
+                    throw CommunityMacBackup.Failure.changedDuringCheck
+                }
+            }
+        } catch CommunityMacBackup.Failure.changedDuringCheck {
+            throw CommunityMacBackup.Failure.changedDuringCheck
         } catch { throw Failure.safety }
         try Task.checkCancellation()
         return try await apply()
