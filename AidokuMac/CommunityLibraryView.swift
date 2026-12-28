@@ -69,7 +69,7 @@ struct CommunityLibraryView: View {
     }
 
     private let coverColumns = [
-        GridItem(.adaptive(minimum: 226, maximum: 290), spacing: 22, alignment: .top)
+        GridItem(.adaptive(minimum: 248, maximum: 320), spacing: 24, alignment: .top)
     ]
 
     init(scope: Binding<ShelfScope>) {
@@ -942,6 +942,8 @@ private struct LibraryCoverTile: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
                 CommunityLibraryCover(entry: entry, cornerRadius: 0)
+                    .frame(maxWidth: .infinity)
+                    .layoutPriority(1)
                     .accessibilityHidden(true)
                     .overlay(alignment: .topTrailing) {
                         if badgeCount > 0 || (unreadCount ?? 0) > 0 {
@@ -980,10 +982,9 @@ private struct LibraryCoverTile: View {
                     Text(entry.title)
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
                         .multilineTextAlignment(.leading)
-
-                    Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     HStack(spacing: 6) {
                         Text(unavailable ? "\(entry.sourceName) · 不可用" : entry.sourceName)
@@ -1011,10 +1012,12 @@ private struct LibraryCoverTile: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 11)
-                .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
                 .background(surface)
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(surface)
             .clipShape(shape)
             .overlay {
