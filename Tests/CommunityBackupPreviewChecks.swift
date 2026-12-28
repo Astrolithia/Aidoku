@@ -465,6 +465,7 @@ struct CommunityBackupPreviewChecks {
         let first = storage("first.页")
         first.recordDisplayedPage(0, pageCount: 12, isImageChapter: true, in: defaults)
         defaults.set(date, forKey: first.pageKey + ".lastRead")
+        storage("middle").recordTextPosition(179, reachedEnd: false, in: defaults)
         storage("middle").recordDisplayedPage(7, pageCount: 12, isImageChapter: true, in: defaults)
         storage("last").recordDisplayedPage(11, pageCount: 12, isImageChapter: true, in: defaults)
         storage("manual").markRead(in: defaults)
@@ -487,7 +488,7 @@ struct CommunityBackupPreviewChecks {
         let data = try CommunityBackupExport.encode(books: [book], date: date, version: "1.0", progress: records)
         try expect(before == defaults.persistentDomain(forName: suite) as NSDictionary?, "export never updates local progress")
         let upstream = try PropertyListDecoder().decode(OriginalHistory.self, from: data)
-        try expect(upstream.history.count == 5, "omit old, mixed or text positions, mismatched snapshots, and unverified hints")
+        try expect(upstream.history.count == 5, "include text → image, omit old or text positions, mismatched snapshots, and unverified hints")
         let byChapter = Dictionary(uniqueKeysWithValues: upstream.history.map { ($0.chapterId, $0) })
         try expect(byChapter["first.页"]?.progress == 1 && byChapter["first.页"]?.total == 12
                    && byChapter["first.页"]?.dateRead == date && byChapter["middle"]?.progress == 8, "export one-based pages with real total and date")

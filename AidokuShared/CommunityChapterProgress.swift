@@ -89,11 +89,8 @@ nonisolated struct CommunityChapterProgress {
             if values[state.completedKey] as? Bool == true {
                 return .init(chapter: chapter, dateRead: dateRead ?? .distantPast, kind: .completed)
             }
-            guard values[state.textOffsetKey] == nil,
-                  let page = values[state.pageKey] as? Int, let position = values[state.imagePositionKey] as? [Int],
-                  position.count == 2, position[0] == page, page >= 0, page < position[1],
-                  position[1] <= Int(Int16.max) else { return nil }
-            return .init(chapter: chapter, dateRead: dateRead ?? .distantPast, kind: .resume(pageNumber: page + 1, totalPages: position[1]))
+            guard let image = state.displayedImagePage(in: values) else { return nil }
+            return .init(chapter: chapter, dateRead: dateRead ?? .distantPast, kind: .resume(pageNumber: image.number, totalPages: image.total))
         }
     }
 
@@ -153,8 +150,17 @@ nonisolated struct CommunityChapterProgress {
 
     /// Only show a page fraction when the saved index belongs to the same image snapshot.
     func displayedImagePage(in defaults: UserDefaults = .standard) -> (number: Int, total: Int)? {
-        guard let index = defaults.object(forKey: pageKey) as? Int,
-              let pair = defaults.array(forKey: imagePositionKey) as? [Int], pair.count == 2,
+        Self.verifiedImagePage(index: defaults.object(forKey: pageKey) as? Int, pair: defaults.array(forKey: imagePositionKey) as? [Int])
+    }
+
+    // Recording text clears imagePosition, but recording images can leave an older text offset.
+    // Only a matching image snapshot takes precedence, including for pre-existing mixed records.
+    private func displayedImagePage(in values: [String: Any]) -> (number: Int, total: Int)? {
+        Self.verifiedImagePage(index: values[pageKey] as? Int, pair: values[imagePositionKey] as? [Int])
+    }
+
+    private static func verifiedImagePage(index: Int?, pair: [Int]?) -> (number: Int, total: Int)? {
+        guard let index, let pair, pair.count == 2,
               pair[0] == index, index >= 0, index < pair[1], pair[1] <= Int(Int16.max) else { return nil }
         return (index + 1, pair[1])
     }
@@ -277,20 +283,19 @@ extension CommunityChapterProgress {
                 let state = Self(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey, chapterKey: id.chapterKey)
                 let completed = values[state.completedKey] as? Bool == true
                 var date = (values[state.lastReadKey] as? Date).flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? $0 : nil }
-                let offset = (values[state.textOffsetKey] as? Int).flatMap { (0...CommunityMacBackup.maxTextOffset).contains($0) ? $0 : nil }
-                var page: Int?
-                var count: Int?
-                if offset == nil {
-                    page = (values[state.pageKey] as? Int).flatMap { (0...CommunityMacBackup.maxPageIndex).contains($0) ? $0 : nil }
-                    if let page, let verified = values[state.imagePositionKey] as? [Int], verified.count == 2,
-                       verified[0] == page, (1...Int(Int16.max)).contains(verified[1]), page < verified[1] {
-                        count = verified[1]
-                    } else if page == nil, let hint = state.importedResume(in: defaults),
-                              (1...Int(Int16.max)).contains(hint.pageCount) {
-                        page = hint.pageIndex
-                        count = hint.pageCount
-                        date = date ?? hint.dateRead
-                    }
+                let image = state.displayedImagePage(in: values)
+                let offset = image == nil ? (values[state.textOffsetKey] as? Int).flatMap {
+                    (0...CommunityMacBackup.maxTextOffset).contains($0) ? $0 : nil
+                } : nil
+                var page = offset == nil ? (values[state.pageKey] as? Int).flatMap {
+                    (0...CommunityMacBackup.maxPageIndex).contains($0) ? $0 : nil
+                } : nil
+                var count = image?.total
+                if offset == nil, page == nil, let hint = state.importedResume(in: defaults),
+                   (1...Int(Int16.max)).contains(hint.pageCount) {
+                    page = hint.pageIndex
+                    count = hint.pageCount
+                    date = date ?? hint.dateRead
                 }
                 let record = CommunityMacBackup.Progress(work: .init(sourceID: id.work.sourceID, mangaKey: id.work.mangaKey),
                                                          chapterKey: id.chapterKey, completed: completed, pageIndex: page,

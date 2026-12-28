@@ -174,7 +174,40 @@ struct CommunityBackupArchiveChecks {
         print("PASS: individually valid 5,000-book backups, oversized trial export, overlap, local progress and off-shelf exclusions")
     }
 
+    private static func verifyChapterTypeChange() async throws {
+        let suite = "backup-type-change-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let work = Backup.Work(sourceID: "zh.test", mangaKey: "changing")
+        let book = Backup.Book(id: work, title: "样例", sourceName: "测试", viewer: 1)
+        let state = CommunityChapterProgress(sourceID: work.sourceID, mangaKey: work.mangaKey, chapterKey: "a")
+        func snapshot() -> [Backup.Progress] {
+            CommunityChapterProgress.macBackupProgress(for: [work], in: defaults)
+        }
+        state.recordTextPosition(179, reachedEnd: false, in: defaults)
+        state.recordDisplayedPage(7, pageCount: 12, isImageChapter: true, in: defaults)
+        let data = try await Backup.encode(books: [book], categories: [], progress: snapshot(), coverURLs: [:])
+        let row = try Backup.decodeIfSupported(data)!.progress.first!
+        state.markUnread(in: defaults)
+        let restored = try state.restoreMacProgress(row, in: defaults)
+        precondition(restored && state.resumePageIndex(pageCount: 12, allowsImportedResume: true, in: defaults) == 7,
+                     "text → image: .aib lost page 8 of 12")
+        precondition(state.resumePageIndex(pageCount: 13, allowsImportedResume: true, in: defaults) == 0)
+        precondition(snapshot().first?.pageCount == 12 && snapshot().first?.textOffset == nil)
+
+        state.recordDisplayedPage(7, pageCount: 12, isImageChapter: true, in: defaults)
+        state.recordTextPosition(0, reachedEnd: false, in: defaults)
+        precondition(snapshot().first?.textOffset == 0 && snapshot().first?.pageIndex == nil)
+        // Existing installations can have both keys. A mismatched pair must not displace text.
+        defaults.set([7, 12], forKey: state.pageKey + ".imagePosition")
+        precondition(snapshot().first?.textOffset == 0)
+        defaults.set([0, 12], forKey: state.pageKey + ".imagePosition")
+        precondition(snapshot().first?.pageIndex == 0 && snapshot().first?.pageCount == 12)
+        print("PASS: text ↔ image progress, .aib resume with matching total only, legacy mixed keys")
+    }
+
     static func main() async throws {
+        try await verifyChapterTypeChange()
         try await verifyMergedFileSize()
         try verifyMergedProgressLimits()
         try await verifyMergedShelfLimits()
