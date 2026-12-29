@@ -1,11 +1,66 @@
 import SwiftUI
 
 extension Notification.Name {
-    static let shioriOpenSettings = Notification.Name("com.astrolithia.ShioriMac.openSettings")
+    static let shioriOpenDownloads = Notification.Name("com.astrolithia.ShioriMac.openDownloads")
+    static let shioriSelectDestination = Notification.Name("com.astrolithia.ShioriMac.selectDestination")
+    static let shioriSelectShelfScope = Notification.Name("com.astrolithia.ShioriMac.selectShelfScope")
+    static let shioriManageCategories = Notification.Name("com.astrolithia.ShioriMac.manageCategories")
+}
+
+struct ShioriMacMenuCommands: Commands {
+    @ObservedObject var library: CommunityLibrary
+    @ObservedObject var updates: CommunityLibraryUpdates
+
+    var body: some Commands {
+        CommandMenu("前往") {
+            Button("书库") { select(.library) }
+                .keyboardShortcut("1", modifiers: .command)
+            Button("历史") { select(.history) }
+                .keyboardShortcut("2", modifiers: .command)
+            Button("生词与笔记") { select(.vocabulary) }
+                .keyboardShortcut("3", modifiers: .command)
+            Button("下载") { select(.downloads) }
+                .keyboardShortcut("4", modifiers: .command)
+            Divider()
+            Button("浏览图源") { select(.browse) }
+                .keyboardShortcut("5", modifiers: .command)
+            Button("OPDS") { select(.opds) }
+            Button("Komga") { select(.komga) }
+            Button("Kavita") { select(.kavita) }
+            Button("Suwayomi") { select(.suwayomi) }
+        }
+
+        CommandMenu("书库") {
+            Button("图源书库") {
+                select(.library)
+                NotificationCenter.default.post(name: .shioriSelectShelfScope, object: CommunityLibraryView.ShelfScope.community)
+            }
+            Button("本地书库") {
+                select(.library)
+                NotificationCenter.default.post(name: .shioriSelectShelfScope, object: CommunityLibraryView.ShelfScope.local)
+            }
+            Divider()
+            Button("检查新章") {
+                Task { await updates.refresh(library) }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(!updates.canRefresh || library.entries.isEmpty)
+
+            Button("管理分类…") {
+                select(.library)
+                NotificationCenter.default.post(name: .shioriSelectShelfScope, object: CommunityLibraryView.ShelfScope.community)
+                NotificationCenter.default.post(name: .shioriManageCategories, object: nil)
+            }
+        }
+    }
+
+    private func select(_ destination: ContentView.Destination) {
+        NotificationCenter.default.post(name: .shioriSelectDestination, object: destination.rawValue)
+    }
 }
 
 struct ContentView: View {
-    private enum Destination: String {
+    enum Destination: String {
         case library
         case browse
         case history
@@ -15,7 +70,6 @@ struct ContentView: View {
         case komga
         case kavita
         case suwayomi
-        case settings
 
         var title: String {
             switch self {
@@ -28,7 +82,6 @@ struct ContentView: View {
             case .komga: "Komga"
             case .kavita: "Kavita"
             case .suwayomi: "Suwayomi"
-            case .settings: "设置"
             }
         }
 
@@ -43,12 +96,12 @@ struct ContentView: View {
             case .komga: "server.rack"
             case .kavita: "books.vertical.fill"
             case .suwayomi: "book.pages"
-            case .settings: "gearshape"
             }
         }
     }
 
     @ObservedObject private var sync = WebDAVSync.shared
+    @Environment(\.openSettings) private var openSettings
     @State private var selection: Destination? = .library
     @State private var shelfScope = CommunityLibraryView.ShelfScope.community
     @State private var reader = CommunityReaderPresentation()
@@ -83,9 +136,19 @@ struct ContentView: View {
         .onChange(of: globalSearchNavigation.pending?.id) { _, id in
             if id != nil { selection = .browse }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .shioriOpenSettings)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .shioriOpenDownloads)) { _ in
             if reader.session != nil { reader.close() }
-            selection = .settings
+            selection = .downloads
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shioriSelectDestination)) { note in
+            guard let raw = note.object as? String, let destination = Destination(rawValue: raw) else { return }
+            if reader.session != nil { reader.close() }
+            selection = destination
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shioriSelectShelfScope)) { note in
+            if let scope = note.object as? CommunityLibraryView.ShelfScope {
+                shelfScope = scope
+            }
         }
         .frame(minWidth: 660, minHeight: 440)
         .onDisappear {
@@ -111,14 +174,22 @@ struct ContentView: View {
                     sidebarRow(.kavita)
                     sidebarRow(.suwayomi)
                 }
-                Section("应用") {
-                    sidebarRow(.settings, badge: sync.preview == nil ? 0 : 1)
-                }
             }
             .listStyle(.sidebar)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .navigationTitle(CommunityAppIdentity.displayName)
             .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 250)
+            .toolbar {
+                if sync.preview != nil {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            openSettings()
+                        } label: {
+                            Label("有待处理的同步预览", systemImage: "arrow.triangle.2.circlepath.icloud.fill")
+                        }
+                        .help("打开设置查看待处理的 WebDAV 同步预览")
+                    }
+                }
+            }
         } detail: {
             switch selection ?? .library {
             case .library:
@@ -142,8 +213,6 @@ struct ContentView: View {
                     shelfScope = .local
                     selection = .library
                 }
-            case .settings:
-                CommunityReadingSettingsView { selection = .downloads }
             }
         }
     }

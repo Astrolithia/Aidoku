@@ -285,7 +285,7 @@ struct CommunityNovelPageSurface: NSViewRepresentable {
                     let number = spread.firstPage + logical + 1
                     let title = numbers.showsTotal ? "\(number) / \(numbers.total)" : "\(number)"
                     if label.stringValue != title { label.stringValue = title }
-                    label.textColor = appearance.theme.inkColor.withAlphaComponent(0.63)
+                    label.textColor = appearance.theme.inkColor.withAlphaComponent(0.74)
                     label.isHidden = false
                 }
             }

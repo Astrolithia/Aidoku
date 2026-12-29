@@ -45,17 +45,26 @@ struct ShioriMacApp: App {
         WindowGroup { CommunityPrivacyGate { windowContent } }
             .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
             .commands {
-                CommandGroup(replacing: .appSettings) {
-                    Button("设置…") {
-                        NotificationCenter.default.post(name: .shioriOpenSettings, object: nil)
-                    }
-                    .keyboardShortcut(",", modifiers: .command)
-                }
+                ShioriMacMenuCommands(library: library, updates: libraryUpdates)
                 CommunityReaderCommands()
 #if DEBUG
                 if CommunityShelfFixture.isActive { CommunityShelfAcceptanceCommands() }
 #endif
             }
+
+        Settings {
+            CommunityReadingSettingsView {
+                NotificationCenter.default.post(name: .shioriOpenDownloads, object: nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .environmentObject(library)
+            .environmentObject(history)
+            .environmentObject(libraryUpdates)
+            .environmentObject(downloads)
+            .environmentObject(coverOverrides)
+            .environmentObject(localShelf)
+            .environmentObject(opdsServers)
+        }
     }
 
     @ViewBuilder

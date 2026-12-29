@@ -151,7 +151,7 @@ struct ShioriIngestSheet: View {
                 Button("登记入库任务") {
                     Task { await register(inspection) }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(isWorking)
 
                 if let activeJob, activeJob.status == .pending {
@@ -181,7 +181,7 @@ struct ShioriIngestSheet: View {
                     Button("核验并发布") {
                         Task { await complete(jobID: job.id) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .disabled(isWorking)
                 }
                 Button("查询服务端状态") {
@@ -193,7 +193,7 @@ struct ShioriIngestSheet: View {
                         session.refresh()
                         dismiss()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .disabled(isWorking)
                 }
             }

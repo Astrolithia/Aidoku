@@ -42,7 +42,7 @@ struct CommunityLibraryCategoryManager: View {
                             .textFieldStyle(.roundedBorder)
                             .onSubmit(save)
                         Button(editTitle(edit), action: save)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                         Button("取消") { self.edit = nil; errorMessage = nil }
                     }
                 }
@@ -170,7 +170,7 @@ struct CommunityLibraryCategoryAssignment: View {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存分类", action: save)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(categories.isEmpty || library.categoryLoadError != nil)
             }

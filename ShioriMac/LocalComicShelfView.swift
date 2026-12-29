@@ -106,6 +106,7 @@ struct LocalComicShelfView: View {
                         .padding(.top, 18)
                         .padding(.bottom, 32)
                     }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                 }
             }
             .background {

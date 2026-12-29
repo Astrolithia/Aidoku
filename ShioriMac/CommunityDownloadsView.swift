@@ -118,7 +118,7 @@ struct CommunityDownloadsView: View {
                     if !downloads.pending.isEmpty { Text(downloads.pauseReason ?? "上次下载尚未完成，将从未完成的章节重新下载。").foregroundStyle(.secondary) }
                     Spacer()
                     Button(downloads.pending.isEmpty ? "重试保存队列" : "继续下载", action: downloads.resume)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                         .disabled(!downloads.canSchedule)
                 }
             }
@@ -140,7 +140,7 @@ struct CommunityDownloadsView: View {
                                     Text(itemTitle(item)).lineLimit(2)
                                     Spacer()
                                     Button("移出队列") { downloads.cancel(item.id) }
-                                        .buttonStyle(.bordered)
+                                        .buttonStyle(.glass)
                                         .disabled(!downloads.canSchedule)
                                 }
                             }
@@ -157,7 +157,7 @@ struct CommunityDownloadsView: View {
                                     }
                                     Spacer()
                                     Button("重试", systemImage: "arrow.clockwise") { downloads.retry(failure.id) }
-                                        .buttonStyle(.bordered)
+                                        .buttonStyle(.glass)
                                         .disabled(!downloads.canSchedule)
                                 }
                             }
@@ -287,7 +287,6 @@ struct CommunityDownloadsView: View {
                 HStack(spacing: 8) {
                     Button(copy.isRead ? "打开上次章节" : "继续阅读", systemImage: "book") { resume(work, expected: copy) }
                         .buttonStyle(.glass)
-                        .controlSize(.small)
                         .disabled(downloads.isCleaningReadDownloads)
                     Text(positionLabel(copy)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -378,7 +377,7 @@ struct CommunityDownloadsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("取消下载") { downloads.cancel(active.item.id) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .disabled(active.isCancelling)
         }
     }

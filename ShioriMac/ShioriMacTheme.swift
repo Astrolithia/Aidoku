@@ -9,14 +9,50 @@ enum ShioriMacPosterGrid {
 }
 
 enum ShioriMacPalette {
-    static func crimson(for scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.918, green: 0.200, blue: 0.306) // #EA334E
-            : Color(red: 0.835, green: 0.125, blue: 0.231) // #D5203B
+    /// Foreground / accent crimson (WCAG AA ≥ 5.7:1 on light & dark card surfaces).
+    static func crimson(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        switch (scheme, contrast == .increased) {
+        case (.dark, true):
+            Color(red: 1.000, green: 0.580, blue: 0.647) // #FF94A5
+        case (.dark, false):
+            Color(red: 1.000, green: 0.435, blue: 0.522) // #FF6F85
+        case (_, true):
+            Color(red: 0.620, green: 0.067, blue: 0.153) // #9E1127
+        case (_, false):
+            Color(red: 0.788, green: 0.102, blue: 0.204) // #C91A34
+        }
     }
 
-    static func softCrimson(for scheme: ColorScheme) -> Color {
-        crimson(for: scheme).opacity(scheme == .dark ? 0.22 : 0.12)
+    /// Background crimson for prominent controls & badges carrying white text (WCAG AA ≥ 5.7:1, HC ≥ 7.0:1).
+    static func prominentCrimson(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        switch (scheme, contrast == .increased) {
+        case (.dark, true):
+            Color(red: 0.690, green: 0.082, blue: 0.176) // #B0152D
+        case (.dark, false):
+            Color(red: 0.776, green: 0.110, blue: 0.212) // #C61C36
+        case (_, true):
+            Color(red: 0.620, green: 0.067, blue: 0.153) // #9E1127
+        case (_, false):
+            Color(red: 0.788, green: 0.102, blue: 0.204) // #C91A34
+        }
+    }
+
+    /// Foreground crimson for tinted glass pills (WCAG AA ≥ 5.1:1 in both appearances).
+    static func tintedCrimsonForeground(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        switch (scheme, contrast == .increased) {
+        case (.dark, true):
+            Color(red: 1.000, green: 0.580, blue: 0.647) // #FF94A5
+        case (.dark, false):
+            Color(red: 1.000, green: 0.435, blue: 0.522) // #FF6F85
+        case (_, true):
+            Color(red: 0.478, green: 0.043, blue: 0.114) // #7A0B1D
+        case (_, false):
+            Color(red: 0.640, green: 0.075, blue: 0.160) // #A31329
+        }
+    }
+
+    static func softCrimson(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        prominentCrimson(for: scheme, contrast: contrast).opacity(scheme == .dark ? 0.24 : 0.14)
     }
 
     static func canvas(for scheme: ColorScheme) -> Color {
@@ -31,8 +67,11 @@ enum ShioriMacPalette {
             : Color.white
     }
 
-    static func cardBorder(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+    static func cardBorder(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        if contrast == .increased {
+            return scheme == .dark ? Color.white.opacity(0.28) : Color.black.opacity(0.24)
+        }
+        return scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
     }
 
     struct SourceTone: Equatable {
@@ -40,21 +79,35 @@ enum ShioriMacPalette {
         let lightText: Color
         let darkFill: Color
         let darkText: Color
+        let darkGlassBase: Color
         let lightGlow: Color
         let darkGlow: Color
 
         func fill(for scheme: ColorScheme) -> Color { scheme == .dark ? darkFill : lightFill }
-        func foreground(for scheme: ColorScheme) -> Color { scheme == .dark ? darkText : lightText }
+        func foreground(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+            if contrast == .increased {
+                return scheme == .dark ? Color.white : Color.black
+            }
+            return scheme == .dark ? darkText : lightText
+        }
         func glow(for scheme: ColorScheme) -> Color { scheme == .dark ? darkGlow : lightGlow }
         func glassTint(for scheme: ColorScheme) -> Color {
-            foreground(for: scheme).opacity(scheme == .dark ? 0.24 : 0.14)
+            scheme == .dark
+                ? darkGlassBase.opacity(0.24)
+                : lightText.opacity(0.14)
+        }
+        func opaqueFallbackFill(for scheme: ColorScheme) -> Color {
+            scheme == .dark
+                ? ShioriMacPalette.cardSurface(for: .dark)
+                : lightFill
         }
 
         static let amber = SourceTone(
             lightFill: Color(red: 0.996, green: 0.953, blue: 0.863),
-            lightText: Color(red: 0.604, green: 0.357, blue: 0.031),
+            lightText: Color(red: 0.510, green: 0.290, blue: 0.015), // ≥ 5.78:1 on glassTint & 6.51:1 on lightFill
             darkFill: Color(red: 0.961, green: 0.690, blue: 0.255).opacity(0.20),
             darkText: Color(red: 0.969, green: 0.788, blue: 0.463),
+            darkGlassBase: Color(red: 0.860, green: 0.580, blue: 0.140),
             lightGlow: Color(red: 0.960, green: 0.720, blue: 0.280).opacity(0.14),
             darkGlow: Color(red: 0.920, green: 0.600, blue: 0.180).opacity(0.16)
         )
@@ -63,6 +116,7 @@ enum ShioriMacPalette {
             lightText: Color(red: 0.055, green: 0.412, blue: 0.388),
             darkFill: Color(red: 0.176, green: 0.784, blue: 0.725).opacity(0.20),
             darkText: Color(red: 0.447, green: 0.867, blue: 0.824),
+            darkGlassBase: Color(red: 0.140, green: 0.640, blue: 0.590),
             lightGlow: Color(red: 0.176, green: 0.680, blue: 0.620).opacity(0.13),
             darkGlow: Color(red: 0.160, green: 0.650, blue: 0.590).opacity(0.16)
         )
@@ -71,6 +125,7 @@ enum ShioriMacPalette {
             lightText: Color(red: 0.231, green: 0.290, blue: 0.659),
             darkFill: Color(red: 0.447, green: 0.537, blue: 0.961).opacity(0.22),
             darkText: Color(red: 0.663, green: 0.722, blue: 1.000),
+            darkGlassBase: Color(red: 0.380, green: 0.470, blue: 0.900),
             lightGlow: Color(red: 0.380, green: 0.470, blue: 0.920).opacity(0.13),
             darkGlow: Color(red: 0.360, green: 0.450, blue: 0.900).opacity(0.17)
         )
@@ -79,6 +134,7 @@ enum ShioriMacPalette {
             lightText: Color(red: 0.420, green: 0.220, blue: 0.651),
             darkFill: Color(red: 0.698, green: 0.486, blue: 0.961).opacity(0.22),
             darkText: Color(red: 0.831, green: 0.686, blue: 1.000),
+            darkGlassBase: Color(red: 0.580, green: 0.360, blue: 0.880),
             lightGlow: Color(red: 0.620, green: 0.380, blue: 0.920).opacity(0.13),
             darkGlow: Color(red: 0.580, green: 0.340, blue: 0.880).opacity(0.17)
         )
@@ -87,14 +143,16 @@ enum ShioriMacPalette {
             lightText: Color(red: 0.100, green: 0.390, blue: 0.720),
             darkFill: Color(red: 0.240, green: 0.580, blue: 0.960).opacity(0.22),
             darkText: Color(red: 0.540, green: 0.780, blue: 1.000),
+            darkGlassBase: Color(red: 0.200, green: 0.520, blue: 0.880),
             lightGlow: Color(red: 0.250, green: 0.580, blue: 0.920).opacity(0.13),
             darkGlow: Color(red: 0.220, green: 0.520, blue: 0.880).opacity(0.17)
         )
         static let rose = SourceTone(
             lightFill: Color(red: 0.992, green: 0.906, blue: 0.925),
             lightText: Color(red: 0.722, green: 0.114, blue: 0.220),
-            darkFill: Color(red: 0.918, green: 0.200, blue: 0.306).opacity(0.22),
-            darkText: Color(red: 1.000, green: 0.510, blue: 0.584),
+            darkFill: Color(red: 0.776, green: 0.110, blue: 0.212).opacity(0.22),
+            darkText: Color(red: 1.000, green: 0.584, blue: 0.647), // ≥ 6.54:1 on glassTint & 6.64:1 on darkFill
+            darkGlassBase: Color(red: 0.776, green: 0.110, blue: 0.212),
             lightGlow: Color(red: 0.880, green: 0.200, blue: 0.320).opacity(0.12),
             darkGlow: Color(red: 0.860, green: 0.200, blue: 0.320).opacity(0.16)
         )
@@ -127,13 +185,15 @@ struct ShioriMacCornerBadge: View {
     var style: Style = .darkGlass
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        HStack(spacing: 4) {
+        let crimsonBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
+        let content = HStack(spacing: 4) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
             }
             Text(text)
                 .font(.caption2.weight(.bold).monospacedDigit())
@@ -142,12 +202,22 @@ struct ShioriMacCornerBadge: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .glassEffect(
-            style == .crimson
-                ? .regular.tint(crimson)
-                : .regular.tint(Color.black.opacity(0.45)),
-            in: Capsule()
-        )
+
+        if reduceTransparency {
+            content
+                .background(style == .crimson ? crimsonBg : Color(red: 0.12, green: 0.12, blue: 0.14), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(.white.opacity(colorSchemeContrast == .increased ? 0.45 : 0.20), lineWidth: 0.75)
+                }
+        } else {
+            content
+                .glassEffect(
+                    style == .crimson
+                        ? .regular.tint(crimsonBg)
+                        : .regular.tint(Color.black.opacity(0.55)),
+                    in: Capsule()
+                )
+        }
     }
 }
 
@@ -179,29 +249,61 @@ private struct ShioriMacGlassPillModifier: ViewModifier {
     let minWidth: CGFloat?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let prominentBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
+        let tintedFg = ShioriMacPalette.tintedCrimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
         let weight: Font.Weight = tone == .regular ? .medium : .semibold
         let foreground: Color = switch tone {
         case .regular: .primary
-        case .tinted: crimson
+        case .tinted: tintedFg
         case .prominent: .white
         }
+        let tintOpacity: Double = colorScheme == .dark ? 0.22 : 0.16
         let effect: Glass = switch tone {
         case .regular: .regular.interactive()
-        case .tinted: .regular.tint(crimson.opacity(0.22)).interactive()
-        case .prominent: .regular.tint(crimson).interactive()
+        case .tinted: .regular.tint(prominentBg.opacity(tintOpacity)).interactive()
+        case .prominent: .regular.tint(prominentBg).interactive()
         }
 
-        content
+        let base = content
             .font(ShioriMacGlass.controlFont(weight: weight))
             .foregroundStyle(foreground)
             .lineLimit(1)
             .padding(.horizontal, horizontalPadding)
             .frame(minWidth: minWidth, minHeight: ShioriMacGlass.controlHeight, maxHeight: ShioriMacGlass.controlHeight)
             .contentShape(Capsule())
-            .glassEffect(effect, in: Capsule())
+
+        if reduceTransparency {
+            let fill: Color = switch tone {
+            case .regular: ShioriMacPalette.cardSurface(for: colorScheme)
+            case .tinted: ShioriMacPalette.cardSurface(for: colorScheme)
+            case .prominent: prominentBg
+            }
+            let border: Color = switch tone {
+            case .regular: ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
+            case .tinted: tintedFg.opacity(colorSchemeContrast == .increased ? 0.75 : 0.45)
+            case .prominent: .white.opacity(colorSchemeContrast == .increased ? 0.40 : 0.15)
+            }
+            base
+                .background(fill, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(border, lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75)
+                }
+        } else {
+            base
+                .glassEffect(effect, in: Capsule())
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        Capsule().strokeBorder(
+                            tone == .prominent ? Color.white.opacity(0.45) : ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased),
+                            lineWidth: 1
+                        )
+                    }
+                }
+        }
     }
 }
 
@@ -210,26 +312,43 @@ private struct ShioriMacGlassCircleModifier: ViewModifier {
     let tone: ShioriMacGlassPillTone
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let prominentBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
+        let tintedFg = ShioriMacPalette.tintedCrimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
         let foreground: Color = switch tone {
         case .regular: .primary
-        case .tinted: crimson
+        case .tinted: tintedFg
         case .prominent: .white
         }
+        let tintOpacity: Double = colorScheme == .dark ? 0.22 : 0.16
         let effect: Glass = switch tone {
         case .regular: .regular.interactive()
-        case .tinted: .regular.tint(crimson.opacity(0.22)).interactive()
-        case .prominent: .regular.tint(crimson).interactive()
+        case .tinted: .regular.tint(prominentBg.opacity(tintOpacity)).interactive()
+        case .prominent: .regular.tint(prominentBg).interactive()
         }
 
-        content
+        let base = content
             .font(ShioriMacGlass.controlFont(weight: .semibold))
             .foregroundStyle(foreground)
             .frame(width: size, height: size)
             .contentShape(Circle())
-            .glassEffect(effect, in: Circle())
+
+        if reduceTransparency {
+            let fill: Color = tone == .prominent ? prominentBg : ShioriMacPalette.cardSurface(for: colorScheme)
+            base
+                .background(fill, in: Circle())
+                .overlay {
+                    Circle().strokeBorder(
+                        tone == .tinted ? tintedFg.opacity(0.6) : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            base.glassEffect(effect, in: Circle())
+        }
     }
 }
 
@@ -262,15 +381,17 @@ struct ShioriMacGlassTag: View {
     var size: Size = .compact
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let foreground = tone?.foreground(for: colorScheme) ?? Color.secondary
+        let foreground = tone?.foreground(for: colorScheme, contrast: colorSchemeContrast) ?? (colorSchemeContrast == .increased ? Color.primary : Color.secondary)
         let effect: Glass = if let tone {
             .regular.tint(tone.glassTint(for: colorScheme))
         } else {
             .regular
         }
-        HStack(spacing: 4) {
+        let content = HStack(spacing: 4) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .font(size == .regular ? ShioriMacGlass.controlFont(weight: .semibold) : ShioriMacGlass.tagFont)
@@ -282,7 +403,25 @@ struct ShioriMacGlassTag: View {
         .foregroundStyle(foreground)
         .padding(.horizontal, size == .regular ? 13 : 10)
         .frame(height: size == .regular ? ShioriMacGlass.controlHeight : ShioriMacGlass.tagHeight)
-        .glassEffect(effect, in: Capsule())
+
+        if reduceTransparency {
+            content
+                .background(tone?.opaqueFallbackFill(for: colorScheme) ?? ShioriMacPalette.cardSurface(for: colorScheme), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.75
+                    )
+                }
+        } else {
+            content
+                .glassEffect(effect, in: Capsule())
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        Capsule().strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased), lineWidth: 1)
+                    }
+                }
+        }
     }
 }
 
@@ -294,8 +433,12 @@ struct ShioriMacGlassSearchBar: View {
     var onClose: (() -> Void)? = nil
     var closeHelp: String = "关闭搜索"
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        HStack(spacing: 8) {
+        let content = HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(ShioriMacGlass.controlFont(weight: .medium))
                 .foregroundStyle(.secondary)
@@ -307,9 +450,12 @@ struct ShioriMacGlassSearchBar: View {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Label("清空搜索", systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
                         .font(ShioriMacGlass.controlFont(weight: .medium))
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 24, minHeight: 24)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("清空搜索")
@@ -319,14 +465,35 @@ struct ShioriMacGlassSearchBar: View {
                         .labelStyle(.iconOnly)
                         .font(ShioriMacGlass.controlFont(weight: .medium))
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 24, minHeight: 24)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help(closeHelp)
             }
         }
-        .padding(.horizontal, 13)
+        .padding(.leading, 13)
+        .padding(.trailing, 7)
         .frame(height: ShioriMacGlass.controlHeight)
-        .glassEffect(.regular.interactive(), in: Capsule())
+
+        if reduceTransparency {
+            content
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            content
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        Capsule().strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased), lineWidth: 1)
+                    }
+                }
+        }
     }
 
     @ViewBuilder
@@ -358,14 +525,15 @@ struct ShioriMacPosterCard<Artwork: View, Badges: View, FooterAccessory: View>: 
     @ViewBuilder let footerAccessory: () -> FooterAccessory
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var clampedDepth: Int { min(max(stackDepth, 0), 2) }
 
     var body: some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
         let surface = ShioriMacPalette.cardSurface(for: colorScheme)
-        let border = ShioriMacPalette.cardBorder(for: colorScheme)
+        let border = ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -383,8 +551,10 @@ struct ShioriMacPosterCard<Artwork: View, Badges: View, FooterAccessory: View>: 
                     .layoutPriority(1)
                     .accessibilityHidden(true)
                     .overlay(alignment: .topTrailing) {
-                        topTrailingBadges()
-                            .padding(9)
+                        GlassEffectContainer(spacing: 6) {
+                            topTrailingBadges()
+                        }
+                        .padding(9)
                     }
 
                 Divider()
@@ -398,13 +568,15 @@ struct ShioriMacPosterCard<Artwork: View, Badges: View, FooterAccessory: View>: 
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 6) {
-                        ShioriMacGlassTag(text: tagText, tone: tagTone, size: .compact)
-                            .help(tagHelp ?? tagText)
+                    GlassEffectContainer(spacing: 6) {
+                        HStack(spacing: 6) {
+                            ShioriMacGlassTag(text: tagText, tone: tagTone, size: .compact)
+                                .help(tagHelp ?? tagText)
 
-                        Spacer(minLength: 4)
+                            Spacer(minLength: 4)
 
-                        footerAccessory()
+                            footerAccessory()
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -418,8 +590,8 @@ struct ShioriMacPosterCard<Artwork: View, Badges: View, FooterAccessory: View>: 
             .clipShape(shape)
             .overlay {
                 shape.strokeBorder(
-                    isHovered ? crimson.opacity(0.34) : border,
-                    lineWidth: 0.75
+                    isHovered ? crimson.opacity(colorSchemeContrast == .increased ? 0.65 : 0.34) : border,
+                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
                 )
             }
             .shadow(
@@ -460,21 +632,40 @@ struct ShioriMacPosterCard<Artwork: View, Badges: View, FooterAccessory: View>: 
 
 struct ShioriMacActionCircle: View {
     let systemImage: String
-    var fontSize: CGFloat = 9.5
+    var fontSize: CGFloat = 10
     var isHovered: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        Image(systemName: systemImage)
+        let prominentBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
+        let tintedFg = ShioriMacPalette.tintedCrimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
+        let icon = Image(systemName: systemImage)
             .font(.system(size: fontSize, weight: .bold))
-            .foregroundStyle(isHovered ? Color.white : crimson)
+            .foregroundStyle(isHovered ? Color.white : tintedFg)
             .frame(width: 26, height: 26)
-            .glassEffect(
-                isHovered ? .regular.tint(crimson) : .regular.tint(crimson.opacity(0.16)),
-                in: Circle()
-            )
             .accessibilityHidden(true)
+
+        if reduceTransparency {
+            icon
+                .background(
+                    isHovered ? prominentBg : ShioriMacPalette.cardSurface(for: colorScheme),
+                    in: Circle()
+                )
+                .overlay {
+                    Circle().strokeBorder(
+                        isHovered ? Color.white.opacity(0.25) : tintedFg.opacity(0.45),
+                        lineWidth: 0.75
+                    )
+                }
+        } else {
+            icon
+                .glassEffect(
+                    isHovered ? .regular.tint(prominentBg) : .regular.tint(prominentBg.opacity(0.16)),
+                    in: Circle()
+                )
+        }
     }
 }

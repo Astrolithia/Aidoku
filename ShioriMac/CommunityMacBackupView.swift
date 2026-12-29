@@ -191,7 +191,7 @@ private struct CommunityMacBackupRestoreView: View {
                 if isRestoring { ProgressView("正在恢复…").controlSize(.small) }
                 if case .preview(let plan) = stage {
                     Button("恢复缺失项", systemImage: "arrow.down.to.line") { restore(plan) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                         .disabled(isRestoring || !plan.hasChanges || plan.historyUnavailable)
                 }
             }

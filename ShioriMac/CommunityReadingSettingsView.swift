@@ -102,6 +102,31 @@ struct CommunityNovelPreferences: DynamicProperty {
 }
 
 struct CommunityReadingSettingsView: View {
+    private enum Pane: String, CaseIterable {
+        case general
+        case manga
+        case novel
+        case sync
+
+        var title: String {
+            switch self {
+            case .general: "书库与通用"
+            case .manga: "漫画"
+            case .novel: "小说"
+            case .sync: "同步与存储"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .general: "books.vertical"
+            case .manga: "photo.stack"
+            case .novel: "text.book.closed"
+            case .sync: "arrow.triangle.2.circlepath.icloud"
+            }
+        }
+    }
+
     private enum SettingsSheet: String, Identifiable {
         case fonts, webDAV
         var id: String { rawValue }
@@ -109,6 +134,7 @@ struct CommunityReadingSettingsView: View {
 
     var showDownloads: () -> Void
     @EnvironmentObject private var downloads: CommunityDownloads
+    @AppStorage("settings.mac.selectedPane") private var selectedPane = Pane.general
     @AppStorage("library.community.sortOrder") private var order = CommunityLibraryQuery.Order.libraryOrder
     @State private var activeSheet: SettingsSheet?
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
@@ -117,6 +143,33 @@ struct CommunityReadingSettingsView: View {
     private var webtoon = CommunityWebtoonPreferences()
 
     var body: some View {
+        TabView(selection: $selectedPane) {
+            generalPane
+                .tabItem { Label(Pane.general.title, systemImage: Pane.general.icon) }
+                .tag(Pane.general)
+
+            mangaPane
+                .tabItem { Label(Pane.manga.title, systemImage: Pane.manga.icon) }
+                .tag(Pane.manga)
+
+            novelPane
+                .tabItem { Label(Pane.novel.title, systemImage: Pane.novel.icon) }
+                .tag(Pane.novel)
+
+            syncPane
+                .tabItem { Label(Pane.sync.title, systemImage: Pane.sync.icon) }
+                .tag(Pane.sync)
+        }
+        .frame(width: 600, height: 520)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .fonts: NovelFontPicker(selection: preferences.$fontName)
+            case .webDAV: WebDAVSettingsView()
+            }
+        }
+    }
+
+    private var generalPane: some View {
         Form {
             Section {
                 Picker("书库排序", selection: $order) {
@@ -127,6 +180,15 @@ struct CommunityReadingSettingsView: View {
                 Text("书库")
             }
 
+            Section("阅读追踪") { BangumiSettingsButton() }
+            CommunityPrivacySettings()
+            CommunityAboutSection()
+        }
+        .formStyle(.grouped)
+    }
+
+    private var mangaPane: some View {
+        Form {
             Section {
                 Picker("阅读方式", selection: manga.$mode) {
                     ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
@@ -203,7 +265,12 @@ struct CommunityReadingSettingsView: View {
             } footer: {
                 Text("手动读到章末后，再向下拖动或滚动一次进入下一话。自动滚动需要点按播放，读到章末后会在下一话继续。")
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    private var novelPane: some View {
+        Form {
             Section("小说阅读") {
                 Picker("阅读方式", selection: preferences.$layout) {
                     ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
@@ -254,10 +321,12 @@ struct CommunityReadingSettingsView: View {
                 }
                 Toggle("首行缩进（两字）", isOn: preferences.$firstLineIndent)
             }
+        }
+        .formStyle(.grouped)
+    }
 
-            Section("阅读追踪") { BangumiSettingsButton() }
-            CommunityPrivacySettings()
-
+    private var syncPane: some View {
+        Form {
             Section("下载与存储") {
                 Button("管理离线章节与清理（\(downloads.entries.count) 话）", systemImage: "arrow.down.circle", action: showDownloads)
                 Text("离线章节只在本机保存，不随书库同步或备份。")
@@ -276,19 +345,8 @@ struct CommunityReadingSettingsView: View {
             } footer: {
                 Text("统一导出 .aib：书架、分类和漫画进度使用 Aidoku 标准字段；小说位置、收藏作品的阅读历史和自定义封面保存在可选扩展。恢复先预览，只补缺失项。不含本地书架、下载、未收藏作品的历史或登录资料。")
             }
-
-            CommunityAboutSection()
         }
         .formStyle(.grouped)
-        .frame(maxWidth: 680)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("设置")
-        .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .fonts: NovelFontPicker(selection: preferences.$fontName)
-            case .webDAV: WebDAVSettingsView()
-            }
-        }
     }
 
     private var lineHeightTenths: Binding<Int> {
@@ -326,7 +384,6 @@ private struct ReadingNumberRow: View {
                         .disabled(current >= adjustment.bounds.upperBound)
                 }
                 .labelStyle(.iconOnly)
-                .controlSize(.small)
                 .buttonRepeatBehavior(.enabled)
                 .fixedSize()
             }

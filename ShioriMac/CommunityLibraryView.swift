@@ -130,6 +130,12 @@ struct CommunityLibraryView: View {
             .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in
             if scope == .community, selection == nil { unreadProgressRevision &+= 1 }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .shioriManageCategories)) { _ in
+            if scope == .community {
+                selection = nil
+                categorySheet = .manage
+            }
+        }
         .task(id: request) {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
             guard request.showingLibrary, !Task.isCancelled else { return }
@@ -384,6 +390,7 @@ struct CommunityLibraryView: View {
                     .padding(.top, 18)
                     .padding(.bottom, 36)
                 }
+                .scrollEdgeEffectStyle(.soft, for: .top)
                 .background(ShioriMacPalette.canvas(for: colorScheme))
             }
         }
@@ -391,34 +398,37 @@ struct CommunityLibraryView: View {
 
     private var categoryQuickBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                categoryChip("全部", selected: categoryFilter == nil) {
-                    categoryFilter = nil
-                }
-                ForEach(library.categoryIndex.categories) { category in
-                    categoryChip(category.name, selected: categoryFilter == category.id) {
-                        categoryFilter = category.id
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    categoryChip("全部", selected: categoryFilter == nil) {
+                        categoryFilter = nil
+                    }
+                    ForEach(library.categoryIndex.categories) { category in
+                        categoryChip(category.name, selected: categoryFilter == category.id) {
+                            categoryFilter = category.id
+                        }
                     }
                 }
+                .padding(.vertical, 2)
             }
         }
     }
 
     @ViewBuilder
     private func categoryChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
         if selected {
-            Button(title, action: action)
-                .buttonStyle(.glassProminent)
-                .tint(crimson)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .accessibilityAddTraits(.isSelected)
+            Button(action: action) {
+                Text(title)
+                    .shioriMacGlassPill(.prominent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isSelected)
         } else {
-            Button(title, action: action)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+            Button(action: action) {
+                Text(title)
+                    .shioriMacGlassPill(.regular)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -689,6 +699,7 @@ private struct ContinueReadingCard: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
@@ -712,7 +723,7 @@ private struct ContinueReadingCard: View {
 
     var body: some View {
         let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
         let surface = ShioriMacPalette.cardSurface(for: colorScheme)
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
@@ -728,13 +739,7 @@ private struct ContinueReadingCard: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.sourceName)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(tone.foreground(for: colorScheme))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(tone.fill(for: colorScheme), in: Capsule())
-                        .lineLimit(1)
+                    ShioriMacGlassTag(text: entry.sourceName, tone: tone, size: .compact)
 
                     Text(entry.title)
                         .font(.headline.weight(.bold))
@@ -771,11 +776,7 @@ private struct ContinueReadingCard: View {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text("继续阅读")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .glassEffect(.regular.tint(crimson).interactive(), in: Capsule())
+                            .shioriMacGlassPill(.prominent)
                     }
                     .padding(.top, 4)
                 }
@@ -794,8 +795,10 @@ private struct ContinueReadingCard: View {
             }
             .overlay {
                 shape.strokeBorder(
-                    isHovered ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
-                    lineWidth: 0.75
+                    isHovered
+                        ? crimson.opacity(colorSchemeContrast == .increased ? 0.65 : 0.34)
+                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
                 )
             }
             .shadow(
@@ -822,111 +825,34 @@ private struct LibraryCoverTile: View {
     let unreadLabel: String
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     var body: some View {
         let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
+            ShioriMacPosterCard(
+                title: entry.title,
+                tagText: unavailable ? "\(entry.sourceName) · 不可用" : entry.sourceName,
+                tagTone: unavailable ? nil : tone,
+                tagHelp: unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName,
+                isHovered: isHovered
+            ) {
                 CommunityLibraryCover(entry: entry, cornerRadius: 0)
-                    .frame(maxWidth: .infinity)
-                    .layoutPriority(1)
-                    .accessibilityHidden(true)
-                    .overlay(alignment: .topTrailing) {
-                        if badgeCount > 0 || (unreadCount ?? 0) > 0 {
-                            HStack(spacing: 5) {
-                                if badgeCount > 0 {
-                                    Text("+\(badgeCount.formatted()) 新")
-                                        .font(.caption2.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(crimson, in: Capsule())
-                                        .shadow(color: crimson.opacity(0.35), radius: 4, y: 2)
-                                }
-                                if let unreadCount, unreadCount > 0 {
-                                    Text(unreadCount.formatted())
-                                        .font(.caption2.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(Color.black.opacity(0.72), in: Capsule())
-                                        .overlay {
-                                            Capsule()
-                                                .strokeBorder(.white.opacity(0.24), lineWidth: 0.5)
-                                        }
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(9)
+            } topTrailingBadges: {
+                if badgeCount > 0 || (unreadCount ?? 0) > 0 {
+                    HStack(spacing: 5) {
+                        if badgeCount > 0 {
+                            ShioriMacCornerBadge(text: "+\(badgeCount.formatted()) 新", style: .crimson)
+                        }
+                        if let unreadCount, unreadCount > 0 {
+                            ShioriMacCornerBadge(text: unreadCount.formatted(), style: .darkGlass)
+                                .accessibilityHidden(true)
                         }
                     }
-
-                Divider()
-                    .opacity(colorScheme == .dark ? 0.55 : 0.45)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(entry.title)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    HStack(spacing: 6) {
-                        Text(unavailable ? "\(entry.sourceName) · 不可用" : entry.sourceName)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(unavailable ? Color.secondary : tone.foreground(for: colorScheme))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                unavailable ? Color.primary.opacity(0.07) : tone.fill(for: colorScheme),
-                                in: Capsule()
-                            )
-                            .lineLimit(1)
-                            .help(unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName)
-
-                        Spacer(minLength: 4)
-
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(isHovered ? Color.white : crimson)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                Circle().fill(isHovered ? crimson : ShioriMacPalette.softCrimson(for: colorScheme))
-                            )
-                            .accessibilityHidden(true)
-                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(surface)
+            } footerAccessory: {
+                ShioriMacActionCircle(systemImage: "play.fill", fontSize: 10, isHovered: isHovered)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(surface)
-            .clipShape(shape)
-            .overlay {
-                shape.strokeBorder(
-                    isHovered ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
-                    lineWidth: 0.75
-                )
-            }
-            .shadow(
-                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.52 : 0.14) : (colorScheme == .dark ? 0.30 : 0.06)),
-                radius: isHovered ? 16 : 7,
-                y: isHovered ? 8 : 3
-            )
-            .offset(y: isHovered && !reduceMotion ? -3 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
-            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
