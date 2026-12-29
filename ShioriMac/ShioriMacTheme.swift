@@ -8,6 +8,15 @@ enum ShioriMacPosterGrid {
     ]
 }
 
+/// Editorial hardcover shelf grid used by the main Library (both Community and Local).
+enum ShioriMacShelfGrid {
+    static let spacing: CGFloat = 22
+    static let rowSpacing: CGFloat = 28
+    static let columns = [
+        GridItem(.adaptive(minimum: 168, maximum: 214), spacing: spacing, alignment: .top)
+    ]
+}
+
 enum ShioriMacPalette {
     /// Foreground / accent crimson (WCAG AA ≥ 5.7:1 on light & dark card surfaces).
     static func crimson(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
@@ -57,13 +66,13 @@ enum ShioriMacPalette {
 
     static func canvas(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.086, green: 0.088, blue: 0.098)
-            : Color(red: 0.960, green: 0.962, blue: 0.970)
+            ? Color(red: 0.067, green: 0.067, blue: 0.078) // #111114 deep ink canvas
+            : Color(red: 0.969, green: 0.965, blue: 0.953) // #F7F6F3 warm archival paper
     }
 
     static func cardSurface(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.135, green: 0.137, blue: 0.152)
+            ? Color(red: 0.110, green: 0.110, blue: 0.125) // #1C1C20
             : Color.white
     }
 
@@ -667,5 +676,152 @@ struct ShioriMacActionCircle: View {
                     in: Circle()
                 )
         }
+    }
+}
+
+/// Signature Shiori ("栞" / bookmark) swallowtail ribbon anchored to the active reading hero card.
+struct ShioriBookmarkRibbonShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - rect.width * 0.34))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct ShioriBookmarkRibbon: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    var body: some View {
+        let base = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
+        ShioriBookmarkRibbonShape()
+            .fill(
+                LinearGradient(
+                    colors: [base, base.opacity(0.84)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay {
+                ShioriBookmarkRibbonShape()
+                    .stroke(.white.opacity(colorScheme == .dark ? 0.22 : 0.28), lineWidth: 0.6)
+            }
+            .frame(width: 18, height: 28)
+            .shadow(color: base.opacity(colorScheme == .dark ? 0.45 : 0.28), radius: 5, y: 3)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Subtle physical hardcover spine groove along the leading edge of book covers.
+struct ShioriBookSpineCrease: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            LinearGradient(
+                colors: [.black.opacity(0.24), .black.opacity(0.05), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 5)
+
+            Rectangle()
+                .fill(.white.opacity(0.26))
+                .frame(width: 1)
+
+            LinearGradient(
+                colors: [.black.opacity(0.10), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 4)
+
+            Spacer(minLength: 0)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Editorial artwork-first hardcover book tile for the Shiori macOS Library.
+struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
+    let title: String
+    let tagText: String
+    let tagTone: ShioriMacPalette.SourceTone?
+    var tagHelp: String? = nil
+    var progressFraction: Double? = nil
+    var isHovered: Bool = false
+    @ViewBuilder let artwork: () -> Artwork
+    @ViewBuilder let topTrailingBadges: () -> Badges
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+        let border = ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
+        let coverShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 10) {
+            artwork()
+                .frame(maxWidth: .infinity)
+                .overlay { ShioriBookSpineCrease() }
+                .overlay(alignment: .topTrailing) {
+                    GlassEffectContainer(spacing: 5) {
+                        topTrailingBadges()
+                    }
+                    .padding(8)
+                }
+                .overlay(alignment: .bottom) {
+                    if let progressFraction, progressFraction > 0 {
+                        GeometryReader { proxy in
+                            ZStack(alignment: .leading) {
+                                Rectangle()
+                                    .fill(Color.black.opacity(0.38))
+                                Rectangle()
+                                    .fill(ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast))
+                                    .frame(width: max(6, proxy.size.width * min(max(progressFraction, 0), 1)))
+                            }
+                        }
+                        .frame(height: 3.5)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .clipShape(coverShape)
+                .overlay {
+                    coverShape.strokeBorder(
+                        isHovered
+                            ? crimson.opacity(colorSchemeContrast == .increased ? 0.80 : 0.45)
+                            : border,
+                        lineWidth: isHovered || colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+                .shadow(
+                    color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.56 : 0.20) : (colorScheme == .dark ? 0.34 : 0.10)),
+                    radius: isHovered ? 18 : 9,
+                    y: isHovered ? 10 : 4
+                )
+                .offset(y: isHovered && !reduceMotion ? -4 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                ShioriMacGlassTag(text: tagText, tone: tagTone, size: .compact)
+                    .help(tagHelp ?? tagText)
+            }
+            .padding(.horizontal, 2)
+        }
+        .contentShape(Rectangle())
     }
 }

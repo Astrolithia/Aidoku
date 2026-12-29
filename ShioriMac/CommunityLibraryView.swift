@@ -68,7 +68,7 @@ struct CommunityLibraryView: View {
         var id: CommunityLibraryEntry.ID { entry.id }
     }
 
-    private let coverColumns = ShioriMacPosterGrid.columns
+    private let coverColumns = ShioriMacShelfGrid.columns
 
     init(scope: Binding<ShelfScope>) {
         _scope = scope
@@ -318,14 +318,12 @@ struct CommunityLibraryView: View {
                 }.count : 0
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 26) {
                         if let errorMessage {
                             Text(errorMessage).foregroundStyle(.red)
                         }
 
-                        if !library.categoryIndex.categories.isEmpty {
-                            categoryQuickBar
-                        }
+                        libraryFilterShelf
 
                         updateStatus
 
@@ -362,23 +360,19 @@ struct CommunityLibraryView: View {
                         } else {
                             if !continueItems.isEmpty {
                                 continueReadingSection(continueItems)
-                                Divider()
                             }
 
                             VStack(alignment: .leading, spacing: 16) {
-                                if !continueItems.isEmpty {
-                                    HStack(alignment: .firstTextBaseline) {
-                                        Text("全部书库")
-                                            .font(.title3.weight(.bold))
-                                        Spacer()
-                                        Text("\(matches.count.formatted()) 部作品")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .monospacedDigit()
-                                    }
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text(shelfHeadingTitle)
+                                        .font(.title2.weight(.bold))
+                                    Text("\(matches.count.formatted()) 部")
+                                        .font(.callout.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
                                 }
 
-                                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: 24) {
+                                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: ShioriMacShelfGrid.rowSpacing) {
                                     ForEach(matches) { entry in
                                         coverTile(entry, lastChapterTitle: historyByWork[entry.id]?.chapterTitle)
                                     }
@@ -386,9 +380,9 @@ struct CommunityLibraryView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.top, 18)
-                    .padding(.bottom, 36)
+                    .padding(.horizontal, 30)
+                    .padding(.top, 16)
+                    .padding(.bottom, 40)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .background(ShioriMacPalette.canvas(for: colorScheme))
@@ -396,16 +390,42 @@ struct CommunityLibraryView: View {
         }
     }
 
-    private var categoryQuickBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private var shelfHeadingTitle: String {
+        if let activeCategory { return activeCategory.name }
+        switch chapterFilter {
+        case .all: return "书架"
+        case .unread: return "未读作品"
+        case .latestUpdates: return "本次新章"
+        }
+    }
+
+    private var libraryFilterShelf: some View {
+        let categories = library.categoryIndex.categories
+        return ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    categoryChip("全部", selected: categoryFilter == nil) {
+                    filterPill("全部", systemImage: "books.vertical", selected: chapterFilter == .all && categoryFilter == nil) {
+                        chapterFilter = .all
                         categoryFilter = nil
                     }
-                    ForEach(library.categoryIndex.categories) { category in
-                        categoryChip(category.name, selected: categoryFilter == category.id) {
-                            categoryFilter = category.id
+                    filterPill("有未读", systemImage: "book.closed", selected: chapterFilter == .unread) {
+                        chapterFilter = chapterFilter == .unread ? .all : .unread
+                    }
+                    filterPill("本次新章", systemImage: "sparkle", selected: chapterFilter == .latestUpdates) {
+                        chapterFilter = chapterFilter == .latestUpdates ? .all : .latestUpdates
+                    }
+
+                    if !categories.isEmpty {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.14))
+                            .frame(width: 1, height: 18)
+                            .padding(.horizontal, 4)
+                            .accessibilityHidden(true)
+
+                        ForEach(categories) { category in
+                            filterPill(category.name, systemImage: nil, selected: categoryFilter == category.id) {
+                                categoryFilter = categoryFilter == category.id ? nil : category.id
+                            }
                         }
                     }
                 }
@@ -415,60 +435,94 @@ struct CommunityLibraryView: View {
     }
 
     @ViewBuilder
-    private func categoryChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        if selected {
-            Button(action: action) {
+    private func filterPill(_ title: String, systemImage: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                }
                 Text(title)
-                    .shioriMacGlassPill(.prominent)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isSelected)
-        } else {
-            Button(action: action) {
-                Text(title)
-                    .shioriMacGlassPill(.regular)
-            }
-            .buttonStyle(.plain)
+            .shioriMacGlassPill(selected ? .tinted : .regular)
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func continueReadingSection(_ items: [ContinueReadingItem]) -> some View {
-        let columns = Array(
-            repeating: GridItem(.flexible(), spacing: 20, alignment: .top),
-            count: max(1, min(items.count, 3))
-        )
+        let lead = items[0]
+        let queue = Array(items.dropFirst())
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("继续阅读")
-                    .font(.title3.weight(.bold))
+                Text("正在阅读")
+                    .font(.title2.weight(.bold))
                 Spacer()
-                Text("最近阅读 · 一键续看")
+                Text("书签续读")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                ForEach(items) { item in
-                    let total = updates.readableChapterKeys(for: item.entry.id).count
-                    let unread = unreadCounts[item.entry.id]
-                    let unavailable = updates.unavailableWorks.contains(item.entry.id)
-                    ContinueReadingCard(
-                        entry: item.entry,
-                        chapterTitle: item.chapterTitle,
-                        lastReadAt: item.lastReadAt,
-                        totalChapters: unavailable ? 0 : total,
-                        unreadCount: unavailable ? nil : unread,
-                        unavailable: unavailable
-                    ) {
-                        errorMessage = nil
-                        selection = Selection(entry: item.entry, showsLatestUpdates: false)
+            if queue.isEmpty {
+                featuredBookmarkCard(for: lead)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 18) {
+                        featuredBookmarkCard(for: lead)
+                            .frame(minWidth: 460, maxWidth: .infinity)
+                        VStack(spacing: 12) {
+                            ForEach(queue) { item in
+                                recentQueueCard(for: item)
+                            }
+                        }
+                        .frame(width: 316)
                     }
-                    .contextMenu {
-                        entryContextMenu(for: item.entry)
+
+                    VStack(spacing: 14) {
+                        featuredBookmarkCard(for: lead)
+                        ForEach(queue) { item in
+                            recentQueueCard(for: item)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private func featuredBookmarkCard(for item: ContinueReadingItem) -> some View {
+        let total = updates.readableChapterKeys(for: item.entry.id).count
+        let unread = unreadCounts[item.entry.id]
+        let unavailable = updates.unavailableWorks.contains(item.entry.id)
+        return FeaturedBookmarkCard(
+            entry: item.entry,
+            chapterTitle: item.chapterTitle,
+            lastReadAt: item.lastReadAt,
+            totalChapters: unavailable ? 0 : total,
+            unreadCount: unavailable ? nil : unread,
+            unavailable: unavailable
+        ) {
+            errorMessage = nil
+            selection = Selection(entry: item.entry, showsLatestUpdates: false)
+        }
+        .contextMenu { entryContextMenu(for: item.entry) }
+    }
+
+    private func recentQueueCard(for item: ContinueReadingItem) -> some View {
+        let total = updates.readableChapterKeys(for: item.entry.id).count
+        let unread = unreadCounts[item.entry.id]
+        let unavailable = updates.unavailableWorks.contains(item.entry.id)
+        return RecentQueueCard(
+            entry: item.entry,
+            chapterTitle: item.chapterTitle,
+            lastReadAt: item.lastReadAt,
+            totalChapters: unavailable ? 0 : total,
+            unreadCount: unavailable ? nil : unread,
+            unavailable: unavailable
+        ) {
+            errorMessage = nil
+            selection = Selection(entry: item.entry, showsLatestUpdates: false)
+        }
+        .contextMenu { entryContextMenu(for: item.entry) }
     }
 
     private func unreadFilterStatus(withoutCatalogue: Int) -> some View {
@@ -636,18 +690,25 @@ struct CommunityLibraryView: View {
         let newCount = updates.newChapterCount(for: entry.id)
         let badgeCount = chapterFilter == .latestUpdates ? updates.latestChapterCheck?.newChaptersByWork[entry.id]?.count ?? 0 : newCount
         let unreadCount = unreadCounts[entry.id]
+        let totalChapters = updates.readableChapterKeys(for: entry.id).count
         let unavailable = updates.unavailableWorks.contains(entry.id)
+        let progressFraction: Double? = if !unavailable, totalChapters > 0, let unreadCount {
+            Double(max(0, min(totalChapters, totalChapters - unreadCount))) / Double(totalChapters)
+        } else {
+            nil
+        }
         let unreadLabel = unavailable ? "原版本不可用" : unreadCount.map { "\($0.formatted()) 话未读" } ?? "未读章节待统计"
         return LibraryCoverTile(
             entry: entry,
             badgeCount: unavailable ? 0 : badgeCount,
             unreadCount: unavailable ? nil : unreadCount,
+            progressFraction: progressFraction,
             unavailable: unavailable,
             lastChapterTitle: lastChapterTitle,
             unreadLabel: unreadLabel
         ) {
             errorMessage = nil
-            selection = Selection(entry: entry, showsLatestUpdates: chapterFilter == .latestUpdates)
+            selection = Selection(entry: entry, showsLatestUpdates: false)
         }
         .contextMenu {
             entryContextMenu(for: entry)
@@ -689,7 +750,7 @@ struct CommunityLibraryView: View {
     }
 }
 
-private struct ContinueReadingCard: View {
+private struct FeaturedBookmarkCard: View {
     let entry: CommunityLibraryEntry
     let chapterTitle: String
     let lastReadAt: Date
@@ -713,10 +774,11 @@ private struct ContinueReadingCard: View {
         return Double(readChapters) / Double(totalChapters)
     }
 
-    private var footerText: String {
+    private var progressSummary: String {
         if unavailable { return "原版本不可用" }
-        if let unreadCount {
-            return unreadCount > 0 ? "余 \(unreadCount.formatted()) 话未读" : "已读完"
+        if totalChapters > 0, let unreadCount {
+            if unreadCount == 0 { return "共 \(totalChapters.formatted()) 话 · 已全部读完" }
+            return "已读 \(readChapters.formatted()) / \(totalChapters.formatted()) 话 · 余 \(unreadCount.formatted()) 话"
         }
         return lastReadAt.formatted(.relative(presentation: .named))
     }
@@ -725,74 +787,219 @@ private struct ContinueReadingCard: View {
         let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
         let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
         let surface = ShioriMacPalette.cardSurface(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let coverShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         Button(action: action) {
-            HStack(spacing: 16) {
+            HStack(spacing: 22) {
                 CommunityLibraryCover(entry: entry, cornerRadius: 11)
-                    .frame(width: 118, height: 177)
+                    .frame(width: 128, height: 192)
+                    .overlay { ShioriBookSpineCrease() }
+                    .clipShape(coverShape)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(.white.opacity(colorScheme == .dark ? 0.16 : 0.45), lineWidth: 0.75)
+                        coverShape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.16 : 0.55), lineWidth: 0.75)
                     }
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.18), radius: 10, y: 5)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.52 : 0.22), radius: 14, y: 7)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    ShioriMacGlassTag(text: entry.sourceName, tone: tone, size: .compact)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        ShioriMacGlassTag(text: entry.sourceName, tone: tone, size: .compact)
+                        Text(lastReadAt.formatted(.relative(presentation: .named)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
                     Text(entry.title)
-                        .font(.headline.weight(.bold))
+                        .font(.title2.weight(.bold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .padding(.top, 2)
 
                     Text(chapterTitle)
-                        .font(.subheadline)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 10)
 
                     if totalChapters > 0, unreadCount != nil {
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
-                                Capsule()
-                                    .fill(crimson)
-                                    .frame(width: max(6, proxy.size.width * progressFraction))
+                        VStack(alignment: .leading, spacing: 6) {
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                                    Capsule()
+                                        .fill(crimson)
+                                        .frame(width: max(8, proxy.size.width * progressFraction))
+                                }
                             }
-                        }
-                        .frame(height: 5)
-                    }
+                            .frame(height: 5)
 
-                    HStack(spacing: 8) {
-                        Text(footerText)
+                            Text(progressSummary)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text(progressSummary)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .monospacedDigit()
                             .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("继续阅读")
-                            .shioriMacGlassPill(.prominent)
+                    }
+
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("继续阅读")
+                        }
+                        .shioriMacGlassPill(.prominent, horizontalPadding: 18)
+
+                        Spacer(minLength: 0)
                     }
                     .padding(.top, 4)
                 }
-                .frame(maxWidth: .infinity, minHeight: 173, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 192, alignment: .leading)
             }
-            .padding(15)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
             .background {
                 shape.fill(
                     LinearGradient(
-                        colors: [tone.glow(for: colorScheme), surface],
+                        colors: [tone.glow(for: colorScheme), surface, surface],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
                 .background(surface, in: shape)
             }
+            .overlay(alignment: .topTrailing) {
+                ShioriBookmarkRibbon()
+                    .padding(.trailing, 24)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    isHovered
+                        ? crimson.opacity(colorSchemeContrast == .increased ? 0.65 : 0.38)
+                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                )
+            }
+            .shadow(
+                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.50 : 0.14) : (colorScheme == .dark ? 0.30 : 0.07)),
+                radius: isHovered ? 18 : 10,
+                y: isHovered ? 9 : 4
+            )
+            .offset(y: isHovered && !reduceMotion ? -3 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("继续阅读《\(entry.title)》· \(chapterTitle)")
+    }
+}
+
+private struct RecentQueueCard: View {
+    let entry: CommunityLibraryEntry
+    let chapterTitle: String
+    let lastReadAt: Date
+    let totalChapters: Int
+    let unreadCount: Int?
+    let unavailable: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    private var readChapters: Int {
+        guard totalChapters > 0, let unreadCount else { return 0 }
+        return max(0, min(totalChapters, totalChapters - unreadCount))
+    }
+
+    private var progressFraction: Double {
+        guard totalChapters > 0 else { return 0 }
+        return Double(readChapters) / Double(totalChapters)
+    }
+
+    private var statusText: String {
+        if unavailable { return "原版本不可用" }
+        if let unreadCount {
+            return unreadCount > 0 ? "余 \(unreadCount.formatted()) 话" : "已读完"
+        }
+        return lastReadAt.formatted(.relative(presentation: .named))
+    }
+
+    var body: some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let coverShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        Button(action: action) {
+            HStack(spacing: 14) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 7)
+                    .frame(width: 54, height: 81)
+                    .overlay { ShioriBookSpineCrease() }
+                    .clipShape(coverShape)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.15), radius: 5, y: 2)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(entry.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(chapterTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if totalChapters > 0, unreadCount != nil {
+                        GeometryReader { proxy in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                                Capsule()
+                                    .fill(crimson)
+                                    .frame(width: max(5, proxy.size.width * progressFraction))
+                            }
+                        }
+                        .frame(height: 3.5)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text(entry.sourceName)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text(statusText)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 81, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isHovered ? crimson : .secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(surface, in: shape)
             .overlay {
                 shape.strokeBorder(
                     isHovered
@@ -802,11 +1009,11 @@ private struct ContinueReadingCard: View {
                 )
             }
             .shadow(
-                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.48 : 0.13) : (colorScheme == .dark ? 0.30 : 0.06)),
-                radius: isHovered ? 16 : 8,
-                y: isHovered ? 8 : 3
+                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.42 : 0.10) : (colorScheme == .dark ? 0.22 : 0.05)),
+                radius: isHovered ? 12 : 6,
+                y: isHovered ? 6 : 2
             )
-            .offset(y: isHovered && !reduceMotion ? -3 : 0)
+            .offset(y: isHovered && !reduceMotion ? -2 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
             .contentShape(shape)
         }
@@ -820,6 +1027,7 @@ private struct LibraryCoverTile: View {
     let entry: CommunityLibraryEntry
     let badgeCount: Int
     let unreadCount: Int?
+    let progressFraction: Double?
     let unavailable: Bool
     let lastChapterTitle: String?
     let unreadLabel: String
@@ -830,11 +1038,12 @@ private struct LibraryCoverTile: View {
     var body: some View {
         let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
         Button(action: action) {
-            ShioriMacPosterCard(
+            ShioriMacHardcoverTile(
                 title: entry.title,
                 tagText: unavailable ? "\(entry.sourceName) · 不可用" : entry.sourceName,
                 tagTone: unavailable ? nil : tone,
                 tagHelp: unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName,
+                progressFraction: progressFraction,
                 isHovered: isHovered
             ) {
                 CommunityLibraryCover(entry: entry, cornerRadius: 0)
@@ -850,8 +1059,6 @@ private struct LibraryCoverTile: View {
                         }
                     }
                 }
-            } footerAccessory: {
-                ShioriMacActionCircle(systemImage: "play.fill", fontSize: 10, isHovered: isHovered)
             }
         }
         .buttonStyle(.plain)

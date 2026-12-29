@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct LocalComicShelfView: View {
     let columns: [GridItem]
 
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var shelf: LocalComicShelf
     @Environment(CommunityReaderPresentation.self) private var reader
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
@@ -94,7 +95,7 @@ struct LocalComicShelfView: View {
                     ContentUnavailableView("没有符合条件的本地漫画", systemImage: "magnifyingglass")
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 30) {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: ShioriMacShelfGrid.rowSpacing) {
                             ForEach(matches) { item in
                                 switch item {
                                 case .single(let entry): tile(entry)
@@ -102,11 +103,12 @@ struct LocalComicShelfView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 28)
+                        .padding(.horizontal, 30)
                         .padding(.top, 18)
-                        .padding(.bottom, 32)
+                        .padding(.bottom, 40)
                     }
                     .scrollEdgeEffectStyle(.soft, for: .top)
+                    .background(ShioriMacPalette.canvas(for: colorScheme))
                 }
             }
             .background {
@@ -119,32 +121,14 @@ struct LocalComicShelfView: View {
     }
 
     private func tile(_ entry: LocalComicShelf.Entry, title: String? = nil) -> some View {
-        Button { opening = entry } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                LocalShelfCover(entry: entry)
-                    .overlay {
-                        if opening?.id == entry.id {
-                            ProgressView().controlSize(.small)
-                                .padding(8)
-                                .background(.regularMaterial, in: Circle())
-                        }
-                    }
-                    .accessibilityHidden(true)
-                Text(title ?? entry.title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(2, reservesSpace: true)
-                Text(entry.managedArchive == true ? "OPDS · \(entry.managedExtension.uppercased()) · 已下载" : "本地漫画")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+        LocalHardcoverTile(
+            entry: entry,
+            title: title ?? entry.title,
+            isOpening: opening?.id == entry.id,
+            disabled: opening != nil
+        ) {
+            opening = entry
         }
-        .buttonStyle(.plain)
-        .disabled(opening != nil)
-        .help(entry.title)
         .contextMenu { volumeActions(entry) }
     }
 
@@ -165,27 +149,14 @@ struct LocalComicShelfView: View {
     }
 
     private func groupTile(_ group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {
-        Button { groupID = group.id } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                if let front = coverVolume(in: group, volumes: volumes) {
-                    LocalVolumeStack(front: front, count: volumes.count)
-                        .accessibilityHidden(true)
-                }
-                Text(group.title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(2, reservesSpace: true)
-                Text("\(volumes.count.formatted()) 册 · \(group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+        LocalGroupHardcoverTile(
+            group: group,
+            front: coverVolume(in: group, volumes: volumes),
+            volumeCount: volumes.count,
+            disabled: opening != nil
+        ) {
+            groupID = group.id
         }
-        .buttonStyle(.plain)
-        .disabled(opening != nil)
-        .help("打开《\(group.title)》的全部卷")
         .contextMenu {
             Button("解散归组…", systemImage: "rectangle.portrait.on.rectangle.portrait.slash") { dissolving = group }
         }
@@ -361,15 +332,122 @@ struct LocalComicShelfView: View {
     }
 }
 
+private struct LocalHardcoverTile: View {
+    let entry: LocalComicShelf.Entry
+    let title: String
+    let isOpening: Bool
+    let disabled: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var tagText: String {
+        entry.managedArchive == true ? "OPDS · \(entry.managedExtension.uppercased())" : "本地漫画"
+    }
+
+    private var tagTone: ShioriMacPalette.SourceTone {
+        entry.managedArchive == true ? .indigo : .teal
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ShioriMacHardcoverTile(
+                title: title,
+                tagText: tagText,
+                tagTone: tagTone,
+                isHovered: isHovered
+            ) {
+                LocalShelfCover(entry: entry, cornerRadius: 0)
+                    .overlay {
+                        if isOpening {
+                            ProgressView().controlSize(.small)
+                                .padding(8)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                    }
+            } topTrailingBadges: {
+                EmptyView()
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { isHovered = $0 }
+        .help(entry.title)
+    }
+}
+
+private struct LocalGroupHardcoverTile: View {
+    let group: LocalComicShelfIndex.Group
+    let front: LocalComicShelf.Entry?
+    let volumeCount: Int
+    let disabled: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        let tone: ShioriMacPalette.SourceTone = group.opdsDirectoryKey == nil ? .teal : .indigo
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                Group {
+                    if let front {
+                        LocalVolumeStack(front: front, count: volumeCount)
+                    } else {
+                        CommunityMangaCover(cover: nil, cornerRadius: 12)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    GlassEffectContainer(spacing: 4) {
+                        ShioriMacCornerBadge(text: "\(volumeCount.formatted()) 册", style: .darkGlass)
+                    }
+                    .padding(8)
+                }
+                .shadow(
+                    color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.56 : 0.20) : (colorScheme == .dark ? 0.34 : 0.10)),
+                    radius: isHovered ? 18 : 9,
+                    y: isHovered ? 10 : 4
+                )
+                .offset(y: isHovered && !reduceMotion ? -4 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(group.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    ShioriMacGlassTag(
+                        text: group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS 多卷",
+                        tone: tone,
+                        size: .compact
+                    )
+                }
+                .padding(.horizontal, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { isHovered = $0 }
+        .help("打开《\(group.title)》的全部卷")
+    }
+}
+
 private struct LocalShelfCover: View {
     let entry: LocalComicShelf.Entry
+    var cornerRadius: CGFloat = 10
     @EnvironmentObject private var shelf: LocalComicShelf
     @State private var loaded: (key: URL, image: CGImage?)?
 
     var body: some View {
         let key = shelf.coverKey(for: entry)
         let image = loaded?.key == key ? loaded?.image : nil
-        CommunityCoverFrame {
+        CommunityCoverFrame(cornerRadius: cornerRadius) {
             if let image = image ?? shelf.cachedCover(for: entry) {
                 GeometryReader { proxy in
                     Image(decorative: image, scale: 1).resizable().scaledToFill()
