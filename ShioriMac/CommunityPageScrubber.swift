@@ -5,6 +5,7 @@ struct CommunityPageScrubber: View {
     let pageCount: Int
     let visibleSpread: ClosedRange<Int>
     let isRightToLeft: Bool
+    var onToggleOCR: (() -> Void)? = nil
     let onSeek: (Int) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -32,10 +33,15 @@ struct CommunityPageScrubber: View {
         let last = range.upperBound + 1
         let label = first == last ? "\(first) / \(pageCount)" : "\(first)–\(last) / \(pageCount)"
         let remaining = max(pageCount - last, 0)
-        let progressPercent = pageCount > 0 ? Int((Double(last) / Double(pageCount) * 100).rounded()) : 0
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let isDark = colorScheme == .dark
 
-        let dock = VStack(spacing: 5) {
+        let pill = HStack(spacing: 14) {
+            Text(label)
+                .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .fixedSize()
+                .accessibilityHidden(true)
+
             Slider(
                 value: sliderValue,
                 in: 0...Double(max(1, pageCount - 1)),
@@ -45,47 +51,51 @@ struct CommunityPageScrubber: View {
                 onEditingChanged: handleEditing
             )
             .labelsHidden()
-            .tint(colorScheme == .dark ? Color.white : Color.black)
+            .tint(isDark ? Color.white : Color.black)
             .accessibilityValue(Text(label))
             .disabled(pageCount < 2)
             .environment(\.layoutDirection, isRightToLeft ? .rightToLeft : .leftToRight)
 
-            HStack(spacing: 10) {
-                Text(label)
-                    .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
-                    .accessibilityHidden(true)
-
-                Spacer(minLength: 8)
-
-                Text(remaining > 0 ? "还剩 \(remaining) 页 · \(progressPercent)%" : "已至本章末页 · 100%")
+            if let onToggleOCR {
+                Button(action: onToggleOCR) {
+                    Text("⌘F 查词")
+                        .font(ShioriMacGlass.controlFont(weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("打开或收起右侧页面识别与查词检查器（⌘F）")
+            } else if remaining > 0 {
+                Text("余 \(remaining) 页")
                     .font(ShioriMacGlass.controlFont(weight: .regular).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .contentShape(shape)
+        .frame(height: 44)
+        .contentShape(Capsule())
 
         if reduceTransparency {
-            dock
-                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+            pill
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: Capsule())
                 .overlay {
-                    shape.strokeBorder(
+                    Capsule().strokeBorder(
                         ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
                         lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
                     )
                 }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.14), radius: 18, y: 8)
+                .shadow(color: .black.opacity(isDark ? 0.55 : 0.14), radius: 18, y: 8)
         } else {
-            dock
-                .glassEffect(.regular, in: shape)
+            pill
+                .glassEffect(.regular, in: Capsule())
                 .overlay {
                     if colorSchemeContrast == .increased {
-                        shape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased), lineWidth: 1)
+                        Capsule().strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased), lineWidth: 1)
                     }
                 }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.12), radius: 18, y: 8)
+                .shadow(color: .black.opacity(isDark ? 0.45 : 0.12), radius: 18, y: 8)
         }
     }
 

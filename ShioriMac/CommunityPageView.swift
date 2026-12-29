@@ -121,12 +121,14 @@ struct CommunityPageView: View {
     let chapters: [AidokuMacRunner.Chapter]
     let preloader: CommunityReaderPreloader
     let showsTools: Bool
+    let showsOCRInspector: Bool
     let chapterEntry: CommunityReaderChapterEntry
     private let loadedFromBridge: Bool
     @State private var pendingWebtoonHandoff: CommunityWebtoonHandoff?
     @State private var pendingChapterTurn: CommunityMangaChapterTurn?
     @State private var isAutoScrolling: Bool
     let onToggleTools: () -> Void
+    let onToggleOCRInspector: () -> Void
     let onSelectChapter: (AidokuMacRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void
     let onBack: () -> Void
     let onShowSynopsis: () -> Void
@@ -163,6 +165,7 @@ struct CommunityPageView: View {
     @State private var pageDrag: PageDrag?
     @GestureState private var isDraggingPage = false
     @State private var webtoonVisibleRange: ClosedRange<Int>?
+    @State private var webtoonOCRPage: CommunityReaderOCRPageCandidate?
     @State private var spreadRetry = 0
     @State private var showsVocabulary = false
     @State private var status = "正在加载章节…"
@@ -176,9 +179,11 @@ struct CommunityPageView: View {
         chapters: [AidokuMacRunner.Chapter],
         preloader: CommunityReaderPreloader,
         showsTools: Bool,
+        showsOCRInspector: Bool,
         chapterEntry: CommunityReaderChapterEntry,
         chapterHandoff: CommunityReaderChapterHandoff?,
         onToggleTools: @escaping () -> Void,
+        onToggleOCRInspector: @escaping () -> Void,
         onSelectChapter: @escaping (AidokuMacRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void,
         onBack: @escaping () -> Void,
         onShowSynopsis: @escaping () -> Void
@@ -191,6 +196,7 @@ struct CommunityPageView: View {
         self.chapters = chapters
         self.preloader = preloader
         self.showsTools = showsTools
+        self.showsOCRInspector = showsOCRInspector
         self.chapterEntry = chapterEntry
         if case .manga(let turn) = chapterHandoff { _pendingChapterTurn = State(initialValue: turn) }
         if case .webtoon(let webtoonHandoff) = chapterHandoff, webtoonHandoff.opening.chapterKey == chapter.key,
@@ -209,6 +215,7 @@ struct CommunityPageView: View {
         // Playback belongs to this chapter; the route hands its start intent to the next instance.
         _isAutoScrolling = State(initialValue: chapterEntry.startsPlayback)
         self.onToggleTools = onToggleTools
+        self.onToggleOCRInspector = onToggleOCRInspector
         self.onSelectChapter = onSelectChapter
         self.onBack = onBack
         self.onShowSynopsis = onShowSynopsis
@@ -283,23 +290,56 @@ struct CommunityPageView: View {
         )
     }
 
+    private var ocrSourceContext: CommunityPageOCRSourceContext {
+        CommunityPageOCRSourceContext(
+            sourceID: origin.sourceID,
+            mangaKey: manga.key,
+            workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID),
+            chapterTitle: chapter.communityDisplayTitle,
+            isPrivate: policy.isPrivate
+        )
+    }
+
+    private var ocrPageCandidates: [CommunityReaderOCRPageCandidate] {
+        if readingMode == .webtoon {
+            return webtoonOCRPage.map { [$0] } ?? []
+        }
+        guard let displayedSpread else { return [] }
+        let ordered = displayedSpread.displayOrder(rightToLeft: readingMode == .rightToLeft)
+        return ordered.compactMap { index in
+            guard case .success(.image(let image))? = displayedSpread.exportPage(at: index) else { return nil }
+            return CommunityReaderOCRPageCandidate(pageNumber: index + 1, image: image)
+        }
+    }
+
     var body: some View {
+        let showsInspector = showsOCRInspector && novel == nil
+        let inspectorReservedTrailing: CGFloat = showsInspector ? 344 : 0
+
         GeometryReader { geometry in
-            let pairPages = usesDoublePages(in: geometry.size)
+            let stageSize = CGSize(
+                width: max(320, geometry.size.width - inspectorReservedTrailing - (showsInspector ? 24 : 0)),
+                height: max(240, geometry.size.height - (showsInspector ? 140 : 0))
+            )
+            let pairPages = usesDoublePages(in: stageSize)
             let visibleSpread = needsReadingModeDetection ? nil : pageIndex.map { spread(containing: $0, pairPages: pairPages) }
 
             readingContent(visibleSpread, pairPages: pairPages)
-                // The overlays never change the viewport used to lay out the pages.
+                .padding(.top, showsInspector ? (showsTools ? 64 : 18) : 0)
+                .padding(.bottom, showsInspector ? (showsTools ? 76 : 18) : 0)
+                .padding(.leading, showsInspector ? 24 : 0)
+                .padding(.trailing, inspectorReservedTrailing)
+                // The overlays never change the viewport used to lay out the pages when inspector is closed.
                 .overlay(alignment: .top) {
                     if showsTools {
                         readerControls
-                            .padding(.horizontal, 18)
-                            .padding(.top, 10)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 14)
                             .padding(.bottom, 18)
                             .background {
                                 LinearGradient(
                                     colors: [
-                                        (novel == nil ? mangaPaperColor : Color(nsColor: novelPreferences.theme.paperColor)).opacity(0.36),
+                                        (novel == nil ? mangaPaperColor : Color(nsColor: novelPreferences.theme.paperColor)).opacity(0.32),
                                         .clear
                                     ],
                                     startPoint: .top,
@@ -311,6 +351,23 @@ struct CommunityPageView: View {
                             .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
                 }
+                .overlay(alignment: .trailing) {
+                    if showsInspector {
+                        CommunityReaderOCRInspector(
+                            pages: ocrPageCandidates,
+                            sourceContext: ocrSourceContext,
+                            onOpenVocabulary: {
+                                isAutoScrolling = false
+                                showsVocabulary = true
+                            },
+                            onClose: onToggleOCRInspector
+                        )
+                        .padding(.top, 64)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 16)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if showsTools, novel == nil, !needsReadingModeDetection, let pageIndex {
                         bottomReaderDock(
@@ -318,13 +375,27 @@ struct CommunityPageView: View {
                             visibleSpread: visibleSpread,
                             pairPages: pairPages
                         )
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 16)
+                        .padding(.leading, showsInspector ? 24 : 20)
+                        .padding(.trailing, showsInspector ? 344 : 20)
+                        .padding(.bottom, 18)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .onChange(of: geometry.size) { _, _ in clearTurns() }
                 .onChange(of: visibleSpread) { _, _ in imageZooms.removeAll() }
+                .onChange(of: showsInspector) { _, opened in
+                    clearTurns()
+                    if opened { isAutoScrolling = false }
+                }
+                .task(id: "\(showsInspector):\(readingMode == .webtoon):\(pageIndex ?? -1)") {
+                    guard showsInspector, readingMode == .webtoon, let index = pageIndex else {
+                        webtoonOCRPage = nil
+                        return
+                    }
+                    if let loaded = try? await loadPage(at: index), case .image(let image) = loaded, !Task.isCancelled {
+                        webtoonOCRPage = CommunityReaderOCRPageCandidate(pageNumber: index + 1, image: image)
+                    }
+                }
                 .onChange(of: preloadWindow(for: visibleSpread), initial: true) { _, window in
                     guard case .online(let loaded) = origin else { return }
                     let onlineNext = nextChapter.flatMap { next -> AidokuMacRunner.Chapter? in
@@ -344,13 +415,7 @@ struct CommunityPageView: View {
         .modifier(CommunityPageOCRPresenter(
             chapter: chapter.key,
             pageIndex: readingMode == .webtoon ? nil : pageIndex,
-            sourceContext: CommunityPageOCRSourceContext(
-                sourceID: origin.sourceID,
-                mangaKey: manga.key,
-                workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID),
-                chapterTitle: chapter.communityDisplayTitle,
-                isPrivate: policy.isPrivate
-            )
+            sourceContext: ocrSourceContext
         ) {
             isAutoScrolling = false
         })
@@ -501,77 +566,184 @@ struct CommunityPageView: View {
         }
     }
 
+    private enum QuickDisplayMode: Hashable {
+        case single
+        case doubleSpread
+        case webtoon
+    }
+
+    private var activeQuickDisplayMode: QuickDisplayMode {
+        if readingMode == .webtoon { return .webtoon }
+        return pagedLayout == .single ? .single : .doubleSpread
+    }
+
+    private func selectQuickDisplayMode(_ mode: QuickDisplayMode) {
+        switch mode {
+        case .single:
+            if readingMode == .webtoon {
+                overrides.mode = defaults.mode == .leftToRight ? .leftToRight : .rightToLeft
+            }
+            overrides.layout = .single
+        case .doubleSpread:
+            if readingMode == .webtoon {
+                overrides.mode = defaults.mode == .leftToRight ? .leftToRight : .rightToLeft
+            }
+            overrides.layout = .double
+        case .webtoon:
+            overrides.mode = .webtoon
+        }
+    }
+
     private var readerControls: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    readerButton("退出阅读", systemImage: "xmark", action: onBack)
-                    if !isLocal { chapterMenu }
-                }
-                .frame(minWidth: 112, alignment: .leading)
-
-                Spacer(minLength: 4)
-
-                chapterHeadingPill
-                    .accessibilityAddTraits(.isHeader)
-                    .allowsHitTesting(false)
-
-                Spacer(minLength: 4)
-
-                HStack(spacing: 8) {
-                    readerButton("生词与笔记", systemImage: "text.book.closed") {
-                        isAutoScrolling = false
-                        showsVocabulary = true
+                    Button(action: onBack) {
+                        Label("返回书库", systemImage: "chevron.backward")
+                            .shioriMacGlassPill(.regular, horizontalPadding: 13)
                     }
-                    if novel == nil { imageReaderSettings } else { novelReaderSettings }
-                    if case .local(let local) = origin {
-                        if !local.document.managed, local.shelfID.map(localShelf.contains) != true, pageIndex != nil {
-                            readerButton("加入书库", systemImage: "bookmark") {
-                                do { try localShelf.addWhileReading(local) }
-                                catch { localShelfError = "未能加入书库：\(error.localizedDescription)" }
-                            }
+                    .buttonStyle(.plain)
+                    .help("返回书库（Esc）")
+
+                    titleChapterPill
+                }
+            }
+
+            Spacer(minLength: 10)
+
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    if novel == nil {
+                        readerLayoutSegmentedPill
+                        enhancementPillMenu
+
+                        Button {
+                            isAutoScrolling = false
+                            onToggleOCRInspector()
+                        } label: {
+                            Text("页面查词")
+                                .shioriMacGlassPill(showsOCRInspector ? .prominent : .prominent, horizontalPadding: 14)
                         }
+                        .buttonStyle(.plain)
+                        .help("打开或收起右侧页面识别与查词检查器（⌘F）")
+
+                        moreReaderOptionsMenu
                     } else {
-                        readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
+                        novelLayoutSegmentedPill
+                        novelReaderSettings
+                        Button {
+                            showsVocabulary = true
+                        } label: {
+                            Text("生词笔记")
+                                .shioriMacGlassPill(.prominent, horizontalPadding: 14)
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开生词与笔记")
+                        if !isLocal {
+                            readerButton("作品简介", systemImage: "info.circle", action: onShowSynopsis)
+                        }
                     }
                 }
-                .frame(minWidth: 112, alignment: .trailing)
             }
         }
         .foregroundStyle(novel == nil ? Color.primary : Color(nsColor: novelPreferences.theme.inkColor))
     }
 
     @ViewBuilder
-    private var chapterHeadingPill: some View {
-        let activeScheme = novel == nil ? defaults.background.scheme(following: systemColorScheme) : systemColorScheme
+    private var titleChapterPill: some View {
         let cleanTitle = CommunityMangaTitle.cleaned(manga.title, sourceID: origin.sourceID)
-        let pill = HStack(spacing: 8) {
+        let combinedLabel: String = {
+            if cleanTitle.isEmpty || cleanTitle == chapterHeadingTitle {
+                return chapterHeadingTitle
+            }
+            return "\(cleanTitle) · \(chapterHeadingTitle)"
+        }()
+
+        let labelContent = HStack(spacing: 6) {
             if policy.isPrivate {
-                Label("无痕", systemImage: "eye.slash")
+                Image(systemName: "eye.slash")
                     .font(ShioriMacGlass.controlFont(weight: .semibold))
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
-                Text(chapterHeadingTitle)
-                    .font(ShioriMacGlass.controlFont(weight: .semibold))
-                    .lineLimit(1)
-                if let subtitle = chapterHeadingSubtitle(workTitle: cleanTitle) {
-                    Text("·")
-                        .font(ShioriMacGlass.controlFont(weight: .regular))
-                        .foregroundStyle(.tertiary)
-                    Text(subtitle)
-                        .font(ShioriMacGlass.controlFont(weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            Text(combinedLabel)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: 340)
+        .shioriMacGlassPill(.regular, horizontalPadding: 13)
+
+        if !isLocal && !chapters.isEmpty {
+            Menu {
+                ForEach(chapters) { item in
+                    Button {
+                        selectChapter(item)
+                    } label: {
+                        if item.key == chapter.key {
+                            Label(item.communityDisplayTitle, systemImage: "checkmark")
+                        } else if item.locked {
+                            Label(item.communityDisplayTitle, systemImage: "lock")
+                        } else {
+                            Text(item.communityDisplayTitle)
+                        }
+                    }
+                    .disabled(item.locked || item.key == chapter.key)
                 }
+            } label: {
+                labelContent
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .help("切换章节 · \(chapter.communityDisplayTitle)")
+        } else {
+            labelContent
+        }
+    }
+
+    @ViewBuilder
+    private var readerLayoutSegmentedPill: some View {
+        let activeScheme = defaults.background.scheme(following: systemColorScheme)
+        let isDark = activeScheme == .dark
+        let doubleTitle = readingMode == .leftToRight ? "双页左开" : "双页右开"
+        let segments: [(QuickDisplayMode, String)] = [
+            (.single, "单页"),
+            (.doubleSpread, doubleTitle),
+            (.webtoon, "条漫")
+        ]
+
+        let bar = HStack(spacing: 2) {
+            ForEach(segments, id: \.0) { mode, title in
+                let isSelected = activeQuickDisplayMode == mode
+                Button {
+                    selectQuickDisplayMode(mode)
+                } label: {
+                    Text(title)
+                        .font(ShioriMacGlass.controlFont(weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .frame(height: 27)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.10))
+                                    .overlay {
+                                        Capsule().strokeBorder(
+                                            isDark ? Color.white.opacity(0.30) : Color.black.opacity(0.16),
+                                            lineWidth: 0.5
+                                        )
+                                    }
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 3)
         .frame(height: ShioriMacGlass.controlHeight)
-        .frame(maxWidth: 520)
 
         if reduceTransparency {
-            pill
+            bar
                 .background(ShioriMacPalette.cardSurface(for: activeScheme), in: Capsule())
                 .overlay {
                     Capsule().strokeBorder(
@@ -579,10 +751,9 @@ struct CommunityPageView: View {
                         lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
                     )
                 }
-                .shadow(color: .black.opacity(activeScheme == .dark ? 0.50 : 0.10), radius: 14, y: 6)
         } else {
-            pill
-                .glassEffect(.regular, in: Capsule())
+            bar
+                .glassEffect(.regular.interactive(), in: Capsule())
                 .overlay {
                     if colorSchemeContrast == .increased {
                         Capsule().strokeBorder(
@@ -591,17 +762,54 @@ struct CommunityPageView: View {
                         )
                     }
                 }
-                .shadow(color: .black.opacity(activeScheme == .dark ? 0.40 : 0.08), radius: 14, y: 6)
         }
     }
 
-    private func chapterHeadingSubtitle(workTitle: String) -> String? {
-        if chapter.chapterNumber != nil, let volume = chapter.volumeNumber {
-            return "第 \(volume.formatted()) 卷"
+    @ViewBuilder
+    private var novelLayoutSegmentedPill: some View {
+        let isDark = systemColorScheme == .dark
+        let bar = HStack(spacing: 2) {
+            ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { option in
+                let isSelected = novelPreferences.layout == option
+                Button {
+                    novelPreferences.layout = option
+                } label: {
+                    Text(option.title)
+                        .font(ShioriMacGlass.controlFont(weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 27)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.10))
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        let trimmed = workTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != chapterHeadingTitle else { return nil }
-        return trimmed
+        .padding(.horizontal, 3)
+        .frame(height: ShioriMacGlass.controlHeight)
+
+        if reduceTransparency {
+            bar.background(ShioriMacPalette.cardSurface(for: systemColorScheme), in: Capsule())
+        } else {
+            bar.glassEffect(.regular.interactive(), in: Capsule())
+        }
+    }
+
+    private var enhancementPillMenu: some View {
+        let isEnhanced = enhancement != .init()
+        return Menu {
+            overrides.imageSettings(defaults: defaults)
+        } label: {
+            Text("画质增强")
+                .shioriMacGlassPill(isEnhanced ? .tinted : .regular, horizontalPadding: 13)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help("自动裁白边、对比度与锐化增强")
     }
 
     @ViewBuilder
@@ -624,12 +832,23 @@ struct CommunityPageView: View {
                 }
 
                 if readingMode == .webtoon {
-                    let counter = Text("\(pageIndex + 1) / \(pages.count)")
-                        .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
-                        .padding(.horizontal, 16)
-                        .frame(height: ShioriMacGlass.controlHeight)
+                    let pill = HStack(spacing: 12) {
+                        Text("\(pageIndex + 1) / \(pages.count)")
+                            .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
+                        Button {
+                            isAutoScrolling = false
+                            onToggleOCRInspector()
+                        } label: {
+                            Text("⌘F 查词")
+                                .font(ShioriMacGlass.controlFont(weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
                     if reduceTransparency {
-                        counter
+                        pill
                             .background(ShioriMacPalette.cardSurface(for: activeScheme), in: Capsule())
                             .overlay {
                                 Capsule().strokeBorder(
@@ -638,17 +857,20 @@ struct CommunityPageView: View {
                                 )
                             }
                     } else {
-                        counter
-                            .glassEffect(.regular, in: Capsule())
+                        pill.glassEffect(.regular, in: Capsule())
                     }
                 } else if let visibleSpread {
                     CommunityPageScrubber(
                         pageIndex: pageIndex,
                         pageCount: pages.count,
                         visibleSpread: visibleSpread,
-                        isRightToLeft: readingMode == .rightToLeft
+                        isRightToLeft: readingMode == .rightToLeft,
+                        onToggleOCR: {
+                            isAutoScrolling = false
+                            onToggleOCRInspector()
+                        }
                     ) { seekPage($0, pairPages: pairPages) }
-                    .frame(maxWidth: 680)
+                    .frame(maxWidth: 560)
                 }
 
                 if showsChapterStep {
@@ -682,11 +904,6 @@ struct CommunityPageView: View {
 
     private var novelReaderSettings: some View {
         Menu {
-            Picker("阅读方式", selection: novelPreferences.$layout) {
-                ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
-                    Text(layout.title).tag(layout)
-                }
-            }
             Picker("分页栏数", selection: novelPreferences.$columns) {
                 ForEach(CommunityNovelBookLayout.Columns.allCases, id: \.self) { columns in
                     Text(columns.title).tag(columns)
@@ -699,9 +916,8 @@ struct CommunityPageView: View {
                 }
             }
         } label: {
-            Label("小说显示设置", systemImage: "textformat.size")
-                .labelStyle(.iconOnly)
-                .shioriMacGlassCircle(size: ShioriMacGlass.controlHeight)
+            Text("排版设置")
+                .shioriMacGlassPill(.regular, horizontalPadding: 13)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -724,9 +940,9 @@ struct CommunityPageView: View {
         .help(title)
     }
 
-    private var imageReaderSettings: some View {
+    private var moreReaderOptionsMenu: some View {
         Menu {
-            Picker("阅读方式", selection: overrides.$mode) {
+            Picker("翻页方向与模式", selection: overrides.$mode) {
                 Text("跟随全局（\(defaults.mode.title)）").tag(nil as CommunityMangaPreferences.ReadingMode?)
                 ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in
                     Text(mode.title).tag(Optional(mode))
@@ -738,11 +954,9 @@ struct CommunityPageView: View {
                     Text(background.title).tag(background)
                 }
             }
-            if preferredReadingMode == .automatic, detectedReadingMode != nil {
-                Text("已识别为：\(readingMode.title)")
-            }
+
             if readingMode == .webtoon {
-                Section("Webtoon · 全局设置") {
+                Section("条漫 · 全局设置") {
                     Toggle("两侧留白（Pillarbox）", isOn: webtoonPreferences.$pillarbox)
                     Toggle("自动滚动", isOn: webtoonPreferences.$autoScroll)
                     if webtoonPreferences.autoScroll {
@@ -754,7 +968,6 @@ struct CommunityPageView: View {
                     }
                 }
             } else {
-                Divider()
                 Picker("分页布局", selection: overrides.$layout) {
                     Text("跟随全局（\(defaults.layout.title)）").tag(nil as CommunityMangaPreferences.PagedLayout?)
                     ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
@@ -768,47 +981,37 @@ struct CommunityPageView: View {
                     Text("关").tag(Optional(false))
                 }
             }
-            Menu("本作品图像增强", systemImage: "slider.horizontal.3") {
-                overrides.imageSettings(defaults: defaults)
-            }
-            if !overrides.isEmpty {
-                Divider()
-                Button("全部恢复为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
-            }
-        } label: {
-            Label("阅读设置", systemImage: "slider.horizontal.3")
-                .labelStyle(.iconOnly)
-                .shioriMacGlassCircle(size: ShioriMacGlass.controlHeight)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .help("阅读设置")
-    }
 
-    private var chapterMenu: some View {
-        Menu {
-            ForEach(chapters) { item in
-                Button {
-                    selectChapter(item)
-                } label: {
-                    if item.key == chapter.key {
-                        Label(item.communityDisplayTitle, systemImage: "checkmark")
-                    } else if item.locked {
-                        Label(item.communityDisplayTitle, systemImage: "lock")
-                    } else {
-                        Text(item.communityDisplayTitle)
+            Divider()
+
+            Button("生词与笔记", systemImage: "text.book.closed") {
+                isAutoScrolling = false
+                showsVocabulary = true
+            }
+
+            if case .local(let local) = origin {
+                if !local.document.managed, local.shelfID.map(localShelf.contains) != true, pageIndex != nil {
+                    Button("加入本地书库", systemImage: "bookmark") {
+                        do { try localShelf.addWhileReading(local) }
+                        catch { localShelfError = "未能加入书库：\(error.localizedDescription)" }
                     }
                 }
-                .disabled(item.locked || item.key == chapter.key)
+            } else {
+                Button("作品简介", systemImage: "info.circle", action: onShowSynopsis)
+            }
+
+            if !overrides.isEmpty {
+                Divider()
+                Button("恢复本作品为全局设置", systemImage: "arrow.counterclockwise", action: overrides.reset)
             }
         } label: {
-            Label("选择章节", systemImage: "list.bullet")
+            Label("更多阅读设置", systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
                 .shioriMacGlassCircle(size: ShioriMacGlass.controlHeight)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .help("选择章节 · \(chapter.communityDisplayTitle)")
+        .help("翻页方向、背景、生词本与作品简介")
     }
 
     private var isLocal: Bool {
@@ -1141,6 +1344,28 @@ struct CommunityPageView: View {
             }
             // The reading mode, not the system language, sets the physical page order.
             .environment(\.layoutDirection, .leftToRight)
+            .overlay {
+                if indices.count == 2, imageZooms.isEmpty {
+                    let bounds = readingBounds(for: displayed, viewport: geometry.size)
+                    if bounds.height > 20 {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black.opacity(0.24), location: 0.48),
+                                .init(color: .black.opacity(0.32), location: 0.50),
+                                .init(color: .black.opacity(0.20), location: 0.52),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 24, height: bounds.height)
+                        .position(x: widths[0], y: bounds.midY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
         }
     }
 

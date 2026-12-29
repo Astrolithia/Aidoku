@@ -80,7 +80,8 @@ struct CommunityImmersiveReader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var downloads: CommunityDownloads
     @State private var route: ChapterRoute
-    @State private var showsTools = false
+    @State private var showsTools = true
+    @State private var showsOCRInspector = false
 
     init(
         session: CommunityReaderPresentation.Session,
@@ -104,9 +105,11 @@ struct CommunityImmersiveReader: View {
             chapters: session.chapters,
             preloader: session.preloader,
             showsTools: showsTools,
+            showsOCRInspector: showsOCRInspector,
             chapterEntry: current.entry,
             chapterHandoff: current.handoff,
             onToggleTools: toggleTools,
+            onToggleOCRInspector: toggleOCRInspector,
             onSelectChapter: { next, entry, handoff in
                 guard route.chapter.key == current.chapter.key else { return }
                 session.preloader.enterChapter(next.key)
@@ -119,8 +122,18 @@ struct CommunityImmersiveReader: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ShioriMacPalette.canvas(for: colorScheme))
         .navigationTitle(CommunityMangaTitle.cleaned(session.manga.title, sourceID: session.origin.sourceID))
-        .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
-        .onExitCommand(perform: onClose)
+        .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(
+            toggleTools: toggleTools,
+            toggleOCRInspector: toggleOCRInspector,
+            close: onClose
+        ))
+        .onExitCommand {
+            if showsOCRInspector {
+                toggleOCRInspector()
+            } else {
+                onClose()
+            }
+        }
         .modifier(DAVReaderTrigger(policy: session.policy))
         .onChange(of: currentCopyID, initial: true) { _, id in downloads.trackReader(session.id, folderID: id) }
         .onDisappear { downloads.trackReader(session.id, folderID: nil) }
@@ -140,11 +153,25 @@ struct CommunityImmersiveReader: View {
             }
         }
     }
+
+    private func toggleOCRInspector() {
+        let next = !showsOCRInspector
+        if reduceMotion {
+            showsOCRInspector = next
+            if next { showsTools = true }
+        } else {
+            withAnimation(.snappy(duration: 0.26, extraBounce: 0.02)) {
+                showsOCRInspector = next
+                if next { showsTools = true }
+            }
+        }
+    }
 }
 
 private struct CommunityReaderActions: FocusedValueKey {
     typealias Value = Self
     let toggleTools: () -> Void
+    let toggleOCRInspector: () -> Void
     let close: () -> Void
 }
 
@@ -162,6 +189,9 @@ struct CommunityReaderCommands: Commands {
         CommandMenu("阅读") {
             Button("显示／隐藏阅读工具") { actions?.toggleTools() }
                 .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(actions == nil)
+            Button("页面识别与查词") { actions?.toggleOCRInspector() }
+                .keyboardShortcut("f", modifiers: [.command])
                 .disabled(actions == nil)
             Button("退出阅读") { actions?.close() }
                 .keyboardShortcut(actions == nil ? nil : KeyboardShortcut("q", modifiers: []))
