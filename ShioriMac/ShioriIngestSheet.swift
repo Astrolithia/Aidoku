@@ -137,6 +137,11 @@ struct ShioriIngestSheet: View {
                     )
                 }
                 .disabled(isWorking)
+                Button("仅文件名") {
+                    relativePath = inspection.filename
+                }
+                .disabled(isWorking)
+                .help("文件直接位于存储根目录下时使用")
             }
         } header: {
             Text("2. 书目信息与远端对象路径")

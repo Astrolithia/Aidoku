@@ -111,9 +111,15 @@ struct OPDSView: View {
                 }
                 if session.client?.library != nil {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("入库 CBZ…", systemImage: "square.and.arrow.up") { showsIngestSheet = true }
-                            .disabled(session.isWorking)
-                            .help("检查本地 CBZ 并通过 Shiori Server 核验发布")
+                        Button {
+                            showsIngestSheet = true
+                        } label: {
+                            Label("入库 CBZ…", systemImage: "doc.badge.plus")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .keyboardShortcut("i", modifiers: [.command, .shift])
+                        .disabled(session.isWorking)
+                        .help("检查本地 CBZ 并通过 Shiori Server 核验发布（⇧⌘I）")
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -380,9 +386,28 @@ struct OPDSView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if feed.entries.isEmpty {
-                    ContentUnavailableView(session.route.last?.emptyMessage ?? "此目录没有书目", systemImage: "books.vertical")
+                    if client.library != nil, activeLibraryQuery == nil {
+                        ContentUnavailableView {
+                            Label(session.route.last?.emptyMessage ?? "此目录没有书目", systemImage: "books.vertical")
+                        } description: {
+                            Text("可从本地选择 CBZ 漫画进行预检、登记，并在服务端核验后发布到此书库。")
+                        } actions: {
+                            Button {
+                                showsIngestSheet = true
+                            } label: {
+                                Label("入库 CBZ…", systemImage: "doc.badge.plus")
+                                    .shioriMacGlassPill(.prominent)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(session.isWorking)
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 48)
+                    } else {
+                        ContentUnavailableView(session.route.last?.emptyMessage ?? "此目录没有书目", systemImage: "books.vertical")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                    }
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
                         ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
