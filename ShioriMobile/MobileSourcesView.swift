@@ -34,7 +34,7 @@ struct MobileSourcesView: View {
     @State private var catalogTask: Task<Void, Never>?
     @State private var activeSourceIDs: Set<String> = []
     @State private var errorMessage: String?
-    @State private var openingSource: LoadedCommunitySource?
+    @State private var openingSourceRoute: MobileOpenedSourceRoute?
     @State private var migrationScope: CommunityMigrationScope?
 
     private let bentoColumns = [
@@ -119,10 +119,7 @@ struct MobileSourcesView: View {
                 Task { await openInstalled(sourceID) }
             }
         }
-        .navigationDestination(item: Binding(
-            get: { openingSource.map(MobileOpenedSourceRoute.init) },
-            set: { if $0 == nil { openingSource = nil } }
-        )) { route in
+        .navigationDestination(item: $openingSourceRoute) { route in
             MobileSourceContentView(loaded: route.loaded)
         }
         .onAppear {
@@ -989,7 +986,7 @@ struct MobileSourcesView: View {
         activeSourceIDs.insert(sourceID)
         defer { activeSourceIDs.remove(sourceID) }
         do {
-            openingSource = try await CommunitySourceLoader.openInstalled(sourceID)
+            openingSourceRoute = MobileOpenedSourceRoute(loaded: try await CommunitySourceLoader.openInstalled(sourceID))
         } catch {
             guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = "无法打开图源：\(error.localizedDescription)"
@@ -1003,7 +1000,7 @@ struct MobileSourcesView: View {
             let loaded = try await CommunitySourceLoader.load(downloadPath: entry.downloadURL, sourceID: entry.id)
             reloadInstalled()
             library.refreshMissingCovers(overrides: coverOverrides, installedSource: entry.id)
-            openingSource = loaded
+            openingSourceRoute = MobileOpenedSourceRoute(loaded: loaded)
         } catch {
             guard !MobileCancellation.isCancelled(error) else { return }
             errorMessage = "安装「\(entry.name)」失败：\(error.localizedDescription)"

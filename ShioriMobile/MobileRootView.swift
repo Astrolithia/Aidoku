@@ -53,6 +53,7 @@ struct MobileRootView: View {
     @State private var selection = RootSelection.main(.library)
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
     @State private var tabCoordinator = MobileTabCoordinator()
+    @State private var readerPresentation = MobileReaderPresentation()
 
     private var selectionBinding: Binding<RootSelection> {
         Binding(
@@ -137,6 +138,19 @@ struct MobileRootView: View {
         }
         .environment(globalSearchNavigation)
         .environment(tabCoordinator)
+        .environment(readerPresentation)
+        .fullScreenCover(item: readerPresentation.sessionBinding, onDismiss: {
+            readerPresentation.finishDismiss()
+        }) { session in
+            MobileImmersiveReader(
+                origin: session.origin,
+                manga: session.manga,
+                initialChapter: session.initialChapter,
+                chapters: session.chapters,
+                preloader: session.preloader,
+                originForChapter: session.originForChapter
+            )
+        }
         .onChange(of: globalSearchNavigation.pending?.id) { _, id in
             guard id != nil else { return }
             selection = .main(.search)

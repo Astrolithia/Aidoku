@@ -12,6 +12,7 @@ struct MobileMangaDetailView: View {
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(CommunityGlobalSearchNavigation.self) private var globalSearch
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
 
     @State private var loadedSource: LoadedCommunitySource?
     @State private var manga: AidokuMacRunner.Manga
@@ -42,7 +43,6 @@ struct MobileMangaDetailView: View {
     @State private var showsCoverEditor = false
     @State private var migrationScope: CommunityMigrationScope?
     @State private var progressRevision = 0
-    @State private var readingChapter: AidokuMacRunner.Chapter?
     @State private var downloadNotice: String?
 
     private var workID: CommunityLibraryEntry.ID {
@@ -145,20 +145,6 @@ struct MobileMangaDetailView: View {
         }
         .sheet(item: $migrationScope) { scope in
             CommunityMigrationView(scope: scope)
-        }
-        .fullScreenCover(item: Binding(
-            get: { readingChapter.map(MobileChapterPreviewItem.init) },
-            set: { if $0 == nil { readingChapter = nil; progressRevision &+= 1 } }
-        )) { item in
-            if let origin = readerOrigin(for: item.chapter) {
-                MobileImmersiveReader(
-                    origin: origin,
-                    manga: manga,
-                    initialChapter: item.chapter,
-                    chapters: chapters,
-                    originForChapter: { chapter in readerOrigin(for: chapter) }
-                )
-            }
         }
     }
 
@@ -294,7 +280,7 @@ struct MobileMangaDetailView: View {
 
                     GlassEffectContainer(spacing: 10) {
                         HStack(spacing: 10) {
-                            Button { readingChapter = primary } label: {
+                            Button { openReader(for: primary) } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "play.fill").font(.subheadline)
                                     if let primary {
@@ -800,8 +786,34 @@ struct MobileMangaDetailView: View {
         if isSelecting {
             if !selection.insert(chapter.key).inserted { selection.remove(chapter.key) }
         } else {
-            readingChapter = chapter
+            openReader(for: chapter)
         }
+    }
+
+    private func openReader(for chapter: Chapter?) {
+        guard let chapter, let origin = readerOrigin(for: chapter) else { return }
+        let currentManga = manga
+        let currentChapters = chapters
+        let currentWorkID = workID
+        let currentSource = loadedSource
+        readerPresentation.open(
+            origin: origin,
+            manga: currentManga,
+            initialChapter: chapter,
+            chapters: currentChapters,
+            originForChapter: { target in
+                if let copy = downloads.completed(for: currentWorkID, chapterKey: target.key) {
+                    return .downloaded(copy)
+                }
+                if let currentSource {
+                    return .online(currentSource)
+                }
+                return nil
+            },
+            onDismiss: {
+                progressRevision &+= 1
+            }
+        )
     }
 
     private var compactedDescription: String? {
@@ -965,7 +977,7 @@ struct MobileMangaDetailView: View {
                 HStack(spacing: 10) {
                     Button {
                         MobileHaptics.light()
-                        readingChapter = primary
+                        openReader(for: primary)
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: "play.fill").font(.subheadline)
@@ -1092,7 +1104,7 @@ struct MobileMangaDetailView: View {
         let playFill: Color = isDark ? .white : Color(red: 0.08, green: 0.08, blue: 0.10)
         let playFg: Color = isDark ? .black : .white
         let page = progress(chapter).displayedImagePage()
-        return Button { readingChapter = chapter } label: {
+        return Button { openReader(for: chapter) } label: {
             HStack(spacing: 12) {
                 artwork(radius: 6).frame(width: 34, height: 51).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
@@ -1500,9 +1512,4 @@ struct MobileMangaDetailView: View {
             errorMessage = error.localizedDescription
         }
     }
-}
-
-private struct MobileChapterPreviewItem: Identifiable {
-    let chapter: AidokuMacRunner.Chapter
-    var id: String { chapter.key }
 }

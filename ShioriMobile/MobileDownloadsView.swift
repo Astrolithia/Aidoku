@@ -13,6 +13,7 @@ struct MobileDownloadsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(MobileTabCoordinator.self) private var tabCoordinator
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var history: CommunityReadingHistory
 
@@ -24,7 +25,7 @@ struct MobileDownloadsView: View {
     @State private var showsCleanupSheet = false
     @State private var expandedWork: CommunityDownloadWork?
     @State private var cleanupReportMessage: String?
-    @State private var readingLaunch: OfflineReaderLaunch?
+    @State private var pendingOfflineLaunch: OfflineReaderLaunch?
     @State private var errorMessage: String?
     @State private var progressRevision = 0
 
@@ -67,7 +68,12 @@ struct MobileDownloadsView: View {
                 cleanupReportMessage = report.message
             }
         }
-        .sheet(item: $expandedWork) { work in
+        .sheet(item: $expandedWork, onDismiss: {
+            if let launch = pendingOfflineLaunch {
+                pendingOfflineLaunch = nil
+                presentOfflineLaunch(launch)
+            }
+        }) { work in
             MobileOfflineWorkChaptersSheet(
                 workID: work.id,
                 sizes: sizes,
@@ -76,22 +82,6 @@ struct MobileDownloadsView: View {
                 },
                 onDeleteCopy: { copy in
                     deleteCopy(copy)
-                }
-            )
-        }
-        .fullScreenCover(item: $readingLaunch, onDismiss: {
-            progressRevision &+= 1
-        }) { launch in
-            MobileImmersiveReader(
-                origin: .downloaded(launch.copy),
-                manga: launch.copy.manga.manga,
-                initialChapter: launch.copy.chapter,
-                chapters: launch.allCopies.map(\.chapter),
-                originForChapter: { chapter in
-                    if let match = launch.allCopies.first(where: { $0.chapter.key == chapter.key }) {
-                        return .downloaded(match)
-                    }
-                    return nil
                 }
             )
         }
@@ -382,10 +372,33 @@ struct MobileDownloadsView: View {
     private func openOffline(_ copy: CommunityChapterDownload, allCopies: [CommunityChapterDownload]) {
         do {
             let verified = try downloads.readableCopy(folderID: copy.folderID)
-            readingLaunch = OfflineReaderLaunch(copy: verified, allCopies: allCopies)
+            let launch = OfflineReaderLaunch(copy: verified, allCopies: allCopies)
+            if expandedWork != nil {
+                pendingOfflineLaunch = launch
+            } else {
+                presentOfflineLaunch(launch)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func presentOfflineLaunch(_ launch: OfflineReaderLaunch) {
+        readerPresentation.open(
+            origin: .downloaded(launch.copy),
+            manga: launch.copy.manga.manga,
+            initialChapter: launch.copy.chapter,
+            chapters: launch.allCopies.map(\.chapter),
+            originForChapter: { chapter in
+                if let match = launch.allCopies.first(where: { $0.chapter.key == chapter.key }) {
+                    return .downloaded(match)
+                }
+                return nil
+            },
+            onDismiss: {
+                progressRevision &+= 1
+            }
+        )
     }
 
     private func deleteCopy(_ copy: CommunityChapterDownload) {

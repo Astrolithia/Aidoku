@@ -10,14 +10,6 @@ struct MobileLibraryView: View {
         case category(UUID)
     }
 
-    private struct QuickReadLaunch: Identifiable {
-        let id = UUID()
-        let entry: CommunityLibraryEntry
-        let origin: MobileReaderOrigin
-        let initialChapter: AidokuMacRunner.Chapter
-        let chapters: [AidokuMacRunner.Chapter]
-    }
-
     private struct ContinueReadingItem: Identifiable {
         let entry: CommunityLibraryEntry
         let history: CommunityHistoryEntry
@@ -28,6 +20,7 @@ struct MobileLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(MobileTabCoordinator.self) private var tabCoordinator
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
@@ -55,7 +48,6 @@ struct MobileLibraryView: View {
     @State private var migrationScope: CommunityMigrationScope?
     @State private var assigningEntry: CommunityLibraryEntry?
     @State private var resumingWorkID: CommunityLibraryEntry.ID?
-    @State private var quickLaunch: QuickReadLaunch?
     @State private var progressRevision = 0
     @State private var feedback: String?
 
@@ -189,25 +181,6 @@ struct MobileLibraryView: View {
             CommunityLatestDownloadSelectionView(scope: scope) { count in
                 feedback = "已将 \(count) 话新未读章节加入下载队列。"
             }
-        }
-        .fullScreenCover(item: $quickLaunch, onDismiss: {
-            progressRevision &+= 1
-        }) { launch in
-            MobileImmersiveReader(
-                origin: launch.origin,
-                manga: launch.entry.manga,
-                initialChapter: launch.initialChapter,
-                chapters: launch.chapters,
-                originForChapter: { chapter in
-                    if let copy = downloads.completed(for: launch.entry.id, chapterKey: chapter.key) {
-                        return .downloaded(copy)
-                    }
-                    if case .online = launch.origin {
-                        return launch.origin
-                    }
-                    return nil
-                }
-            )
         }
         .alert("书库提示", isPresented: Binding(
             get: { feedback != nil },
@@ -840,7 +813,7 @@ struct MobileLibraryView: View {
            let copy = downloads.completed(for: entry.id, chapterKey: latestHistory.chapterKey),
            let verified = try? downloads.readableCopy(folderID: copy.folderID) {
             CommunityReadingPolicy().record { libraryUpdates.clearBadge(for: entry.id) }
-            quickLaunch = QuickReadLaunch(
+            presentQuickRead(
                 entry: entry,
                 origin: .downloaded(verified),
                 initialChapter: verified.chapter,
@@ -869,14 +842,14 @@ struct MobileLibraryView: View {
                 if let target = preferredReadableChapter(in: chapters, for: entry, latestHistory: latestHistory) {
                     if let copy = downloads.completed(for: entry.id, chapterKey: target.key),
                        let verified = try? downloads.readableCopy(folderID: copy.folderID) {
-                        quickLaunch = QuickReadLaunch(
+                        presentQuickRead(
                             entry: entry,
                             origin: .downloaded(verified),
                             initialChapter: verified.chapter,
                             chapters: chapters
                         )
                     } else {
-                        quickLaunch = QuickReadLaunch(
+                        presentQuickRead(
                             entry: entry,
                             origin: .online(loaded),
                             initialChapter: target,
@@ -890,7 +863,7 @@ struct MobileLibraryView: View {
                 let offlineCopies = downloads.completed(for: entry.id)
                 if let fallback = offlineCopies.first(where: { !$0.isRead }) ?? offlineCopies.first,
                    let verified = try? downloads.readableCopy(folderID: fallback.folderID) {
-                    quickLaunch = QuickReadLaunch(
+                    presentQuickRead(
                         entry: entry,
                         origin: .downloaded(verified),
                         initialChapter: verified.chapter,
@@ -906,7 +879,7 @@ struct MobileLibraryView: View {
         let offlineCopies = downloads.completed(for: entry.id)
         if let fallback = offlineCopies.first(where: { !$0.isRead }) ?? offlineCopies.first,
            let verified = try? downloads.readableCopy(folderID: fallback.folderID) {
-            quickLaunch = QuickReadLaunch(
+            presentQuickRead(
                 entry: entry,
                 origin: .downloaded(verified),
                 initialChapter: verified.chapter,
@@ -916,6 +889,32 @@ struct MobileLibraryView: View {
         }
 
         feedback = "请先在「浏览」中安装图源「\(entry.sourceName)」后再在线阅读。"
+    }
+
+    private func presentQuickRead(
+        entry: CommunityLibraryEntry,
+        origin: MobileReaderOrigin,
+        initialChapter: AidokuMacRunner.Chapter,
+        chapters: [AidokuMacRunner.Chapter]
+    ) {
+        readerPresentation.open(
+            origin: origin,
+            manga: entry.manga,
+            initialChapter: initialChapter,
+            chapters: chapters,
+            originForChapter: { chapter in
+                if let copy = downloads.completed(for: entry.id, chapterKey: chapter.key) {
+                    return .downloaded(copy)
+                }
+                if case .online = origin {
+                    return origin
+                }
+                return nil
+            },
+            onDismiss: {
+                progressRevision &+= 1
+            }
+        )
     }
 
     private func preferredReadableChapter(

@@ -13,6 +13,7 @@ extension UTType {
 }
 
 struct MobileLocalShelfView: View {
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var localShelf: LocalComicShelf
 
     @Binding var searchText: String
@@ -21,7 +22,6 @@ struct MobileLocalShelfView: View {
     @State private var isImporting = false
     @State private var feedback: String?
     @State private var pendingRemoval: LocalComicShelf.Entry?
-    @State private var openingLaunch: LocalReaderLaunch?
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -128,18 +128,6 @@ struct MobileLocalShelfView: View {
         .sheet(isPresented: $showsGroupingSheet) {
             MobileLocalGroupingSheet()
         }
-        .fullScreenCover(item: $openingLaunch) { launch in
-            MobileImmersiveReader(
-                origin: .local(document: launch.document, shelfID: launch.entry.id, groupID: launch.entry.groupID),
-                manga: AidokuMacRunner.Manga(
-                    sourceKey: LocalComicDocument.sourceID,
-                    key: launch.document.readingKey,
-                    title: launch.document.title
-                ),
-                initialChapter: AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title),
-                chapters: [AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title)]
-            )
-        }
         .localShelfRemoval($pendingRemoval, errorMessage: $feedback)
         .alert("本地书架提示", isPresented: Binding(
             get: { feedback != nil },
@@ -207,7 +195,17 @@ struct MobileLocalShelfView: View {
     private func openEntry(_ entry: LocalComicShelf.Entry) async {
         do {
             let document = try await localShelf.loadDocument(for: entry)
-            openingLaunch = LocalReaderLaunch(entry: entry, document: document)
+            let chapter = AidokuMacRunner.Chapter(key: "local-\(entry.id.uuidString)", title: entry.title)
+            readerPresentation.open(
+                origin: .local(document: document, shelfID: entry.id, groupID: entry.groupID),
+                manga: AidokuMacRunner.Manga(
+                    sourceKey: LocalComicDocument.sourceID,
+                    key: document.readingKey,
+                    title: document.title
+                ),
+                initialChapter: chapter,
+                chapters: [chapter]
+            )
         } catch {
             feedback = "无法打开「\(entry.title)」：\(error.localizedDescription)"
         }
@@ -252,12 +250,6 @@ struct MobileLocalShelfView: View {
             feedback = "扫描目录失败：\(error.localizedDescription)"
         }
     }
-
-    private struct LocalReaderLaunch: Identifiable {
-        let id = UUID()
-        let entry: LocalComicShelf.Entry
-        let document: LocalComicDocument
-    }
 }
 
 struct MobileLocalCoverView: View {
@@ -287,11 +279,11 @@ struct MobileLocalCoverView: View {
 
 private struct MobileLocalGroupDetailView: View {
     let group: LocalComicShelfIndex.Group
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var localShelf: LocalComicShelf
     @Environment(\.dismiss) private var dismiss
 
     @State private var pendingRemoval: LocalComicShelf.Entry?
-    @State private var openingLaunch: VolumeLaunch?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -367,18 +359,6 @@ private struct MobileLocalGroupDetailView: View {
                 }
             }
         }
-        .fullScreenCover(item: $openingLaunch) { launch in
-            MobileImmersiveReader(
-                origin: .local(document: launch.document, shelfID: launch.entry.id, groupID: group.id),
-                manga: AidokuMacRunner.Manga(
-                    sourceKey: LocalComicDocument.sourceID,
-                    key: launch.document.readingKey,
-                    title: group.title
-                ),
-                initialChapter: AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title),
-                chapters: [AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title)]
-            )
-        }
         .localShelfRemoval($pendingRemoval, errorMessage: $errorMessage)
         .alert("本地书架提示", isPresented: Binding(
             get: { errorMessage != nil },
@@ -405,16 +385,20 @@ private struct MobileLocalGroupDetailView: View {
     private func openVolume(_ entry: LocalComicShelf.Entry) async {
         do {
             let document = try await localShelf.loadDocument(for: entry)
-            openingLaunch = VolumeLaunch(entry: entry, document: document)
+            let chapter = AidokuMacRunner.Chapter(key: "local-\(entry.id.uuidString)", title: entry.title)
+            readerPresentation.open(
+                origin: .local(document: document, shelfID: entry.id, groupID: group.id),
+                manga: AidokuMacRunner.Manga(
+                    sourceKey: LocalComicDocument.sourceID,
+                    key: document.readingKey,
+                    title: group.title
+                ),
+                initialChapter: chapter,
+                chapters: [chapter]
+            )
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private struct VolumeLaunch: Identifiable {
-        let id = UUID()
-        let entry: LocalComicShelf.Entry
-        let document: LocalComicDocument
     }
 }
 

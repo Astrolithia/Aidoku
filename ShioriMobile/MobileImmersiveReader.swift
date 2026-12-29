@@ -1,7 +1,66 @@
 import AidokuMacRunner
+import Observation
 import Photos
 import SwiftUI
 import UIKit
+
+@MainActor
+@Observable
+final class MobileReaderPresentation {
+    struct Session: Identifiable {
+        let id = UUID()
+        let origin: MobileReaderOrigin
+        let manga: AidokuMacRunner.Manga
+        let initialChapter: AidokuMacRunner.Chapter
+        let chapters: [AidokuMacRunner.Chapter]
+        let originForChapter: (AidokuMacRunner.Chapter) -> MobileReaderOrigin?
+        let preloader: CommunityReaderPreloader
+        let onDismiss: () -> Void
+    }
+
+    var session: Session?
+    @ObservationIgnored private var pendingDismissal: Session?
+
+    func open(
+        origin: MobileReaderOrigin,
+        manga: AidokuMacRunner.Manga,
+        initialChapter: AidokuMacRunner.Chapter,
+        chapters: [AidokuMacRunner.Chapter],
+        originForChapter: ((AidokuMacRunner.Chapter) -> MobileReaderOrigin?)? = nil,
+        onDismiss: @escaping () -> Void = {}
+    ) {
+        guard session == nil else { return }
+        pendingDismissal = nil
+        session = Session(
+            origin: origin,
+            manga: manga,
+            initialChapter: initialChapter,
+            chapters: chapters,
+            originForChapter: originForChapter ?? { _ in origin },
+            preloader: CommunityReaderPreloader(chapterKey: initialChapter.key),
+            onDismiss: onDismiss
+        )
+    }
+
+    var sessionBinding: Binding<Session?> {
+        Binding(
+            get: { self.session },
+            set: { next in
+                if next == nil, let closing = self.session {
+                    self.pendingDismissal = closing
+                }
+                self.session = next
+            }
+        )
+    }
+
+    func finishDismiss() {
+        let closing = pendingDismissal ?? session
+        pendingDismissal = nil
+        closing?.preloader.close()
+        closing?.onDismiss()
+    }
+}
 
 enum MobileReaderOrigin {
     case online(LoadedCommunitySource)
@@ -47,6 +106,7 @@ struct MobileImmersiveReader: View {
     let originForChapter: (AidokuMacRunner.Chapter) -> MobileReaderOrigin?
     let manga: AidokuMacRunner.Manga
     let chapters: [AidokuMacRunner.Chapter]
+    private let ownsPreloader: Bool
 
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
@@ -117,16 +177,18 @@ struct MobileImmersiveReader: View {
         manga: AidokuMacRunner.Manga,
         initialChapter: AidokuMacRunner.Chapter,
         chapters: [AidokuMacRunner.Chapter],
+        preloader: CommunityReaderPreloader? = nil,
         originForChapter: ((AidokuMacRunner.Chapter) -> MobileReaderOrigin?)? = nil
     ) {
         self.initialOrigin = origin
         self.originForChapter = originForChapter ?? { _ in origin }
         self.manga = manga
         self.chapters = chapters
+        self.ownsPreloader = preloader == nil
         overrides = CommunityMangaOverrides(sourceID: origin.sourceID, mangaKey: manga.key)
         _activeOrigin = State(initialValue: origin)
         _activeChapter = State(initialValue: initialChapter)
-        _preloader = State(initialValue: CommunityReaderPreloader(chapterKey: initialChapter.key))
+        _preloader = State(initialValue: preloader ?? CommunityReaderPreloader(chapterKey: initialChapter.key))
     }
 
     private var isPadCinemaChrome: Bool {
@@ -269,9 +331,6 @@ struct MobileImmersiveReader: View {
                 .ignoresSafeArea()
 
             ZStack {
-                readerBackground(for: mode)
-                    .ignoresSafeArea()
-
                 readerContent(for: mode)
                     .id(activeChapter.key)
                     .padding(.trailing, showsInspectorPane ? 324 : 0)
@@ -340,7 +399,11 @@ struct MobileImmersiveReader: View {
                     .transition(.opacity)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: dragProgress > 0.01 ? 28 : 0, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: dragProgress > 0.01 ? 28 : 0, style: .continuous)
+                    .fill(readerBackground(for: mode))
+                    .ignoresSafeArea()
+            }
             .scaleEffect(1 - dragProgress * 0.06)
             .offset(dismissOffset)
         }
@@ -357,6 +420,7 @@ struct MobileImmersiveReader: View {
         .statusBarHidden(!showsTools)
         .persistentSystemOverlays(showsTools ? .automatic : .hidden)
         .task(id: activeChapter.key) {
+            preloader.enterChapter(activeChapter.key)
             downloads.trackReader(sessionID, folderID: activeOrigin.downloadFolderID)
             await loadActiveChapter()
         }
@@ -367,6 +431,7 @@ struct MobileImmersiveReader: View {
                     showsTools = true
                 }
             }
+            preloader.enterChapter(activeChapter.key)
             preloader.setByteLimit(mobileCacheLimit.bytes)
             downloads.trackReader(sessionID, folderID: activeOrigin.downloadFolderID)
             if keepScreenAwake {
@@ -376,7 +441,9 @@ struct MobileImmersiveReader: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             downloads.trackReader(sessionID, folderID: nil)
-            preloader.close()
+            if ownsPreloader {
+                preloader.close()
+            }
         }
         .onChange(of: managedCopyRemoved, initial: true) { _, removed in
             if removed { dismiss() }
@@ -1418,7 +1485,7 @@ struct MobileImmersiveReader: View {
     private func readerBackground(for mode: ResolvedMode) -> Color {
         switch mode {
         case .loading:
-            Color(uiColor: .systemBackground)
+            mangaPrefs.background.color(following: unoverriddenSystemScheme)
         case .novel:
             Color(uiColor: novelPrefs.theme.paperColor)
         case .webtoon, .paged:
@@ -1431,7 +1498,7 @@ struct MobileImmersiveReader: View {
     private func effectiveColorScheme(for mode: ResolvedMode) -> ColorScheme {
         switch mode {
         case .loading:
-            unoverriddenSystemScheme
+            mangaPrefs.background.scheme(following: unoverriddenSystemScheme)
         case .novel:
             novelPrefs.theme.preferredColorScheme ?? unoverriddenSystemScheme
         case .webtoon, .paged:
@@ -1599,6 +1666,10 @@ struct MobileImmersiveReader: View {
                 }
                 isLoadingChapter = false
             } catch is CancellationError {
+                if !Task.isCancelled {
+                    loadError = "章节加载被中断，请重试。"
+                    isLoadingChapter = false
+                }
                 return
             } catch {
                 loadError = error.localizedDescription
@@ -1639,6 +1710,10 @@ struct MobileImmersiveReader: View {
                 }
                 isLoadingChapter = false
             } catch is CancellationError {
+                if !Task.isCancelled {
+                    loadError = "章节加载被中断，请重试。"
+                    isLoadingChapter = false
+                }
                 return
             } catch {
                 loadError = error.localizedDescription

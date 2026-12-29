@@ -1,13 +1,8 @@
 import AidokuMacRunner
 import SwiftUI
 
-private struct MobileOPDSReaderLaunch: Identifiable {
-    let entry: LocalComicShelf.Entry
-    let document: LocalComicDocument
-    var id: LocalComicShelf.Entry.ID { entry.id }
-}
-
 struct MobileOPDSView: View {
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var opdsServers: OPDSServerStore
     @EnvironmentObject private var localShelf: LocalComicShelf
 
@@ -15,7 +10,6 @@ struct MobileOPDSView: View {
     @State private var showsLibraryUpdates = false
     @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
 
-    @State private var openingLaunch: MobileOPDSReaderLaunch?
     @State private var openReaderError: String?
     @State private var selectedCategoryFilter = ""
     @State private var selectedFormatFilter: OPDSAcquisition.Format?
@@ -49,18 +43,6 @@ struct MobileOPDSView: View {
             Button("好", role: .cancel) { openReaderError = nil }
         } message: {
             Text(openReaderError ?? "")
-        }
-        .fullScreenCover(item: $openingLaunch) { launch in
-            MobileImmersiveReader(
-                origin: .local(document: launch.document, shelfID: launch.entry.id, groupID: launch.entry.groupID),
-                manga: AidokuMacRunner.Manga(
-                    sourceKey: LocalComicDocument.sourceID,
-                    key: launch.document.readingKey,
-                    title: launch.document.title
-                ),
-                initialChapter: AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title),
-                chapters: [AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title)]
-            )
         }
         .alert("设置系列分类", isPresented: Binding(
             get: { editingCategorySeriesID != nil },
@@ -681,7 +663,17 @@ struct MobileOPDSView: View {
         Task { @MainActor in
             do {
                 let doc = try await localShelf.loadDocument(for: entry)
-                openingLaunch = MobileOPDSReaderLaunch(entry: entry, document: doc)
+                let chapter = AidokuMacRunner.Chapter(key: "local-\(entry.id.uuidString)", title: entry.title)
+                readerPresentation.open(
+                    origin: .local(document: doc, shelfID: entry.id, groupID: entry.groupID),
+                    manga: AidokuMacRunner.Manga(
+                        sourceKey: LocalComicDocument.sourceID,
+                        key: doc.readingKey,
+                        title: doc.title
+                    ),
+                    initialChapter: chapter,
+                    chapters: [chapter]
+                )
             } catch {
                 openReaderError = "无法打开本地文件：\(error.localizedDescription)"
             }

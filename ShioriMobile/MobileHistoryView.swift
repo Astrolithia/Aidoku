@@ -5,19 +5,11 @@ struct MobileHistoryView: View {
     var embedded: Bool = false
     var filterText: String = ""
 
+    @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
     @State private var requested: CommunityHistoryEntry?
-    @State private var launch: Launch?
     @State private var openError: String?
-
-    private struct Launch: Identifiable {
-        let id = UUID()
-        let entry: CommunityHistoryEntry
-        let origin: MobileReaderOrigin
-        let chapter: AidokuMacRunner.Chapter
-        let chapters: [AidokuMacRunner.Chapter]
-    }
 
     private var visibleEntries: [CommunityHistoryEntry] {
         let term = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,7 +49,7 @@ struct MobileHistoryView: View {
                                 .shioriCardTray(cornerRadius: 14)
                         }
 
-                        ForEach(visibleEntries) { entry in
+                        ForEach(visibleEntries, id: \.manga.id) { entry in
                             historyCard(entry)
                         }
                     }
@@ -88,21 +80,6 @@ struct MobileHistoryView: View {
         .alert("无法续读", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(openError ?? "") }
-        .fullScreenCover(item: $launch) { item in
-            MobileImmersiveReader(
-                origin: item.origin,
-                manga: item.entry.manga.manga,
-                initialChapter: item.chapter,
-                chapters: item.chapters,
-                originForChapter: { chapter in
-                    if let copy = downloads.completed(for: item.entry.manga.id, chapterKey: chapter.key) {
-                        return .downloaded(copy)
-                    }
-                    if case .online = item.origin { return item.origin }
-                    return nil
-                }
-            )
-        }
     }
 
     private func historyCard(_ entry: CommunityHistoryEntry) -> some View {
@@ -181,7 +158,7 @@ struct MobileHistoryView: View {
         do {
             if let copy = downloads.completed(for: entry.manga.id, chapterKey: entry.chapterKey) {
                 let verified = try downloads.readableCopy(folderID: copy.folderID)
-                launch = Launch(entry: entry, origin: .downloaded(verified), chapter: verified.chapter, chapters: [verified.chapter])
+                presentReader(entry: entry, origin: .downloaded(verified), chapter: verified.chapter, chapters: [verified.chapter])
                 return
             }
             guard CommunitySourceLoader.isInstalled(entry.manga.sourceID) else {
@@ -198,11 +175,33 @@ struct MobileHistoryView: View {
                 openError = "原章节不可用或续读位置已变化，请点作品标题手动选话。"
                 return
             }
-            launch = Launch(entry: entry, origin: .online(loaded), chapter: chapter, chapters: chapters)
+            presentReader(entry: entry, origin: .online(loaded), chapter: chapter, chapters: chapters)
         } catch {
             guard !MobileCancellation.isCancelled(error) else { return }
             openError = downloads.completed(for: entry.manga.id, chapterKey: entry.chapterKey) == nil
                 ? "该话没有离线副本，在线打开失败：\(error.localizedDescription)" : error.localizedDescription
         }
+    }
+
+    private func presentReader(
+        entry: CommunityHistoryEntry,
+        origin: MobileReaderOrigin,
+        chapter: AidokuMacRunner.Chapter,
+        chapters: [AidokuMacRunner.Chapter]
+    ) {
+        let workID = entry.manga.id
+        readerPresentation.open(
+            origin: origin,
+            manga: entry.manga.manga,
+            initialChapter: chapter,
+            chapters: chapters,
+            originForChapter: { chapter in
+                if let copy = downloads.completed(for: workID, chapterKey: chapter.key) {
+                    return .downloaded(copy)
+                }
+                if case .online = origin { return origin }
+                return nil
+            }
+        )
     }
 }
