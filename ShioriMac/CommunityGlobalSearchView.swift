@@ -76,7 +76,6 @@ struct CommunityGlobalSearchView: View {
             switch destination {
             case .manga(let loaded, let manga):
                 CommunityChaptersView(loaded: loaded, manga: manga) { destination = nil }
-                    .padding()
             case .source(let loaded, let seed):
                 CommunitySourceContentView(loaded: loaded, searchSeed: seed, backTitle: "返回跨图源搜索") { destination = nil }
             case nil:
@@ -349,7 +348,7 @@ private struct GlobalSearchPosterTile: View {
     var body: some View {
         let tone = ShioriMacPalette.SourceTone.forSource(id: workID.sourceID, name: sourceName)
         Button(action: action) {
-            ShioriMacPosterCard(
+            ShioriMacHardcoverTile(
                 title: manga.title,
                 tagText: sourceName,
                 tagTone: tone,
@@ -361,12 +360,9 @@ private struct GlobalSearchPosterTile: View {
                     if inLibrary {
                         ShioriMacCornerBadge(text: "已在书库", style: .crimson)
                     }
-                },
-                footerAccessory: {
-                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
                 }
             )
-            .frame(width: 216)
+            .frame(width: 176)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

@@ -20,6 +20,7 @@ struct CommunityReaderSynopsisView: View {
     let synopsis: CommunityReaderSynopsis
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var updatedManga: AidokuMacRunner.Manga?
     @State private var isLoading = false
 
@@ -27,24 +28,35 @@ struct CommunityReaderSynopsisView: View {
     private var hasSynopsis: Bool { manga.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("作品简介").font(.headline)
+                Text("作品简介")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("完成") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button {
+                    dismiss()
+                } label: {
+                    Text("完成")
+                        .shioriMacGlassPill(.regular)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 CommunityMangaDetailsHeader(manga: manga, sourceID: synopsis.origin.sourceID, sourceName: synopsis.sourceName)
                 if isLoading {
                     ProgressView("正在载入简介…")
                 } else if !hasSynopsis {
-                    Text("没有可显示的简介。").foregroundStyle(.secondary)
+                    Text("没有可显示的简介。")
+                        .font(ShioriMacGlass.controlFont(weight: .regular))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(16)
-        .frame(width: 500, height: 390)
+        .padding(20)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+        .frame(width: 520, height: 420)
         .task {
             guard !hasSynopsis, case .online(let loaded) = synopsis.origin else { return }
             isLoading = true

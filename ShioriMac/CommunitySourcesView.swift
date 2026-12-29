@@ -40,6 +40,8 @@ struct CommunitySourcesView: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @Environment(CommunityGlobalSearchNavigation.self) private var globalSearchNavigation
@@ -219,8 +221,10 @@ struct CommunitySourcesView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
     }
 
+    @ViewBuilder
     private func browseNotice(_ message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let content = HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
                 .foregroundStyle(isError ? .red : .secondary)
             Text(message)
@@ -234,15 +238,31 @@ struct CommunitySourcesView: View {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("关闭提示")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .glassEffect(
-            isError ? .regular.tint(.red.opacity(0.16)) : .regular,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
+
+        if reduceTransparency {
+            content
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        isError ? Color.red.opacity(0.45) : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            content
+                .glassEffect(
+                    isError ? .regular.tint(.red.opacity(0.16)) : .regular,
+                    in: shape
+                )
+        }
     }
 
     private var recentSearchBar: some View {
@@ -337,9 +357,6 @@ struct CommunitySourcesView: View {
                         .font(ShioriMacGlass.controlFont(weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("在右上角输入关键词回车，即并发搜索全部已启用图源")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
                 }
 
                 LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 14) {
@@ -883,6 +900,7 @@ private struct InstalledSourceCard: View {
     let onEnable: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
@@ -960,11 +978,13 @@ private struct InstalledSourceCard: View {
             } else if isLoading {
                 ProgressView().controlSize(.small)
             } else {
-                HStack(spacing: 8) {
-                    if hasUpdate {
-                        ShioriMacGlassTag(text: "有更新", tone: .amber, size: .compact)
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if hasUpdate {
+                            ShioriMacGlassTag(text: "有更新", tone: .amber, size: .compact)
+                        }
+                        ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
                     }
-                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
                 }
                 .allowsHitTesting(false)
             }
@@ -974,8 +994,10 @@ private struct InstalledSourceCard: View {
         .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
         .overlay {
             shape.strokeBorder(
-                isHovered && !isDisabled ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
-                lineWidth: 0.75
+                isHovered && !isDisabled
+                    ? crimson.opacity(colorSchemeContrast == .increased ? 0.75 : 0.36)
+                    : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
             )
         }
         .shadow(

@@ -107,11 +107,11 @@ struct CommunitySourceContentView: View {
     private func coverColumns(in width: CGFloat) -> [GridItem] {
         switch coverColumnChoice {
         case .standard:
-            return ShioriMacPosterGrid.columns
+            return ShioriMacShelfGrid.columns
         case .compact:
-            return [GridItem(.adaptive(minimum: 176, maximum: 230), spacing: 18, alignment: .top)]
+            return [GridItem(.adaptive(minimum: 142, maximum: 176), spacing: 18, alignment: .top)]
         case .custom:
-            return Array(repeating: GridItem(.flexible(minimum: 0, maximum: 360), spacing: 20, alignment: .top),
+            return Array(repeating: GridItem(.flexible(minimum: 0, maximum: 280), spacing: 20, alignment: .top),
                          count: coverColumnChoice.customCount(in: max(0, width - 56)) ?? 1)
         }
     }
@@ -164,7 +164,6 @@ struct CommunitySourceContentView: View {
                 CommunityChaptersView(loaded: loaded, manga: selectedManga) {
                     self.selectedManga = nil
                 }
-                .padding()
             }
         }
         .task(id: loaded.source.key) {
@@ -222,14 +221,19 @@ struct CommunitySourceContentView: View {
                 } else if tab == .search {
                     searchField
                     if let filterError, acceptsTitleFilters || CommunitySourceSearchMode.title(in: query) == nil {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             Label(filterError, systemImage: "exclamationmark.triangle")
+                                .font(ShioriMacGlass.controlFont(weight: .regular))
                                 .foregroundStyle(.secondary)
-                            Button("重试筛选") { filterRetryCount &+= 1 }
-                                .buttonStyle(.link)
-                                .disabled(isLoadingFilters)
+                            Button {
+                                filterRetryCount &+= 1
+                            } label: {
+                                Text("重试筛选")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isLoadingFilters)
                         }
-                        .font(.caption)
                     } else if isLoadingFilters, searchFilters.isEmpty, CommunitySourceSearchMode.title(in: query) == nil {
                         ProgressView("正在读取筛选…").controlSize(.small)
                     }
@@ -696,7 +700,7 @@ struct CommunitySourceContentView: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 20) {
-                    LazyVGrid(columns: coverColumns(in: geometry.size.width), alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
+                    LazyVGrid(columns: coverColumns(in: geometry.size.width), alignment: .leading, spacing: ShioriMacShelfGrid.rowSpacing) {
                         ForEach(results, id: \.key) { manga in
                             resultCard(manga)
                         }
@@ -707,6 +711,7 @@ struct CommunitySourceContentView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 32)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
     }
 
@@ -718,6 +723,9 @@ struct CommunitySourceContentView: View {
             paginationFooter
         }
         .listStyle(.inset)
+        .scrollContentBackground(.hidden)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+        .scrollEdgeEffectStyle(.soft, for: .top)
     }
 
     @ViewBuilder
@@ -791,15 +799,19 @@ struct CommunitySourceContentView: View {
     }
 
     private func resultRow(_ manga: AidokuMacRunner.Manga) -> some View {
-        Button {
+        let coverShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return Button {
             selectedManga = manga
         } label: {
             HStack(spacing: 12) {
-                CommunityMangaCover(cover: manga.cover, workID: .init(sourceID: loaded.source.key, mangaKey: manga.key))
+                CommunityMangaCover(cover: manga.cover, cornerRadius: 0, workID: .init(sourceID: loaded.source.key, mangaKey: manga.key))
                     .frame(width: 48, height: 72)
+                    .overlay { ShioriBookSpineCrease() }
+                    .clipShape(coverShape)
                     .accessibilityHidden(true)
 
                 Text(manga.title)
+                    .font(.system(size: 13.5, weight: .medium))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer()
@@ -1034,12 +1046,9 @@ private struct SourcePosterTile: View {
     @State private var isHovered = false
 
     var body: some View {
-        let tone = ShioriMacPalette.SourceTone.forSource(id: workID.sourceID, name: sourceName)
         Button(action: action) {
-            ShioriMacPosterCard(
+            ShioriMacHardcoverTile(
                 title: manga.title,
-                tagText: sourceName,
-                tagTone: tone,
                 isHovered: isHovered,
                 artwork: {
                     CommunityMangaCover(cover: manga.cover, cornerRadius: 0, workID: workID)
@@ -1048,9 +1057,6 @@ private struct SourcePosterTile: View {
                     if inLibrary {
                         ShioriMacCornerBadge(text: "已在书库", style: .crimson)
                     }
-                },
-                footerAccessory: {
-                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
                 }
             )
         }

@@ -18,11 +18,23 @@ struct CommunityChaptersView: View {
         case loading, ready, noReadableChapters, retry(String), unavailable
     }
 
+    private enum ChapterFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case unread = "未读"
+        case downloaded = "已下载"
+
+        var id: String { rawValue }
+    }
+
     private struct LoadRequest: Equatable {
         let work: CommunityLibraryEntry.ID
         let revision: Int
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
@@ -44,6 +56,9 @@ struct CommunityChaptersView: View {
     @State private var showsCategoryAssignment = false
     @State private var showsCover = false
     @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
+    @State private var chapterFilter: ChapterFilter = .all
+    @State private var sortAscending = false
+    @State private var pendingScrollTarget: String?
 
     init(loaded: LoadedCommunitySource, manga: AidokuMacRunner.Manga, onBack: @escaping () -> Void) {
         suppliedSource = loaded
@@ -67,7 +82,7 @@ struct CommunityChaptersView: View {
 
     var body: some View {
         ZStack {
-            chapterList
+            chapterDetailCanvas
                 .opacity(detailsSearch == nil ? 1 : 0)
                 .allowsHitTesting(detailsSearch == nil)
                 .accessibilityHidden(detailsSearch != nil)
@@ -98,7 +113,7 @@ struct CommunityChaptersView: View {
         return .cancelAction
     }
 
-    private var chapterList: some View {
+    private var chapterDetailCanvas: some View {
         let mangaID = libraryEntry.id
         let isSaved = library.contains(mangaID)
         let local = downloads.completed(for: mangaID)
@@ -111,13 +126,138 @@ struct CommunityChaptersView: View {
         let latestDownloadCount = latestUpdateDownloads(excluding: unavailable).count
         let canOpenDownloads = !showsOfflineList && !eligible.isEmpty && loaded != nil && downloads.canSchedule
         let oldestReadableKey = chapters.last { !$0.locked && !$0.key.isEmpty }?.key
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button(backTitle, action: onBack)
-                    .buttonStyle(.glass)
-                    .keyboardShortcut(backShortcut)
-                    .help("\(backTitle)（Esc）")
-                Spacer()
+
+        return VStack(alignment: .leading, spacing: 0) {
+            topActionBar(
+                isSaved: isSaved,
+                eligible: eligible,
+                nextUnread: nextUnread,
+                latestDownloadCount: latestDownloadCount,
+                canOpenDownloads: canOpenDownloads
+            )
+            .padding(.horizontal, 28)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            if let libraryError {
+                errorBanner(libraryError)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 12)
+            }
+
+            GeometryReader { geometry in
+                let isWide = geometry.size.width >= 900
+                if isWide {
+                    HStack(alignment: .top, spacing: 24) {
+                        ScrollView {
+                            dossierCard(
+                                mangaID: mangaID,
+                                isSaved: isSaved,
+                                local: local,
+                                showsOfflineList: showsOfflineList,
+                                layoutStyle: .editorialSidebar
+                            )
+                            .padding(.top, 2)
+                            .padding(.bottom, 28)
+                        }
+                        .scrollIndicators(.hidden)
+                        .scrollEdgeEffectStyle(.soft, for: .top)
+                        .frame(width: min(368, max(310, geometry.size.width * 0.34)))
+
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                chapterSectionStack(
+                                    local: local,
+                                    downloaded: downloaded,
+                                    scheduled: scheduled,
+                                    showsOfflineList: showsOfflineList,
+                                    oldestReadableKey: oldestReadableKey,
+                                    proxy: proxy
+                                )
+                                .padding(.top, 2)
+                                .padding(.bottom, 32)
+                            }
+                            .scrollEdgeEffectStyle(.soft, for: .top)
+                            .onChange(of: pendingScrollTarget) { _, target in
+                                guard let target else { return }
+                                pendingScrollTarget = nil
+                                scrollToChapter(target, proxy: proxy)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 28)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 20) {
+                                dossierCard(
+                                    mangaID: mangaID,
+                                    isSaved: isSaved,
+                                    local: local,
+                                    showsOfflineList: showsOfflineList,
+                                    layoutStyle: .compact
+                                )
+
+                                chapterSectionStack(
+                                    local: local,
+                                    downloaded: downloaded,
+                                    scheduled: scheduled,
+                                    showsOfflineList: showsOfflineList,
+                                    oldestReadableKey: oldestReadableKey,
+                                    proxy: proxy
+                                )
+                            }
+                            .padding(.horizontal, 28)
+                            .padding(.top, 2)
+                            .padding(.bottom, 32)
+                        }
+                        .scrollEdgeEffectStyle(.soft, for: .top)
+                        .onChange(of: pendingScrollTarget) { _, target in
+                            guard let target else { return }
+                            pendingScrollTarget = nil
+                            scrollToChapter(target, proxy: proxy)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+        .sheet(isPresented: $showsDownloadSelection) {
+            CommunityDownloadSelectionView(chapters: eligible, onDownload: enqueue)
+        }
+        .sheet(isPresented: $showsCategoryAssignment) {
+            CommunityLibraryCategoryAssignment(entry: libraryEntry, selected: library.categoryIndex.categoryIDs(for: mangaID))
+        }
+        .sheet(isPresented: $showsCover) {
+            CommunityCoverViewer(
+                work: mangaID,
+                title: libraryEntry.title,
+                sourceCover: CommunityImageURL.coverAddress(details?.cover) ?? CommunityImageURL.coverAddress(manga.cover)
+            )
+        }
+    }
+
+    private func topActionBar(
+        isSaved: Bool,
+        eligible: [AidokuMacRunner.Chapter],
+        nextUnread: [AidokuMacRunner.Chapter],
+        latestDownloadCount: Int,
+        canOpenDownloads: Bool
+    ) -> some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: onBack) {
+                    Label(backTitle, systemImage: "chevron.left")
+                        .shioriMacGlassPill(.regular)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(backShortcut)
+                .help("\(backTitle)（Esc）")
+
+                Spacer(minLength: 12)
+
                 Menu {
                     Button("选择章节…") { showsDownloadSelection = true }
                         .disabled(eligible.isEmpty)
@@ -128,89 +268,342 @@ struct CommunityChaptersView: View {
                             .disabled(latestDownloadCount == 0)
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Label("下载", systemImage: "arrow.down.circle")
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    Label("下载", systemImage: "arrow.down.circle")
+                        .font(ShioriMacGlass.controlFont(weight: .medium))
                 }
                 .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .glassEffect(.regular.interactive(canOpenDownloads), in: Capsule())
+                .menuIndicator(.visible)
+                .shioriMacGlassPill(.regular)
                 .disabled(!canOpenDownloads)
+                .opacity(canOpenDownloads ? 1 : 0.45)
+                .help("下载章节到本地离线阅读")
+
                 if isSaved {
-                    Button("归类…", systemImage: "tag") { showsCategoryAssignment = true }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.glass)
-                        .help("归类到书库分类")
+                    Button {
+                        showsCategoryAssignment = true
+                    } label: {
+                        Image(systemName: "tag")
+                            .shioriMacGlassCircle()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("归类到书库分类")
+                    .help("归类到书库分类")
                 }
-                Button(isSaved ? "移出书库" : "加入书库") {
-                    toggleFavorite()
-                }
-                .buttonStyle(.glass)
-            }
-            if let libraryError {
-                Text(libraryError).foregroundStyle(.red)
-            }
 
-            List {
-                Section {
-                    CommunityMangaDetailsHeader(
-                        manga: details ?? manga, sourceID: mangaID.sourceID, sourceName: libraryEntry.sourceName,
-                        actionForTitle: globalSearchAction, actionForTag: tagAction, actionForCredit: creditAction,
-                        actionForAuthorInSource: { sourceCreditAction(.author, $0) },
-                        coverWorkID: mangaID, coverFallback: manga.cover, onOpenCover: { showsCover = true }
-                    )
+                Button(action: toggleFavorite) {
+                    Label(isSaved ? "移出书库" : "加入书库", systemImage: isSaved ? "bookmark.fill" : "bookmark")
+                        .shioriMacGlassPill(isSaved ? .tinted : .regular)
+                }
+                .buttonStyle(.plain)
+                .help(isSaved ? "从书库移除此作品" : "加入书库并跟踪更新")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func errorBanner(_ message: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let content = HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(ShioriMacGlass.controlFont(weight: .regular))
+                .foregroundStyle(.red)
+            Spacer(minLength: 8)
+            Button {
+                libraryError = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭错误提示")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+
+        if reduceTransparency {
+            content
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+                .overlay { shape.strokeBorder(Color.red.opacity(0.45), lineWidth: 1) }
+        } else {
+            content
+                .glassEffect(.regular.tint(.red.opacity(0.16)), in: shape)
+        }
+    }
+
+    private func dossierCard(
+        mangaID: CommunityLibraryEntry.ID,
+        isSaved: Bool,
+        local: [CommunityChapterDownload],
+        showsOfflineList: Bool,
+        layoutStyle: CommunityMangaDetailsHeader<AnyView>.LayoutStyle
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let tone = ShioriMacPalette.SourceTone.forSource(id: mangaID.sourceID, name: libraryEntry.sourceName)
+        return CommunityMangaDetailsHeader(
+            manga: details ?? manga,
+            sourceID: mangaID.sourceID,
+            sourceName: libraryEntry.sourceName,
+            layoutStyle: layoutStyle,
+            actionForTitle: globalSearchAction,
+            actionForTag: tagAction,
+            actionForCredit: creditAction,
+            actionForAuthorInSource: { sourceCreditAction(.author, $0) },
+            coverWorkID: mangaID,
+            coverFallback: manga.cover,
+            onOpenCover: { showsCover = true }
+        ) {
+            AnyView(
+                VStack(alignment: .leading, spacing: 10) {
                     if showsOfflineList {
-                        offlineContinuation(local)
+                        offlineContinuation(local, fullWidth: layoutStyle == .editorialSidebar)
                     } else if !chapters.isEmpty {
-                        continuationControl
-                        latestUpdatesControl
+                        continuationControl(fullWidth: layoutStyle == .editorialSidebar)
+                        latestUpdatesControl(fullWidth: layoutStyle == .editorialSidebar)
                     }
                 }
+            )
+        }
+        .padding(22)
+        .background {
+            ZStack(alignment: .topLeading) {
+                shape.fill(ShioriMacPalette.cardSurface(for: colorScheme))
+                RadialGradient(
+                    colors: [tone.glow(for: colorScheme), .clear],
+                    center: .topLeading,
+                    startRadius: 12,
+                    endRadius: 280
+                )
+                .clipShape(shape)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if isSaved {
+                ShioriBookmarkRibbon()
+                    .padding(.trailing, 20)
+            }
+        }
+        .overlay {
+            shape.strokeBorder(
+                ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+            )
+        }
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.30 : 0.06),
+            radius: 14,
+            y: 6
+        )
+    }
 
-                Section {
-                    chapterStatus
-                    ForEach(showsOfflineList ? [] : chapters) { chapter in
-                        chapterRow(
-                            chapter,
-                            isDownloaded: downloaded.contains(chapter.key),
-                            isScheduled: scheduled.contains(chapter.key),
-                            isLatestUpdate: !chapter.locked && latestUpdatePlan.markedKeys.contains(chapter.key),
-                            hasPreviousChapters: !chapter.locked && !chapter.key.isEmpty && chapter.key != oldestReadableKey
-                        )
-                        .listRowSeparator(.visible, edges: .bottom)
-                    }
-                } header: {
-                    Text(showsOfflineList || chapters.isEmpty ? "章节" : "\(chapters.count.formatted()) 话")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
-                }
+    private func displayedChapters(downloaded: Set<String>) -> [AidokuMacRunner.Chapter] {
+        let ordered = sortAscending ? Array(chapters.reversed()) : chapters
+        switch chapterFilter {
+        case .all:
+            return ordered
+        case .unread:
+            return ordered.filter { !progress(for: $0).isCompleted }
+        case .downloaded:
+            return ordered.filter { downloaded.contains($0.key) }
+        }
+    }
 
-                if showsOfflineList {
-                    Section("已下载 · 可离线阅读") {
-                        ForEach(local) { copy in
-                            chapterRow(copy.chapter, isDownloaded: true, isScheduled: false, isLatestUpdate: false,
-                                       hasPreviousChapters: false) { openOffline(copy.chapter) }
+    private func chapterSectionStack(
+        local: [CommunityChapterDownload],
+        downloaded: Set<String>,
+        scheduled: Set<String>,
+        showsOfflineList: Bool,
+        oldestReadableKey: String?,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let filtered = showsOfflineList ? [] : displayedChapters(downloaded: downloaded)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            chapterToolbarHeader(
+                showsOfflineList: showsOfflineList,
+                downloadedCount: downloaded.count,
+                proxy: proxy
+            )
+
+            VStack(alignment: .leading, spacing: 0) {
+                chapterStatus
+
+                if !showsOfflineList {
+                    if !chapters.isEmpty && filtered.isEmpty {
+                        VStack(spacing: 10) {
+                            Text(chapterFilter == .unread ? "所有章节都已读完。" : "当前还没有已下载的章节。")
+                                .font(ShioriMacGlass.controlFont(weight: .regular))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                chapterFilter = .all
+                            } label: {
+                                Text("查看全部章节")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, chapter in
+                                chapterRow(
+                                    chapter,
+                                    isCurrent: chapter.key == continuation?.chapter.key,
+                                    isDownloaded: downloaded.contains(chapter.key),
+                                    isScheduled: scheduled.contains(chapter.key),
+                                    isLatestUpdate: !chapter.locked && latestUpdatePlan.markedKeys.contains(chapter.key),
+                                    hasPreviousChapters: !chapter.locked && !chapter.key.isEmpty && chapter.key != oldestReadableKey
+                                )
+                                .id(chapter.key)
+                                if index < filtered.count - 1 {
+                                    Divider()
+                                        .padding(.leading, 18)
+                                        .opacity(colorScheme == .dark ? 0.55 : 0.45)
+                                }
+                            }
                         }
                     }
                 }
             }
-            .listStyle(.inset)
+            .background(ShioriMacPalette.cardSurface(for: colorScheme), in: cardShape)
+            .clipShape(cardShape)
+            .overlay {
+                cardShape.strokeBorder(
+                    ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                )
+            }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.05), radius: 10, y: 4)
+
+            if showsOfflineList {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("已下载 · 可离线阅读")
+                            .font(.title3.weight(.bold))
+                            .accessibilityAddTraits(.isHeader)
+                        ShioriMacGlassTag(text: "\(local.count.formatted()) 话", tone: .teal, size: .compact)
+                    }
+
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(local.enumerated()), id: \.element.id) { index, copy in
+                            chapterRow(
+                                copy.chapter,
+                                isCurrent: false,
+                                isDownloaded: true,
+                                isScheduled: false,
+                                isLatestUpdate: false,
+                                hasPreviousChapters: false
+                            ) { openOffline(copy.chapter) }
+                            if index < local.count - 1 {
+                                Divider()
+                                    .padding(.leading, 18)
+                                    .opacity(colorScheme == .dark ? 0.55 : 0.45)
+                            }
+                        }
+                    }
+                    .background(ShioriMacPalette.cardSurface(for: colorScheme), in: cardShape)
+                    .clipShape(cardShape)
+                    .overlay {
+                        cardShape.strokeBorder(
+                            ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                            lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                        )
+                    }
+                }
+                .padding(.top, 6)
+            }
         }
-        .sheet(isPresented: $showsDownloadSelection) {
-            CommunityDownloadSelectionView(chapters: eligible, onDownload: enqueue)
+    }
+
+    private func chapterToolbarHeader(
+        showsOfflineList: Bool,
+        downloadedCount: Int,
+        proxy: ScrollViewProxy
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("章节目录")
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+
+                if !showsOfflineList && !chapters.isEmpty {
+                    ShioriMacGlassTag(text: "\(chapters.count.formatted()) 话", size: .compact)
+                }
+
+                Spacer(minLength: 8)
+
+                if !showsOfflineList && !chapters.isEmpty {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if let targetKey = continuation?.chapter.key {
+                                Button {
+                                    if chapterFilter == .all {
+                                        scrollToChapter(targetKey, proxy: proxy)
+                                    } else {
+                                        chapterFilter = .all
+                                        pendingScrollTarget = targetKey
+                                    }
+                                } label: {
+                                    Label("定位续读", systemImage: "scope")
+                                        .shioriMacGlassPill(.regular)
+                                }
+                                .buttonStyle(.plain)
+                                .help("滚动到当前续读章节")
+                            }
+
+                            Button {
+                                sortAscending.toggle()
+                            } label: {
+                                Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                                    .shioriMacGlassCircle()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(sortAscending ? "切换至倒序" : "切换至正序")
+                            .help(sortAscending ? "当前正序，点击切换为倒序" : "当前倒序，点击切换为正序")
+                        }
+                    }
+                }
+            }
+
+            if !showsOfflineList && !chapters.isEmpty {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(ChapterFilter.allCases) { option in
+                            let selected = chapterFilter == option
+                            let label: String = switch option {
+                            case .all: "全部"
+                            case .unread: "未读"
+                            case .downloaded: downloadedCount > 0 ? "已下载 (\(downloadedCount.formatted()))" : "已下载"
+                            }
+                            Button {
+                                chapterFilter = option
+                            } label: {
+                                Text(label)
+                                    .shioriMacGlassPill(selected ? .tinted : .regular)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
         }
-        .sheet(isPresented: $showsCategoryAssignment) {
-            CommunityLibraryCategoryAssignment(entry: libraryEntry, selected: library.categoryIndex.categoryIDs(for: mangaID))
-        }
-        .sheet(isPresented: $showsCover) {
-            CommunityCoverViewer(work: mangaID, title: libraryEntry.title,
-                                 sourceCover: CommunityImageURL.coverAddress(details?.cover) ?? CommunityImageURL.coverAddress(manga.cover))
+    }
+
+    private func scrollToChapter(_ key: String, proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo(key, anchor: .center)
+        } else {
+            withAnimation(.snappy(duration: 0.25)) {
+                proxy.scrollTo(key, anchor: .center)
+            }
         }
     }
 
@@ -220,36 +613,65 @@ struct CommunityChaptersView: View {
     private var chapterStatus: some View {
         switch status {
         case .loading:
-            ProgressView("正在加载章节…").controlSize(.small)
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("正在加载章节…")
+                    .font(ShioriMacGlass.controlFont(weight: .regular))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
         case .ready:
             EmptyView()
         case .noReadableChapters:
-            Text("图源当前没有返回可在线打开的章节。").foregroundStyle(.secondary)
+            Text("图源当前没有返回可在线打开的章节。")
+                .font(ShioriMacGlass.controlFont(weight: .regular))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
         case .retry(let message):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(message).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(message)
+                    .font(ShioriMacGlass.controlFont(weight: .regular))
+                    .foregroundStyle(.secondary)
                 retryButton
             }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .unavailable:
-            VStack(alignment: .leading, spacing: 8) {
-                Label("原作品已不可用", systemImage: "exclamationmark.circle").font(.headline)
+            VStack(alignment: .leading, spacing: 10) {
+                Label("原作品已不可用", systemImage: "exclamationmark.circle")
+                    .font(.headline)
                 Text("图源已找不到这个作品 ID。收藏和原有阅读进度没有改动。")
+                    .font(ShioriMacGlass.controlFont(weight: .regular))
                     .foregroundStyle(.secondary)
-                HStack {
-                    Button("查找当前版本", systemImage: "magnifyingglass") {
-                        versionKeyword = CommunityWorkRecovery.suggestedSearch(manga.title, from: libraryEntry.sourceID)
-                        showsVersionSearch = true
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            versionKeyword = CommunityWorkRecovery.suggestedSearch(manga.title, from: libraryEntry.sourceID)
+                            showsVersionSearch = true
+                        } label: {
+                            Label("查找当前版本", systemImage: "magnifyingglass")
+                                .shioriMacGlassPill(.prominent)
+                        }
+                        .buttonStyle(.plain)
+                        retryButton
                     }
-                    .buttonStyle(.glassProminent)
-                    retryButton
                 }
             }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var retryButton: some View {
-        Button("重新检查", systemImage: "arrow.clockwise") { retryRevision &+= 1 }
-            .buttonStyle(.glass)
+        Button {
+            retryRevision &+= 1
+        } label: {
+            Label("重新检查", systemImage: "arrow.clockwise")
+                .shioriMacGlassPill(.regular)
+        }
+        .buttonStyle(.plain)
     }
 
     private func globalSearchAction(_ text: String) -> (() -> Void)? {
@@ -313,6 +735,7 @@ struct CommunityChaptersView: View {
 
     private func chapterRow(
         _ chapter: AidokuMacRunner.Chapter,
+        isCurrent: Bool,
         isDownloaded: Bool,
         isScheduled: Bool,
         isLatestUpdate: Bool,
@@ -322,6 +745,7 @@ struct CommunityChaptersView: View {
         let id = CommunityHistoryEntry.ID(manga: libraryEntry.id, chapterKey: chapter.key)
         return CommunityChapterRow(
             chapter: chapter,
+            isCurrent: isCurrent,
             isDownloaded: isDownloaded,
             isDownloading: downloads.active?.item.id == id,
             isScheduled: isScheduled,
@@ -336,20 +760,40 @@ struct CommunityChaptersView: View {
     }
 
     @ViewBuilder
-    private var continuationControl: some View {
+    private func continuationControl(fullWidth: Bool) -> some View {
         if let continuation {
-            HStack {
-                Button(continuation.title, systemImage: "book") {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
                     openChapter(continuation.chapter)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(continuation.title)
+                        if fullWidth {
+                            Spacer(minLength: 4)
+                            Text(continuation.chapter.communityDisplayTitle)
+                                .font(.caption.weight(.medium))
+                                .opacity(0.88)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
+                    .shioriMacGlassPill(.prominent)
                 }
-                .buttonStyle(.glassProminent)
-                Text(continuation.chapter.communityDisplayTitle)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                .buttonStyle(.plain)
+
+                if !fullWidth {
+                    Text(continuation.chapter.communityDisplayTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         } else {
             let hasUnlocked = chapters.contains { !$0.locked }
             Text(hasUnlocked ? "可阅读的章节都已读完。" : "没有可阅读的章节。")
+                .font(ShioriMacGlass.controlFont(weight: .regular))
                 .foregroundStyle(.secondary)
         }
     }
@@ -360,18 +804,27 @@ struct CommunityChaptersView: View {
     }
 
     @ViewBuilder
-    private var latestUpdatesControl: some View {
+    private func latestUpdatesControl(fullWidth: Bool) -> some View {
         if !latestUpdatePlan.markedKeys.isEmpty {
             if let chapter = earliestUnreadUpdate {
-                HStack {
-                    Button("读最早未读新章", systemImage: "sparkle", action: openEarliestUnreadUpdate)
-                        .buttonStyle(.glass)
-                    Text(chapter.communityDisplayTitle)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                Button(action: openEarliestUnreadUpdate) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkle")
+                        Text("读最早未读新章")
+                        if fullWidth {
+                            Spacer(minLength: 4)
+                            Text(chapter.communityDisplayTitle)
+                                .font(.caption)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
+                    .shioriMacGlassPill(.tinted)
                 }
+                .buttonStyle(.plain)
             } else {
                 Label("当前可读的新章都已读完", systemImage: "checkmark.circle")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
@@ -396,7 +849,7 @@ struct CommunityChaptersView: View {
     }
 
     @ViewBuilder
-    private func offlineContinuation(_ copies: [CommunityChapterDownload]) -> some View {
+    private func offlineContinuation(_ copies: [CommunityChapterDownload], fullWidth: Bool) -> some View {
         let id = libraryEntry.id
         let knownKeys = updates.readableChapterKeys(for: id).union(history.entries.lazy.filter { $0.manga.id == id }.map(\.chapterKey))
         let key = CommunityOfflineChapters.resumeKey(
@@ -404,13 +857,25 @@ struct CommunityChaptersView: View {
             lastReadAt: { progress(forKey: $0).lastReadAt }, isCompleted: { progress(forKey: $0).isCompleted }
         )
         if let copy = copies.first(where: { $0.chapter.key == key }) {
-            HStack {
-                Button("离线续读", systemImage: "book") { openOffline(copy.chapter) }
-                    .buttonStyle(.glassProminent)
-                Text(copy.chapter.communityDisplayTitle)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            Button {
+                openOffline(copy.chapter)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("离线续读")
+                    if fullWidth {
+                        Spacer(minLength: 4)
+                        Text(copy.chapter.communityDisplayTitle)
+                            .font(.caption.weight(.medium))
+                            .opacity(0.88)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .shioriMacGlassPill(.prominent)
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -562,6 +1027,7 @@ struct CommunityChaptersView: View {
 
 private struct CommunityChapterRow: View {
     let chapter: AidokuMacRunner.Chapter
+    let isCurrent: Bool
     let isDownloaded: Bool
     let isDownloading: Bool
     let isScheduled: Bool
@@ -573,12 +1039,16 @@ private struct CommunityChapterRow: View {
     let onDownload: () -> Void
     let onOpen: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage private var savedPageIndex: Int?
     @AppStorage private var importedResume: Data
     @AppStorage private var isCompleted: Bool
+    @State private var isHovered = false
 
     init(
         chapter: AidokuMacRunner.Chapter,
+        isCurrent: Bool,
         isDownloaded: Bool,
         isDownloading: Bool,
         isScheduled: Bool,
@@ -591,6 +1061,7 @@ private struct CommunityChapterRow: View {
         onOpen: @escaping () -> Void
     ) {
         self.chapter = chapter
+        self.isCurrent = isCurrent
         self.isDownloaded = isDownloaded
         self.isDownloading = isDownloading
         self.isScheduled = isScheduled
@@ -607,12 +1078,30 @@ private struct CommunityChapterRow: View {
     }
 
     var body: some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+        let rowBackground: Color = if isCurrent {
+            ShioriMacPalette.softCrimson(for: colorScheme, contrast: colorSchemeContrast)
+                .opacity(isHovered ? 1.0 : 0.72)
+        } else if isHovered && !chapter.locked {
+            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035)
+        } else {
+            .clear
+        }
+
         Button(action: onOpen) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(chapter.communityDisplayTitle)
-                        .foregroundStyle(isCompleted ? Color.secondary : Color.primary)
-                        .lineLimit(1)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text(chapter.communityDisplayTitle)
+                            .font(.system(size: 13.5, weight: isCurrent ? .semibold : (isCompleted ? .regular : .medium)))
+                            .foregroundStyle(isCurrent ? crimson : (isCompleted ? Color.secondary : Color.primary))
+                            .lineLimit(1)
+
+                        if isCurrent {
+                            ShioriMacGlassTag(text: "续读", tone: .rose, size: .compact)
+                        }
+                    }
+
                     if let subtitle {
                         Text(subtitle)
                             .font(.caption)
@@ -621,14 +1110,25 @@ private struct CommunityChapterRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+
                 chapterStatus
             }
-            .padding(.vertical, 3)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .background(rowBackground)
+            .overlay(alignment: .leading) {
+                if isCurrent {
+                    Rectangle()
+                        .fill(crimson)
+                        .frame(width: 3)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(chapter.locked)
-        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
         .contextMenu {
             if !chapter.locked && !isDownloaded && !isScheduled {
                 Button("下载本话", systemImage: "arrow.down.circle", action: onDownload)
@@ -674,19 +1174,21 @@ private struct CommunityChapterRow: View {
     }
 
     private var chapterStatus: some View {
-        HStack(spacing: 8) {
+        let tealFg = ShioriMacPalette.SourceTone.teal.foreground(for: colorScheme, contrast: colorSchemeContrast)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+        return HStack(spacing: 10) {
             if isLatestUpdate {
-                Text("本次新章")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.tint)
+                ShioriMacGlassTag(text: "本次新章", tone: .rose, size: .compact)
                     .help("最近一次手动检查发现的新增章节")
             }
             if chapter.locked {
-                Label("锁定", systemImage: "lock")
+                Label("锁定", systemImage: "lock.fill")
+                    .foregroundStyle(.secondary)
             }
-            readingStatus
+            readingStatus(crimson: crimson)
             if isDownloaded {
-                Image(systemName: "checkmark.circle")
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(tealFg)
                     .help("已下载")
                     .accessibilityLabel("已下载")
             } else if isDownloading {
@@ -695,26 +1197,30 @@ private struct CommunityChapterRow: View {
                     .help("正在下载")
             } else if isScheduled {
                 Image(systemName: "clock")
+                    .foregroundStyle(.secondary)
                     .help("等待下载")
                     .accessibilityLabel("等待下载")
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private var readingStatus: some View {
-        Group {
-            if isCompleted {
-                Label("已读", systemImage: "checkmark.circle.fill")
-            } else if savedPageIndex != nil {
-                Label("阅读中", systemImage: "book")
-            } else if !importedResume.isEmpty {
-                Label("续读待核对", systemImage: "bookmark")
-            } else {
-                Label("未读", systemImage: "circle")
-            }
+    @ViewBuilder
+    private func readingStatus(crimson: Color) -> some View {
+        if isCompleted {
+            Label("已读", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+        } else if savedPageIndex != nil {
+            Label("阅读中", systemImage: "book.fill")
+                .foregroundStyle(crimson)
+                .fontWeight(.semibold)
+        } else if !importedResume.isEmpty {
+            Label("续读待核对", systemImage: "bookmark")
+                .foregroundStyle(.secondary)
+        } else {
+            Label("未读", systemImage: "circle")
+                .foregroundStyle(.tertiary)
         }
     }
 }

@@ -84,6 +84,7 @@ struct CommunitySourceHomeView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 34)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
     }
 
@@ -149,25 +150,23 @@ struct CommunitySourceHomeView: View {
     private func homeShelfTile(_ link: HomeLink) -> some View {
         let id = workID(for: link)
         let inLib = id.map { library.contains($0) } ?? false
-        let tone = ShioriMacPalette.SourceTone.forSource(id: sourceID, name: sourceID)
-        let subtitle = (link.subtitle?.isEmpty == false) ? link.subtitle! : "推荐"
+        let subtitle = link.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSubtitle = (subtitle?.isEmpty == false) ? subtitle : nil
 
         switch link.value {
         case .manga(let manga):
-            MacHomePosterTile(
+            MacHomeHardcoverTile(
                 title: link.title,
-                tagText: subtitle,
-                tagTone: tone,
+                subtitleText: cleanSubtitle,
                 cover: link.imageUrl,
                 workID: id,
                 fallbackCover: fallbackCover(for: link),
                 inLibrary: inLib
             ) { onManga(manga) }
         case .listing(let listing):
-            MacHomePosterTile(
+            MacHomeHardcoverTile(
                 title: link.title,
-                tagText: subtitle,
-                tagTone: tone,
+                subtitleText: cleanSubtitle,
                 cover: link.imageUrl,
                 workID: id,
                 fallbackCover: fallbackCover(for: link),
@@ -176,35 +175,31 @@ struct CommunitySourceHomeView: View {
         case .url(let address):
             if let url = webURL(address) {
                 Link(destination: url) {
-                    ShioriMacPosterCard(
+                    ShioriMacHardcoverTile(
                         title: link.title,
-                        tagText: subtitle,
-                        tagTone: tone,
+                        subtitleText: cleanSubtitle,
                         artwork: {
                             CommunityMangaCover(cover: link.imageUrl, cornerRadius: 0, workID: id, fallbackCover: fallbackCover(for: link))
                         },
-                        topTrailingBadges: { EmptyView() },
-                        footerAccessory: {
-                            ShioriMacActionCircle(systemImage: "arrow.up.right", fontSize: 9, isHovered: false)
+                        topTrailingBadges: {
+                            ShioriMacCornerBadge(text: "网页", systemImage: "arrow.up.right", style: .darkGlass)
                         }
                     )
-                    .frame(width: 216)
+                    .frame(width: 176)
                 }
                 .buttonStyle(.plain)
                 .help(link.title)
             }
         case nil:
-            ShioriMacPosterCard(
+            ShioriMacHardcoverTile(
                 title: link.title,
-                tagText: subtitle,
-                tagTone: tone,
+                subtitleText: cleanSubtitle,
                 artwork: {
                     CommunityMangaCover(cover: link.imageUrl, cornerRadius: 0, workID: id, fallbackCover: fallbackCover(for: link))
                 },
-                topTrailingBadges: { EmptyView() },
-                footerAccessory: { EmptyView() }
+                topTrailingBadges: { EmptyView() }
             )
-            .frame(width: 216)
+            .frame(width: 176)
         }
     }
 
@@ -238,10 +233,9 @@ struct CommunitySourceHomeView: View {
     }
 }
 
-private struct MacHomePosterTile: View {
+private struct MacHomeHardcoverTile: View {
     let title: String
-    let tagText: String
-    let tagTone: ShioriMacPalette.SourceTone
+    let subtitleText: String?
     let cover: String?
     let workID: CommunityLibraryEntry.ID?
     let fallbackCover: String?
@@ -252,10 +246,9 @@ private struct MacHomePosterTile: View {
 
     var body: some View {
         Button(action: action) {
-            ShioriMacPosterCard(
+            ShioriMacHardcoverTile(
                 title: title,
-                tagText: tagText,
-                tagTone: tagTone,
+                subtitleText: subtitleText,
                 isHovered: isHovered,
                 artwork: {
                     CommunityMangaCover(cover: cover, cornerRadius: 0, workID: workID, fallbackCover: fallbackCover)
@@ -264,12 +257,9 @@ private struct MacHomePosterTile: View {
                     if inLibrary {
                         ShioriMacCornerBadge(text: "已在书库", style: .crimson)
                     }
-                },
-                footerAccessory: {
-                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
                 }
             )
-            .frame(width: 216)
+            .frame(width: 176)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -363,42 +353,56 @@ private struct MacHomeBannerCarousel: View {
                 GlassEffectContainer(spacing: 10) {
                     HStack(spacing: 10) {
                         Button {
-                            withAnimation(.snappy(duration: 0.25)) {
-                                currentPage = (activeIndex - 1 + layout.positions) % layout.positions
+                            let target = (activeIndex - 1 + layout.positions) % layout.positions
+                            if reduceMotion {
+                                currentPage = target
+                            } else {
+                                withAnimation(.snappy(duration: 0.25)) { currentPage = target }
                             }
                         } label: {
                             Image(systemName: "chevron.left")
                                 .shioriMacGlassCircle()
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("上一张横幅")
                         .help("上一张横幅")
 
-                        HStack(spacing: 6) {
+                        HStack(spacing: 2) {
                             ForEach(0..<layout.positions, id: \.self) { index in
                                 let selected = index == activeIndex
                                 Button {
-                                    withAnimation(.snappy(duration: 0.25)) {
+                                    if reduceMotion {
                                         currentPage = index
+                                    } else {
+                                        withAnimation(.snappy(duration: 0.25)) { currentPage = index }
                                     }
                                 } label: {
                                     Capsule()
                                         .fill(selected ? crimson : Color.primary.opacity(0.22))
                                         .frame(width: selected ? 20 : 7, height: 7)
+                                        .frame(minWidth: 20, minHeight: 20)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("第 \(index + 1) 张横幅")
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 2)
 
                         Button {
-                            withAnimation(.snappy(duration: 0.25)) {
-                                currentPage = (activeIndex + 1) % layout.positions
+                            let target = (activeIndex + 1) % layout.positions
+                            if reduceMotion {
+                                currentPage = target
+                            } else {
+                                withAnimation(.snappy(duration: 0.25)) { currentPage = target }
                             }
                         } label: {
                             Image(systemName: "chevron.right")
                                 .shioriMacGlassCircle()
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("下一张横幅")
                         .help("下一张横幅")
                     }
                 }

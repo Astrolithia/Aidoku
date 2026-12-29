@@ -16,12 +16,14 @@ struct CommunityHomeBigScroller: View {
     let onManga: (AidokuMacRunner.Manga) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(CommunityReaderPresentation.self) private var reader
     @State private var page: Int? = 0
     @State private var visible = false
     @State private var hovering = false
+    @State private var isCardHovered = false
     @State private var scrolling = false
     @State private var paused = false
 
@@ -80,12 +82,25 @@ struct CommunityHomeBigScroller: View {
         let tags = CommunityMangaTags.displayNames(manga.tags)
         let synopsis = manga.description?.trimmingCharacters(in: .whitespacesAndNewlines)
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let coverShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let tone = ShioriMacPalette.SourceTone.forSource(id: sourceID, name: sourceID)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
         return Button { onManga(manga) } label: {
             HStack(alignment: .center, spacing: 20) {
                 CommunityMangaCover(cover: manga.cover,
+                                    cornerRadius: 0,
                                     workID: .init(sourceID: sourceID, mangaKey: manga.key),
                                     fallbackCover: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString)
                     .frame(width: coverWidth, height: coverHeight)
+                    .overlay { ShioriBookSpineCrease() }
+                    .clipShape(coverShape)
+                    .overlay {
+                        coverShape.strokeBorder(
+                            ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                            lineWidth: 0.75
+                        )
+                    }
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 10, y: 4)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -136,13 +151,37 @@ struct CommunityHomeBigScroller: View {
             .multilineTextAlignment(.leading)
             .foregroundStyle(.primary)
             .frame(width: width, height: cardHeight, alignment: .leading)
-            .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
-            .overlay {
-                shape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme), lineWidth: 0.75)
+            .background {
+                ZStack(alignment: .topLeading) {
+                    shape.fill(ShioriMacPalette.cardSurface(for: colorScheme))
+                    RadialGradient(
+                        colors: [tone.glow(for: colorScheme), .clear],
+                        center: .topLeading,
+                        startRadius: 12,
+                        endRadius: 340
+                    )
+                    .clipShape(shape)
+                }
             }
+            .overlay {
+                shape.strokeBorder(
+                    isCardHovered
+                        ? crimson.opacity(colorSchemeContrast == .increased ? 0.75 : 0.36)
+                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                )
+            }
+            .shadow(
+                color: .black.opacity(isCardHovered ? (colorScheme == .dark ? 0.42 : 0.12) : (colorScheme == .dark ? 0.24 : 0.05)),
+                radius: isCardHovered ? 14 : 7,
+                y: isCardHovered ? 6 : 3
+            )
+            .offset(y: isCardHovered && !reduceMotion ? -2 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCardHovered)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .onHover { isCardHovered = $0 }
         .help("打开《\(manga.title)》")
         .accessibilityHint("打开作品详情")
     }
@@ -175,13 +214,15 @@ struct CommunityHomeBigScroller: View {
 
                 Spacer(minLength: 4)
                 if entries.count <= 10 {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 2) {
                         ForEach(entries.indices, id: \.self) { index in
                             let selected = current == index
                             Button { select(index) } label: {
                                 Capsule()
                                     .fill(selected ? crimson : Color.primary.opacity(0.22))
                                     .frame(width: selected ? 20 : 7, height: 7)
+                                    .frame(minWidth: 20, minHeight: 20)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("第 \(index + 1) 项，共 \(entries.count) 项推荐")

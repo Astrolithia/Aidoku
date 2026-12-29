@@ -746,12 +746,13 @@ struct ShioriBookSpineCrease: View {
     }
 }
 
-/// Editorial artwork-first hardcover book tile for the Shiori macOS Library.
+/// Editorial artwork-first hardcover book tile for the Shiori macOS Library and Browse views.
 struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
     let title: String
-    let tagText: String
-    let tagTone: ShioriMacPalette.SourceTone?
+    var tagText: String? = nil
+    var tagTone: ShioriMacPalette.SourceTone? = nil
     var tagHelp: String? = nil
+    var subtitleText: String? = nil
     var progressFraction: Double? = nil
     var isHovered: Bool = false
     @ViewBuilder let artwork: () -> Artwork
@@ -817,8 +818,16 @@ struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                ShioriMacGlassTag(text: tagText, tone: tagTone, size: .compact)
-                    .help(tagHelp ?? tagText)
+                if let tagText, !tagText.isEmpty {
+                    ShioriMacGlassTag(text: tagText, tone: tagTone, size: .compact)
+                        .help(tagHelp ?? tagText)
+                } else if let subtitleText, !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .padding(.horizontal, 2)
         }
