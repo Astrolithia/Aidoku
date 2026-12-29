@@ -33,9 +33,9 @@ struct MobileMangaDetailView: View {
     @State private var pendingLocation: String?
     @State private var primaryChapter: Chapter?
     @State private var collapsed = false
-    @State private var sortAscending = true
+    @AppStorage("shiori.mobile.detail.chapterSortAscending") private var sortAscending = true
     @State private var filter: Filter = .all
-    @State private var listLayout = ShioriTheme.isPad
+    @AppStorage("shiori.mobile.detail.chapterListLayout") private var listLayout = ShioriTheme.isPad
     @State private var isSelecting = false
     @State private var selection = Set<String>()
     @State private var showsCategorySheet = false

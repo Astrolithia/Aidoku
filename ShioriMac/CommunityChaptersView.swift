@@ -58,7 +58,7 @@ struct CommunityChaptersView: View {
     @State private var showsCover = false
     @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
     @State private var chapterFilter: ChapterFilter = .all
-    @State private var sortAscending = false
+    @AppStorage("shiori.mac.detail.chapterSortAscending") private var sortAscending = false
     @State private var pendingScrollTarget: String?
 
     init(loaded: LoadedCommunitySource, manga: AidokuMacRunner.Manga, onBack: @escaping () -> Void) {
