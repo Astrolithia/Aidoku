@@ -80,11 +80,23 @@ struct MobileImmersiveReader: View {
     @State private var currentPageImage: UIImage?
     @State private var savingPage = false
     @State private var photoAccessDenied = false
+    private enum DismissAxis {
+        case leftEdge
+        case pullDown
+    }
+
     @State private var showsTools = false
     @State private var hasInitializedTools = false
     @State private var showsOCRInspector = false
+    @State private var showsCompactOCRSheet = false
     @State private var spreadOCRCandidates: [MobileReaderOCRPageCandidate] = []
     @State private var visibleSpreadRange: ClosedRange<Int>?
+    @State private var isPagedZoomed = false
+    @State private var isScrubbingPages = false
+    @State private var lastScrubHapticPage = -1
+    @State private var dismissOffset: CGSize = .zero
+    @State private var dismissAxis: DismissAxis?
+    @State private var dismissThresholdHapticFired = false
     @State private var showsSettings = false
     @State private var showsChapterList = false
     @State private var showsVocabulary = false
@@ -125,68 +137,202 @@ struct MobileImmersiveReader: View {
         return []
     }
 
+    private var dismissProgress: CGFloat {
+        let horizontal = max(0, dismissOffset.width) / 220
+        let vertical = max(0, dismissOffset.height) / 240
+        return min(1, max(horizontal, vertical))
+    }
+
+    private func allowsLeftEdgeDismiss(for mode: ResolvedMode) -> Bool {
+        if isPagedZoomed { return false }
+        if horizontalSizeClass == .compact { return true }
+        switch mode {
+        case .webtoon, .novel, .loading: return true
+        case .paged: return false
+        }
+    }
+
+    private func allowsCanvasPullDownDismiss(for mode: ResolvedMode) -> Bool {
+        guard !isPagedZoomed else { return false }
+        switch mode {
+        case .paged, .loading:
+            return true
+        case .novel:
+            return novelPrefs.layout == .paged
+        case .webtoon:
+            return false
+        }
+    }
+
+    private var leftEdgeDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dismissAxis == nil {
+                    guard dx > 8, dx > abs(dy) * 1.15 else { return }
+                    dismissAxis = .leftEdge
+                    dismissThresholdHapticFired = false
+                }
+                guard dismissAxis == .leftEdge else { return }
+                let clampedX = max(0, dx)
+                dismissOffset = CGSize(width: clampedX, height: dy * 0.14)
+                if clampedX >= 92 && !dismissThresholdHapticFired {
+                    dismissThresholdHapticFired = true
+                    MobileHaptics.light()
+                } else if clampedX < 76 {
+                    dismissThresholdHapticFired = false
+                }
+            }
+            .onEnded { value in
+                guard dismissAxis == .leftEdge else { return }
+                let shouldClose = value.translation.width >= 92 || value.predictedEndTranslation.width >= 170
+                finishInteractiveDismiss(shouldClose: shouldClose, axis: .leftEdge)
+            }
+    }
+
+    private var pullDownDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dismissAxis == nil {
+                    guard dy > 18, dy > abs(dx) * 1.45 else { return }
+                    dismissAxis = .pullDown
+                    dismissThresholdHapticFired = false
+                }
+                guard dismissAxis == .pullDown else { return }
+                let clampedY = max(0, dy)
+                dismissOffset = CGSize(width: dx * 0.18, height: clampedY)
+                if clampedY >= 110 && !dismissThresholdHapticFired {
+                    dismissThresholdHapticFired = true
+                    MobileHaptics.light()
+                } else if clampedY < 90 {
+                    dismissThresholdHapticFired = false
+                }
+            }
+            .onEnded { value in
+                guard dismissAxis == .pullDown else { return }
+                let shouldClose = value.translation.height >= 110 || value.predictedEndTranslation.height >= 210
+                finishInteractiveDismiss(shouldClose: shouldClose, axis: .pullDown)
+            }
+    }
+
+    private func finishInteractiveDismiss(shouldClose: Bool, axis: DismissAxis) {
+        let alreadyFired = dismissThresholdHapticFired
+        dismissAxis = nil
+        dismissThresholdHapticFired = false
+        if shouldClose {
+            if !alreadyFired {
+                MobileHaptics.light()
+            }
+            withAnimation(.easeOut(duration: 0.16)) {
+                dismissOffset = axis == .leftEdge
+                    ? CGSize(width: 420, height: 0)
+                    : CGSize(width: 0, height: 480)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(140))
+                dismiss()
+            }
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                dismissOffset = .zero
+            }
+        }
+    }
+
+    private func autoHideToolsOnScroll() {
+        guard showsTools else { return }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            showsTools = false
+        }
+    }
+
     var body: some View {
         let mode = resolvedMode()
+        let dragProgress = dismissProgress
 
         ZStack {
-            readerBackground(for: mode)
+            Color.black
+                .opacity(max(0.2, 1 - dragProgress * 0.72))
                 .ignoresSafeArea()
 
-            readerContent(for: mode)
-                .id(activeChapter.key)
-                .padding(.trailing, showsInspectorPane ? 324 : 0)
-                .animation(.snappy(duration: 0.24), value: showsInspectorPane)
+            ZStack {
+                readerBackground(for: mode)
+                    .ignoresSafeArea()
 
-            if showsInspectorPane {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    MobileReaderOCRInspector(
-                        pages: effectiveOCRCandidates,
-                        sourceContext: CommunityPageOCRSourceContext(
-                            sourceID: activeOrigin.sourceID,
-                            mangaKey: manga.key,
-                            workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
-                            chapterTitle: activeChapter.communityDisplayTitle,
-                            isPrivate: policy.isPrivate
-                        ),
-                        onOpenVocabulary: { showsVocabulary = true },
-                        onClose: {
-                            withAnimation(.snappy(duration: 0.24)) {
-                                showsOCRInspector = false
+                readerContent(for: mode)
+                    .id(activeChapter.key)
+                    .padding(.trailing, showsInspectorPane ? 324 : 0)
+                    .animation(.snappy(duration: 0.24), value: showsInspectorPane)
+                    .simultaneousGesture(pullDownDismissGesture, including: allowsCanvasPullDownDismiss(for: mode) ? .all : .subviews)
+
+                if allowsLeftEdgeDismiss(for: mode) {
+                    HStack(spacing: 0) {
+                        Color.clear
+                            .frame(width: 24)
+                            .contentShape(Rectangle())
+                            .gesture(leftEdgeDismissGesture)
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea()
+                }
+
+                if showsInspectorPane {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        MobileReaderOCRInspector(
+                            pages: effectiveOCRCandidates,
+                            sourceContext: CommunityPageOCRSourceContext(
+                                sourceID: activeOrigin.sourceID,
+                                mangaKey: manga.key,
+                                workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
+                                chapterTitle: activeChapter.communityDisplayTitle,
+                                isPrivate: policy.isPrivate
+                            ),
+                            onOpenVocabulary: { showsVocabulary = true },
+                            onClose: {
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    showsOCRInspector = false
+                                }
                             }
-                        }
-                    )
-                    .padding(.top, showsTools ? 66 : 16)
-                    .padding(.bottom, 16)
-                    .padding(.trailing, 14)
+                        )
+                        .padding(.top, showsTools ? 66 : 16)
+                        .padding(.bottom, 16)
+                        .padding(.trailing, 14)
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
 
-            if showsTools {
-                if isPadCinemaChrome {
-                    padChromeOverlay(for: mode)
-                        .transition(.opacity)
-                } else {
-                    chromeOverlay(for: mode)
-                        .transition(.opacity)
+                if showsTools {
+                    if isPadCinemaChrome {
+                        padChromeOverlay(for: mode)
+                            .transition(.opacity)
+                    } else {
+                        chromeOverlay(for: mode)
+                            .transition(.opacity)
+                    }
                 }
-            }
 
-            if let edgeNotice {
-                VStack {
-                    Spacer()
-                    Text(edgeNotice)
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .glassEffect(.regular, in: Capsule())
-                        .padding(.bottom, showsTools ? 100 : 32)
+                if let edgeNotice {
+                    VStack {
+                        Spacer()
+                        Text(edgeNotice)
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .glassEffect(.regular, in: Capsule())
+                            .padding(.bottom, showsTools ? 100 : 32)
+                    }
+                    .padding(.trailing, showsInspectorPane ? 324 : 0)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
-                .padding(.trailing, showsInspectorPane ? 324 : 0)
-                .allowsHitTesting(false)
-                .transition(.opacity)
             }
+            .clipShape(RoundedRectangle(cornerRadius: dragProgress > 0.01 ? 28 : 0, style: .continuous))
+            .scaleEffect(1 - dragProgress * 0.06)
+            .offset(dismissOffset)
         }
         .modifier(CommunityReadingTime(
             sourceID: activeOrigin.sourceID, mangaKey: manga.key,
@@ -269,6 +415,28 @@ struct MobileImmersiveReader: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showsCompactOCRSheet) {
+            MobileReaderOCRInspector(
+                pages: effectiveOCRCandidates,
+                sourceContext: CommunityPageOCRSourceContext(
+                    sourceID: activeOrigin.sourceID,
+                    mangaKey: manga.key,
+                    workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
+                    chapterTitle: activeChapter.communityDisplayTitle,
+                    isPrivate: policy.isPrivate
+                ),
+                isEmbeddedInSheet: true,
+                onOpenVocabulary: {
+                    showsCompactOCRSheet = false
+                    showsVocabulary = true
+                },
+                onClose: {
+                    showsCompactOCRSheet = false
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     @ViewBuilder
@@ -314,6 +482,7 @@ struct MobileImmersiveReader: View {
                         initialOffsetOverride: localInitialTextOffset,
                         onTextOffsetChange: localOffsetWriter,
                         onToggleTools: toggleTools,
+                        onReadingScrollStart: autoHideToolsOnScroll,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最新一章") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一章") }
                     )
@@ -332,6 +501,7 @@ struct MobileImmersiveReader: View {
                         onSaveImage: savePageImage,
                         onCurrentImageChange: { currentPageImage = $0 },
                         onToggleTools: toggleTools,
+                        onReadingScrollStart: autoHideToolsOnScroll,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") }
                     )
                 }
@@ -357,6 +527,7 @@ struct MobileImmersiveReader: View {
                         onCurrentImageChange: { currentPageImage = $0 },
                         onSpreadPagesChange: { spreadOCRCandidates = $0 },
                         onVisibleSpreadChange: { visibleSpreadRange = $0 },
+                        onZoomStateChange: { isPagedZoomed = $0 },
                         onToggleTools: toggleTools,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一话") }
@@ -817,8 +988,22 @@ struct MobileImmersiveReader: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
+            .highPriorityGesture(pullDownDismissGesture)
 
             Spacer()
+
+            if isScrubbingPages && novelText == nil && totalPages > 1 {
+                let pageNum = min(currentIndex + 1, totalPages)
+                let percent = Int((Double(pageNum) / Double(totalPages) * 100).rounded())
+                Text("第 \(pageNum) / \(totalPages) 页 · \(percent)%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .padding(.bottom, 8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
 
             VStack(spacing: 8) {
                 if novelText == nil && totalPages > 1 {
@@ -830,11 +1015,30 @@ struct MobileImmersiveReader: View {
                         Slider(
                             value: Binding(
                                 get: { Double(currentIndex) },
-                                set: { currentIndex = Int($0.rounded()) }
+                                set: { newVal in
+                                    let next = Int(newVal.rounded())
+                                    if next != currentIndex {
+                                        currentIndex = next
+                                        if isScrubbingPages && next != lastScrubHapticPage {
+                                            lastScrubHapticPage = next
+                                            MobileHaptics.selection()
+                                        }
+                                    }
+                                }
                             ),
                             in: 0...Double(max(totalPages - 1, 1)),
-                            step: 1
+                            step: 1,
+                            onEditingChanged: { editing in
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    isScrubbingPages = editing
+                                }
+                                if editing {
+                                    lastScrubHapticPage = currentIndex
+                                    MobileHaptics.light()
+                                }
+                            }
                         )
+                        .tint(.primary)
 
                         Text("\(totalPages)")
                             .font(.caption.monospacedDigit())
@@ -853,6 +1057,28 @@ struct MobileImmersiveReader: View {
                     .disabled(previousChapter == nil)
 
                     Spacer()
+
+                    if novelText == nil && currentPageImage != nil {
+                        Button {
+                            MobileHaptics.light()
+                            showsCompactOCRSheet = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "text.viewfinder")
+                                    .font(.caption.weight(.semibold))
+                                Text("查词")
+                                    .font(.footnote.weight(.semibold))
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 13)
+                            .frame(height: 34)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("页面识别与查词")
+
+                        Spacer()
+                    }
 
                     Button {
                         switchChapter(nextChapter, emptyNotice: "已经是最后一话")
@@ -1015,8 +1241,10 @@ struct MobileImmersiveReader: View {
                     try await PHPhotoLibrary.shared().performChanges {
                         PHAssetChangeRequest.creationRequestForAsset(from: image)
                     }
+                    MobileHaptics.success()
                     showEdgeNotice("第 \(index + 1) 页已保存到照片")
                 } catch {
+                    MobileHaptics.warning()
                     showEdgeNotice("保存图片失败，请稍后重试")
                 }
             case .denied:
@@ -1030,21 +1258,31 @@ struct MobileImmersiveReader: View {
     private func rotateCurrentPage() {
         let next = (rotations[currentIndex] ?? .original).turnedClockwise
         rotations[currentIndex] = next == .original ? nil : next
+        MobileHaptics.light()
         let progress = CommunityChapterProgress(sourceID: activeOrigin.sourceID, mangaKey: manga.key, chapterKey: activeChapter.key)
         policy.record { progress.savePageRotation(next, at: currentIndex) }
     }
 
     private func switchChapter(_ target: AidokuMacRunner.Chapter?, emptyNotice: String?) {
         guard let target else {
-            if let emptyNotice { showEdgeNotice(emptyNotice) }
+            if let emptyNotice {
+                MobileHaptics.warning()
+                showEdgeNotice(emptyNotice)
+            }
             return
         }
         guard target.key != activeChapter.key else { return }
         guard let nextOrigin = originForChapter(target) else {
+            MobileHaptics.warning()
             showEdgeNotice("该章节没有可用的离线副本，且图源未打开。")
             return
         }
-        guard !target.locked else { showEdgeNotice("该章节已锁定"); return }
+        guard !target.locked else {
+            MobileHaptics.warning()
+            showEdgeNotice("该章节已锁定")
+            return
+        }
+        MobileHaptics.light()
         isLoadingChapter = true
         preloader.enterChapter(target.key)
         currentPageImage = nil

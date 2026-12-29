@@ -925,6 +925,7 @@ struct MobileMangaDetailView: View {
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     Button {
+                        MobileHaptics.light()
                         readingChapter = primary
                     } label: {
                         HStack(spacing: 7) {
@@ -1371,11 +1372,13 @@ struct MobileMangaDetailView: View {
         do {
             if isSaved {
                 try library.remove(workID)
+                MobileHaptics.light()
             } else if let loadedSource {
                 try library.add(.init(source: loadedSource.source, manga: manga))
                 if !chapters.isEmpty {
                     libraryUpdates.recordCatalogue(chapters, for: workID)
                 }
+                MobileHaptics.success()
             } else {
                 errorMessage = "请先安装该图源后再加入书库。"
             }

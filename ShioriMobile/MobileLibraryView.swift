@@ -27,6 +27,7 @@ struct MobileLibraryView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(MobileTabCoordinator.self) private var tabCoordinator
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
@@ -371,6 +372,7 @@ struct MobileLibraryView: View {
                         title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)",
                         isSelected: smartScope == .all
                     ) {
+                        MobileHaptics.selection()
                         withAnimation(.snappy(duration: 0.2)) { smartScope = .all }
                     }
 
@@ -380,6 +382,7 @@ struct MobileLibraryView: View {
                             isSelected: smartScope == .updates,
                             style: .alertDot
                         ) {
+                            MobileHaptics.selection()
                             withAnimation(.snappy(duration: 0.2)) { smartScope = .updates }
                         }
                     }
@@ -388,6 +391,7 @@ struct MobileLibraryView: View {
                         title: localShelf.entries.isEmpty ? "本地书架" : "本地 \(localShelf.entries.count)",
                         isSelected: smartScope == .local
                     ) {
+                        MobileHaptics.selection()
                         withAnimation(.snappy(duration: 0.2)) { smartScope = .local }
                     }
 
@@ -395,6 +399,7 @@ struct MobileLibraryView: View {
                         title: "历史",
                         isSelected: smartScope == .history
                     ) {
+                        MobileHaptics.selection()
                         withAnimation(.snappy(duration: 0.2)) { smartScope = .history }
                     }
 
@@ -403,6 +408,7 @@ struct MobileLibraryView: View {
                             title: category.name,
                             isSelected: smartScope == .category(category.id)
                         ) {
+                            MobileHaptics.selection()
                             withAnimation(.snappy(duration: 0.2)) { smartScope = .category(category.id) }
                         }
                     }
@@ -439,9 +445,14 @@ struct MobileLibraryView: View {
                     : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 12)
                 let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 18
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if showsContinueStage {
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("shiori-library-top")
+
+                            if showsContinueStage {
                             continueReadingStage(
                                 items: continueReadingItems,
                                 unreadCounts: unreadCounts,
@@ -524,10 +535,16 @@ struct MobileLibraryView: View {
                         .padding(.bottom, 32)
                     }
                 }
-                .ignoresSafeArea(.container, edges: showsContinueStage ? .top : [])
-                .refreshable {
-                    guard libraryUpdates.canRefresh else { return }
-                    await libraryUpdates.refresh(library)
+                    .ignoresSafeArea(.container, edges: showsContinueStage ? .top : [])
+                    .refreshable {
+                        guard libraryUpdates.canRefresh else { return }
+                        await libraryUpdates.refresh(library)
+                    }
+                    .onChange(of: tabCoordinator.scrollToTopRevision[.library]) { _, _ in
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            scrollProxy.scrollTo("shiori-library-top", anchor: .top)
+                        }
+                    }
                 }
             }
         }
@@ -558,6 +575,7 @@ struct MobileLibraryView: View {
             resumingWorkID: resumingWorkID,
             onResume: { item in
                 guard resumingWorkID == nil else { return }
+                MobileHaptics.light()
                 Task { await quickRead(item.entry, latestHistory: item.history) }
             },
             contextMenu: { item in

@@ -36,8 +36,10 @@ struct MobileGlobalSearchView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(CommunityGlobalSearchNavigation.self) private var navigation
+    @Environment(MobileTabCoordinator.self) private var tabCoordinator
     @EnvironmentObject private var library: CommunityLibrary
 
+    @AppStorage("shiori.mobile.recentSearches") private var recentSearchesRaw = ""
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
     @State private var selectedSourceFilterID: String?
@@ -81,9 +83,13 @@ struct MobileGlobalSearchView: View {
         .onChange(of: navigation.pending, initial: true) { _, pending in
             guard let pending, navigation.take(pending) else { return }
             searchText = pending.query
+            recordRecentSearch(pending.query)
             selectedSourceFilterID = nil
             dismissKeyboard()
             activeRequest = pending
+        }
+        .onChange(of: tabCoordinator.searchFocusRevision) { _, _ in
+            focusSearchField()
         }
         .task(id: activeRequest?.id) {
             guard let request = activeRequest else { return }
@@ -123,6 +129,7 @@ struct MobileGlobalSearchView: View {
                         title: "全部结果 \(totalHits)",
                         isSelected: selectedSourceFilterID == nil
                     ) {
+                        MobileHaptics.selection()
                         withAnimation(.snappy(duration: 0.2)) {
                             selectedSourceFilterID = nil
                         }
@@ -139,6 +146,7 @@ struct MobileGlobalSearchView: View {
                             isSelected: selectedSourceFilterID == group.id,
                             style: .pastel(tone)
                         ) {
+                            MobileHaptics.selection()
                             withAnimation(.snappy(duration: 0.2)) {
                                 selectedSourceFilterID = (selectedSourceFilterID == group.id) ? nil : group.id
                             }
@@ -171,12 +179,90 @@ struct MobileGlobalSearchView: View {
         }
     }
 
+    private var recentSearches: [String] {
+        recentSearchesRaw
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map(String.init)
+    }
+
+    private func recordRecentSearch(_ term: String) {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var list = recentSearches.filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+        list.insert(trimmed, at: 0)
+        recentSearchesRaw = list.prefix(10).joined(separator: "\n")
+    }
+
+    private func focusSearchField() {
+        isSearchFocused = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            isSearchFocused = true
+        }
+    }
+
     private var idlePromptView: some View {
-        ContentUnavailableView(
-            "跨图源并发搜索",
-            systemImage: "magnifyingglass",
-            description: Text("输入作品名、作者或标签，并发检索所有已启用图源。")
-        )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if !recentSearches.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("最近搜索")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("清空") {
+                                MobileHaptics.light()
+                                recentSearchesRaw = ""
+                            }
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            GlassEffectContainer(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    ForEach(recentSearches, id: \.self) { term in
+                                        Button {
+                                            MobileHaptics.light()
+                                            searchText = term
+                                            submitCurrentQuery()
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: "clock.arrow.circlepath")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                Text(term)
+                                                    .font(.footnote.weight(.medium))
+                                                    .lineLimit(1)
+                                            }
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 34)
+                                            .glassEffect(.regular.interactive(), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                }
+
+                ContentUnavailableView(
+                    "跨图源并发搜索",
+                    systemImage: "magnifyingglass",
+                    description: Text("输入作品名、作者或标签，并发检索所有已启用图源；双击右下角搜索键可快速拉起键盘。")
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    focusSearchField()
+                }
+                .padding(.top, recentSearches.isEmpty ? 72 : 24)
+            }
+        }
     }
 
     private var resultsGridBody: some View {
@@ -432,6 +518,7 @@ struct MobileGlobalSearchView: View {
     private func submitCurrentQuery() {
         dismissKeyboard()
         if let request = CommunityGlobalSearchRequest(searchText) {
+            recordRecentSearch(request.query)
             selectedSourceFilterID = nil
             activeRequest = request
         }

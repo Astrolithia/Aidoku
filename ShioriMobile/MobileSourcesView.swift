@@ -13,6 +13,7 @@ struct MobileSourcesView: View {
     @State private var readingServer: ReadingServer?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(MobileTabCoordinator.self) private var tabCoordinator
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var filter: BrowseFilter = .all
@@ -336,26 +337,37 @@ struct MobileSourcesView: View {
         let discoveryCatalog = filteredDiscoveryCatalog()
         let hasKeyword = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if filter == .updates {
-                    updatesOnlySection(matchingInstalled)
-                } else {
-                    if !matchingInstalled.isEmpty {
-                        installedBentoSection(matchingInstalled)
-                    } else if installed.isEmpty && !hasKeyword && filter == .all {
-                        emptyInstalledPromptCard
-                    }
+        return ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Color.clear
+                        .frame(height: 0)
+                        .id("shiori-browse-top")
 
-                    catalogDiscoverySection(entries: discoveryCatalog, hasKeyword: hasKeyword)
+                    if filter == .updates {
+                        updatesOnlySection(matchingInstalled)
+                    } else {
+                        if !matchingInstalled.isEmpty {
+                            installedBentoSection(matchingInstalled)
+                        } else if installed.isEmpty && !hasKeyword && filter == .all {
+                            emptyInstalledPromptCard
+                        }
+
+                        catalogDiscoverySection(entries: discoveryCatalog, hasKeyword: hasKeyword)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 24)
+            }
+            .refreshable {
+                await refreshAll()
+            }
+            .onChange(of: tabCoordinator.scrollToTopRevision[.browse]) { _, _ in
+                withAnimation(.easeOut(duration: 0.25)) {
+                    scrollProxy.scrollTo("shiori-browse-top", anchor: .top)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
-        }
-        .refreshable {
-            await refreshAll()
         }
     }
 

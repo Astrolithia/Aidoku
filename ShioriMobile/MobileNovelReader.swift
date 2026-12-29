@@ -18,6 +18,7 @@ struct MobileNovelReader: View {
     var initialOffsetOverride: Int? = nil
     var onTextOffsetChange: ((Int) -> Void)? = nil
     let onToggleTools: () -> Void
+    var onReadingScrollStart: (() -> Void)? = nil
     let onNextChapter: () -> Void
     let onPreviousChapter: () -> Void
 
@@ -87,7 +88,8 @@ struct MobileNovelReader: View {
                                 recordNovelPosition(offset, reachedEnd: reachedEnd)
                             }
                         },
-                        onToggleTools: onToggleTools
+                        onToggleTools: onToggleTools,
+                        onReadingScrollStart: onReadingScrollStart
                     )
                 }
                 .ignoresSafeArea(edges: .bottom)
@@ -539,9 +541,10 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
     let initialUTF16Offset: Int
     let onProgress: (Int, Bool) -> Void
     let onToggleTools: () -> Void
+    var onReadingScrollStart: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onProgress: onProgress, onToggleTools: onToggleTools)
+        Coordinator(onProgress: onProgress, onToggleTools: onToggleTools, onReadingScrollStart: onReadingScrollStart)
     }
 
     func makeUIView(context: Context) -> UITextView {
@@ -568,6 +571,7 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.onProgress = onProgress
         context.coordinator.onToggleTools = onToggleTools
+        context.coordinator.onReadingScrollStart = onReadingScrollStart
         view.backgroundColor = paperColor
         let targetInset = UIEdgeInsets(top: 24, left: horizontalPadding, bottom: 72, right: horizontalPadding)
         if view.textContainerInset != targetInset || view.attributedText != attributedText {
@@ -586,12 +590,18 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var onProgress: (Int, Bool) -> Void
         var onToggleTools: () -> Void
+        var onReadingScrollStart: (() -> Void)?
         var chapterKey = ""
         var hasRestoredOffset = false
 
-        init(onProgress: @escaping (Int, Bool) -> Void, onToggleTools: @escaping () -> Void) {
+        init(
+            onProgress: @escaping (Int, Bool) -> Void,
+            onToggleTools: @escaping () -> Void,
+            onReadingScrollStart: (() -> Void)? = nil
+        ) {
             self.onProgress = onProgress
             self.onToggleTools = onToggleTools
+            self.onReadingScrollStart = onReadingScrollStart
         }
 
         func applyInitialOffset(_ offset: Int, in textView: UITextView) {
@@ -620,6 +630,10 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
             let point = CGPoint(x: textView.textContainerInset.left + 8, y: max(0, textView.contentOffset.y + 12))
             guard let position = textView.closestPosition(to: point) else { return 0 }
             return textView.offset(from: textView.beginningOfDocument, to: position)
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            onReadingScrollStart?()
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

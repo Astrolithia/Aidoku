@@ -14,6 +14,7 @@ struct MobileWebtoonReader: View {
     let onSaveImage: (UIImage, Int) -> Void
     let onCurrentImageChange: (UIImage?) -> Void
     let onToggleTools: () -> Void
+    var onReadingScrollStart: (() -> Void)? = nil
     let onNextChapter: () -> Void
 
     private var prefs = CommunityWebtoonPreferences()
@@ -108,6 +109,7 @@ struct MobileWebtoonReader: View {
                     isUserDragging = newPhase == .interacting
                     if newPhase == .interacting {
                         isAutoScrolling = false
+                        onReadingScrollStart?()
                     }
                 }
                 .simultaneousGesture(

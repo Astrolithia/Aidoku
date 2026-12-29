@@ -84,6 +84,7 @@ struct MobileMangaPagedReader: View {
     let onCurrentImageChange: (UIImage?) -> Void
     var onSpreadPagesChange: (([MobileReaderOCRPageCandidate]) -> Void)? = nil
     var onVisibleSpreadChange: ((ClosedRange<Int>) -> Void)? = nil
+    var onZoomStateChange: ((Bool) -> Void)? = nil
     let onToggleTools: () -> Void
     let onNextChapter: () -> Void
     let onPreviousChapter: () -> Void
@@ -210,6 +211,9 @@ struct MobileMangaPagedReader: View {
                 onVisibleSpreadChange?(nextSpread)
                 publishSpreadOCRPages(for: nextSpread)
                 updatePreload(for: nextSpread)
+            }
+            .onChange(of: isZoomed, initial: true) { _, zoomed in
+                onZoomStateChange?(zoomed)
             }
             .onAppear {
                 onVisibleSpreadChange?(spread)

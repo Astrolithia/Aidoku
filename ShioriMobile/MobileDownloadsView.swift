@@ -12,6 +12,7 @@ struct MobileDownloadsView: View {
     var isPushedFromSettings: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(MobileTabCoordinator.self) private var tabCoordinator
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var history: CommunityReadingHistory
 
@@ -148,38 +149,52 @@ struct MobileDownloadsView: View {
             }
             .padding(.vertical, 4)
 
-            List {
-                errorBanners
-                if hasQueueActivity { queueSection }
-                if filter != .queue {
-                    Section {
-                        if works.isEmpty {
-                            ContentUnavailableView(
-                                downloads.entries.isEmpty ? "暂无离线章节" : "未找到匹配的下载",
-                                systemImage: "arrow.down.circle",
-                                description: Text(downloads.entries.isEmpty ? "在漫画详情页下载章节后，即可在这里离线阅读。" : "试试其他关键词或切换上方筛选。")
-                            )
-                        } else {
-                            ForEach(works) { work in
-                                workRow(work, readDates: readDates[work.id] ?? [:])
+            ScrollViewReader { scrollProxy in
+                List {
+                    Color.clear
+                        .frame(height: 0)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .id("shiori-downloads-top")
+                    errorBanners
+                    if hasQueueActivity { queueSection }
+                    if filter != .queue {
+                        Section {
+                            if works.isEmpty {
+                                ContentUnavailableView(
+                                    downloads.entries.isEmpty ? "暂无离线章节" : "未找到匹配的下载",
+                                    systemImage: "arrow.down.circle",
+                                    description: Text(downloads.entries.isEmpty ? "在漫画详情页下载章节后，即可在这里离线阅读。" : "试试其他关键词或切换上方筛选。")
+                                )
+                            } else {
+                                ForEach(works) { work in
+                                    workRow(work, readDates: readDates[work.id] ?? [:])
+                                }
                             }
-                        }
-                    } header: {
-                        HStack {
-                            Text(filter == .unread ? "未读章节" : filter == .cleanable ? "可清理已读" : "已下载")
-                            Spacer()
-                            Text("共 \(downloads.entries.count) 话 · \(compactSizeLabel(totalSize))")
-                                .monospacedDigit()
-                        }
-                    } footer: {
-                        if cleanableCount > 0 {
-                            Text("已读可清理 \(cleanableCount) 话 · 约 \(compactSizeLabel(cleanableSize))")
+                        } header: {
+                            HStack {
+                                Text(filter == .unread ? "未读章节" : filter == .cleanable ? "可清理已读" : "已下载")
+                                Spacer()
+                                Text("共 \(downloads.entries.count) 话 · \(compactSizeLabel(totalSize))")
+                                    .monospacedDigit()
+                            }
+                        } footer: {
+                            if cleanableCount > 0 {
+                                Text("已读可清理 \(cleanableCount) 话 · 约 \(compactSizeLabel(cleanableSize))")
+                            }
                         }
                     }
                 }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .onChange(of: tabCoordinator.scrollToTopRevision[.downloads]) { _, _ in
+                    guard !isPushedFromSettings else { return }
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        scrollProxy.scrollTo("shiori-downloads-top", anchor: .top)
+                    }
+                }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
         }
         .background(ShioriTheme.canvas)
         .navigationTitle(isPushedFromSettings ? "离线与清理" : "下载")

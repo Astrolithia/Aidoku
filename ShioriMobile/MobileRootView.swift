@@ -52,10 +52,27 @@ struct MobileRootView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @State private var selection = RootSelection.main(.library)
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
+    @State private var tabCoordinator = MobileTabCoordinator()
+
+    private var selectionBinding: Binding<RootSelection> {
+        Binding(
+            get: { selection },
+            set: { next in
+                if next == selection {
+                    if case .main(let destination) = next {
+                        tabCoordinator.handleReselect(of: destination)
+                    }
+                } else {
+                    selection = next
+                    MobileHaptics.selection()
+                }
+            }
+        )
+    }
 
     var body: some View {
         GeometryReader { window in
-            TabView(selection: $selection) {
+            TabView(selection: selectionBinding) {
                 ForEach(Destination.allCases.filter { $0 != .search }, id: \.self) { destination in
                     Tab(destination.title, systemImage: destination.icon, value: RootSelection.main(destination)) {
                         destinationView(for: destination)
@@ -100,7 +117,7 @@ struct MobileRootView: View {
                     .hidden(horizontalSizeClass == .compact && !selection.isCategory)
                 }
 
-                Tab(Destination.search.title, systemImage: Destination.search.icon, value: RootSelection.main(.search), role: .search) {
+                Tab(value: RootSelection.main(.search), role: .search) {
                     destinationView(for: .search)
                 }
             }
@@ -119,6 +136,7 @@ struct MobileRootView: View {
             }
         }
         .environment(globalSearchNavigation)
+        .environment(tabCoordinator)
         .onChange(of: globalSearchNavigation.pending?.id) { _, id in
             guard id != nil else { return }
             selection = .main(.search)
@@ -127,27 +145,37 @@ struct MobileRootView: View {
 
     @ViewBuilder
     private func destinationView(for destination: Destination) -> some View {
-        switch destination {
-        case .library:
-            NavigationStack {
-                MobileLibraryView()
+        Group {
+            switch destination {
+            case .library:
+                NavigationStack {
+                    MobileLibraryView()
+                }
+            case .browse:
+                NavigationStack {
+                    MobileSourcesView()
+                }
+            case .downloads:
+                NavigationStack {
+                    MobileDownloadsView()
+                }
+            case .search:
+                NavigationStack {
+                    MobileGlobalSearchView()
+                }
+            case .settings:
+                NavigationStack {
+                    MobileSettingsView()
+                }
             }
-        case .browse:
-            NavigationStack {
-                MobileSourcesView()
+        }
+        .background {
+            MobileTabBarReselectObserver {
+                if case .main(let current) = selection {
+                    tabCoordinator.handleReselect(of: current)
+                }
             }
-        case .downloads:
-            NavigationStack {
-                MobileDownloadsView()
-            }
-        case .search:
-            NavigationStack {
-                MobileGlobalSearchView()
-            }
-        case .settings:
-            NavigationStack {
-                MobileSettingsView()
-            }
+            .frame(width: 0, height: 0)
         }
     }
 }

@@ -31,6 +31,7 @@ struct MobileReaderOCRPageCandidate: Identifiable, Equatable {
 struct MobileReaderOCRInspector: View {
     let pages: [MobileReaderOCRPageCandidate]
     let sourceContext: CommunityPageOCRSourceContext
+    var isEmbeddedInSheet: Bool = false
     let onOpenVocabulary: () -> Void
     let onClose: () -> Void
 
@@ -126,11 +127,14 @@ struct MobileReaderOCRInspector: View {
             .scrollIndicators(.hidden)
         }
         .padding(16)
-        .frame(width: 304)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .frame(width: isEmbeddedInSheet ? nil : 304)
+        .frame(maxWidth: isEmbeddedInSheet ? .infinity : nil, maxHeight: .infinity, alignment: .topLeading)
 
         Group {
-            if reduceTransparency {
+            if isEmbeddedInSheet {
+                panel
+                    .background(ShioriTheme.canvas)
+            } else if reduceTransparency {
                 panel
                     .background(ShioriTheme.card, in: shape)
                     .overlay {
@@ -169,6 +173,7 @@ struct MobileReaderOCRInspector: View {
                 initialDraft: item.draft,
                 isPrivateOrigin: sourceContext.isPrivate
             ) { saved in
+                MobileHaptics.success()
                 savedBanner = saved.kind == .vocabulary ? "已存入生词本" : "已保存阅读笔记"
             }
         }
@@ -268,6 +273,7 @@ struct MobileReaderOCRInspector: View {
                 if !recognizedText.isEmpty {
                     Button {
                         UIPasteboard.general.string = activeTerm.isEmpty ? recognizedText : activeTerm
+                        MobileHaptics.light()
                         copied = true
                     } label: {
                         Text(copied ? "已复制" : "复制")
