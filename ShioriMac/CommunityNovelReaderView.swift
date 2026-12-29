@@ -193,14 +193,22 @@ private struct CommunityNovelPagedView: View {
                   arrowActivationBlockedUntil.map({ $0 <= .now }) ?? true else { return }
             turn(by: delta)
         } label: {
-            Label(title, systemImage: symbol)
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.medium))
-                .frame(width: 30, height: 42)
-                .contentShape(Rectangle())
+            Group {
+                if showsTools && available {
+                    Label(title, systemImage: symbol)
+                        .labelStyle(.iconOnly)
+                        .shioriMacGlassCircle(size: ShioriMacGlass.controlHeight)
+                } else {
+                    Label(title, systemImage: symbol)
+                        .labelStyle(.iconOnly)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color(nsColor: theme.inkColor).opacity(available ? 0.52 : 0.16))
+                        .frame(width: 32, height: 42)
+                        .contentShape(Rectangle())
+                }
+            }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color(nsColor: theme.inkColor).opacity(available ? 0.85 : 0.22))
         .disabled(!available)
         .help(title)
     }

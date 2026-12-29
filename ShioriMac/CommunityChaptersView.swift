@@ -842,11 +842,18 @@ struct CommunityChaptersView: View {
         case .ready:
             EmptyView()
         case .noReadableChapters:
-            Text("图源当前没有返回可在线打开的章节。")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(
+                    libraryEntry.sourceID == CommunityTokenLogin.copy.rawValue
+                        ? "图源当前没有返回可在线打开的章节（可能是当前网络节点触发了站点限流，切换节点或稍后可重试）。"
+                        : "图源当前没有返回可在线打开的章节。"
+                )
                 .font(ShioriMacGlass.controlFont(weight: .regular))
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 32)
+                retryButton
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .retry(let message):
             VStack(alignment: .leading, spacing: 10) {
                 Text(message)

@@ -136,8 +136,14 @@ final class CommunityLibraryUpdates: ObservableObject {
     /// Opening a saved title already fetches a catalogue. Remember it without setting the new-chapter baseline.
     func recordCatalogue(_ chapters: [AidokuMacRunner.Chapter], for id: CommunityLibraryEntry.ID) {
         guard !loadFailed else { return }
+        let keys = Self.readableKeys(chapters)
+        // Transient upstream throttling (e.g. CopyManga returning an empty chapter list) must not wipe a known non-empty catalogue.
+        if keys.isEmpty, let existing = snapshots[id]?.readable, !existing.isEmpty {
+            catalogueTimes[id] = .now
+            return
+        }
         var snapshot = snapshots[id] ?? Snapshot(sourceID: id.sourceID, mangaKey: id.mangaKey)
-        snapshot.replaceCatalogue(with: Self.readableKeys(chapters))
+        snapshot.replaceCatalogue(with: keys)
         do {
             if snapshots[id] != snapshot {
                 var updated = snapshots
@@ -316,15 +322,20 @@ final class CommunityLibraryUpdates: ObservableObject {
         for observation in observations {
             let id = observation.entry.id
             var snapshot = updated[id] ?? Snapshot(sourceID: id.sourceID, mangaKey: id.mangaKey)
+            let preservesExistingCatalogue = observation.keys.isEmpty && (snapshot.readable?.isEmpty == false)
             if purpose.checksNewChapters {
-                let change = snapshot.updateBadgeBaseline(with: observation.keys)
-                checked.append(.init(work: id, change: change))
-                if case .checked(let keys) = change, !keys.isEmpty {
-                    newChapters[id] = observation.possibleNewChapters.filter { keys.contains($0.key) }
+                if preservesExistingCatalogue {
+                    checked.append(.init(work: id, change: .checked(newKeys: [])))
+                } else {
+                    let change = snapshot.updateBadgeBaseline(with: observation.keys)
+                    checked.append(.init(work: id, change: change))
+                    if case .checked(let keys) = change, !keys.isEmpty {
+                        newChapters[id] = observation.possibleNewChapters.filter { keys.contains($0.key) }
+                    }
                 }
             }
             // A detail opened during a long refresh might already have supplied a newer catalogue.
-            if times[id].map({ $0 <= observation.observedAt }) ?? true {
+            if !preservesExistingCatalogue, times[id].map({ $0 <= observation.observedAt }) ?? true {
                 snapshot.replaceCatalogue(with: observation.keys)
                 times[id] = observation.observedAt
             }

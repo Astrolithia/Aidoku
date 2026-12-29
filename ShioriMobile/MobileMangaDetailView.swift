@@ -23,6 +23,8 @@ struct MobileMangaDetailView: View {
     private typealias Chapter = AidokuMacRunner.Chapter
     private enum Filter: String, CaseIterable { case all = "全部", unread = "未读", offline = "已下载" }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -78,21 +80,21 @@ struct MobileMangaDetailView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             hero(primary)
-                            VStack(spacing: 12) {
+                            VStack(spacing: 14) {
                                 if hasSynopsisOrTags {
                                     synopsisAndTagsView
                                         .padding(16)
-                                        .shioriCardTray(cornerRadius: 20)
+                                        .shioriCardTray(cornerRadius: 18)
                                 }
                                 detailNotices
                                 catalogue(primary: primary, proxy: proxy)
                             }
-                            .padding(14)
-                            .padding(.bottom, 88)
-                            .background(ShioriTheme.canvas, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26))
-                            .padding(.top, -26)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .padding(.bottom, 92)
                         }
                     }
+                    .ignoresSafeArea(.container, edges: .top)
                     .background(ShioriTheme.canvas)
                     .overlay(alignment: .bottom) {
                         if collapsed, !isSelecting, let primary {
@@ -108,7 +110,6 @@ struct MobileMangaDetailView: View {
                 .toolbar(.visible, for: .navigationBar)
                 .toolbar(.hidden, for: .tabBar)
                 .toolbarBackground(collapsed ? .automatic : .hidden, for: .navigationBar)
-                .toolbarColorScheme(collapsed ? nil : .dark, for: .navigationBar)
                 .toolbar { detailToolbar }
             }
         }
@@ -219,10 +220,18 @@ struct MobileMangaDetailView: View {
                             Text(isLoading ? "加载中…" : "暂无可读章节")
                         }
                     }
-                    .font(.headline).lineLimit(2).frame(maxWidth: .infinity)
+                    .font(.headline)
+                    .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(
+                        Capsule().fill(colorScheme == .dark ? Color.white : Color(red: 0.08, green: 0.08, blue: 0.10))
+                    )
                 }
-                .buttonStyle(.glassProminent).controlSize(.large)
-                .disabled(primaryChapter == nil).padding(.vertical, 6)
+                .buttonStyle(.plain)
+                .disabled(primaryChapter == nil)
+                .opacity(primaryChapter == nil ? 0.45 : 1)
+                .padding(.vertical, 6)
                 if let description = compactedDescription {
                     Text(description).foregroundStyle(.secondary).lineSpacing(4)
                         .lineLimit(showsFullDescription ? nil : 4).fixedSize(horizontal: false, vertical: true)
@@ -300,9 +309,11 @@ struct MobileMangaDetailView: View {
                     }
                 }
                 .textCase(nil).padding(.vertical, 6)
-                .background(Color(uiColor: .systemBackground).padding(.horizontal, -24).padding(.vertical, -6))
+                .background(ShioriTheme.canvas.padding(.horizontal, -24).padding(.vertical, -6))
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ShioriTheme.canvas)
         .listStyle(.plain)
         .onChange(of: filter) {
             selection.removeAll()
@@ -325,19 +336,21 @@ struct MobileMangaDetailView: View {
         let downloaded = downloads.completed(for: workID, chapterKey: chapter.key) != nil
         let scheduled = downloads.scheduledIDs.contains(.init(manga: workID, chapterKey: chapter.key))
         let highlighted = isSelecting ? selected : current
-        let color: Color = highlighted ? .accentColor : state.isCompleted || chapter.locked ? .secondary : .primary
+        let color: Color = highlighted ? .primary : state.isCompleted || chapter.locked ? .secondary : .primary
         return Group {
             if usesList {
                 HStack(spacing: 12) {
                     Button { activate(chapter) } label: {
                         HStack(spacing: 14) {
                             if let number = chapter.chapterNumber, number.isFinite {
-                                Text(gridLabel(chapter)).monospacedDigit().foregroundStyle(highlighted ? Color.accentColor : .secondary)
+                                Text(gridLabel(chapter)).monospacedDigit().foregroundStyle(highlighted ? Color.primary : .secondary)
                                     .frame(minWidth: 36)
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 let title = chapter.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                                Text(title.isEmpty ? chapter.communityDisplayTitle : title).font(.headline).foregroundStyle(color)
+                                Text(title.isEmpty ? chapter.communityDisplayTitle : title)
+                                    .font(highlighted ? .headline.weight(.semibold) : .headline)
+                                    .foregroundStyle(color)
                                 if let page = state.displayedImagePage(), !state.isCompleted {
                                     Text("第 \(page.number) / \(page.total) 页 · \(page.number * 100 / page.total)%")
                                         .font(.footnote).foregroundStyle(.secondary)
@@ -349,7 +362,7 @@ struct MobileMangaDetailView: View {
                             }
                             Spacer(minLength: 0)
                             if chapter.locked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
-                            else if isSelecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint) }
+                            else if isSelecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary) }
                             else if downloaded { Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary).accessibilityLabel("已下载") }
                             else if scheduled { ProgressView().controlSize(.small) }
                         }.frame(minHeight: 48).contentShape(Rectangle())
@@ -371,10 +384,10 @@ struct MobileMangaDetailView: View {
                         else if downloaded { Image(systemName: "checkmark.circle") }
                         else if scheduled { Image(systemName: "clock") }
                         Text(gridLabel(chapter)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.75)
-                    }.font(.subheadline).frame(maxWidth: .infinity, minHeight: 34).foregroundStyle(color)
+                    }.font(.subheadline.weight(highlighted ? .semibold : .regular)).frame(maxWidth: .infinity, minHeight: 34).foregroundStyle(color)
                 }
                 .disabled(chapter.locked).buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 12))
-                .tint(highlighted ? Color.accentColor : .secondary)
+                .tint(highlighted ? Color.primary : .secondary)
                 .accessibilityLabel(chapter.communityDisplayTitle)
             }
         }
@@ -402,7 +415,7 @@ struct MobileMangaDetailView: View {
             }
         } label: {
             Label("定位", systemImage: "scope").font(.subheadline.weight(.semibold))
-                .fixedSize().foregroundStyle(.tint)
+                .fixedSize().foregroundStyle(.primary)
         }
         .buttonStyle(.glass).disabled(primary == nil)
         .accessibilityLabel("定位到续读章节")
@@ -486,19 +499,24 @@ struct MobileMangaDetailView: View {
     }
 
     private var backdrop: some View {
-        GeometryReader { size in
+        let isDark = colorScheme == .dark
+        let canvas = ShioriTheme.canvas
+        return GeometryReader { size in
             let width = max(size.size.width * 1.18, size.size.height * 2 / 3)
             artwork(radius: 0)
                 .frame(width: width, height: width * 1.5)
                 .frame(width: size.size.width, height: size.size.height)
                 .clipped()
-                .background(Color(red: 0.13, green: 0.18, blue: 0.23))
+                .blur(radius: 26, opaque: true)
+                .saturation(isDark ? 1.32 : 1.08)
+                .brightness(isDark ? -0.20 : 0.08)
+                .background(isDark ? Color.black : canvas)
                 .overlay {
                     LinearGradient(stops: [
-                        .init(color: .black.opacity(0.64), location: 0),
-                        .init(color: .clear, location: 0.4),
-                        .init(color: .black.opacity(0.68), location: 0.71),
-                        .init(color: .black.opacity(0.88), location: 1)
+                        .init(color: isDark ? Color.black.opacity(0.58) : canvas.opacity(0.32), location: 0),
+                        .init(color: Color.black.opacity(isDark ? 0.30 : 0.14), location: 0.38),
+                        .init(color: canvas.opacity(0.84), location: 0.78),
+                        .init(color: canvas, location: 1)
                     ], startPoint: .top, endPoint: .bottom)
                 }
         }
@@ -507,42 +525,64 @@ struct MobileMangaDetailView: View {
     }
 
     private func hero(_ primary: Chapter?) -> some View {
-        VStack(alignment: .leading, spacing: 17) {
-            HStack(alignment: .bottom, spacing: 14) {
+        let isDark = colorScheme == .dark
+        let primaryFill: Color = isDark ? Color.white : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let primaryFg: Color = isDark ? .black : .white
+        let coverShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .bottom, spacing: 16) {
                 Button { showsCoverEditor = true } label: {
-                    artwork(radius: 8)
-                        .frame(width: 70, height: 105)
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.45), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+                    artwork(radius: 0)
+                        .frame(width: 92, height: 138)
+                        .overlay { ShioriMobileBookSpineCrease() }
+                        .clipShape(coverShape)
+                        .overlay(coverShape.strokeBorder(.white.opacity(isDark ? 0.24 : 0.55), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(isDark ? 0.58 : 0.22), radius: 14, y: 7)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("预览或替换封面")
+
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text(sourceName).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(.white.opacity(0.22), in: .capsule)
-                        if let publicationStatus { Text(publicationStatus) }
+                    HStack(spacing: 6) {
+                        Text(sourceName)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .glassEffect(.regular, in: .capsule)
+                        if let publicationStatus {
+                            Text(publicationStatus)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .font(.caption.weight(.medium))
-                    Text(displayTitle).font(.title.bold()).lineLimit(3).minimumScaleFactor(0.75)
+                    .font(.caption.weight(.semibold))
+
+                    Text(displayTitle)
+                        .font(.title2.bold())
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
                         .accessibilityAddTraits(.isHeader)
+
                     let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
                     if !creators.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 6) {
                                 ForEach(creators, id: \.self) { creator in
-                                    if creator != creators.first { Text("·") }
-                                    Button(creator) { globalSearch.open(creator) }.buttonStyle(.plain)
+                                    if creator != creators.first { Text("·").foregroundStyle(.tertiary) }
+                                    Button(creator) { globalSearch.open(creator) }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(.secondary)
                                 }
-                            }.font(.subheadline)
+                            }
+                            .font(.subheadline)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
             }
-            .foregroundStyle(.white)
-            GlassEffectContainer(spacing: 6) {
+            .foregroundStyle(.primary)
+
+            GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     Button {
                         readingChapter = primary
@@ -550,46 +590,48 @@ struct MobileMangaDetailView: View {
                         HStack(spacing: 7) {
                             Image(systemName: "play.fill").font(.subheadline)
                             if let primary {
-                                Text(readAction(primary)).font(.headline).layoutPriority(1)
-                                Text(shortTitle(primary)).font(.subheadline.weight(.medium))
+                                Text(readAction(primary)).font(.subheadline.weight(.semibold)).layoutPriority(1)
+                                Text(shortTitle(primary)).font(.subheadline.weight(.medium)).opacity(0.82)
                             } else {
-                                Text(isLoading ? "加载中…" : "暂无可读章节").font(.subheadline.bold())
+                                Text(isLoading ? "加载中…" : "暂无可读章节").font(.subheadline.weight(.semibold))
                             }
                         }
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(primaryFg)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Capsule().fill(primaryFill))
+                        .shadow(color: .black.opacity(isDark ? 0.45 : 0.14), radius: 14, y: 6)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.regular.tint(.accentColor).interactive(), in: .capsule)
                     .disabled(primary == nil)
+                    .opacity(primary == nil ? 0.45 : 1)
+
                     HStack(spacing: 0) {
                         Button { toggleLibrary() } label: {
                             Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                                .frame(width: 48, height: 50).contentShape(Rectangle())
+                                .frame(width: 48, height: 48).contentShape(Rectangle())
                         }.accessibilityLabel(isSaved ? "从书库移除" : "加入书库")
                         Menu { downloadOptions } label: {
                             Label("批量下载", systemImage: "arrow.down.to.line")
-                                .frame(width: 48, height: 50)
+                                .frame(width: 48, height: 48)
                         }
                         .disabled(loadedSource == nil || chapters.isEmpty)
                     }
                     .labelStyle(.iconOnly)
                     .font(.body.weight(.semibold))
-                    .tint(.white).foregroundStyle(.white)
-                    .glassEffect(.regular, in: .capsule)
-                    .environment(\.colorScheme, .dark)
+                    .foregroundStyle(.primary)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
             }
             .onScrollVisibilityChange(threshold: 0.5) { visible in
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) { collapsed = !visible }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, verticalSizeClass == .compact ? 30 : 128)
-        .padding(.bottom, 46)
-        .background { backdrop.padding(.top, -130) }
+        .padding(.horizontal, 18)
+        .padding(.top, verticalSizeClass == .compact ? 42 : 114)
+        .padding(.bottom, 22)
+        .background { backdrop }
     }
 
     private var synopsisAndTagsView: some View {
@@ -666,6 +708,9 @@ struct MobileMangaDetailView: View {
     }
 
     private func readingDock(_ chapter: Chapter) -> some View {
+        let isDark = colorScheme == .dark
+        let playFill: Color = isDark ? .white : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let playFg: Color = isDark ? .black : .white
         let page = progress(chapter).displayedImagePage()
         return Button { readingChapter = chapter } label: {
             HStack(spacing: 12) {
@@ -681,13 +726,13 @@ struct MobileMangaDetailView: View {
                 }.lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "play.fill")
-                    .foregroundStyle(.white).frame(width: 44, height: 44)
-                    .background(Color.accentColor, in: .circle)
+                    .foregroundStyle(playFg).frame(width: 44, height: 44)
+                    .background(playFill, in: .circle)
                     .padding(4)
                     .overlay {
                         if let page {
                             Circle().trim(from: 0, to: CGFloat(page.number) / CGFloat(page.total))
-                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                         }
                     }
@@ -856,7 +901,7 @@ struct MobileMangaDetailView: View {
                             .padding(.horizontal, 6).frame(maxWidth: .infinity)
                     }
                 }
-                .foregroundStyle(highlighted ? Color.accentColor : read ? .secondary : .primary)
+                .foregroundStyle(highlighted ? Color.primary : read ? .secondary : .primary)
                 .padding(.leading, usesList ? 12 : 0)
                 .padding(.trailing, usesList ? 26 : 0)
                 .frame(minHeight: usesList ? 60 : 46)
@@ -865,9 +910,9 @@ struct MobileMangaDetailView: View {
                         if chapter.locked {
                             Image(systemName: "lock.fill").foregroundStyle(.secondary)
                         } else if isSelecting {
-                            Image(systemName: highlighted ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint)
+                            Image(systemName: highlighted ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary)
                         } else if saved != nil {
-                            Image(systemName: "checkmark.circle").foregroundStyle(.teal)
+                            Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
                         } else if queued {
                             Image(systemName: "clock").foregroundStyle(.secondary)
                         }
@@ -885,11 +930,11 @@ struct MobileMangaDetailView: View {
                 }.accessibilityLabel("章节操作")
             }
         }
-        .background(highlighted ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05), in: shape)
-        .overlay { if highlighted { shape.strokeBorder(Color.accentColor, lineWidth: 1.5) } }
+        .background(highlighted ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08) : Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035), in: shape)
+        .overlay { if highlighted { shape.strokeBorder(Color.primary.opacity(0.45), lineWidth: 1) } }
         .overlay(alignment: .bottom) {
             if highlighted && !usesList && !isSelecting {
-                Capsule().fill(Color.accentColor).frame(width: 20, height: 3).padding(.bottom, 5)
+                Capsule().fill(Color.primary).frame(width: 20, height: 2.5).padding(.bottom, 5)
             }
         }
         .contextMenu {

@@ -302,14 +302,16 @@ struct CommunityWebtoonView: View {
         } label: {
             Label(title, systemImage: isAutoScrolling ? "pause.fill" : "play.fill")
                 .labelStyle(.iconOnly)
-                .frame(width: 30, height: 30)
-                .contentShape(Circle())
+                .shioriMacGlassCircle(
+                    size: ShioriMacGlass.controlHeight,
+                    tone: isAutoScrolling ? .prominent : .regular
+                )
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
         .help(title)
         .disabled(!restoredPosition || didAdvance || (successor == nil && isAtLoadedEnd && !isAutoScrolling))
-        .padding(12)
+        .opacity((!restoredPosition || didAdvance || (successor == nil && isAtLoadedEnd && !isAutoScrolling)) ? 0.45 : 1)
+        .padding(16)
     }
 
     private func scrollByKey(_ event: NSEvent) -> Bool {

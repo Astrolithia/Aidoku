@@ -76,6 +76,8 @@ struct CommunityImmersiveReader: View {
         var handoff: CommunityReaderChapterHandoff?
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var downloads: CommunityDownloads
     @State private var route: ChapterRoute
     @State private var showsTools = false
@@ -115,7 +117,7 @@ struct CommunityImmersiveReader: View {
         )
         .id(current.chapter.key)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
         .navigationTitle(CommunityMangaTitle.cleaned(session.manga.title, sourceID: session.origin.sourceID))
         .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(toggleTools: toggleTools, close: onClose))
         .onExitCommand(perform: onClose)
@@ -129,7 +131,15 @@ struct CommunityImmersiveReader: View {
         return nil
     }
 
-    private func toggleTools() { showsTools.toggle() }
+    private func toggleTools() {
+        if reduceMotion {
+            showsTools.toggle()
+        } else {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                showsTools.toggle()
+            }
+        }
+    }
 }
 
 private struct CommunityReaderActions: FocusedValueKey {

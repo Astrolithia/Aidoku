@@ -158,9 +158,7 @@ struct MobileLocalShelfView: View {
             } label: {
                 ShioriMobileHardcoverTile(
                     title: entry.title,
-                    tagText: entry.managedEPUB == true ? "EPUB 书籍" : "本地漫画",
-                    tagTone: entry.managedEPUB == true ? .indigo : .sky,
-                    subtitle: "本机"
+                    subtitle: entry.managedEPUB == true ? "EPUB · 本机" : "本地漫画"
                 ) {
                     MobileLocalCoverView(entry: entry, cornerRadius: 0)
                 } topTrailingBadges: {
@@ -182,9 +180,7 @@ struct MobileLocalShelfView: View {
             } label: {
                 ShioriMobileHardcoverTile(
                     title: group.title,
-                    tagText: "本地合集",
-                    tagTone: .sky,
-                    subtitle: "共 \(volumes.count) 卷"
+                    subtitle: "共 \(volumes.count) 卷 · 本地"
                 ) {
                     if let coverEntry = volumes.first {
                         MobileLocalCoverView(entry: coverEntry, cornerRadius: 0)
@@ -194,7 +190,7 @@ struct MobileLocalShelfView: View {
                         }
                     }
                 } topTrailingBadges: {
-                    ShioriCornerBadge(text: "\(volumes.count) 卷", style: .crimson)
+                    ShioriCornerBadge(text: "\(volumes.count) 卷", style: .darkGlass)
                 }
             }
             .buttonStyle(.plain)

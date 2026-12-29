@@ -22,20 +22,20 @@ enum ShioriTheme {
     /// top-level navigation and screens adapt via Size Class and available width.
     static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
-    /// Warm archival paper (#F7F6F3) in Light Mode; deep OLED ink (#0E0E11) in Dark Mode.
+    /// Adaptive cool-white minimal gallery (#F7F8FA) in Light Mode; pure OLED cinema black (#000000) in Dark Mode.
     static var canvas: Color {
         Color(uiColor: UIColor { traits in
             if traits.userInterfaceStyle == .dark {
-                return UIColor(red: 0.055, green: 0.055, blue: 0.067, alpha: 1) // #0E0E11
+                return UIColor.black // #000000 pure OLED cinema canvas
             }
-            return UIColor(red: 0.969, green: 0.965, blue: 0.953, alpha: 1) // #F7F6F3
+            return UIColor(red: 0.969, green: 0.973, blue: 0.980, alpha: 1) // #F7F8FA cool-white gallery
         })
     }
 
     static var card: Color {
         Color(uiColor: UIColor { traits in
             if traits.userInterfaceStyle == .dark {
-                return UIColor(red: 0.110, green: 0.110, blue: 0.125, alpha: 1) // #1C1C20
+                return UIColor(red: 0.055, green: 0.055, blue: 0.063, alpha: 1) // #0E0E10 deep cinema surface
             }
             return UIColor.white
         })
@@ -75,13 +75,13 @@ enum ShioriTheme {
 
     static func cardBorder(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
         if contrast == .increased {
-            return scheme == .dark ? Color.white.opacity(0.28) : Color.black.opacity(0.24)
+            return scheme == .dark ? Color.white.opacity(0.30) : Color.black.opacity(0.24)
         }
-        return scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
+        return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.07)
     }
 
     static func cardShadow(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.06)
+        scheme == .dark ? Color.black.opacity(0.50) : Color.black.opacity(0.08)
     }
 
     static func softCrimsonFill(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
@@ -96,15 +96,15 @@ enum ShioriTheme {
         scheme == .dark ? Color(red: 0.10, green: 0.10, blue: 0.12) : .white
     }
 
-    /// Even column counts for iPhone, iPhone Duo (avoids center fold), and iPad widths.
-    static func evenShelfColumns(for width: CGFloat, spacing: CGFloat = 14) -> [GridItem] {
+    /// Gallery column counts: 3-column cinema shelf on iPhone, even 4/6 columns on iPhone Duo & iPad widths.
+    static func evenShelfColumns(for width: CGFloat, spacing: CGFloat = 12) -> [GridItem] {
         let count: Int
         if width >= 1040 {
             count = 6
         } else if width >= 620 {
             count = 4
         } else {
-            count = 2
+            count = 3
         }
         return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count)
     }
@@ -303,8 +303,8 @@ struct ShioriMobileBookSpineCrease: View {
 
 struct ShioriMobileHardcoverTile<Artwork: View, Badges: View>: View {
     let title: String
-    let tagText: String
-    let tagTone: ShioriPastelTone
+    var tagText: String? = nil
+    var tagTone: ShioriPastelTone = .slate
     var subtitle: String? = nil
     var progressFraction: Double? = nil
     @ViewBuilder let artwork: () -> Artwork
@@ -314,60 +314,67 @@ struct ShioriMobileHardcoverTile<Artwork: View, Badges: View>: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
-        let coverShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let coverShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let border = ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             artwork()
                 .frame(maxWidth: .infinity)
                 .overlay { ShioriMobileBookSpineCrease() }
                 .overlay(alignment: .topTrailing) {
-                    GlassEffectContainer(spacing: 5) {
+                    GlassEffectContainer(spacing: 4) {
                         topTrailingBadges()
                     }
-                    .padding(7)
+                    .padding(6)
                 }
                 .overlay(alignment: .bottom) {
                     if let progressFraction, progressFraction > 0 {
                         GeometryReader { proxy in
                             ZStack(alignment: .leading) {
-                                Rectangle().fill(Color.black.opacity(0.38))
+                                Rectangle().fill(Color.black.opacity(0.42))
                                 Rectangle()
-                                    .fill(ShioriTheme.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast))
+                                    .fill(Color.white.opacity(0.92))
                                     .frame(width: max(5, proxy.size.width * min(max(progressFraction, 0), 1)))
                             }
                         }
-                        .frame(height: 3)
+                        .frame(height: 2.5)
                         .accessibilityHidden(true)
                     }
                 }
                 .clipShape(coverShape)
                 .overlay {
-                    coverShape.strokeBorder(border, lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.6)
+                    coverShape.strokeBorder(border, lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.5)
                 }
-                .shadow(color: ShioriTheme.cardShadow(for: colorScheme), radius: 8, y: 4)
+                .shadow(color: ShioriTheme.cardShadow(for: colorScheme), radius: 9, y: 4)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 6) {
-                    ShioriTagPill(text: tagText, tone: tagTone)
-                    if let subtitle, !subtitle.isEmpty {
-                        Spacer(minLength: 2)
-                        Text(subtitle)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                if let tagText, !tagText.isEmpty {
+                    HStack(spacing: 5) {
+                        ShioriTagPill(text: tagText, tone: tagTone)
+                        if let subtitle, !subtitle.isEmpty {
+                            Spacer(minLength: 2)
+                            Text(subtitle)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
+                } else if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 1)
         }
         .contentShape(Rectangle())
     }
@@ -442,20 +449,14 @@ struct ShioriSmartPill: View {
     }
 
     private var glassStyle: Glass {
-        let prominent = ShioriTheme.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
+        let isDark = colorScheme == .dark
+        let selectedFill: Color = isDark ? Color.white.opacity(0.92) : Color(red: 0.08, green: 0.08, blue: 0.10)
         if isSelected {
-            switch style {
-            case .alertDot:
-                return .regular.tint(prominent).interactive()
-            case .neutral, .pastel:
-                return .regular.tint(prominent.opacity(colorScheme == .dark ? 0.24 : 0.16)).interactive()
-            }
+            return .regular.tint(selectedFill).interactive()
         }
         switch style {
-        case .neutral:
+        case .neutral, .alertDot:
             return .regular.interactive()
-        case .alertDot:
-            return .regular.tint(prominent.opacity(colorScheme == .dark ? 0.18 : 0.12)).interactive()
         case .pastel(let tone):
             return .regular.tint(tone.fill(for: colorScheme)).interactive()
         }
@@ -463,18 +464,11 @@ struct ShioriSmartPill: View {
 
     private var opaqueFill: Color {
         if isSelected {
-            switch style {
-            case .alertDot:
-                return ShioriTheme.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
-            case .neutral, .pastel:
-                return ShioriTheme.activePillFill(for: colorScheme)
-            }
+            return ShioriTheme.activePillFill(for: colorScheme)
         }
         switch style {
-        case .neutral:
+        case .neutral, .alertDot:
             return ShioriTheme.card
-        case .alertDot:
-            return ShioriPastelTone.crimson.fill(for: colorScheme)
         case .pastel(let tone):
             return tone.fill(for: colorScheme)
         }
@@ -482,20 +476,11 @@ struct ShioriSmartPill: View {
 
     private var foregroundColor: Color {
         if isSelected {
-            switch style {
-            case .alertDot:
-                return .white
-            case .neutral, .pastel:
-                return reduceTransparency
-                    ? ShioriTheme.activePillForeground(for: colorScheme)
-                    : ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
-            }
+            return ShioriTheme.activePillForeground(for: colorScheme)
         }
         switch style {
-        case .neutral:
+        case .neutral, .alertDot:
             return .primary
-        case .alertDot:
-            return ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
         case .pastel(let tone):
             return tone.foreground(for: colorScheme, contrast: colorSchemeContrast)
         }
@@ -576,19 +561,17 @@ struct ShioriQuickPlayButton: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
-        let fg = ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(ShioriTheme.softCrimsonFill(for: colorScheme, contrast: colorSchemeContrast))
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(fg)
                 } else {
                     Image(systemName: "play.fill")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(fg)
+                        .foregroundStyle(.primary)
                         .offset(x: 0.8)
                 }
             }

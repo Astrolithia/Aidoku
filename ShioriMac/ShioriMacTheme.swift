@@ -338,18 +338,22 @@ private struct ShioriMacGlassCircleModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let prominentBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
-        let tintedFg = ShioriMacPalette.tintedCrimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
+        let isDark = colorScheme == .dark
+        let prominentFill: Color = isDark
+            ? Color.white.opacity(0.94)
+            : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let tintedGlassFill: Color = isDark
+            ? Color.white.opacity(0.22)
+            : Color.black.opacity(0.11)
         let foreground: Color = switch tone {
         case .regular: .primary
-        case .tinted: tintedFg
-        case .prominent: .white
+        case .tinted: .primary
+        case .prominent: isDark ? .black : .white
         }
-        let tintOpacity: Double = colorScheme == .dark ? 0.22 : 0.16
         let effect: Glass = switch tone {
         case .regular: .regular.interactive()
-        case .tinted: .regular.tint(prominentBg.opacity(tintOpacity)).interactive()
-        case .prominent: .regular.tint(prominentBg).interactive()
+        case .tinted: .regular.tint(tintedGlassFill).interactive()
+        case .prominent: .regular.tint(prominentFill).interactive()
         }
 
         let base = content
@@ -359,17 +363,34 @@ private struct ShioriMacGlassCircleModifier: ViewModifier {
             .contentShape(Circle())
 
         if reduceTransparency {
-            let fill: Color = tone == .prominent ? prominentBg : ShioriMacPalette.cardSurface(for: colorScheme)
+            let fill: Color = switch tone {
+            case .regular: ShioriMacPalette.cardSurface(for: colorScheme)
+            case .tinted: isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.08)
+            case .prominent: prominentFill
+            }
             base
                 .background(fill, in: Circle())
                 .overlay {
                     Circle().strokeBorder(
-                        tone == .tinted ? tintedFg.opacity(0.6) : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        tone == .tinted
+                            ? ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast)
+                            : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
                         lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
                     )
                 }
         } else {
-            base.glassEffect(effect, in: Circle())
+            base
+                .glassEffect(effect, in: Circle())
+                .overlay {
+                    if tone == .tinted || colorSchemeContrast == .increased {
+                        Circle().strokeBorder(
+                            tone == .prominent
+                                ? (isDark ? Color.white.opacity(0.65) : Color.black.opacity(0.25))
+                                : ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast),
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                        )
+                    }
+                }
         }
     }
 }

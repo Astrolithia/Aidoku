@@ -7,6 +7,9 @@ struct CommunityPageScrubber: View {
     let isRightToLeft: Bool
     let onSeek: (Int) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var previewIndex: Int?
 
     private var sliderValue: Binding<Double> {
@@ -29,7 +32,10 @@ struct CommunityPageScrubber: View {
         let last = range.upperBound + 1
         let label = first == last ? "\(first) / \(pageCount)" : "\(first)–\(last) / \(pageCount)"
         let remaining = max(pageCount - last, 0)
-        VStack(spacing: 3) {
+        let progressPercent = pageCount > 0 ? Int((Double(last) / Double(pageCount) * 100).rounded()) : 0
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
+        let dock = VStack(spacing: 5) {
             Slider(
                 value: sliderValue,
                 in: 0...Double(max(1, pageCount - 1)),
@@ -39,25 +45,48 @@ struct CommunityPageScrubber: View {
                 onEditingChanged: handleEditing
             )
             .labelsHidden()
+            .tint(colorScheme == .dark ? Color.white : Color.black)
             .accessibilityValue(Text(label))
             .disabled(pageCount < 2)
             .environment(\.layoutDirection, isRightToLeft ? .rightToLeft : .leftToRight)
 
-            ZStack(alignment: .trailing) {
+            HStack(spacing: 10) {
                 Text(label)
-                    .frame(maxWidth: .infinity)
+                    .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
                     .accessibilityHidden(true)
-                if remaining > 0 {
-                    Text("还剩 \(remaining) 页")
-                        .foregroundStyle(.secondary)
-                }
+
+                Spacer(minLength: 8)
+
+                Text(remaining > 0 ? "还剩 \(remaining) 页 · \(progressPercent)%" : "已至本章末页 · 100%")
+                    .font(ShioriMacGlass.controlFont(weight: .regular).monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .font(.caption.monospacedDigit())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 7)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
-        .contentShape(Rectangle())
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .contentShape(shape)
+
+        if reduceTransparency {
+            dock
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.14), radius: 18, y: 8)
+        } else {
+            dock
+                .glassEffect(.regular, in: shape)
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        shape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased), lineWidth: 1)
+                    }
+                }
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.12), radius: 18, y: 8)
+        }
     }
 
     private func handleEditing(_ editing: Bool) {

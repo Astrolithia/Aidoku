@@ -100,8 +100,9 @@ struct MobileLibraryView: View {
             uniquingKeysWith: { first, _ in first }
         )
 
+        let showsHeroInline = showsContinueStage && !library.entries.isEmpty && library.loadError == nil
         VStack(spacing: 0) {
-            if initialScope == .all && horizontalSizeClass == .compact {
+            if initialScope == .all && horizontalSizeClass == .compact && !showsHeroInline {
                 smartPillStrip
                     .padding(.vertical, 4)
             }
@@ -123,8 +124,9 @@ struct MobileLibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(ShioriTheme.canvas)
-        .navigationTitle(scopeTitle)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(showsHeroInline && horizontalSizeClass == .compact ? "" : scopeTitle)
+        .navigationBarTitleDisplayMode(showsHeroInline && horizontalSizeClass == .compact ? .inline : .large)
+        .toolbarBackground(showsHeroInline ? .hidden : .automatic, for: .navigationBar)
         .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -350,18 +352,11 @@ struct MobileLibraryView: View {
                 let isRegularList = horizontalSizeClass == .regular && usesListLayout
                 let columns = isRegularList
                     ? [GridItem(.flexible())]
-                    : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 14)
-                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 24 : 16
+                    : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 12)
+                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 24 : 18
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        statusBanner
-
-                        if activeFilterSummary != nil {
-                            activeFilterChipRow
-                                .padding(.horizontal, sidePadding)
-                        }
-
+                    VStack(alignment: .leading, spacing: 0) {
                         if showsContinueStage {
                             continueReadingStage(
                                 items: continueReadingItems,
@@ -371,57 +366,71 @@ struct MobileLibraryView: View {
                             )
                         }
 
-                        if displayedEntries.isEmpty {
-                            ContentUnavailableView(
-                                "没有符合条件的作品",
-                                systemImage: "line.3.horizontal.decrease.circle",
-                                description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
-                            )
-                            .padding(.top, 44)
-                        } else {
-                            VStack(alignment: .leading, spacing: 14) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(showsContinueStage ? "全部书架" : scopeTitle)
-                                        .font(.title3.weight(.bold))
-                                    Text("\(displayedEntries.count.formatted()) 部")
-                                        .font(.subheadline.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, sidePadding)
+                        VStack(alignment: .leading, spacing: 18) {
+                            if showsContinueStage && initialScope == .all && horizontalSizeClass == .compact {
+                                smartPillStrip
+                            }
 
-                                LazyVGrid(columns: columns, spacing: isRegularList ? 16 : 22) {
-                                    ForEach(displayedEntries) { entry in
-                                        let unread = unreadCounts[entry.id]
-                                        let newCount = libraryUpdates.newChapterCount(for: entry.id)
-                                        let isUnavailable = libraryUpdates.unavailableWorks.contains(entry.id)
-                                        let latest = latestHistoryByWork[entry.id]
-                                        if isRegularList {
-                                            regularListRow(
-                                                entry,
-                                                unreadCount: unread,
-                                                newCount: newCount,
-                                                isUnavailable: isUnavailable,
-                                                latestHistory: latest
-                                            )
-                                        } else {
-                                            hardcoverBookTile(
-                                                entry,
-                                                unreadCount: unread,
-                                                newCount: newCount,
-                                                isUnavailable: isUnavailable,
-                                                latestHistory: latest
-                                            )
+                            statusBanner
+
+                            if activeFilterSummary != nil {
+                                activeFilterChipRow
+                                    .padding(.horizontal, sidePadding)
+                            }
+
+                            if displayedEntries.isEmpty {
+                                ContentUnavailableView(
+                                    "没有符合条件的作品",
+                                    systemImage: "line.3.horizontal.decrease.circle",
+                                    description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
+                                )
+                                .padding(.top, 44)
+                            } else {
+                                VStack(alignment: .leading, spacing: 14) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(showsContinueStage ? "书库" : scopeTitle)
+                                            .font(.title3.weight(.bold))
+                                        Spacer()
+                                        Text("\(displayedEntries.count.formatted()) 部")
+                                            .font(.footnote.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, sidePadding)
+
+                                    LazyVGrid(columns: columns, spacing: isRegularList ? 14 : 18) {
+                                        ForEach(displayedEntries) { entry in
+                                            let unread = unreadCounts[entry.id]
+                                            let newCount = libraryUpdates.newChapterCount(for: entry.id)
+                                            let isUnavailable = libraryUpdates.unavailableWorks.contains(entry.id)
+                                            let latest = latestHistoryByWork[entry.id]
+                                            if isRegularList {
+                                                regularListRow(
+                                                    entry,
+                                                    unreadCount: unread,
+                                                    newCount: newCount,
+                                                    isUnavailable: isUnavailable,
+                                                    latestHistory: latest
+                                                )
+                                            } else {
+                                                hardcoverBookTile(
+                                                    entry,
+                                                    unreadCount: unread,
+                                                    newCount: newCount,
+                                                    isUnavailable: isUnavailable,
+                                                    latestHistory: latest
+                                                )
+                                            }
                                         }
                                     }
+                                    .padding(.horizontal, sidePadding)
                                 }
-                                .padding(.horizontal, sidePadding)
                             }
                         }
+                        .padding(.top, showsContinueStage ? 6 : 8)
+                        .padding(.bottom, 32)
                     }
-                    .padding(.top, 6)
-                    .padding(.bottom, 28)
                 }
+                .ignoresSafeArea(.container, edges: showsContinueStage ? .top : [])
                 .refreshable {
                     guard libraryUpdates.canRefresh else { return }
                     await libraryUpdates.refresh(library)
@@ -436,54 +445,31 @@ struct MobileLibraryView: View {
         containerWidth: CGFloat,
         sidePadding: CGFloat
     ) -> some View {
-        let cardWidth = items.count == 1
-            ? max(280, containerWidth - sidePadding * 2)
-            : min(max(300, containerWidth - sidePadding * 2 - 24), 440)
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("正在阅读")
-                    .font(.title3.weight(.bold))
-                Spacer()
-                if items.count > 1 {
-                    Text("左右滑动切换")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, sidePadding)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        let total = libraryUpdates.readableChapterKeys(for: item.entry.id).count
-                        let unread = unreadCounts[item.entry.id]
-                        let isUnavailable = libraryUpdates.unavailableWorks.contains(item.entry.id)
-                        MobileBookmarkHeroCard(
-                            entry: item.entry,
-                            chapterTitle: item.history.chapterTitle,
-                            lastReadAt: item.history.lastReadAt,
-                            totalChapters: isUnavailable ? 0 : total,
-                            unreadCount: isUnavailable ? nil : unread,
-                            isUnavailable: isUnavailable,
-                            showsRibbon: index == 0,
-                            isProminent: index == 0,
-                            isResuming: resumingWorkID == item.entry.id,
-                            onResume: {
-                                guard resumingWorkID == nil else { return }
-                                Task { await quickRead(item.entry, latestHistory: item.history) }
-                            }
-                        )
-                        .frame(width: cardWidth)
-                        .contextMenu { bookActions(item.entry, latestHistory: item.history) }
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.horizontal, sidePadding)
-                .padding(.vertical, 2)
-            }
-            .scrollTargetBehavior(.viewAligned)
+        let heroEntries = items.map { item -> MobileCinemaHeroEntry in
+            let total = libraryUpdates.readableChapterKeys(for: item.entry.id).count
+            let unread = unreadCounts[item.entry.id]
+            let isUnavailable = libraryUpdates.unavailableWorks.contains(item.entry.id)
+            return MobileCinemaHeroEntry(
+                entry: item.entry,
+                history: item.history,
+                totalChapters: isUnavailable ? 0 : total,
+                unreadCount: isUnavailable ? nil : unread,
+                isUnavailable: isUnavailable
+            )
         }
+        return MobileCinemaHeroBanner(
+            items: heroEntries,
+            isRegularWidth: horizontalSizeClass == .regular || containerWidth >= 680,
+            sidePadding: sidePadding,
+            resumingWorkID: resumingWorkID,
+            onResume: { item in
+                guard resumingWorkID == nil else { return }
+                Task { await quickRead(item.entry, latestHistory: item.history) }
+            },
+            contextMenu: { item in
+                bookActions(item.entry, latestHistory: item.history)
+            }
+        )
     }
 
     private func hardcoverBookTile(
@@ -509,8 +495,6 @@ struct MobileLibraryView: View {
         } label: {
             ShioriMobileHardcoverTile(
                 title: entry.title,
-                tagText: entry.sourceName,
-                tagTone: .forSource(id: entry.sourceID, name: entry.sourceName),
                 subtitle: subtitle,
                 progressFraction: progressFraction
             ) {
@@ -853,163 +837,380 @@ struct MobileLibraryView: View {
     }
 }
 
-private struct MobileBookmarkHeroCard: View {
+private struct MobileCinemaHeroEntry: Identifiable {
     let entry: CommunityLibraryEntry
-    let chapterTitle: String
-    let lastReadAt: Date
+    let history: CommunityHistoryEntry
     let totalChapters: Int
     let unreadCount: Int?
     let isUnavailable: Bool
-    let showsRibbon: Bool
-    let isProminent: Bool
-    let isResuming: Bool
-    let onResume: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    var id: CommunityLibraryEntry.ID { entry.id }
 
-    private var readChapters: Int {
+    var readChapters: Int {
         guard totalChapters > 0, let unreadCount else { return 0 }
         return max(0, min(totalChapters, totalChapters - unreadCount))
     }
 
-    private var progressFraction: Double {
+    var progressFraction: Double {
         guard totalChapters > 0 else { return 0 }
         return Double(readChapters) / Double(totalChapters)
     }
 
-    private var progressSummary: String {
+    var progressSummary: String {
         if isUnavailable { return "原版本不可用" }
         if totalChapters > 0, let unreadCount {
             if unreadCount == 0 { return "共 \(totalChapters.formatted()) 话 · 已读完" }
-            return "已读 \(readChapters.formatted())/\(totalChapters.formatted()) 话 · 余 \(unreadCount.formatted()) 话"
+            let pct = Int((progressFraction * 100).rounded())
+            return "已读 \(readChapters.formatted()) / \(totalChapters.formatted()) 话 · \(pct)%"
         }
-        return lastReadAt.formatted(.relative(presentation: .named))
-    }
-
-    var body: some View {
-        let tone = ShioriPastelTone.forSource(id: entry.sourceID, name: entry.sourceName)
-        let crimson = ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let coverShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-
-        HStack(spacing: 14) {
-            NavigationLink {
-                MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
-            } label: {
-                CommunityLibraryCover(entry: entry, cornerRadius: 10, placeholderFont: .title2)
-                    .frame(width: 82, height: 123)
-                    .overlay { ShioriMobileBookSpineCrease() }
-                    .clipShape(coverShape)
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 8, y: 4)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("打开《\(entry.title)》详情")
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    ShioriTagPill(text: entry.sourceName, tone: tone)
-                    Text(lastReadAt.formatted(.relative(presentation: .named)))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                NavigationLink {
-                    MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title)
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Text(chapterTitle)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-
-                if totalChapters > 0, unreadCount != nil {
-                    VStack(alignment: .leading, spacing: 4) {
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
-                                Capsule()
-                                    .fill(crimson)
-                                    .frame(width: max(6, proxy.size.width * progressFraction))
-                            }
-                        }
-                        .frame(height: 4)
-
-                        Text(progressSummary)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Button(action: onResume) {
-                    Group {
-                        if isResuming {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Label("继续阅读", systemImage: "play.fill")
-                                .font(.footnote.weight(.semibold))
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .modifier(HeroResumeButtonStyle(isProminent: isProminent, scheme: colorScheme, contrast: colorSchemeContrast))
-                .disabled(isResuming)
-                .padding(.top, 2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .background {
-            shape.fill(
-                LinearGradient(
-                    colors: [tone.glow(for: colorScheme), ShioriTheme.card, ShioriTheme.card],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .background(ShioriTheme.card, in: shape)
-        }
-        .overlay(alignment: .topTrailing) {
-            if showsRibbon {
-                ShioriMobileBookmarkRibbon()
-                    .padding(.trailing, 18)
-            }
-        }
-        .overlay {
-            shape.strokeBorder(
-                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
-                lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.6
-            )
-        }
-        .shadow(color: ShioriTheme.cardShadow(for: colorScheme), radius: 12, y: 5)
+        return history.lastReadAt.formatted(.relative(presentation: .named))
     }
 }
 
-private struct HeroResumeButtonStyle: ViewModifier {
-    let isProminent: Bool
-    let scheme: ColorScheme
-    let contrast: ColorSchemeContrast
+private struct MobileCinemaHeroBanner<MenuContent: View>: View {
+    let items: [MobileCinemaHeroEntry]
+    let isRegularWidth: Bool
+    let sidePadding: CGFloat
+    let resumingWorkID: CommunityLibraryEntry.ID?
+    let onResume: (MobileCinemaHeroEntry) -> Void
+    @ViewBuilder let contextMenu: (MobileCinemaHeroEntry) -> MenuContent
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var selectedIndex = 0
+
+    private var activeIndex: Int {
+        min(max(selectedIndex, 0), max(0, items.count - 1))
+    }
+
+    private var current: MobileCinemaHeroEntry {
+        items[activeIndex]
+    }
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let canvas = ShioriTheme.canvas
+        let isResuming = resumingWorkID == current.entry.id
+
+        ZStack(alignment: .bottomLeading) {
+            // Full-bleed Cinema Cover Backdrop
+            GeometryReader { proxy in
+                let fillWidth = max(proxy.size.width, proxy.size.height * (2.0 / 3.0))
+                let fillHeight = fillWidth * 1.5
+                CommunityLibraryCover(entry: current.entry, cornerRadius: 0, placeholderFont: .largeTitle)
+                    .id(current.id)
+                    .frame(width: fillWidth, height: fillHeight)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: isRegularWidth ? .center : .top)
+                    .clipped()
+                    .blur(radius: isRegularWidth ? 36 : 0, opaque: true)
+                    .saturation(isDark ? 1.18 : 1.05)
+                    .brightness(isRegularWidth ? (isDark ? -0.22 : 0.14) : (isDark ? -0.06 : 0.0))
+                    .opacity(isRegularWidth ? (isDark ? 0.78 : 0.36) : (isDark ? 0.92 : 0.86))
+                    .backgroundExtensionEffect()
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            // Top soft vignette for status bar & floating toolbar legibility
+            LinearGradient(
+                colors: isDark
+                    ? [Color.black.opacity(0.62), Color.clear]
+                    : [canvas.opacity(0.55), Color.clear],
+                startPoint: .top,
+                endPoint: .center
+            )
+            .allowsHitTesting(false)
+
+            // Bottom seamless dissolve into OLED black / cool-white gallery canvas
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: isRegularWidth ? 0.18 : 0.28),
+                    .init(color: canvas.opacity(0.76), location: 0.62),
+                    .init(color: canvas.opacity(0.95), location: 0.82),
+                    .init(color: canvas, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
+            if isRegularWidth {
+                regularHeroContent(isResuming: isResuming)
+            } else {
+                compactHeroContent(isResuming: isResuming)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: isRegularWidth ? 350 : 428, alignment: .bottomLeading)
+        .onChange(of: items.map(\.id)) { _, _ in
+            if selectedIndex >= items.count { selectedIndex = 0 }
+        }
+    }
+
+    private func compactHeroContent(isResuming: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.primary)
+                    .frame(width: 5, height: 5)
+                Text("继续阅读 · \(current.entry.sourceName)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if items.count > 1 {
+                    recentSwitcherThumbnails(width: 28, height: 42)
+                }
+            }
+
+            Text(current.entry.title)
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            Text(current.history.chapterTitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            progressBarBlock
+
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    primaryResumeButton(isResuming: isResuming)
+
+                    NavigationLink {
+                        MobileMangaDetailView(
+                            sourceID: current.entry.sourceID,
+                            sourceName: current.entry.sourceName,
+                            manga: current.entry.manga
+                        )
+                    } label: {
+                        Image(systemName: "info.circle")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                            .modifier(MobileCinemaGlassCircleModifier())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看《\(current.entry.title)》详情")
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, sidePadding)
+        .padding(.top, 112)
+        .padding(.bottom, 18)
+        .contextMenu { contextMenu(current) }
+    }
+
+    private func regularHeroContent(isResuming: Bool) -> some View {
+        let coverShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return HStack(alignment: .bottom, spacing: 28) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.primary).frame(width: 5, height: 5)
+                    Text("继续阅读 · \(current.entry.sourceName)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+
+                Text(current.entry.title)
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                Text(current.history.chapterTitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                progressBarBlock
+                    .frame(maxWidth: 380)
+
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        primaryResumeButton(isResuming: isResuming)
+                            .frame(maxWidth: 220)
+
+                        NavigationLink {
+                            MobileMangaDetailView(
+                                sourceID: current.entry.sourceID,
+                                sourceName: current.entry.sourceName,
+                                manga: current.entry.manga
+                            )
+                        } label: {
+                            Text("作品详情")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 18)
+                                .frame(height: 48)
+                                .contentShape(Capsule())
+                                .modifier(MobileCinemaGlassCapsuleModifier())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(alignment: .bottom, spacing: 12) {
+                if items.count > 1 {
+                    VStack(spacing: 8) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            thumbnailButton(item: item, index: index, width: 40, height: 60)
+                        }
+                    }
+                }
+
+                NavigationLink {
+                    MobileMangaDetailView(
+                        sourceID: current.entry.sourceID,
+                        sourceName: current.entry.sourceName,
+                        manga: current.entry.manga
+                    )
+                } label: {
+                    CommunityLibraryCover(entry: current.entry, cornerRadius: 14, placeholderFont: .largeTitle)
+                        .id(current.id)
+                        .frame(width: 154, height: 231)
+                        .overlay { ShioriMobileBookSpineCrease() }
+                        .clipShape(coverShape)
+                        .overlay {
+                            coverShape.strokeBorder(
+                                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                lineWidth: 0.5
+                            )
+                        }
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.65 : 0.22), radius: 20, y: 10)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { contextMenu(current) }
+            }
+        }
+        .padding(.horizontal, sidePadding)
+        .padding(.top, 84)
+        .padding(.bottom, 22)
+    }
+
+    @ViewBuilder
+    private var progressBarBlock: some View {
+        if current.totalChapters > 0, current.unreadCount != nil {
+            HStack(spacing: 10) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.12))
+                        Capsule()
+                            .fill(Color.primary.opacity(0.92))
+                            .frame(width: max(6, proxy.size.width * current.progressFraction))
+                    }
+                }
+                .frame(height: 3)
+
+                Text(current.progressSummary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        } else {
+            Text(current.progressSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func primaryResumeButton(isResuming: Bool) -> some View {
+        let isDark = colorScheme == .dark
+        let fill: Color = isDark ? Color.white : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let fg: Color = isDark ? .black : .white
+        return Button {
+            onResume(current)
+        } label: {
+            Group {
+                if isResuming {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(fg)
+                } else {
+                    Label("继续阅读", systemImage: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(fg)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Capsule().fill(fill))
+            .shadow(color: .black.opacity(isDark ? 0.45 : 0.14), radius: 14, y: 6)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isResuming)
+    }
+
+    private func recentSwitcherThumbnails(width: CGFloat, height: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                thumbnailButton(item: item, index: index, width: width, height: height)
+            }
+        }
+    }
+
+    private func thumbnailButton(item: MobileCinemaHeroEntry, index: Int, width: CGFloat, height: CGFloat) -> some View {
+        let isSelected = index == activeIndex
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                selectedIndex = index
+            }
+        } label: {
+            CommunityLibraryCover(entry: item.entry, cornerRadius: 5, placeholderFont: .caption)
+                .frame(width: width, height: height)
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(
+                        isSelected ? Color.primary : ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: isSelected ? 1.5 : 0.5
+                    )
+                }
+                .opacity(isSelected ? 1.0 : 0.55)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("切换预览《\(item.entry.title)》")
+    }
+}
+
+private struct MobileCinemaGlassCircleModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if isProminent {
+        if reduceTransparency {
             content
-                .buttonStyle(.glassProminent)
-                .tint(ShioriTheme.prominentCrimson(for: scheme, contrast: contrast))
+                .background(Circle().fill(ShioriTheme.card))
+                .overlay { Circle().strokeBorder(ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast), lineWidth: 0.75) }
         } else {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        }
+    }
+}
+
+private struct MobileCinemaGlassCapsuleModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
             content
-                .buttonStyle(.glass)
+                .background(Capsule().fill(ShioriTheme.card))
+                .overlay { Capsule().strokeBorder(ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast), lineWidth: 0.75) }
+        } else {
+            content.glassEffect(.regular.interactive(), in: .capsule)
         }
     }
 }
