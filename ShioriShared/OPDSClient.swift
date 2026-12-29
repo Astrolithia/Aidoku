@@ -114,6 +114,7 @@ final class OPDSClient {
         }
         var req = try request(ShioriIngest.importsURL(in: library), accepts: "application/json")
         req.httpMethod = "POST"
+        req.timeoutInterval = 60
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -162,6 +163,7 @@ final class OPDSClient {
         let url = try ShioriIngest.completeImportURL(id: id, in: library)
         var req = try request(url, accepts: "application/json")
         req.httpMethod = "POST"
+        req.timeoutInterval = 600
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 256 * 1024)
@@ -315,8 +317,9 @@ final class OPDSClient {
         }
 #endif
         // A new request and a distinct session ensure no Authorization or cookies from the catalogue are forwarded.
-        guard let request = credentials.request(for: route.url, origin: origin, accepts: format.acceptHeader,
+        guard var request = credentials.request(for: route.url, origin: origin, accepts: format.acceptHeader,
                                                 usesCredentials: route.usesCredentials) else { throw Failure.address }
+        request.timeoutInterval = 600
         let transport: URLSession
         if route.usesCredentials {
             transport = session
