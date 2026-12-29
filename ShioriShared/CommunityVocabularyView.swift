@@ -52,6 +52,7 @@ struct CommunityVocabularyView: View {
     var presentedAsSheet: Bool = false
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var store = CommunityVocabularyStore.shared
 
     @State private var filter: CommunityVocabularyBook.Filter = .all
@@ -158,6 +159,344 @@ struct CommunityVocabularyView: View {
 
     @ViewBuilder
     private var content: some View {
+        #if os(macOS)
+        macContent
+        #else
+        iosContent
+        #endif
+    }
+
+    #if os(macOS)
+    private var macContent: some View {
+        VStack(spacing: 0) {
+            macFilterHeader
+            if let error = store.error {
+                noticeBanner(error, isError: true)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            } else if let exportNotice {
+                noticeBanner(exportNotice, isError: exportFailed)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            }
+
+            if store.book.entries.isEmpty {
+                macEmptyState(
+                    icon: "text.book.closed",
+                    title: "还没有生词或阅读笔记",
+                    description: "在漫画中识别文字后可直接收藏生词，也可以在阅读时随手记录想法。记录仅保存在本机，可随时导出为 Anki TSV 或 Markdown。"
+                ) {
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                openNewDraft(kind: .vocabulary)
+                            } label: {
+                                Label("新建一条记录", systemImage: "plus")
+                                    .shioriMacGlassPill(.prominent)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                showingDictionary = true
+                            } label: {
+                                Text("打开离线词典")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else if visibleEntries.isEmpty {
+                macEmptyState(
+                    icon: "magnifyingglass",
+                    title: "没有匹配的记录",
+                    description: "可以切换筛选条件，或为当前作品新建一条记录。"
+                ) {
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            if selectedWorkID != nil || filter != .all || !searchText.isEmpty {
+                                Button {
+                                    filter = .all
+                                    selectedWorkID = nil
+                                    searchText = ""
+                                } label: {
+                                    Text("重置筛选")
+                                        .shioriMacGlassPill(.regular)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Button {
+                                openNewDraft(kind: filter == .note ? .note : .vocabulary)
+                            } label: {
+                                Label("新建记录", systemImage: "plus")
+                                    .shioriMacGlassPill(.prominent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(visibleEntries) { entry in
+                            macEntryCard(entry)
+                        }
+                        Text("共 \(visibleEntries.count) 条显示（本机累计 \(store.book.vocabularyCount) 个生词、\(store.book.noteCount) 条笔记）。生词本仅保存在本机，不参与自动备份或 WebDAV 同步。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+    }
+
+    private var macFilterHeader: some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        return HStack(spacing: 12) {
+            GlassEffectContainer(spacing: 2) {
+                HStack(spacing: 2) {
+                    ForEach(CommunityVocabularyBook.Filter.allCases, id: \.self) { item in
+                        let selected = filter == item
+                        Button {
+                            filter = item
+                        } label: {
+                            Text(item.title)
+                                .font(ShioriMacGlass.controlFont(weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Color.white : Color.secondary)
+                                .padding(.horizontal, 14)
+                                .frame(height: ShioriMacGlass.controlHeight - 4)
+                                .contentShape(Capsule())
+                                .glassEffect(
+                                    selected ? .regular.tint(crimson).interactive() : .identity,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(2)
+                .frame(height: ShioriMacGlass.controlHeight)
+                .glassEffect(.regular, in: Capsule())
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 10) {
+                Text(
+                    store.book.entries.isEmpty
+                        ? "0 条记录"
+                        : "共 \(visibleEntries.count) 条 · \(store.book.vocabularyCount) 生词 · \(store.book.noteCount) 笔记"
+                )
+                .font(ShioriMacGlass.controlFont(weight: .regular))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+
+                Menu {
+                    Button {
+                        selectedWorkID = nil
+                    } label: {
+                        if selectedWorkID == nil {
+                            Label("全部作品", systemImage: "checkmark")
+                        } else {
+                            Text("全部作品")
+                        }
+                    }
+                    if let scopedWorkID, let title = scopedSource?.workTitle, !title.isEmpty,
+                       !workOptions.contains(where: { $0.id == scopedWorkID }) {
+                        Button {
+                            selectedWorkID = scopedWorkID
+                        } label: {
+                            if selectedWorkID == scopedWorkID {
+                                Label("当前作品：\(title)", systemImage: "checkmark")
+                            } else {
+                                Text("当前作品：\(title)")
+                            }
+                        }
+                    }
+                    if !workOptions.isEmpty {
+                        Divider()
+                        ForEach(workOptions) { option in
+                            Button {
+                                selectedWorkID = option.id
+                            } label: {
+                                let label = "\(option.title)（\(option.count)）"
+                                if selectedWorkID == option.id {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "books.vertical")
+                            .font(ShioriMacGlass.controlFont(weight: .medium))
+                        Text(selectedWorkTitle)
+                            .lineLimit(1)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.visible)
+                .shioriMacGlassPill(selectedWorkID == nil ? .regular : .tinted)
+                .disabled(workOptions.isEmpty && scopedWorkID == nil)
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func macEmptyState<Actions: View>(
+        icon: String,
+        title: String,
+        description: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        return VStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(crimson)
+                .frame(width: 68, height: 68)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.primary)
+
+            Text(description)
+                .font(ShioriMacGlass.controlFont(weight: .regular))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+
+            actions()
+                .padding(.top, 4)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func macEntryCard(_ entry: CommunityVocabularyBook.Entry) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        return Button {
+            editorDraft = EditorSession(
+                draft: CommunityVocabularyBook.Draft(entry: entry),
+                isPrivateOrigin: false
+            )
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(entry.term)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                        if !entry.reading.isEmpty {
+                            Text(entry.reading)
+                                .font(ShioriMacGlass.controlFont(weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    GlassEffectContainer(spacing: 6) {
+                        HStack(spacing: 6) {
+                            if !entry.language.isEmpty {
+                                ShioriMacGlassTag(text: entry.language, tone: .indigo)
+                            }
+                            ShioriMacGlassTag(
+                                text: entry.kind.title,
+                                tone: entry.kind == .vocabulary ? .rose : .teal
+                            )
+                        }
+                    }
+                }
+
+                if !entry.meaning.isEmpty {
+                    Text(entry.meaning)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.primary.opacity(0.9))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                }
+
+                if !entry.context.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(crimson.opacity(0.8))
+                            .frame(width: 3)
+                        Text(entry.context)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        ShioriMacPalette.canvas(for: colorScheme),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 6) {
+                    if let citation = entry.source?.formattedCitation, !citation.isEmpty {
+                        Label(citation, systemImage: "book.closed")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(entry.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+            .overlay {
+                shape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme), lineWidth: 0.75)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("编辑", systemImage: "pencil") {
+                editorDraft = EditorSession(
+                    draft: CommunityVocabularyBook.Draft(entry: entry),
+                    isPrivateOrigin: false
+                )
+            }
+            Button("复制词条", systemImage: "doc.on.doc") {
+                copyText(entry.term, notice: "已复制词条")
+            }
+            Button("复制为 Markdown", systemImage: "doc.plaintext") {
+                let md = CommunityVocabularyBook.export([entry], format: .markdown)
+                copyText(md, notice: "已复制 Markdown")
+            }
+            Divider()
+            Button("删除", systemImage: "trash", role: .destructive) {
+                store.remove(id: entry.id)
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var iosContent: some View {
         VStack(spacing: 0) {
             filterHeader
             if let error = store.error {
@@ -317,7 +656,14 @@ struct CommunityVocabularyView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        #if os(macOS)
+        .glassEffect(
+            isError ? .regular.tint(.red.opacity(0.16)) : .regular,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        #else
         .background(isError ? Color.red.opacity(0.08) : Color.secondary.opacity(0.08))
+        #endif
     }
 
     private func entryRow(_ entry: CommunityVocabularyBook.Entry) -> some View {
@@ -531,6 +877,7 @@ struct CommunityVocabularyEditorSheet: View {
     var onSaved: ((CommunityVocabularyBook.Entry) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var store = CommunityVocabularyStore.shared
 
     @State private var draft: CommunityVocabularyBook.Draft

@@ -104,16 +104,14 @@ struct CommunitySourceHomeView: View {
                         Button {
                             onListing(listing)
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 Text("查看全部")
                                 Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.bold))
+                                    .font(.system(size: 11, weight: .bold))
                             }
-                            .font(.caption.weight(.semibold))
+                            .shioriMacGlassPill(.regular)
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                         .help("查看全部 · \(title)")
                     }
                 }
@@ -362,49 +360,47 @@ private struct MacHomeBannerCarousel: View {
                     isUserScrolling = phase.isScrolling
                 }
 
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(.snappy(duration: 0.25)) {
-                            currentPage = (activeIndex - 1 + layout.positions) % layout.positions
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.caption2.weight(.bold))
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .help("上一张横幅")
-
-                    HStack(spacing: 6) {
-                        ForEach(0..<layout.positions, id: \.self) { index in
-                            let selected = index == activeIndex
-                            Button {
-                                withAnimation(.snappy(duration: 0.25)) {
-                                    currentPage = index
-                                }
-                            } label: {
-                                Capsule()
-                                    .fill(selected ? crimson : Color.primary.opacity(0.22))
-                                    .frame(width: selected ? 18 : 6, height: 6)
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                currentPage = (activeIndex - 1 + layout.positions) % layout.positions
                             }
-                            .buttonStyle(.plain)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .shioriMacGlassCircle()
                         }
-                    }
-                    .padding(.horizontal, 4)
+                        .buttonStyle(.plain)
+                        .help("上一张横幅")
 
-                    Button {
-                        withAnimation(.snappy(duration: 0.25)) {
-                            currentPage = (activeIndex + 1) % layout.positions
+                        HStack(spacing: 6) {
+                            ForEach(0..<layout.positions, id: \.self) { index in
+                                let selected = index == activeIndex
+                                Button {
+                                    withAnimation(.snappy(duration: 0.25)) {
+                                        currentPage = index
+                                    }
+                                } label: {
+                                    Capsule()
+                                        .fill(selected ? crimson : Color.primary.opacity(0.22))
+                                        .frame(width: selected ? 20 : 7, height: 7)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 4)
+
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                currentPage = (activeIndex + 1) % layout.positions
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .shioriMacGlassCircle()
+                        }
+                        .buttonStyle(.plain)
+                        .help("下一张横幅")
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .help("下一张横幅")
                 }
             }
         }

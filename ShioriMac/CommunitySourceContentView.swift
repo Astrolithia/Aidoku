@@ -317,25 +317,14 @@ struct CommunitySourceContentView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("搜索标题", text: $query)
-                .textFieldStyle(.plain)
-                .focused($searchFieldFocused)
-                .onSubmit(submitSearch)
-            Button(action: closeSearch) {
-                Label("关闭搜索", systemImage: "xmark.circle.fill")
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("关闭搜索")
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        ShioriMacGlassSearchBar(
+            prompt: "搜索标题",
+            text: $query,
+            isFocused: $searchFieldFocused,
+            onSubmit: submitSearch,
+            onClose: closeSearch,
+            closeHelp: "关闭搜索"
+        )
         .frame(maxWidth: 540)
         .frame(maxWidth: .infinity)
         .onAppear {
@@ -368,8 +357,14 @@ struct CommunitySourceContentView: View {
             HStack {
                 Text("搜索预设").font(.headline)
                 Spacer()
-                Button("完成") { showsSearchPreset = false }
-                    .keyboardShortcut(.cancelAction)
+                Button {
+                    showsSearchPreset = false
+                } label: {
+                    Text("完成")
+                        .shioriMacGlassPill(.regular)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
             }
             Text(loaded.source.name).foregroundStyle(.secondary)
             Divider()
@@ -380,10 +375,15 @@ struct CommunitySourceContentView: View {
             }
             Divider()
             if let current {
-                Button(saved == nil ? "保存当前搜索" : "用当前搜索替换") {
+                Button {
                     searchPresetData = current.encoded()
+                } label: {
+                    Text(saved == nil ? "保存当前搜索" : "用当前搜索替换")
+                        .shioriMacGlassPill(.regular)
                 }
+                .buttonStyle(.plain)
                 .disabled(current == saved)
+                .opacity(current == saved ? 0.5 : 1)
             } else {
                 Text("在此图源提交一次搜索或按筛选浏览后，即可保存。")
                     .foregroundStyle(.secondary)
@@ -432,14 +432,25 @@ struct CommunitySourceContentView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        let applyDisabled = waitingForFilters || (preset.query == nil && !searchMode.hasFilters)
         HStack {
-            Button(preset.query == nil ? "应用并浏览" : "应用并搜索") {
+            Button {
                 applySearchPreset(preset, resolution: resolution)
+            } label: {
+                Text(preset.query == nil ? "应用并浏览" : "应用并搜索")
+                    .shioriMacGlassPill(.prominent)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(waitingForFilters || (preset.query == nil && !searchMode.hasFilters))
+            .buttonStyle(.plain)
+            .disabled(applyDisabled)
+            .opacity(applyDisabled ? 0.5 : 1)
             Spacer()
-            Button("删除预设", role: .destructive) { searchPresetData = nil }
+            Button(role: .destructive) {
+                searchPresetData = nil
+            } label: {
+                Text("删除预设")
+                    .shioriMacGlassPill(.tinted)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -482,10 +493,9 @@ struct CommunitySourceContentView: View {
         return HStack(spacing: 12) {
             Button(action: onBack) {
                 Label(backTitle, systemImage: "chevron.left")
+                    .shioriMacGlassPill(.regular)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .keyboardShortcut(canDismissResults ? .cancelAction : nil)
             .help("\(backTitle)（Esc）")
 
@@ -494,12 +504,11 @@ struct CommunitySourceContentView: View {
                     .font(.title3.weight(.bold))
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                Text(detailsSearch != nil ? loaded.source.name : "图源")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(tone.foreground(for: colorScheme))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(tone.fill(for: colorScheme), in: Capsule())
+                ShioriMacGlassTag(
+                    text: detailsSearch != nil ? loaded.source.name : "图源",
+                    tone: tone,
+                    size: .compact
+                )
             }
 
             Spacer(minLength: 0)
@@ -518,12 +527,14 @@ struct CommunitySourceContentView: View {
 
     private var categoryBar: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(browseTabs, id: \.self) { destination in
-                    categoryButton(destination)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(browseTabs, id: \.self) { destination in
+                        categoryButton(destination)
+                    }
                 }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 3)
         }
         .scrollIndicators(.hidden)
     }
@@ -537,20 +548,14 @@ struct CommunitySourceContentView: View {
         case .listing(let listing): listingTitle(listing)
         }
         let selected = tab == destination
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        if selected {
-            Button(title) { }
-                .buttonStyle(.glassProminent)
-                .tint(crimson)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .accessibilityAddTraits(.isSelected)
-        } else {
-            Button(title) { select(destination) }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+        Button {
+            if !selected { select(destination) }
+        } label: {
+            Text(title)
+                .shioriMacGlassPill(selected ? .prominent : .regular)
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -565,13 +570,19 @@ struct CommunitySourceContentView: View {
                 }
             )
         } else if let homeError {
-            VStack(spacing: 8) {
+            VStack(spacing: 12) {
                 Text(homeError).foregroundStyle(.red)
-                HStack {
-                    Button("重试", action: retryHome)
-                        .buttonStyle(.glass)
-                    Button("改用标题搜索", action: focusSearch)
-                        .buttonStyle(.glass)
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button(action: retryHome) {
+                            Text("重试").shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                        Button(action: focusSearch) {
+                            Text("改用标题搜索").shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             .multilineTextAlignment(.center)
@@ -736,15 +747,22 @@ struct CommunitySourceContentView: View {
     }
 
     private func retryMessage(_ error: String, offersSearch: Bool = false) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Text(error).foregroundStyle(.red)
-            HStack {
-                Button("重试", action: retryResults)
-                if offersSearch {
-                    Button("改用标题搜索", action: focusSearch)
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button(action: retryResults) {
+                        Text("重试").shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                    if offersSearch {
+                        Button(action: focusSearch) {
+                            Text("改用标题搜索").shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
-            .buttonStyle(.bordered)
         }
         .multilineTextAlignment(.center)
     }

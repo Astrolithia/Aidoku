@@ -10,6 +10,20 @@ struct ShioriProgressButton: View {
 
     var body: some View {
         if !isPrivate, acquisition.edition != nil, let client = session.client, client.library != nil {
+            #if os(macOS)
+            Button {
+                presented = true
+            } label: {
+                Image(systemName: "bookmark.circle")
+                    .shioriMacGlassCircle()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("比较阅读进度")
+            .help("比较本机和服务器的阅读进度")
+            .sheet(isPresented: $presented) {
+                ShioriProgressView(session: session, shelf: shelf, acquisition: acquisition, title: title, client: client)
+            }
+            #else
             Button("比较阅读进度", systemImage: "bookmark.circle") { presented = true }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -17,6 +31,7 @@ struct ShioriProgressButton: View {
                 .sheet(isPresented: $presented) {
                     ShioriProgressView(session: session, shelf: shelf, acquisition: acquisition, title: title, client: client)
                 }
+            #endif
         }
     }
 }

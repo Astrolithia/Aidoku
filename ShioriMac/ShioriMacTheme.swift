@@ -46,6 +46,9 @@ enum ShioriMacPalette {
         func fill(for scheme: ColorScheme) -> Color { scheme == .dark ? darkFill : lightFill }
         func foreground(for scheme: ColorScheme) -> Color { scheme == .dark ? darkText : lightText }
         func glow(for scheme: ColorScheme) -> Color { scheme == .dark ? darkGlow : lightGlow }
+        func glassTint(for scheme: ColorScheme) -> Color {
+            foreground(for: scheme).opacity(scheme == .dark ? 0.24 : 0.14)
+        }
 
         static let amber = SourceTone(
             lightFill: Color(red: 0.996, green: 0.953, blue: 0.863),
@@ -137,21 +140,205 @@ struct ShioriMacCornerBadge: View {
                 .lineLimit(1)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 8.5)
-        .padding(.vertical, 3.5)
-        .background {
-            switch style {
-            case .crimson:
-                Capsule()
-                    .fill(crimson)
-                    .shadow(color: crimson.opacity(0.35), radius: 4, y: 2)
-            case .darkGlass:
-                Capsule()
-                    .fill(Color.black.opacity(0.74))
-                    .overlay {
-                        Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.5)
-                    }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .glassEffect(
+            style == .crimson
+                ? .regular.tint(crimson)
+                : .regular.tint(Color.black.opacity(0.45)),
+            in: Capsule()
+        )
+    }
+}
+
+enum ShioriMacGlass {
+    static let controlHeight: CGFloat = 32
+    static let controlFontSize: CGFloat = 13
+    static let horizontalPadding: CGFloat = 14
+    static let tagHeight: CGFloat = 26
+    static let tagFontSize: CGFloat = 12
+
+    static func controlFont(weight: Font.Weight = .medium) -> Font {
+        .system(size: controlFontSize, weight: weight)
+    }
+
+    static var tagFont: Font {
+        .system(size: tagFontSize, weight: .semibold)
+    }
+}
+
+enum ShioriMacGlassPillTone {
+    case regular
+    case tinted
+    case prominent
+}
+
+private struct ShioriMacGlassPillModifier: ViewModifier {
+    let tone: ShioriMacGlassPillTone
+    let horizontalPadding: CGFloat
+    let minWidth: CGFloat?
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let weight: Font.Weight = tone == .regular ? .medium : .semibold
+        let foreground: Color = switch tone {
+        case .regular: .primary
+        case .tinted: crimson
+        case .prominent: .white
+        }
+        let effect: Glass = switch tone {
+        case .regular: .regular.interactive()
+        case .tinted: .regular.tint(crimson.opacity(0.22)).interactive()
+        case .prominent: .regular.tint(crimson).interactive()
+        }
+
+        content
+            .font(ShioriMacGlass.controlFont(weight: weight))
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minWidth: minWidth, minHeight: ShioriMacGlass.controlHeight, maxHeight: ShioriMacGlass.controlHeight)
+            .contentShape(Capsule())
+            .glassEffect(effect, in: Capsule())
+    }
+}
+
+private struct ShioriMacGlassCircleModifier: ViewModifier {
+    let size: CGFloat
+    let tone: ShioriMacGlassPillTone
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let foreground: Color = switch tone {
+        case .regular: .primary
+        case .tinted: crimson
+        case .prominent: .white
+        }
+        let effect: Glass = switch tone {
+        case .regular: .regular.interactive()
+        case .tinted: .regular.tint(crimson.opacity(0.22)).interactive()
+        case .prominent: .regular.tint(crimson).interactive()
+        }
+
+        content
+            .font(ShioriMacGlass.controlFont(weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .glassEffect(effect, in: Circle())
+    }
+}
+
+extension View {
+    func shioriMacGlassPill(
+        _ tone: ShioriMacGlassPillTone = .regular,
+        horizontalPadding: CGFloat = ShioriMacGlass.horizontalPadding,
+        minWidth: CGFloat? = nil
+    ) -> some View {
+        modifier(ShioriMacGlassPillModifier(tone: tone, horizontalPadding: horizontalPadding, minWidth: minWidth))
+    }
+
+    func shioriMacGlassCircle(
+        size: CGFloat = ShioriMacGlass.controlHeight,
+        tone: ShioriMacGlassPillTone = .regular
+    ) -> some View {
+        modifier(ShioriMacGlassCircleModifier(size: size, tone: tone))
+    }
+}
+
+struct ShioriMacGlassTag: View {
+    enum Size {
+        case compact
+        case regular
+    }
+
+    let text: String
+    var systemImage: String? = nil
+    var tone: ShioriMacPalette.SourceTone? = nil
+    var size: Size = .compact
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let foreground = tone?.foreground(for: colorScheme) ?? Color.secondary
+        let effect: Glass = if let tone {
+            .regular.tint(tone.glassTint(for: colorScheme))
+        } else {
+            .regular
+        }
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(size == .regular ? ShioriMacGlass.controlFont(weight: .semibold) : ShioriMacGlass.tagFont)
             }
+            Text(text)
+                .font(size == .regular ? ShioriMacGlass.controlFont(weight: .semibold) : ShioriMacGlass.tagFont)
+                .lineLimit(1)
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, size == .regular ? 13 : 10)
+        .frame(height: size == .regular ? ShioriMacGlass.controlHeight : ShioriMacGlass.tagHeight)
+        .glassEffect(effect, in: Capsule())
+    }
+}
+
+struct ShioriMacGlassSearchBar: View {
+    let prompt: String
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding? = nil
+    var onSubmit: (() -> Void)? = nil
+    var onClose: (() -> Void)? = nil
+    var closeHelp: String = "关闭搜索"
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(ShioriMacGlass.controlFont(weight: .medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            searchTextField
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(ShioriMacGlass.controlFont(weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("清空搜索")
+            } else if let onClose {
+                Button(action: onClose) {
+                    Label(closeHelp, systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .font(ShioriMacGlass.controlFont(weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(closeHelp)
+            }
+        }
+        .padding(.horizontal, 13)
+        .frame(height: ShioriMacGlass.controlHeight)
+        .glassEffect(.regular.interactive(), in: Capsule())
+    }
+
+    @ViewBuilder
+    private var searchTextField: some View {
+        let base = TextField(prompt, text: $text)
+            .textFieldStyle(.plain)
+            .font(ShioriMacGlass.controlFont(weight: .regular))
+            .onSubmit { onSubmit?() }
+        if let isFocused {
+            base.focused(isFocused)
+        } else {
+            base
         }
     }
 }
@@ -212,16 +399,7 @@ struct ShioriMacPosterCard<Artwork: View, Badges: View, FooterAccessory: View>: 
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     HStack(spacing: 6) {
-                        Text(tagText)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(tagTone?.foreground(for: colorScheme) ?? Color.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                tagTone?.fill(for: colorScheme) ?? Color.primary.opacity(0.07),
-                                in: Capsule()
-                            )
-                            .lineLimit(1)
+                        ShioriMacGlassTag(text: tagText, tone: tagTone, size: .compact)
                             .help(tagHelp ?? tagText)
 
                         Spacer(minLength: 4)
@@ -292,9 +470,10 @@ struct ShioriMacActionCircle: View {
         Image(systemName: systemImage)
             .font(.system(size: fontSize, weight: .bold))
             .foregroundStyle(isHovered ? Color.white : crimson)
-            .frame(width: 24, height: 24)
-            .background(
-                Circle().fill(isHovered ? crimson : ShioriMacPalette.softCrimson(for: colorScheme))
+            .frame(width: 26, height: 26)
+            .glassEffect(
+                isHovered ? .regular.tint(crimson) : .regular.tint(crimson.opacity(0.16)),
+                in: Circle()
             )
             .accessibilityHidden(true)
     }

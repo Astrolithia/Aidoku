@@ -8,7 +8,6 @@ struct ContentView: View {
     private enum Destination: String {
         case library
         case browse
-        case search
         case history
         case vocabulary
         case downloads
@@ -22,7 +21,6 @@ struct ContentView: View {
             switch self {
             case .library: "书库"
             case .browse: "浏览"
-            case .search: "搜索"
             case .history: "历史"
             case .vocabulary: "生词与笔记"
             case .downloads: "下载"
@@ -38,7 +36,6 @@ struct ContentView: View {
             switch self {
             case .library: "books.vertical"
             case .browse: "globe"
-            case .search: "magnifyingglass"
             case .history: "clock"
             case .vocabulary: "text.book.closed"
             case .downloads: "arrow.down.circle"
@@ -84,7 +81,7 @@ struct ContentView: View {
         .environment(reader)
         .environment(globalSearchNavigation)
         .onChange(of: globalSearchNavigation.pending?.id) { _, id in
-            if id != nil { selection = .search }
+            if id != nil { selection = .browse }
         }
         .onReceive(NotificationCenter.default.publisher(for: .shioriOpenSettings)) { _ in
             if reader.session != nil { reader.close() }
@@ -109,7 +106,6 @@ struct ContentView: View {
                 }
                 Section("来源") {
                     sidebarRow(.browse)
-                    sidebarRow(.search)
                     sidebarRow(.opds)
                     sidebarRow(.komga)
                     sidebarRow(.kavita)
@@ -129,8 +125,6 @@ struct ContentView: View {
                 CommunityLibraryView(scope: $shelfScope)
             case .browse:
                 CommunitySourcesView()
-            case .search:
-                CommunityGlobalSearchView()
             case .history:
                 CommunityHistoryView()
             case .vocabulary:

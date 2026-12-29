@@ -15,15 +15,31 @@ struct OPDSView: View {
     @State private var dissolving: LocalComicShelfIndex.Group?
     @State private var removingServer: OPDSSavedServer?
     @State private var showsIngestSheet = false
+    @State private var showsLibraryUpdates = false
+    @State private var librarySearchQuery = ""
+
+    private var activeLibraryQuery: String? {
+        guard session.canSearchLibrary, let url = session.route.last?.url else { return nil }
+        let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first { $0.name == "q" }?
+            .value?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value?.isEmpty == false) ? value : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if session.status != nil || session.failure != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     if let status = session.status {
-                        HStack {
+                        HStack(spacing: 10) {
                             ProgressView(status).controlSize(.small)
-                            Button("取消", action: session.cancelWork)
+                            Button(action: session.cancelWork) {
+                                Text("取消")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     if let failure = session.failure {
@@ -37,9 +53,17 @@ struct OPDSView: View {
             if let page = session.route.last, let client = session.client {
                 catalogue(page, client: client)
                     .id(page.id)
-                    .opdsPageSearch(session)
+                    .modifier(OPDSMacToolbarSearch(
+                        session: session,
+                        librarySearchQuery: $librarySearchQuery,
+                        onSubmitLibrarySearch: submitLibrarySearch,
+                        onClearLibrarySearch: clearLibrarySearch
+                    ))
                     .task(id: page.id) {
                         if !Task.isCancelled { session.classifyExistingDownloads(in: shelf) }
+                    }
+                    .onChange(of: page.id, initial: true) { _, _ in
+                        librarySearchQuery = activeLibraryQuery ?? ""
                     }
             } else {
                 connectionForm
@@ -51,6 +75,15 @@ struct OPDSView: View {
         .navigationTitle(navigationTitle)
         .toolbar {
             if let page = session.route.last {
+                if session.canSearchLibrary {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("书库更新", systemImage: "clock.arrow.circlepath") {
+                            showsLibraryUpdates = true
+                        }
+                        .disabled(session.isWorking)
+                        .help("查看书库更新")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("刷新目录", systemImage: "arrow.clockwise", action: session.refresh)
                         .keyboardShortcut("r", modifiers: .command)
@@ -113,6 +146,11 @@ struct OPDSView: View {
                 ShioriIngestSheet(session: session, client: client, store: store)
             }
         }
+        .sheet(isPresented: $showsLibraryUpdates) {
+            if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
+                ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+            }
+        }
     }
 
     private var connectionForm: some View {
@@ -143,9 +181,14 @@ struct OPDSView: View {
                     Text("支持 OPDS 1.x。登录凭据仅存入本机钥匙串。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Button("连接", systemImage: "link") { session.connect(using: servers) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button {
+                        session.connect(using: servers)
+                    } label: {
+                        Label("连接", systemImage: "link")
+                            .shioriMacGlassPill(.prominent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .frame(maxWidth: 520, alignment: .leading)
@@ -161,8 +204,11 @@ struct OPDSView: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("新连接", systemImage: "plus", action: session.newServer)
-                    .buttonStyle(.glass)
+                Button(action: session.newServer) {
+                    Label("新连接", systemImage: "plus")
+                        .shioriMacGlassPill(.regular)
+                }
+                .buttonStyle(.plain)
             }
             ForEach(servers.servers) { server in
                 HStack(spacing: 8) {
@@ -219,11 +265,6 @@ struct OPDSView: View {
     private func catalogue(_ page: OPDSWindowSession.Page, client: OPDSClient) -> some View {
         let feed = page.visibleFeed
         return VStack(alignment: .leading, spacing: 0) {
-            if session.canSearchLibrary {
-                ShioriSeriesSearch(session: session)
-                    .padding(.horizontal, 28)
-                    .padding(.top, 12)
-            }
             opdsBreadcrumbBar(feed: feed, total: page.feed.entries.count)
                 .padding(.horizontal, 28)
                 .padding(.top, 14)
@@ -237,30 +278,78 @@ struct OPDSView: View {
         }
     }
 
+    private func submitLibrarySearch() {
+        let trimmed = librarySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clearLibrarySearch()
+            return
+        }
+        session.searchLibrary(trimmed)
+    }
+
+    private func clearLibrarySearch() {
+        guard activeLibraryQuery != nil else { return }
+        librarySearchQuery = ""
+        session.searchLibrary("")
+    }
+
     private func opdsBreadcrumbBar(feed: OPDSCatalogue, total: Int) -> some View {
         let crimson = ShioriMacPalette.crimson(for: colorScheme)
         let crumbs = session.route.map { $0.directory?.title ?? $0.feed.title }
         return HStack(spacing: 12) {
-            if session.route.count > 1 {
-                Button("返回", systemImage: "chevron.left", action: session.goBack)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(session.isWorking)
-            }
-
-            HStack(spacing: 6) {
-                ForEach(Array(crumbs.enumerated()), id: \.offset) { index, crumb in
-                    if index > 0 {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 10) {
+                    if session.route.count > 1 {
+                        Button(action: session.goBack) {
+                            Label("返回", systemImage: "chevron.left")
+                                .shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(session.isWorking)
+                    } else if activeLibraryQuery != nil {
+                        Button(action: clearLibrarySearch) {
+                            Label("全部系列", systemImage: "chevron.left")
+                                .shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(session.isWorking)
                     }
-                    Text(crumb)
-                        .font(.subheadline.weight(index == crumbs.count - 1 ? .semibold : .regular))
-                        .foregroundStyle(index == crumbs.count - 1 ? .primary : .secondary)
-                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        ForEach(Array(crumbs.enumerated()), id: \.offset) { index, crumb in
+                            if index > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text(crumb)
+                                .font(ShioriMacGlass.controlFont(weight: index == crumbs.count - 1 ? .semibold : .regular))
+                                .foregroundStyle(index == crumbs.count - 1 ? .primary : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if let query = activeLibraryQuery {
+                        Button(action: clearLibrarySearch) {
+                            HStack(spacing: 6) {
+                                Text("搜索：\(query)")
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .shioriMacGlassPill(.tinted)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.isWorking)
+                        .help("清除全库搜索，返回全部系列")
+                    }
+
+                    ShioriMacGlassTag(
+                        text: feed.entries.count == total ? "\(total.formatted()) 项书目" : "匹配 \(feed.entries.count) / \(total) 项",
+                        size: .compact
+                    )
+                    .monospacedDigit()
                 }
             }
 
@@ -268,28 +357,23 @@ struct OPDSView: View {
 
             if let title = session.downloads.lastCompletedTitle {
                 let notice = "《\(title)》已在本地书库"
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.medium))
+                        .font(ShioriMacGlass.controlFont(weight: .medium))
                         .foregroundStyle(crimson)
                         .lineLimit(1)
                         .help(notice)
-                    Button("查看本地书库", action: onShowLocalShelf)
-                        .buttonStyle(.glassProminent)
-                        .tint(crimson)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
+                    Button(action: onShowLocalShelf) {
+                        Text("查看本地书库")
+                            .shioriMacGlassPill(.prominent)
+                    }
+                    .buttonStyle(.plain)
                 }
-            } else {
-                Text(feed.entries.count == total ? "\(total.formatted()) 项书目" : "本页匹配 \(feed.entries.count) / \(total) 项")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func catalogueGrid(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {
@@ -404,9 +488,14 @@ struct OPDSView: View {
     }
 
     private func nextPage(_ next: URL) -> some View {
-        Button("下一页", systemImage: "chevron.right") { session.browseNext(next) }
-            .buttonStyle(.glass)
-            .disabled(session.isWorking)
+        Button {
+            session.browseNext(next)
+        } label: {
+            Label("下一页", systemImage: "chevron.right")
+                .shioriMacGlassPill(.regular)
+        }
+        .buttonStyle(.plain)
+        .disabled(session.isWorking)
     }
 
     private func volumeRow(_ entry: OPDSCatalogue.Entry, title: String) -> some View {
@@ -545,40 +634,75 @@ struct OPDSView: View {
     }
 
     private func queueStatus(_ status: String, symbol: String?, job: OPDSDownloadQueue.Job) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             if let symbol {
-                Image(systemName: symbol).font(.caption)
+                Image(systemName: symbol)
+                    .font(ShioriMacGlass.controlFont(weight: .medium))
             } else {
                 ProgressView().controlSize(.small)
             }
-            Text(status).font(.caption).lineLimit(1)
-            Button("取消《\(job.title)》的 \(job.acquisition.format.label) 下载", systemImage: "xmark") { session.downloads.cancel(job.id) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .controlSize(.mini)
+            Text(status)
+                .font(ShioriMacGlass.controlFont(weight: .medium))
+                .lineLimit(1)
+            Button {
+                session.downloads.cancel(job.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .shioriMacGlassCircle()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消《\(job.title)》的 \(job.acquisition.format.label) 下载")
+            .help("取消《\(job.title)》的 \(job.acquisition.format.label) 下载")
         }
     }
 
     private func downloadButton(_ acquisition: OPDSAcquisition, title: String, downloaded: Bool, failure: String? = nil) -> some View {
         let format = acquisition.format.label
-        return HStack(spacing: 4) {
+        return HStack(spacing: 6) {
             if downloaded {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.caption)
+                    .font(ShioriMacGlass.controlFont(weight: .medium))
                     .foregroundStyle(.tint)
                     .accessibilityLabel("已下载")
                     .help(failure.map { "旧副本仍可用：\($0)" } ?? "已下载到本地书库")
             }
-            Button(failure != nil ? "重试 \(format)" : downloaded ? "重新下载 \(format)" : "下载 \(format)",
-                   systemImage: downloaded || failure != nil ? "arrow.clockwise" : "arrow.down.circle") {
+            Button {
                 session.download(acquisition, title: title, into: shelf)
+            } label: {
+                Label(
+                    failure != nil ? "重试 \(format)" : downloaded ? "重新下载 \(format)" : "下载 \(format)",
+                    systemImage: downloaded || failure != nil ? "arrow.clockwise" : "arrow.down.circle"
+                )
+                .shioriMacGlassPill(.regular)
             }
-            .buttonStyle(.glass)
-            .controlSize(.small)
+            .buttonStyle(.plain)
             .help(failure ?? (downloaded ? "重新下载《\(title)》，成功后替换本地副本" : "下载《\(title)》到本地书库"))
         }
     }
 
+}
+
+private struct OPDSMacToolbarSearch: ViewModifier {
+    @Bindable var session: OPDSWindowSession
+    @Binding var librarySearchQuery: String
+    let onSubmitLibrarySearch: () -> Void
+    let onClearLibrarySearch: () -> Void
+
+    func body(content: Content) -> some View {
+        if session.canSearchLibrary {
+            content
+                .searchable(text: $librarySearchQuery, placement: .toolbar, prompt: "全库搜索系列")
+                .onSubmit(of: .search, onSubmitLibrarySearch)
+                .onChange(of: librarySearchQuery) { _, newValue in
+                    if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        onClearLibrarySearch()
+                    }
+                }
+        } else {
+            content
+                .searchable(text: $session.searchText, placement: .toolbar, prompt: "搜索本页书目")
+        }
+    }
 }
 
 private struct OPDSPosterTile: View {

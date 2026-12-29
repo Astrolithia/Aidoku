@@ -3,8 +3,49 @@ import AidokuMacRunner
 import SwiftUI
 
 struct CommunitySourcesView: View {
+    private enum CatalogLanguageFilter: String, CaseIterable, Identifiable {
+        case chinese
+        case all
+        case english
+        case japanese
+        case multi
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .chinese: "中文"
+            case .all: "全部语言"
+            case .english: "英文"
+            case .japanese: "日文"
+            case .multi: "多语言"
+            }
+        }
+
+        func matches(_ entry: CommunitySourceCatalog.Entry) -> Bool {
+            let langs = (entry.languages ?? []).map { $0.lowercased() }
+            switch self {
+            case .all:
+                return true
+            case .chinese:
+                return langs.contains { $0 == "zh" || $0.hasPrefix("zh-") || $0.hasPrefix("zh_") }
+            case .english:
+                return langs.contains { $0 == "en" || $0.hasPrefix("en-") || $0.hasPrefix("en_") }
+            case .japanese:
+                return langs.contains { $0 == "ja" || $0.hasPrefix("ja-") || $0.hasPrefix("ja_") }
+            case .multi:
+                return langs.contains("multi") || langs.count > 1
+            }
+        }
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
+    @Environment(CommunityGlobalSearchNavigation.self) private var globalSearchNavigation
+
+    @AppStorage("browse.community.recentGlobalSearches") private var recentSearchesRaw = ""
+
     @State private var catalog: CommunitySourceCatalog?
     @State private var installedSources: [InstalledCommunitySource] = []
     @State private var catalogError: String?
@@ -23,33 +64,75 @@ struct CommunitySourcesView: View {
     @State private var selectingPackage = false
     @State private var showsIndexes = false
     @State private var installQuery = ""
+    @State private var selectedCatalogLanguage: CatalogLanguageFilter = .chinese
+    @State private var hasInitializedCatalogLanguage = false
+    @FocusState private var installSearchFocused: Bool
+
+    @State private var globalSearchText = ""
+    @State private var isGlobalSearchPresented = false
+    @State private var activeGlobalSearch: CommunityGlobalSearchRequest?
+    @State private var globalSearchTitle: String?
 
     private var isBusy: Bool { loadingID != nil || installingID != nil || updatingID != nil }
 
+    private var enabledSourceCount: Int {
+        installedSources.filter { !policy.disabled.contains($0.id) }.count
+    }
+
+    private var recentSearches: [String] {
+        recentSearchesRaw
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+    }
+
+    private var navigationTitle: String {
+        if let loadedSource { return loadedSource.source.name }
+        if activeGlobalSearch != nil { return globalSearchTitle ?? "跨图源搜索" }
+        return "浏览"
+    }
+
+    private var navigationSubtitle: String {
+        guard loadedSource == nil, activeGlobalSearch == nil, !installedSources.isEmpty else { return "" }
+        return "\(enabledSourceCount.formatted()) 个已启用图源"
+    }
+
     var body: some View {
-        Group {
+        ZStack {
             if let loadedSource {
                 CommunitySourceContentView(loaded: loadedSource) {
                     self.loadedSource = nil
                 }
+            } else if let activeGlobalSearch {
+                CommunityGlobalSearchView(
+                    activeRequest: activeGlobalSearch,
+                    onClose: clearGlobalSearch,
+                    onTitleChange: { globalSearchTitle = $0 }
+                )
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let sourceError {
-                        Text(sourceError).foregroundStyle(.red)
-                    } else if let sourceNotice {
-                        Text(sourceNotice).foregroundStyle(.secondary)
-                    }
-                    installedList
-                }
-                .padding()
+                browseOverview
+            }
+
+            if loadedSource == nil {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .searchable(
+                        text: $globalSearchText,
+                        isPresented: $isGlobalSearchPresented,
+                        placement: .toolbar,
+                        prompt: "跨图源搜索漫画或小说"
+                    )
+                    .onSubmit(of: .search, submitGlobalSearch)
             }
         }
-        .navigationTitle(loadedSource?.source.name ?? "浏览")
+        .navigationTitle(navigationTitle)
+        .navigationSubtitle(navigationSubtitle)
         .toolbar {
             if loadedSource == nil {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
-                        .disabled(isBusy).help("管理自定义图源索引")
+                        .disabled(isBusy)
+                        .help("管理自定义图源索引")
                     Button("导入 .aix", systemImage: "square.and.arrow.down") { selectingPackage = true }
                         .disabled(isBusy)
                         .help("从本机导入 .aix 图源包")
@@ -57,7 +140,7 @@ struct CommunitySourcesView: View {
                         Label("安装扩展", systemImage: "plus").labelStyle(.iconOnly)
                     }
                     .disabled(isBusy)
-                    .help("安装扩展")
+                    .help("添加扩展")
                 }
             }
         }
@@ -80,6 +163,20 @@ struct CommunitySourcesView: View {
         } message: { source in
             Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」的插件。收藏、历史、进度和下载会保留，重新安装前无法在线阅读。")
         }
+        .onChange(of: globalSearchNavigation.pending, initial: true) { _, pending in
+            guard let pending, globalSearchNavigation.take(pending) else { return }
+            loadedSource = nil
+            isGlobalSearchPresented = false
+            globalSearchText = pending.query
+            recordRecentSearch(pending.query)
+            activeGlobalSearch = pending
+        }
+        .onChange(of: globalSearchText) { _, newValue in
+            if activeGlobalSearch != nil, newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                activeGlobalSearch = nil
+                globalSearchTitle = nil
+            }
+        }
         .task {
             refreshInstalled()
 #if DEBUG
@@ -97,220 +194,467 @@ struct CommunitySourcesView: View {
         }
     }
 
-    @ViewBuilder
-    private var installedList: some View {
-        if installedSources.isEmpty {
-            ContentUnavailableView {
-                Label("还没有安装扩展", systemImage: "puzzlepiece.extension")
-            } description: {
-                Text("点右上角的「＋」安装扩展，或使用导入按钮选择本地 .aix。")
+    // MARK: - Browse Overview (Card Grid + Recent Searches)
+
+    private var browseOverview: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if let sourceError {
+                    browseNotice(sourceError, isError: true)
+                } else if let sourceNotice {
+                    browseNotice(sourceNotice, isError: false)
+                }
+
+                if !recentSearches.isEmpty && !installedSources.isEmpty {
+                    recentSearchBar
+                }
+
+                installedGridSection
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+        .scrollEdgeEffectStyle(.soft, for: .top)
+    }
+
+    private func browseNotice(_ message: String, isError: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                .foregroundStyle(isError ? .red : .secondary)
+            Text(message)
+                .font(ShioriMacGlass.controlFont(weight: .regular))
+                .foregroundStyle(isError ? .red : .primary)
+            Spacer(minLength: 8)
+            Button {
+                sourceError = nil
+                sourceNotice = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(
+            isError ? .regular.tint(.red.opacity(0.16)) : .regular,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+    }
+
+    private var recentSearchBar: some View {
+        HStack(spacing: 10) {
+            Text("最近搜索：")
+                .font(ShioriMacGlass.controlFont(weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(recentSearches, id: \.self) { term in
+                            Button {
+                                runGlobalSearch(term)
+                            } label: {
+                                Text(term)
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            Button {
+                recentSearchesRaw = ""
+            } label: {
+                Text("清空")
+                    .shioriMacGlassPill(.regular)
+            }
+            .buttonStyle(.plain)
+            .help("清空最近搜索记录")
+        }
+    }
+
+    @ViewBuilder
+    private var installedGridSection: some View {
+        if installedSources.isEmpty {
+            let crimson = ShioriMacPalette.crimson(for: colorScheme)
+            VStack(spacing: 14) {
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(crimson)
+                    .frame(width: 68, height: 68)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                Text("还没有安装扩展")
+                    .font(.title3.weight(.bold))
+
+                Text("添加社区图源扩展，或直接导入本地 .aix 图源包即可开始浏览与跨源搜索。")
+                    .font(ShioriMacGlass.controlFont(weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 400)
+
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button(action: showInstaller) {
+                            Label("添加扩展", systemImage: "plus")
+                                .shioriMacGlassPill(.prominent)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+
+                        Button {
+                            selectingPackage = true
+                        } label: {
+                            Label("导入本地 .aix", systemImage: "square.and.arrow.down")
+                                .shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 90)
         } else {
             let catalogByID = Dictionary(
                 (catalog?.sources ?? []).map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            List {
-                Section("已安装") {
+            let gridColumns = [
+                GridItem(.adaptive(minimum: 276, maximum: 390), spacing: 14, alignment: .top)
+            ]
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("已安装扩展（\(installedSources.count.formatted())）")
+                        .font(ShioriMacGlass.controlFont(weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("在右上角输入关键词回车，即并发搜索全部已启用图源")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 14) {
                     ForEach(installedSources) { source in
                         let candidate = catalogByID[source.id].flatMap { entry in
                             source.allowsCommunityUpdates && !policy.disabled.contains(source.id) && entry.version > source.version ? entry : nil
                         }
-                        installedSourceRow(source, update: candidate)
-                    }
-                }
-            }
-            .listStyle(.inset)
-        }
-    }
-
-    private func installedSourceRow(
-        _ source: InstalledCommunitySource,
-        update: CommunitySourceCatalog.Entry?
-    ) -> some View {
-        let disabled = policy.disabled.contains(source.id)
-        return Button {
-            if disabled {
-                sourceError = nil
-                sourceNotice = "「\(source.name)」已停用。右键点按此图源，选择“启用图源”即可恢复。"
-            } else {
-                Task { await openSource(source) }
-            }
-        } label: {
-            HStack(spacing: 10) {
-                sourceIcon(source.iconURL)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        if policy.pinned.contains(source.id) { Image(systemName: "pin.fill").accessibilityLabel("已置顶") }
-                        Text(source.name).lineLimit(1)
-                        Text("v\(source.version)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if !source.languages.isEmpty {
-                        Text(source.languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
-                            .joined(separator: "、"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer()
-                if disabled {
-                    Text("已停用").font(.caption).foregroundStyle(.secondary)
-                        .padding(.trailing, 56)
-                } else if loadingID == source.id || updatingID == source.id {
-                    ProgressView().controlSize(.small)
-                } else {
-                    if update != nil {
-                        Text("有更新").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
-            if disabled {
-                Button("启用") { CommunitySourcePolicy.apply(.disable(false), to: source.id) }
-                    .controlSize(.small)
-            }
-        }
-        .disabled(isBusy)
-        .contextMenu {
-            CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
-                .disabled(isBusy)
-            Divider()
-            if let update {
-                Button("更新到 v\(update.version)", systemImage: "arrow.clockwise") {
-                    Task { await updateSource(source, using: update) }
-                }
-                .disabled(isBusy)
-                Divider()
-            }
-            Button(role: .destructive) {
-                uninstallCandidate = source
-            } label: {
-                Label("卸载扩展…", systemImage: "trash")
-            }
-            .disabled(isBusy)
-        }
-    }
-
-    private func sourceIcon(_ url: URL) -> some View {
-        Group {
-            if let icon = NSImage(contentsOf: url) {
-                Image(nsImage: icon).resizable().scaledToFit()
-            } else {
-                sourceIconPlaceholder
-            }
-        }
-        .frame(width: 32, height: 32)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-    }
-
-    private var sourceIconPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 8)
-            .fill(.quaternary)
-            .overlay {
-                Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary)
-            }
-    }
-
-    private var installer: some View {
-        let installedIDs = Set(installedSources.map(\.id))
-        let query = installQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let available = (catalog?.sources ?? []).filter { source in
-            !installedIDs.contains(source.id) && (query.isEmpty
-                || source.name.localizedStandardContains(query) || source.id.localizedStandardContains(query))
-        }
-
-        return VStack(alignment: .leading, spacing: 14) {
-            installerHeader
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("搜索扩展名称或 ID", text: $installQuery)
-                    .textFieldStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(.quaternary, in: Capsule())
-
-            if let error = installError ?? (catalog != nil ? catalogError : nil) {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-            }
-            if catalog == nil {
-                if let catalogError {
-                    ContentUnavailableView {
-                        Label("无法加载扩展目录", systemImage: "puzzlepiece.extension")
-                    } description: {
-                        Text(catalogError)
-                    } actions: {
-                        Button("重试") { Task { await loadCatalog() } }
-                            .buttonStyle(.glass)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ProgressView("正在加载扩展目录…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else if available.isEmpty {
-                ContentUnavailableView(
-                    query.isEmpty ? "没有可安装的扩展" : "没有匹配的扩展",
-                    systemImage: "puzzlepiece.extension"
-                )
-            } else {
-                List {
-                    Section(catalog?.name ?? "社区扩展") {
-                        ForEach(available) { source in
-                            catalogSourceRow(source)
-                                .listRowInsets(.init(top: 8, leading: 14, bottom: 8, trailing: 14))
+                        InstalledSourceCard(
+                            source: source,
+                            isPinned: policy.pinned.contains(source.id),
+                            isDisabled: policy.disabled.contains(source.id),
+                            isLoading: loadingID == source.id || updatingID == source.id,
+                            hasUpdate: candidate != nil,
+                            isBusy: isBusy,
+                            onOpen: {
+                                if policy.disabled.contains(source.id) {
+                                    sourceError = nil
+                                    sourceNotice = "「\(source.name)」已停用。点击「启用」或右键选择“启用图源”即可恢复。"
+                                } else {
+                                    Task { await openSource(source) }
+                                }
+                            },
+                            onEnable: {
+                                CommunitySourcePolicy.apply(.disable(false), to: source.id)
+                            }
+                        )
+                        .contextMenu {
+                            CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
+                                .disabled(isBusy)
+                            Divider()
+                            if let candidate {
+                                Button("更新到 v\(candidate.version)", systemImage: "arrow.clockwise") {
+                                    Task { await updateSource(source, using: candidate) }
+                                }
+                                .disabled(isBusy)
+                                Divider()
+                            }
+                            Button(role: .destructive) {
+                                uninstallCandidate = source
+                            } label: {
+                                Label("卸载扩展…", systemImage: "trash")
+                            }
+                            .disabled(isBusy)
                         }
                     }
                 }
-                .listStyle(.inset)
             }
         }
-        .padding(16)
-        .frame(minWidth: 520, idealWidth: 600, minHeight: 460, idealHeight: 540)
+    }
+
+    // MARK: - Redesigned Add Extension Sheet
+
+    private var installer: some View {
+        let installedIDs = Set(installedSources.map(\.id))
+        let allSources = catalog?.sources ?? []
+        let installableCount = allSources.filter { !installedIDs.contains($0.id) }.count
+        let query = installQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let languageScoped = allSources.filter { selectedCatalogLanguage.matches($0) }
+        let matched = languageScoped.filter { source in
+            if query.isEmpty { return true }
+            let localizedLangs = (source.languages ?? []).compactMap { Locale.current.localizedString(forIdentifier: $0) }
+            return source.name.localizedStandardContains(query)
+                || source.id.localizedStandardContains(query)
+                || localizedLangs.contains { $0.localizedStandardContains(query) }
+        }
+        // Show installable sources first, then already-installed matches (for visibility when searching/browsing).
+        let availableMatches = matched.filter { !installedIDs.contains($0.id) }
+        let installedMatches = query.isEmpty ? [] : matched.filter { installedIDs.contains($0.id) }
+        let displayedEntries = availableMatches + installedMatches
+
+        let languageBuckets: [(filter: CatalogLanguageFilter, count: Int)] = CatalogLanguageFilter.allCases.compactMap { bucket in
+            let count = allSources.filter { !installedIDs.contains($0.id) && bucket.matches($0) }.count
+            if bucket == .all || count > 0 {
+                return (bucket, count)
+            }
+            return nil
+        }
+
+        return VStack(alignment: .leading, spacing: 0) {
+            installerHeader(installableCount: installableCount)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
+
+            VStack(alignment: .leading, spacing: 10) {
+                ShioriMacGlassSearchBar(
+                    prompt: "搜索扩展名称、语言或 ID",
+                    text: $installQuery,
+                    isFocused: $installSearchFocused
+                )
+
+                if !allSources.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        GlassEffectContainer(spacing: 8) {
+                            HStack(spacing: 8) {
+                                ForEach(languageBuckets, id: \.filter.id) { bucket in
+                                    let selected = selectedCatalogLanguage == bucket.filter
+                                    Button {
+                                        selectedCatalogLanguage = bucket.filter
+                                    } label: {
+                                        Text("\(bucket.filter.title) (\(bucket.count.formatted()))")
+                                            .shioriMacGlassPill(selected ? .prominent : .regular)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 14)
+
+            if let error = installError ?? (catalog != nil ? catalogError : nil) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(error)
+                        .font(ShioriMacGlass.controlFont(weight: .regular))
+                        .foregroundStyle(.red)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassEffect(.regular.tint(.red.opacity(0.16)), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+            }
+
+            installerBody(displayedEntries: displayedEntries, installedIDs: installedIDs, query: query)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            installerFooter(displayedCount: displayedEntries.count, query: query)
+                .padding(.top, 14)
+        }
+        .background(ShioriMacPalette.canvas(for: colorScheme))
+        .frame(minWidth: 660, idealWidth: 740, minHeight: 540, idealHeight: 620)
         .task {
             if catalog == nil { await loadCatalog() }
+            syncDefaultCatalogLanguage()
+        }
+        .onChange(of: catalog?.sources.count) { _, _ in
+            syncDefaultCatalogLanguage()
         }
     }
 
-    private var installerHeader: some View {
+    private func installerHeader(installableCount: Int) -> some View {
         ZStack {
-            Text("添加扩展")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            HStack {
-                Button("关闭", systemImage: "xmark") { showsInstaller = false }
-                    .keyboardShortcut(.cancelAction)
-                    .help("关闭扩展安装页")
-                Spacer()
-                Button("刷新扩展目录", systemImage: "arrow.clockwise") {
-                    Task { await loadCatalog() }
+            VStack(spacing: 2) {
+                Text("添加扩展")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let catalog {
+                    Text("\(catalog.name) · 共 \(installableCount.formatted()) 个可安装扩展")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .help("刷新扩展目录")
-                .disabled(isBusy || isLoadingCatalog)
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
+            HStack {
+                Button {
+                    showsInstaller = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .shioriMacGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("关闭")
+                .help("关闭扩展安装页（Esc）")
+
+                Spacer()
+
+                Button {
+                    Task { await loadCatalog() }
+                } label: {
+                    Group {
+                        if isLoadingCatalog {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .shioriMacGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy || isLoadingCatalog)
+                .accessibilityLabel("刷新扩展目录")
+                .help("刷新扩展目录")
+            }
         }
     }
 
-    private func catalogSourceRow(_ source: CommunitySourceCatalog.Entry) -> some View {
+    @ViewBuilder
+    private func installerBody(
+        displayedEntries: [CommunitySourceCatalog.Entry],
+        installedIDs: Set<String>,
+        query: String
+    ) -> some View {
+        let boxShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        if catalog == nil {
+            if let catalogError {
+                VStack(spacing: 12) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.secondary)
+                    Text("无法加载扩展目录")
+                        .font(.headline)
+                    Text(catalogError)
+                        .font(ShioriMacGlass.controlFont(weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        Task { await loadCatalog() }
+                    } label: {
+                        Text("重试")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView("正在加载扩展目录…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if displayedEntries.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.secondary)
+                Text(query.isEmpty ? "当前语言下没有可安装的扩展" : "没有匹配的扩展")
+                    .font(.headline)
+                if selectedCatalogLanguage != .all {
+                    Button {
+                        selectedCatalogLanguage = .all
+                    } label: {
+                        Text("查看全部语言")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ShioriMacPalette.cardSurface(for: colorScheme), in: boxShape)
+            .overlay { boxShape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme), lineWidth: 0.75) }
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(displayedEntries.enumerated()), id: \.element.id) { index, source in
+                        catalogSourceRow(source, isInstalled: installedIDs.contains(source.id))
+                        if index < displayedEntries.count - 1 {
+                            Divider()
+                                .padding(.leading, 70)
+                        }
+                    }
+                }
+            }
+            .background(ShioriMacPalette.cardSurface(for: colorScheme), in: boxShape)
+            .clipShape(boxShape)
+            .overlay {
+                boxShape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme), lineWidth: 0.75)
+            }
+        }
+    }
+
+    private func installerFooter(displayedCount: Int, query: String) -> some View {
         HStack(spacing: 12) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        showsInstaller = false
+                        DispatchQueue.main.async { selectingPackage = true }
+                    } label: {
+                        Label("导入本地 .aix…", systemImage: "square.and.arrow.down")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+
+                    Button {
+                        showsInstaller = false
+                        DispatchQueue.main.async { showsIndexes = true }
+                    } label: {
+                        Label("自定义索引…", systemImage: "list.bullet.rectangle")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Text(
+                query.isEmpty && selectedCatalogLanguage == .chinese
+                    ? "已优先显示中文扩展（\(displayedCount.formatted())）"
+                    : "共显示 \(displayedCount.formatted()) 个扩展"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Divider()
+        }
+    }
+
+    private func catalogSourceRow(_ source: CommunitySourceCatalog.Entry, isInstalled: Bool) -> some View {
+        HStack(spacing: 14) {
             AsyncImage(url: source.iconAddress(relativeTo: CommunitySourceLoader.catalogURL)) { phase in
                 if let image = phase.image {
                     image.resizable().scaledToFit()
@@ -318,47 +662,118 @@ struct CommunitySourcesView: View {
                     sourceIconPlaceholder
                 }
             }
-            .frame(width: 36, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(source.name).lineLimit(1)
-                    Text("v\(source.version)").foregroundStyle(.secondary).font(.caption)
+                HStack(alignment: .center, spacing: 8) {
+                    Text(source.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    ShioriMacGlassTag(text: "v\(source.version)", size: .compact)
                 }
-                if let languages = source.languages, !languages.isEmpty {
-                    Text(languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }.joined(separator: "、"))
+
+                HStack(spacing: 6) {
+                    if let languages = source.languages, !languages.isEmpty {
+                        Text(
+                            languages
+                                .map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
+                                .joined(separator: "、")
+                        )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                }
-            }
-            Spacer()
-            Button {
-                Task { await install(source) }
-            } label: {
-                HStack(spacing: 5) {
-                    if installingID == source.id {
-                        ProgressView().controlSize(.small)
-                        Text("安装中…")
-                    } else {
-                        Text("安装")
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
+                    Text(source.id)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
-                .frame(minWidth: 54)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .disabled(isBusy)
+
+            Spacer(minLength: 8)
+
+            if isInstalled {
+                ShioriMacGlassTag(text: "已安装", systemImage: "checkmark", tone: .teal, size: .regular)
+            } else {
+                let isInstallingThis = installingID == source.id
+                Button {
+                    Task { await install(source) }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isInstallingThis {
+                            ProgressView().controlSize(.small)
+                            Text("安装中…")
+                        } else {
+                            Text("安装")
+                        }
+                    }
+                    .shioriMacGlassPill(isInstallingThis ? .tinted : .regular, minWidth: isInstallingThis ? 92 : 82)
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+            }
         }
-        .frame(minHeight: 36)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+
+    private var sourceIconPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(.quaternary)
+            .overlay {
+                Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary)
+            }
+    }
+
+    // MARK: - Actions
+
+    private func submitGlobalSearch() {
+        runGlobalSearch(globalSearchText)
+    }
+
+    private func runGlobalSearch(_ raw: String) {
+        guard let submitted = CommunityGlobalSearchRequest(raw) else { return }
+        globalSearchText = submitted.query
+        isGlobalSearchPresented = false
+        recordRecentSearch(submitted.query)
+        activeGlobalSearch = submitted
+    }
+
+    private func clearGlobalSearch() {
+        activeGlobalSearch = nil
+        globalSearchTitle = nil
+        globalSearchText = ""
+        isGlobalSearchPresented = false
+    }
+
+    private func recordRecentSearch(_ query: String) {
+        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        var list = recentSearches.filter { $0.caseInsensitiveCompare(cleaned) != .orderedSame }
+        list.insert(cleaned, at: 0)
+        recentSearchesRaw = list.prefix(8).joined(separator: "\n")
+    }
+
+    private func syncDefaultCatalogLanguage() {
+        guard !hasInitializedCatalogLanguage, let allSources = catalog?.sources, !allSources.isEmpty else { return }
+        hasInitializedCatalogLanguage = true
+        let installedIDs = Set(installedSources.map(\.id))
+        let hasInstallableChinese = allSources.contains { !installedIDs.contains($0.id) && CatalogLanguageFilter.chinese.matches($0) }
+        selectedCatalogLanguage = hasInstallableChinese ? .chinese : .all
     }
 
     private func showInstaller() {
         refreshInstalled()
         installQuery = ""
         installError = nil
+        hasInitializedCatalogLanguage = false
+        syncDefaultCatalogLanguage()
         showsInstaller = true
     }
 
@@ -454,5 +869,122 @@ struct CommunitySourcesView: View {
             guard !Task.isCancelled else { return }
             catalogError = "加载扩展目录失败：\(error.localizedDescription)"
         }
+    }
+}
+
+private struct InstalledSourceCard: View {
+    let source: InstalledCommunitySource
+    let isPinned: Bool
+    let isDisabled: Bool
+    let isLoading: Bool
+    let hasUpdate: Bool
+    let isBusy: Bool
+    let onOpen: () -> Void
+    let onEnable: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    private var subtitleText: String {
+        var parts: [String] = []
+        if isPinned { parts.append("已置顶") }
+        if !source.languages.isEmpty {
+            parts.append(
+                source.languages
+                    .map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
+                    .joined(separator: "、")
+            )
+        }
+        return parts.isEmpty ? source.id : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        let tone = ShioriMacPalette.SourceTone.forSource(id: source.id, name: source.name)
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        HStack(spacing: 12) {
+            Button(action: onOpen) {
+                HStack(spacing: 12) {
+                    Group {
+                        if let icon = NSImage(contentsOf: source.iconURL) {
+                            Image(nsImage: icon).resizable().scaledToFit()
+                        } else {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(.quaternary)
+                                .overlay {
+                                    Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary)
+                                }
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .opacity(isDisabled ? 0.5 : 1)
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center, spacing: 6) {
+                            if isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(crimson)
+                                    .accessibilityLabel("已置顶")
+                            }
+                            Text(source.name)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isDisabled ? .secondary : .primary)
+                                .lineLimit(1)
+                            ShioriMacGlassTag(text: "v\(source.version)", tone: tone, size: .compact)
+                        }
+                        Text(subtitleText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            if isDisabled {
+                Button(action: onEnable) {
+                    Text("启用")
+                        .shioriMacGlassPill(.regular)
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+            } else if isLoading {
+                ProgressView().controlSize(.small)
+            } else {
+                HStack(spacing: 8) {
+                    if hasUpdate {
+                        ShioriMacGlassTag(text: "有更新", tone: .amber, size: .compact)
+                    }
+                    ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+        .overlay {
+            shape.strokeBorder(
+                isHovered && !isDisabled ? crimson.opacity(0.32) : ShioriMacPalette.cardBorder(for: colorScheme),
+                lineWidth: 0.75
+            )
+        }
+        .shadow(
+            color: .black.opacity(isHovered && !isDisabled ? (colorScheme == .dark ? 0.38 : 0.10) : (colorScheme == .dark ? 0.20 : 0.04)),
+            radius: isHovered && !isDisabled ? 12 : 5,
+            y: isHovered && !isDisabled ? 5 : 2
+        )
+        .offset(y: isHovered && !isDisabled && !reduceMotion ? -2 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
+        .onHover { isHovered = $0 }
     }
 }

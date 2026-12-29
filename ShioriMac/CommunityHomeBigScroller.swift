@@ -15,6 +15,7 @@ struct CommunityHomeBigScroller: View {
     let isEnabled: Bool
     let onManga: (AidokuMacRunner.Manga) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(CommunityReaderPresentation.self) private var reader
@@ -26,7 +27,7 @@ struct CommunityHomeBigScroller: View {
 
     private let coverHeight: CGFloat = 170
     private var hasTags: Bool { entries.contains { !CommunityMangaTags.displayNames($0.tags).isEmpty } }
-    private var cardHeight: CGFloat { coverHeight + (hasTags ? 36 : 0) }
+    private var cardHeight: CGFloat { coverHeight + 36 }
     private var current: Int { min(max(page ?? 0, 0), max(0, entries.count - 1)) }
     private var interval: TimeInterval? {
         guard let autoScrollInterval, autoScrollInterval.isFinite, autoScrollInterval > 0, entries.count > 1 else { return nil }
@@ -74,102 +75,152 @@ struct CommunityHomeBigScroller: View {
     }
 
     private func featured(_ manga: AidokuMacRunner.Manga, width: CGFloat) -> some View {
-        let coverWidth = min(coverHeight * 2 / 3, max(76, width * 0.24))
+        let coverWidth = min(coverHeight * 2 / 3, max(84, width * 0.20))
         let authors = CommunityMangaTags.displayNames(manga.authors)
         let tags = CommunityMangaTags.displayNames(manga.tags)
         let synopsis = manga.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         return Button { onManga(manga) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 14) {
-                    CommunityMangaCover(cover: manga.cover,
-                                        workID: .init(sourceID: sourceID, mangaKey: manga.key),
-                                        fallbackCover: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString)
-                        .frame(width: coverWidth, height: coverWidth * 1.5)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(manga.title)
-                            .font(.title3.weight(.semibold))
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !authors.isEmpty {
-                            Text(authors.joined(separator: "、"))
-                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        if let synopsis, !synopsis.isEmpty {
-                            Text(synopsis).font(.callout).foregroundStyle(.secondary).lineLimit(3)
-                        }
-                        Spacer(minLength: 0)
+            HStack(alignment: .center, spacing: 20) {
+                CommunityMangaCover(cover: manga.cover,
+                                    workID: .init(sourceID: sourceID, mangaKey: manga.key),
+                                    fallbackCover: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString)
+                    .frame(width: coverWidth, height: coverHeight)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(manga.title)
+                        .font(.title3.weight(.bold))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !authors.isEmpty {
+                        Text(authors.joined(separator: "、"))
+                            .font(ShioriMacGlass.controlFont(weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(height: coverHeight, alignment: .top)
-                if hasTags {
-                    if !tags.isEmpty {
-                        ViewThatFits(in: .horizontal) {
-                            tagRow(Array(tags.prefix(6)), fixed: true)
-                            tagRow(Array(tags.prefix(4)), fixed: true)
-                            tagRow(Array(tags.prefix(2)), fixed: true)
-                            tagRow(Array(tags.prefix(1)), fixed: false)
+                    if let synopsis, !synopsis.isEmpty {
+                        Text(synopsis)
+                            .font(ShioriMacGlass.controlFont(weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                    if hasTags {
+                        Spacer(minLength: 0)
+                        if !tags.isEmpty {
+                            ViewThatFits(in: .horizontal) {
+                                tagRow(Array(tags.prefix(6)))
+                                tagRow(Array(tags.prefix(4)))
+                                tagRow(Array(tags.prefix(2)))
+                                tagRow(Array(tags.prefix(1)))
+                            }
+                            .frame(height: ShioriMacGlass.controlHeight, alignment: .leading)
+                        } else {
+                            Color.clear
+                                .frame(height: ShioriMacGlass.controlHeight)
+                                .accessibilityHidden(true)
                         }
-                        .frame(height: 24, alignment: .leading)
-                    } else { Color.clear.frame(height: 24).accessibilityHidden(true) }
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 4) {
+                    Text("立即查看")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .shioriMacGlassPill(.prominent)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
             .multilineTextAlignment(.leading)
             .foregroundStyle(.primary)
-            .frame(width: width, height: cardHeight, alignment: .topLeading)
-            .contentShape(Rectangle())
+            .frame(width: width, height: cardHeight, alignment: .leading)
+            .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+            .overlay {
+                shape.strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme), lineWidth: 0.75)
+            }
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .help("打开《\(manga.title)》")
         .accessibilityHint("打开作品详情")
     }
 
-    private func tagRow(_ tags: [String], fixed: Bool) -> some View {
-        HStack(spacing: 6) {
-            ForEach(tags, id: \.self) { tag in
-                Text(tag).font(.caption).lineLimit(1)
-                    .fixedSize(horizontal: fixed, vertical: false)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(.quaternary, in: Capsule())
+    private func tagRow(_ tags: [String]) -> some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(tags, id: \.self) { tag in
+                    ShioriMacGlassTag(text: tag, size: .regular)
+                }
             }
         }
     }
 
     private var navigation: some View {
-        HStack(spacing: 8) {
-            Button("上一项推荐", systemImage: "chevron.left") { select(current - 1) }
-                .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.mini)
-                .disabled(current == 0)
-            Spacer(minLength: 4)
-            if entries.count <= 10 {
-                HStack(spacing: 2) {
-                    ForEach(entries.indices, id: \.self) { index in
-                        Button { select(index) } label: {
-                            Image(systemName: current == index ? "circle.fill" : "circle")
-                                .font(.system(size: 6))
-                                .frame(width: 18, height: 22)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("第 \(index + 1) 项，共 \(entries.count) 项推荐")
-                        .accessibilityValue(current == index ? "当前推荐" : "")
-                        .help(entries[index].title)
-                    }
+        let crimson = ShioriMacPalette.crimson(for: colorScheme)
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    select(current - 1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .shioriMacGlassCircle()
                 }
-            } else {
-                Text("\((current + 1).formatted()) / \(entries.count.formatted())")
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if interval != nil, !reduceMotion {
-                Button(paused ? "恢复推荐轮播" : "暂停推荐轮播", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
-                    .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.mini)
-            }
-            Button("下一项推荐", systemImage: "chevron.right") { select(current + 1) }
-                .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.mini)
+                .buttonStyle(.plain)
+                .disabled(current == 0)
+                .opacity(current == 0 ? 0.45 : 1)
+                .accessibilityLabel("上一项推荐")
+                .help("上一项推荐")
+
+                Spacer(minLength: 4)
+                if entries.count <= 10 {
+                    HStack(spacing: 6) {
+                        ForEach(entries.indices, id: \.self) { index in
+                            let selected = current == index
+                            Button { select(index) } label: {
+                                Capsule()
+                                    .fill(selected ? crimson : Color.primary.opacity(0.22))
+                                    .frame(width: selected ? 20 : 7, height: 7)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("第 \(index + 1) 项，共 \(entries.count) 项推荐")
+                            .accessibilityValue(selected ? "当前推荐" : "")
+                            .help(entries[index].title)
+                        }
+                    }
+                } else {
+                    ShioriMacGlassTag(text: "\((current + 1).formatted()) / \(entries.count.formatted())", size: .compact)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 4)
+
+                if interval != nil, !reduceMotion {
+                    Button {
+                        paused.toggle()
+                    } label: {
+                        Image(systemName: paused ? "play.fill" : "pause.fill")
+                            .shioriMacGlassCircle()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(paused ? "恢复推荐轮播" : "暂停推荐轮播")
+                    .help(paused ? "恢复推荐轮播" : "暂停推荐轮播")
+                }
+
+                Button {
+                    select(current + 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .shioriMacGlassCircle()
+                }
+                .buttonStyle(.plain)
                 .disabled(current == entries.count - 1)
+                .opacity(current == entries.count - 1 ? 0.45 : 1)
+                .accessibilityLabel("下一项推荐")
+                .help("下一项推荐")
+            }
+            .frame(height: ShioriMacGlass.controlHeight)
         }
-        .frame(height: 24)
     }
 
     private func select(_ index: Int) {

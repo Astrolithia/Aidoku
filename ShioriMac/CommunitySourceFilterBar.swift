@@ -11,19 +11,21 @@ struct CommunitySourceFilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(filters) { filter in
-                    filterMenu(filter)
-                }
-                if !overrides.isEmpty {
-                    Button(action: onReset) {
-                        pill(Label("重置筛选", systemImage: "arrow.counterclockwise"), isActive: false)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(filters) { filter in
+                        filterMenu(filter)
                     }
-                    .buttonStyle(.plain)
+                    if !overrides.isEmpty {
+                        Button(action: onReset) {
+                            Label("重置筛选", systemImage: "arrow.counterclockwise")
+                                .shioriMacGlassPill(.regular)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.vertical, 2)
             }
-            .controlSize(.small)
-            .padding(.vertical, 2)
         }
         .scrollIndicators(.hidden)
     }
@@ -80,26 +82,14 @@ struct CommunitySourceFilterBar: View {
 
     private func filterPillMenu<Items: View>(_ title: String, isActive: Bool, @ViewBuilder items: () -> Items) -> some View {
         // Native macOS menus can flatten custom labels. Size the pill around the rendered menu.
-        pill(
-            Menu(content: items) { Text(title).lineLimit(1) }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.visible),
-            isActive: isActive
-        )
-    }
-
-    private func pill<Content: View>(_ content: Content, isActive: Bool) -> some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme)
-        return content
-            .font(.callout.weight(isActive ? .semibold : .regular))
-            .foregroundStyle(isActive ? crimson : Color.primary)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .contentShape(Capsule())
-            .glassEffect(
-                isActive ? .regular.tint(crimson.opacity(0.24)).interactive() : .regular.interactive(),
-                in: Capsule()
-            )
+        Menu(content: items) {
+            Text(title)
+                .font(ShioriMacGlass.controlFont(weight: isActive ? .semibold : .medium))
+                .lineLimit(1)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .shioriMacGlassPill(isActive ? .tinted : .regular)
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
