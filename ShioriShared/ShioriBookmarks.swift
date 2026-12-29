@@ -157,6 +157,7 @@ nonisolated enum ShioriRemoteBookmarks {
 final class ShioriBookmarkStore: ObservableObject {
     static let shared = ShioriBookmarkStore()
     static let maxPerBook = 200
+    nonisolated static let localSourceID = "aidoku.mac.local"
 
     @Published private(set) var items: [ShioriBookmarkItem] = []
     private let defaults: UserDefaults
@@ -177,9 +178,10 @@ final class ShioriBookmarkStore: ObservableObject {
     }
 
     func bookmarks(sourceID: String, bookKey: String, chapterKey: String? = nil) -> [ShioriBookmarkItem] {
-        items.filter { item in
+        let effectiveChapter = sourceID == Self.localSourceID ? nil : chapterKey
+        return items.filter { item in
             item.sourceID == sourceID && item.bookKey == bookKey
-                && (chapterKey == nil || item.chapterKey == chapterKey)
+                && (effectiveChapter == nil || item.chapterKey == effectiveChapter)
         }
         .sorted { lhs, rhs in
             if lhs.format == .epub && rhs.format == .epub && lhs.textOffset != rhs.textOffset {
@@ -244,6 +246,106 @@ final class ShioriBookmarkStore: ObservableObject {
     func remove(id: UUID) {
         items.removeAll { $0.id == id }
         persist()
+    }
+
+    func updateLabel(id: UUID, label: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].label = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        persist()
+    }
+
+    func markSynced(id: UUID, remoteID: String, editionVersion: Int) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].remoteID = remoteID
+        items[idx].editionVersion = editionVersion
+        persist()
+    }
+
+    /// Imports asset-version-matched remote Shiori Server bookmarks into the local reader store without duplicates.
+    @discardableResult
+    func importRemoteBookmarks(
+        _ remoteItems: [ShioriRemoteBookmarks.RemoteItem],
+        bookKey: String,
+        chapterKey: String = "local-pages",
+        edition: ShioriBookEdition,
+        isPrivate: Bool = false
+    ) -> Int {
+        guard !isPrivate, !bookKey.isEmpty else { return 0 }
+        let expectedFormat: OPDSAcquisition.Format = edition.format == .epub ? .epub : .cbz
+        var imported = 0
+        for remote in remoteItems where remote.asset_version == edition.version && remote.format == expectedFormat {
+            let existing: ShioriBookmarkItem? = switch expectedFormat {
+            case .cbz:
+                hasPageBookmark(sourceID: Self.localSourceID, bookKey: bookKey, chapterKey: chapterKey, page: remote.page)
+            case .epub:
+                hasNovelBookmark(sourceID: Self.localSourceID, bookKey: bookKey, chapterKey: chapterKey, nearOffset: remote.resolvedTextOffset, tolerance: 24)
+            }
+            if let existing {
+                if existing.remoteID == nil {
+                    markSynced(id: existing.id, remoteID: remote.id, editionVersion: remote.asset_version)
+                }
+                continue
+            }
+            let bookCount = items.filter { $0.sourceID == Self.localSourceID && $0.bookKey == bookKey }.count
+            guard bookCount < Self.maxPerBook else { break }
+            let created = ShioriBookmarkItem(
+                sourceID: Self.localSourceID,
+                bookKey: bookKey,
+                chapterKey: chapterKey,
+                format: expectedFormat,
+                page: expectedFormat == .cbz ? remote.page : 0,
+                textOffset: expectedFormat == .epub ? remote.resolvedTextOffset : 0,
+                label: remote.label ?? "",
+                excerpt: remote.excerpt ?? "",
+                createdAt: Date(timeIntervalSince1970: TimeInterval(remote.created_at)),
+                remoteID: remote.id,
+                editionVersion: remote.asset_version
+            )
+            items.insert(created, at: 0)
+            imported += 1
+        }
+        if imported > 0 { persist() }
+        return imported
+    }
+
+    /// Computes local reader bookmarks for `bookKey` that have not yet been uploaded to `existingRemote`.
+    func unsyncedPayloads(
+        bookKey: String,
+        edition: ShioriBookEdition,
+        existingRemote: [ShioriRemoteBookmarks.RemoteItem]
+    ) -> [(localID: UUID, payload: ShioriRemoteBookmarks.CreatePayload)] {
+        guard !bookKey.isEmpty else { return [] }
+        let expectedFormat: OPDSAcquisition.Format = edition.format == .epub ? .epub : .cbz
+        let candidates = bookmarks(sourceID: Self.localSourceID, bookKey: bookKey)
+            .filter { $0.format == expectedFormat && ($0.editionVersion == nil || $0.editionVersion == edition.version) }
+
+        return candidates.compactMap { local in
+            if let rid = local.remoteID, existingRemote.contains(where: { $0.id == rid }) {
+                return nil
+            }
+            let matchesExisting = existingRemote.contains { remote in
+                guard remote.asset_version == edition.version, remote.format == expectedFormat else { return false }
+                switch expectedFormat {
+                case .cbz:
+                    return remote.page == local.page
+                case .epub:
+                    return abs(remote.resolvedTextOffset - local.textOffset) <= 24
+                }
+            }
+            guard !matchesExisting else { return nil }
+            if expectedFormat == .cbz && (local.page < 0 || local.page >= edition.pages) {
+                return nil
+            }
+            let clampedOffset = edition.characters > 0 ? min(max(0, local.textOffset), edition.characters) : max(0, local.textOffset)
+            let payload = ShioriRemoteBookmarks.CreatePayload(
+                edition: edition,
+                page: expectedFormat == .cbz ? local.page : 0,
+                textOffset: expectedFormat == .epub ? clampedOffset : 0,
+                label: local.label,
+                excerpt: local.excerpt
+            )
+            return (local.id, payload)
+        }
     }
 
     /// Extracts a clean short excerpt around `utf16Offset` for novel bookmark previews.

@@ -50,6 +50,7 @@ struct MobileImmersiveReader: View {
 
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
+    @ObservedObject private var bookmarkStore = ShioriBookmarkStore.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var systemScheme
@@ -100,6 +101,8 @@ struct MobileImmersiveReader: View {
     @State private var dismissThresholdHapticFired = false
     @State private var showsSettings = false
     @State private var showsChapterList = false
+    @State private var showsBookmarksSheet = false
+    @State private var newMangaBookmarkNote = ""
     @State private var showsVocabulary = false
     @State private var edgeNotice: String?
 
@@ -397,6 +400,11 @@ struct MobileImmersiveReader: View {
         }
         .sheet(isPresented: $showsChapterList) {
             chapterListSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showsBookmarksSheet) {
+            mangaBookmarksSheet
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -736,6 +744,47 @@ struct MobileImmersiveReader: View {
                         }
                         .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
 
+                        if !policy.isPrivate {
+                            let activeBM = currentMangaPageBookmark
+                            Button {
+                                toggleCurrentMangaBookmark()
+                            } label: {
+                                Image(systemName: activeBM != nil ? "bookmark.fill" : "bookmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(activeBM != nil ? prominentFg : .primary)
+                                    .frame(width: 44, height: 44)
+                                    .shioriMobileGlassCapsule(
+                                        tint: activeBM != nil ? prominentFill : nil,
+                                        interactive: true,
+                                        prominent: activeBM != nil
+                                    )
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(activeBM != nil ? "移除当前页书签" : "添加当前页书签")
+
+                            if !currentMangaBookmarks.isEmpty {
+                                Button {
+                                    newMangaBookmarkNote = activeBM?.label ?? ""
+                                    showsBookmarksSheet = true
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "list.star")
+                                            .font(.caption.weight(.semibold))
+                                        Text("\(currentMangaBookmarks.count)")
+                                            .font(.footnote.weight(.semibold).monospacedDigit())
+                                    }
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                                .accessibilityLabel("页面书签列表")
+                            }
+                        }
+
                         Button {
                             withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
                                 showsOCRInspector.toggle()
@@ -765,6 +814,12 @@ struct MobileImmersiveReader: View {
                             }
                             Button("章节目录", systemImage: "list.bullet") {
                                 showsChapterList = true
+                            }
+                            if !policy.isPrivate {
+                                Button("页面书签（\(currentMangaBookmarks.count)）", systemImage: "bookmark") {
+                                    newMangaBookmarkNote = currentMangaPageBookmark?.label ?? ""
+                                    showsBookmarksSheet = true
+                                }
                             }
                             if case .paged = mode {
                                 Button("旋转当前页", systemImage: "rotate.right") {
@@ -935,6 +990,21 @@ struct MobileImmersiveReader: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
 
+                    if !policy.isPrivate, novelText == nil {
+                        let activeBM = currentMangaPageBookmark
+                        Button {
+                            toggleCurrentMangaBookmark()
+                        } label: {
+                            Image(systemName: activeBM != nil ? "bookmark.fill" : "bookmark")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(activeBM != nil ? Color.accentColor : Color.primary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                        .accessibilityLabel(activeBM != nil ? "移除当前页书签" : "添加当前页书签")
+                    }
+
                     Button {
                         showsChapterList = true
                     } label: {
@@ -958,6 +1028,12 @@ struct MobileImmersiveReader: View {
                     .accessibilityLabel("阅读设置")
 
                     Menu {
+                        if !policy.isPrivate, novelText == nil {
+                            Button("页面书签（\(currentMangaBookmarks.count)）", systemImage: "bookmark") {
+                                newMangaBookmarkNote = currentMangaPageBookmark?.label ?? ""
+                                showsBookmarksSheet = true
+                            }
+                        }
                         if case .paged = mode {
                             Button("旋转当前页", systemImage: "rotate.right") {
                                 rotateCurrentPage()
@@ -1106,6 +1182,127 @@ struct MobileImmersiveReader: View {
             .padding(.bottom, 10)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var currentMangaBookmarks: [ShioriBookmarkItem] {
+        bookmarkStore.bookmarks(sourceID: activeOrigin.sourceID, bookKey: manga.key, chapterKey: activeChapter.key)
+            .filter { $0.format == .cbz }
+    }
+
+    private var currentMangaPageBookmark: ShioriBookmarkItem? {
+        bookmarkStore.hasPageBookmark(
+            sourceID: activeOrigin.sourceID,
+            bookKey: manga.key,
+            chapterKey: activeChapter.key,
+            page: currentIndex
+        )
+    }
+
+    private var currentLocalEditionVersion: Int? {
+        if case .local(let document, _, _) = activeOrigin {
+            return document.shioriEdition?.version
+        }
+        return nil
+    }
+
+    private func toggleCurrentMangaBookmark() {
+        guard !policy.isPrivate, novelText == nil else { return }
+        MobileHaptics.light()
+        if let existing = currentMangaPageBookmark {
+            bookmarkStore.remove(id: existing.id)
+            showEdgeNotice("已移除第 \(currentIndex + 1) 页书签")
+        } else {
+            _ = bookmarkStore.add(
+                sourceID: activeOrigin.sourceID,
+                bookKey: manga.key,
+                chapterKey: activeChapter.key,
+                format: .cbz,
+                page: currentIndex,
+                editionVersion: currentLocalEditionVersion,
+                isPrivate: policy.isPrivate
+            )
+            showEdgeNotice("已添加第 \(currentIndex + 1) 页书签")
+        }
+    }
+
+    private var mangaBookmarksSheet: some View {
+        let items = currentMangaBookmarks
+        return NavigationStack {
+            List {
+                if !policy.isPrivate {
+                    Section("当前阅读位置（第 \(currentIndex + 1) 页）") {
+                        TextField("书签备注（可选）", text: $newMangaBookmarkNote)
+                        if let existing = currentMangaPageBookmark {
+                            Button("更新当前页书签备注", systemImage: "pencil") {
+                                bookmarkStore.updateLabel(id: existing.id, label: newMangaBookmarkNote)
+                                MobileHaptics.success()
+                            }
+                            Button("移除当前页书签", systemImage: "bookmark.slash", role: .destructive) {
+                                bookmarkStore.remove(id: existing.id)
+                                newMangaBookmarkNote = ""
+                                MobileHaptics.light()
+                            }
+                        } else {
+                            Button("保存第 \(currentIndex + 1) 页为书签", systemImage: "bookmark.fill") {
+                                _ = bookmarkStore.add(
+                                    sourceID: activeOrigin.sourceID,
+                                    bookKey: manga.key,
+                                    chapterKey: activeChapter.key,
+                                    format: .cbz,
+                                    page: currentIndex,
+                                    label: newMangaBookmarkNote,
+                                    editionVersion: currentLocalEditionVersion,
+                                    isPrivate: policy.isPrivate
+                                )
+                                newMangaBookmarkNote = ""
+                                MobileHaptics.success()
+                            }
+                        }
+                    }
+                }
+
+                Section("已存页面书签（\(items.count)）") {
+                    if items.isEmpty {
+                        Text("还没有保存页面书签。点击阅读器顶栏书签图标即可一键标记当前页。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(items) { bm in
+                            Button {
+                                currentIndex = min(max(0, bm.page), max(0, (pageSource?.count ?? 1) - 1))
+                                showsBookmarksSheet = false
+                                MobileHaptics.selection()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(bm.label.isEmpty ? bm.displayLocator : "\(bm.displayLocator) · \(bm.label)")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(bm.page == currentIndex ? Color.accentColor : Color.primary)
+                                    }
+                                    Spacer()
+                                    if bm.page == currentIndex {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button("删除", role: .destructive) {
+                                    bookmarkStore.remove(id: bm.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("页面书签")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showsBookmarksSheet = false }
+                }
+            }
+        }
     }
 
     private var chapterListSheet: some View {

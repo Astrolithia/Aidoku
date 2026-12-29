@@ -140,8 +140,12 @@ struct CommunityPageView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var localShelf: LocalComicShelf
+    @ObservedObject private var bookmarkStore = ShioriBookmarkStore.shared
     @State private var localShelfError: String?
     @State private var pagedFocusRequest = 0
+    @State private var webtoonJumpRevision = 0
+    @State private var showsBookmarksPopover = false
+    @State private var mangaBookmarkNoteDraft = ""
     @State private var imageZooms: [Int: CommunityImageZoom] = [:]
     private var defaults = CommunityMangaPreferences()
     private var webtoonPreferences = CommunityWebtoonPreferences()
@@ -478,6 +482,11 @@ struct CommunityPageView: View {
                 pagedFocusRequest &+= 1
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .shioriReaderToggleBookmark)) { _ in
+            if novel == nil, !policy.isPrivate {
+                toggleCurrentMangaBookmark()
+            }
+        }
     }
 
     @ViewBuilder
@@ -514,6 +523,7 @@ struct CommunityPageView: View {
                 preloadsOnline: isOnline,
                 onPreloadRange: { webtoonVisibleRange = $0 }
             )
+            .id(webtoonJumpRevision)
             .onAppear { pendingWebtoonHandoff = nil }
         } else if let visibleSpread {
             pagedContent(visibleSpread, pairPages: pairPages)
@@ -620,6 +630,9 @@ struct CommunityPageView: View {
                     if novel == nil {
                         readerLayoutSegmentedPill
                         enhancementPillMenu
+                        if !policy.isPrivate, pageIndex != nil {
+                            mangaBookmarkControls
+                        }
 
                         Button {
                             isAutoScrolling = false
@@ -814,6 +827,150 @@ struct CommunityPageView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .help("自动裁白边、对比度与锐化增强")
+    }
+
+    private var chapterMangaBookmarks: [ShioriBookmarkItem] {
+        bookmarkStore.bookmarks(sourceID: origin.sourceID, bookKey: manga.key, chapterKey: chapter.key)
+            .filter { $0.format == .cbz }
+    }
+
+    private var activeMangaPageBookmark: ShioriBookmarkItem? {
+        guard let idx = pageIndex else { return nil }
+        return bookmarkStore.hasPageBookmark(sourceID: origin.sourceID, bookKey: manga.key, chapterKey: chapter.key, page: idx)
+    }
+
+    private var currentLocalEditionVersion: Int? {
+        if case .local(let playback) = origin {
+            return playback.document.shioriEdition?.version
+        }
+        return nil
+    }
+
+    private func toggleCurrentMangaBookmark() {
+        guard !policy.isPrivate, let idx = pageIndex, pages.indices.contains(idx) else { return }
+        if let existing = activeMangaPageBookmark {
+            bookmarkStore.remove(id: existing.id)
+        } else {
+            _ = bookmarkStore.add(
+                sourceID: origin.sourceID,
+                bookKey: manga.key,
+                chapterKey: chapter.key,
+                format: .cbz,
+                page: idx,
+                label: mangaBookmarkNoteDraft,
+                editionVersion: currentLocalEditionVersion,
+                isPrivate: policy.isPrivate
+            )
+            mangaBookmarkNoteDraft = ""
+        }
+    }
+
+    private func jumpToMangaBookmarkPage(_ target: Int) {
+        guard pages.indices.contains(target) else { return }
+        isAutoScrolling = false
+        if readingMode == .webtoon {
+            pageIndex = target
+            webtoonJumpRevision &+= 1
+        } else {
+            let pair = pagedLayout == .double || (pagedLayout == .automatic && (displayedSpread?.indices.count ?? 1) > 1)
+            seekPage(target, pairPages: pair)
+        }
+    }
+
+    @ViewBuilder
+    private var mangaBookmarkControls: some View {
+        let activeBM = activeMangaPageBookmark
+        let list = chapterMangaBookmarks
+        Button {
+            toggleCurrentMangaBookmark()
+        } label: {
+            Label(activeBM != nil ? "已加书签" : "书签", systemImage: activeBM != nil ? "bookmark.fill" : "bookmark")
+                .shioriMacGlassPill(activeBM != nil ? .prominent : .regular, horizontalPadding: 12)
+        }
+        .buttonStyle(.plain)
+        .help("添加或移除当前页书签（⌘D）")
+
+        if !list.isEmpty {
+            Button {
+                isAutoScrolling = false
+                mangaBookmarkNoteDraft = activeBM?.label ?? ""
+                showsBookmarksPopover.toggle()
+            } label: {
+                Text("\(list.count)")
+                    .monospacedDigit()
+                    .shioriMacGlassPill(.regular, horizontalPadding: 10)
+            }
+            .buttonStyle(.plain)
+            .help("查看与跳转本话书签（\(list.count) 条）")
+            .popover(isPresented: $showsBookmarksPopover, arrowEdge: .bottom) {
+                mangaBookmarksPopover
+            }
+        }
+    }
+
+    private var mangaBookmarksPopover: some View {
+        let list = chapterMangaBookmarks
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("页面书签（\(list.count)）")
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                if let idx = pageIndex {
+                    Text("当前第 \(idx + 1) 页")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let activeBM = activeMangaPageBookmark {
+                HStack(spacing: 8) {
+                    TextField("为当前页书签添加备注", text: $mangaBookmarkNoteDraft)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                        .padding(.horizontal, 10)
+                        .frame(height: ShioriMacGlass.controlHeight)
+                        .glassEffect(.regular, in: Capsule())
+                        .onSubmit {
+                            bookmarkStore.updateLabel(id: activeBM.id, label: mangaBookmarkNoteDraft)
+                        }
+                    Button("保存") {
+                        bookmarkStore.updateLabel(id: activeBM.id, label: mangaBookmarkNoteDraft)
+                    }
+                    .buttonStyle(.glassProminent)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(list) { bm in
+                        HStack(spacing: 10) {
+                            Button {
+                                jumpToMangaBookmarkPage(bm.page)
+                                showsBookmarksPopover = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(bm.label.isEmpty ? bm.displayLocator : "\(bm.displayLocator) · \(bm.label)")
+                                        .font(.callout.weight(.medium))
+                                        .foregroundStyle(bm.page == pageIndex ? Color.accentColor : Color.primary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button(role: .destructive) {
+                                bookmarkStore.remove(id: bm.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        Divider()
+                    }
+                }
+            }
+            .frame(maxHeight: 260)
+        }
+        .padding(14)
+        .frame(width: 340)
     }
 
     @ViewBuilder

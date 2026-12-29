@@ -426,10 +426,21 @@ private struct NovelFontPicker: View {
             HStack {
                 Text("选择小说字体").font(.headline)
                 Spacer()
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("关闭") { dismiss() }
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
             }
-            TextField("搜索 Mac 字体", text: $query)
-                .textFieldStyle(.roundedBorder)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(ShioriMacGlass.controlFont())
+                    .foregroundStyle(.secondary)
+                TextField("搜索 Mac 字体", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(ShioriMacGlass.controlFont())
+            }
+            .padding(.horizontal, 12)
+            .frame(height: ShioriMacGlass.controlHeight)
+            .glassEffect(.regular, in: Capsule())
             List {
                 if search.isEmpty {
                     fontRow("系统字体", id: "")

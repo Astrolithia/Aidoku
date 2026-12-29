@@ -70,7 +70,7 @@ struct MobileHistoryView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Spacer()
-                CommunityStatisticsButton().buttonStyle(.bordered).buttonBorderShape(.capsule)
+                CommunityStatisticsButton().buttonStyle(.glass)
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
             .background(ShioriTheme.canvas)

@@ -1,4 +1,11 @@
+import AidokuMacRunner
 import SwiftUI
+
+private struct MobileOPDSReaderLaunch: Identifiable {
+    let entry: LocalComicShelf.Entry
+    let document: LocalComicDocument
+    var id: LocalComicShelf.Entry.ID { entry.id }
+}
 
 struct MobileOPDSView: View {
     @EnvironmentObject private var opdsServers: OPDSServerStore
@@ -7,6 +14,9 @@ struct MobileOPDSView: View {
     @State private var session = OPDSWindowSession()
     @State private var showsLibraryUpdates = false
     @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
+    @State private var serverTokenScope: String?
+    @State private var openingLaunch: MobileOPDSReaderLaunch?
+    @State private var openReaderError: String?
     @State private var selectedCategoryFilter = ""
     @State private var selectedFormatFilter: OPDSAcquisition.Format?
     @State private var editingCategorySeriesID: String?
@@ -25,6 +35,26 @@ struct MobileOPDSView: View {
             if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
                 ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
             }
+        }
+        .alert("无法打开书籍", isPresented: Binding(
+            get: { openReaderError != nil },
+            set: { if !$0 { openReaderError = nil } }
+        )) {
+            Button("好", role: .cancel) { openReaderError = nil }
+        } message: {
+            Text(openReaderError ?? "")
+        }
+        .fullScreenCover(item: $openingLaunch) { launch in
+            MobileImmersiveReader(
+                origin: .local(document: launch.document, shelfID: launch.entry.id, groupID: launch.entry.groupID),
+                manga: AidokuMacRunner.Manga(
+                    sourceKey: LocalComicDocument.sourceID,
+                    key: launch.document.readingKey,
+                    title: launch.document.title
+                ),
+                initialChapter: AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title),
+                chapters: [AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title)]
+            )
         }
         .alert("设置系列分类", isPresented: Binding(
             get: { editingCategorySeriesID != nil },
@@ -240,9 +270,15 @@ struct MobileOPDSView: View {
             .opdsPageSearch(session)
             .refreshable { await session.pullToRefresh() }
             .task(id: page.id) {
-                if let client = session.client, client.library != nil,
-                   let cats = try? await client.fetchCategories(), !Task.isCancelled {
-                    serverCategories = cats
+                if let client = session.client, client.library != nil {
+                    if let summary = try? await client.librarySummary(), !Task.isCancelled {
+                        serverTokenScope = summary.token_scope
+                    }
+                    if let cats = try? await client.fetchCategories(), !Task.isCancelled {
+                        serverCategories = cats
+                    }
+                } else {
+                    serverTokenScope = nil
                 }
             }
         }
@@ -263,6 +299,13 @@ struct MobileOPDSView: View {
                         Label(session.displayName, systemImage: "externaldrive.connected.to.line.below")
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                        if let scope = serverTokenScope, session.client?.library != nil {
+                            ShioriTagPill(
+                                text: scope == "write" ? "读写令牌" : "只读令牌",
+                                tone: scope == "write" ? .teal : .indigo,
+                                showDot: false
+                            )
+                        }
                     }
 
                     Spacer()
@@ -316,14 +359,27 @@ struct MobileOPDSView: View {
                 }
             }
 
-            if feed.seriesID != nil || gapSummary != nil || feed.seriesCategory != nil {
+            let undownloadedBatch = batchDownloadCandidates(in: feed)
+            if feed.seriesID != nil || gapSummary != nil || feed.seriesCategory != nil || !undownloadedBatch.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     GlassEffectContainer(spacing: 8) {
                         HStack(spacing: 8) {
+                            if !undownloadedBatch.isEmpty {
+                                Button {
+                                    for item in undownloadedBatch {
+                                        session.download(item.acquisition, title: item.title, into: localShelf)
+                                    }
+                                } label: {
+                                    Label("下载未下载（\(undownloadedBatch.count) 册）", systemImage: "arrow.down.to.line")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.glassProminent)
+                                .disabled(session.isWorking)
+                            }
                             if let cat = feed.seriesCategory, !cat.isEmpty {
                                 ShioriTagPill(text: cat, tone: .indigo, showDot: false)
                             }
-                            if let sid = feed.seriesID, session.client?.library != nil {
+                            if let sid = feed.seriesID, session.client?.library != nil, serverTokenScope != "read" {
                                 Button {
                                     editingCategoryDraft = feed.seriesCategory ?? ""
                                     editingCategorySeriesID = sid
@@ -574,6 +630,12 @@ struct MobileOPDSView: View {
                 .controlSize(.small)
         case .complete:
             HStack(spacing: 4) {
+                Button("阅读") {
+                    openDownloadedEntry(for: key)
+                }
+                .buttonStyle(.glassProminent)
+                .font(.caption.weight(.semibold))
+
                 if acquisition.edition != nil {
                     ShioriProgressButton(session: session, shelf: localShelf, acquisition: acquisition, title: title)
                 }
@@ -582,10 +644,10 @@ struct MobileOPDSView: View {
                         session.download(acquisition, title: title, into: localShelf)
                     }
                 } label: {
-                    Label("已入书架", systemImage: "checkmark.circle.fill")
+                    Label("更多", systemImage: "ellipsis.circle")
                         .labelStyle(.iconOnly)
                 }
-                .foregroundStyle(.green)
+                .buttonStyle(.glass)
             }
         case .failed(let failed, _):
             Button("重试") {
@@ -593,6 +655,35 @@ struct MobileOPDSView: View {
             }
             .buttonStyle(.glass)
             .font(.caption)
+        }
+    }
+
+    private func batchDownloadCandidates(in feed: OPDSCatalogue) -> [(acquisition: OPDSAcquisition, title: String)] {
+        guard session.route.last?.isCatalogueRoot == false else { return [] }
+        return feed.entries.compactMap { entry in
+            guard let acquisition = entry.acquisitions.first,
+                  let key = session.acquisitionKey(for: acquisition) else { return nil }
+            switch session.downloads.state(for: key, shelf: localShelf) {
+            case .available, .failed(_, false):
+                return (acquisition, entry.title)
+            default:
+                return nil
+            }
+        }
+    }
+
+    private func openDownloadedEntry(for key: String) {
+        guard let entry = localShelf.index.opdsDownload(for: key) else {
+            openReaderError = "本地书架中未找到已下载副本，请重新下载。"
+            return
+        }
+        Task { @MainActor in
+            do {
+                let doc = try await localShelf.loadDocument(for: entry)
+                openingLaunch = MobileOPDSReaderLaunch(entry: entry, document: doc)
+            } catch {
+                openReaderError = "无法打开本地文件：\(error.localizedDescription)"
+            }
         }
     }
 }

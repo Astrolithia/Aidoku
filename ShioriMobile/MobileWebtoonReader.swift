@@ -225,8 +225,7 @@ struct MobileWebtoonReader: View {
                         errors[index] = nil
                         retryNonce &+= 1
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.glass)
                 }
                 .frame(width: width, height: 240)
             } else {

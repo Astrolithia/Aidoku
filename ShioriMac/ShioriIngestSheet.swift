@@ -102,7 +102,14 @@ struct ShioriIngestSheet: View {
         }
         .frame(minWidth: 820, idealWidth: 920, minHeight: 580, idealHeight: 680)
         .interactiveDismissDisabled(isWorking)
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
+        .dropDestination(for: URL.self) { items, _ in
+            let files = items.filter(\.isFileURL)
+            guard !isWorking, !files.isEmpty else { return false }
+            startTask { await inspectURLs(files, append: !queue.isEmpty) }
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -570,36 +577,6 @@ struct ShioriIngestSheet: View {
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let urls = panel.urls
         startTask { await inspectURLs(urls, append: !queue.isEmpty) }
-    }
-
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard !isWorking, !providers.isEmpty else { return false }
-        startTask {
-            var dropped: [URL] = []
-            for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                if let url = await loadDroppedFileURL(from: provider) {
-                    dropped.append(url)
-                }
-            }
-            if !dropped.isEmpty {
-                await inspectURLs(dropped, append: !queue.isEmpty)
-            }
-        }
-        return true
-    }
-
-    private func loadDroppedFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
     }
 
     private func inspectURLs(_ urls: [URL], append: Bool) async {

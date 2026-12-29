@@ -227,7 +227,7 @@ struct MobileSourcesView: View {
                 } label: {
                     Text(disabled ? "已停用" : ((entry?.version ?? 0) > source.version ? "可更新" : "v\(source.version)"))
                     Image(systemName: "ellipsis")
-                }.font(.subheadline).buttonStyle(.borderless)
+                }.font(.subheadline).buttonStyle(.glass)
             }
         }.disabled(activeSourceIDs.contains(source.id))
     }
@@ -277,8 +277,7 @@ struct MobileSourcesView: View {
         }
         .padding(10)
         .shioriCardTray(cornerRadius: 16)
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.glass)
     }
 
     private var smartPillStrip: some View {
@@ -516,7 +515,7 @@ struct MobileSourcesView: View {
                         .frame(width: 28, height: 28)
                 } else if disabled {
                     Button("启用") { CommunitySourcePolicy.apply(.disable(false), to: source.id) }
-                        .font(.caption.bold()).buttonStyle(.bordered).controlSize(.small)
+                        .font(.caption.bold()).buttonStyle(.glass)
                 } else if hasUpdate, let entry = catalogMatch {
                     Button {
                         Task { await updateSource(entry) }

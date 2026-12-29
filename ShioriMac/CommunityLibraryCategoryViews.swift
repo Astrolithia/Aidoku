@@ -22,7 +22,9 @@ struct CommunityLibraryCategoryManager: View {
             HStack {
                 Label("管理分类", systemImage: "tag").font(.headline)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("完成") { dismiss() }
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
             }
             if let error = library.categoryLoadError {
                 Text("无法读取分类：\(error.localizedDescription)").foregroundStyle(.red)
@@ -30,20 +32,28 @@ struct CommunityLibraryCategoryManager: View {
                 categoryList
                 HStack {
                     Button("新建分类", systemImage: "plus") { begin(.create, name: "") }
+                        .buttonStyle(.glass)
                     Spacer()
                     if let selected {
                         Button("重命名…") { begin(.rename(selected.id), name: selected.name) }
+                            .buttonStyle(.glass)
                         Button("删除…", role: .destructive) { pendingDeletion = selected }
+                            .buttonStyle(.glass)
                     }
                 }
                 if let edit {
-                    HStack {
+                    HStack(spacing: 8) {
                         TextField("分类名称", text: $name)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
+                            .font(ShioriMacGlass.controlFont())
+                            .padding(.horizontal, 12)
+                            .frame(height: ShioriMacGlass.controlHeight)
+                            .glassEffect(.regular, in: Capsule())
                             .onSubmit(save)
                         Button(editTitle(edit), action: save)
                             .buttonStyle(.glassProminent)
                         Button("取消") { self.edit = nil; errorMessage = nil }
+                            .buttonStyle(.glass)
                     }
                 }
             }

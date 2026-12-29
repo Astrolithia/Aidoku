@@ -125,6 +125,7 @@ struct CommunityImmersiveReader: View {
         .focusedSceneValue(\.communityReaderActions, CommunityReaderActions(
             toggleTools: toggleTools,
             toggleOCRInspector: toggleOCRInspector,
+            toggleBookmark: { NotificationCenter.default.post(name: .shioriReaderToggleBookmark, object: session.id) },
             close: onClose
         ))
         .onExitCommand {
@@ -168,10 +169,15 @@ struct CommunityImmersiveReader: View {
     }
 }
 
+extension Notification.Name {
+    static let shioriReaderToggleBookmark = Notification.Name("com.astrolithia.ShioriMac.readerToggleBookmark")
+}
+
 private struct CommunityReaderActions: FocusedValueKey {
     typealias Value = Self
     let toggleTools: () -> Void
     let toggleOCRInspector: () -> Void
+    let toggleBookmark: () -> Void
     let close: () -> Void
 }
 
@@ -192,6 +198,9 @@ struct CommunityReaderCommands: Commands {
                 .disabled(actions == nil)
             Button("页面识别与查词") { actions?.toggleOCRInspector() }
                 .keyboardShortcut("f", modifiers: [.command])
+                .disabled(actions == nil)
+            Button("添加／移除当前页书签") { actions?.toggleBookmark() }
+                .keyboardShortcut("d", modifiers: [.command])
                 .disabled(actions == nil)
             Button("退出阅读") { actions?.close() }
                 .keyboardShortcut(actions == nil ? nil : KeyboardShortcut("q", modifiers: []))

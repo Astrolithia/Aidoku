@@ -370,7 +370,7 @@ struct MobileSourceContentView: View {
                 Text(homeError)
             } actions: {
                 Button("重试") { Task { await loadHome() } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
             }
         } else if let home {
             let shelves = home.components.enumerated().compactMap { HomeShelf(id: $0.offset, component: $0.element) }
@@ -582,7 +582,7 @@ struct MobileSourceContentView: View {
                 Text(pageError)
             } actions: {
                 Button("重试") { Task { await reloadResults() } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
             }
         } else if entries.isEmpty {
             ContentUnavailableView(

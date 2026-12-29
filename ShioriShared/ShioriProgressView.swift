@@ -44,6 +44,7 @@ private struct ShioriProgressView: View {
     let title: String
     let client: OPDSClient
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var bookmarkStore = ShioriBookmarkStore.shared
     @AppStorage(CommunityReadingPolicy.key) private var isPrivate = false
 
     private enum StateOfComparison {
@@ -54,6 +55,7 @@ private struct ShioriProgressView: View {
     @State private var pending: Reading.Action?
     @State private var confirmed: Reading.Action?
     @State private var remoteBookmarks: [ShioriRemoteBookmarks.RemoteItem] = []
+    @State private var localBookKey = ""
     @State private var newBookmarkLabel = ""
     @State private var bookmarkNotice: String?
     @State private var isUpdatingBookmark = false
@@ -146,7 +148,36 @@ private struct ShioriProgressView: View {
 
     @ViewBuilder
     private func bookmarksSection(_ local: Reading) -> some View {
+        let unsynced = bookmarkStore.unsyncedPayloads(bookKey: localBookKey, edition: local.edition, existingRemote: remoteBookmarks)
+        let localCount = localBookKey.isEmpty ? 0 : bookmarkStore.bookmarks(sourceID: ShioriBookmarkStore.localSourceID, bookKey: localBookKey).count
+        let unimportedCount = localBookKey.isEmpty ? 0 : remoteBookmarks.filter { remote in
+            switch remote.format {
+            case .cbz:
+                bookmarkStore.hasPageBookmark(sourceID: ShioriBookmarkStore.localSourceID, bookKey: localBookKey, chapterKey: "local-pages", page: remote.page) == nil
+            case .epub:
+                bookmarkStore.hasNovelBookmark(sourceID: ShioriBookmarkStore.localSourceID, bookKey: localBookKey, chapterKey: "local-pages", nearOffset: remote.resolvedTextOffset, tolerance: 24) == nil
+            }
+        }.count
+
         Section {
+            if !localBookKey.isEmpty, (!unsynced.isEmpty || unimportedCount > 0) {
+                HStack(spacing: 8) {
+                    if !unsynced.isEmpty {
+                        Button("上传本机书签（\(unsynced.count)）") {
+                            Task { await pushLocalBookmarks(unsynced, local: local) }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .disabled(isUpdatingBookmark)
+                    }
+                    if unimportedCount > 0 {
+                        Button("导入到阅读器（\(unimportedCount)）") {
+                            importRemoteIntoReader(local: local)
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(isUpdatingBookmark)
+                    }
+                }
+            }
             if hasLocalPosition(local) {
                 HStack(spacing: 8) {
                     TextField("为当前本机阅读位置添加书签备注（可选）", text: $newBookmarkLabel)
@@ -201,7 +232,7 @@ private struct ShioriProgressView: View {
                 }
             }
         } header: {
-            Text("服务端书签（版本绑定）")
+            Text(localCount > 0 ? "服务端书签（版本绑定 · 本机阅读器 \(localCount) 条）" : "服务端书签（版本绑定）")
         }
     }
 
@@ -260,23 +291,60 @@ private struct ShioriProgressView: View {
         } else {
             UserDefaults.standard.set(bm.page, forKey: key)
         }
+        if !localBookKey.isEmpty {
+            _ = bookmarkStore.importRemoteBookmarks([bm], bookKey: localBookKey, edition: local.edition, isPrivate: isPrivate)
+        }
         bookmarkNotice = "已将本机打开位置定位到 \(bm.displayLocator)，下次打开生效。"
+    }
+
+    private func importRemoteIntoReader(local: Reading) {
+        guard !localBookKey.isEmpty else { return }
+        let added = bookmarkStore.importRemoteBookmarks(remoteBookmarks, bookKey: localBookKey, edition: local.edition, isPrivate: isPrivate)
+        bookmarkNotice = added > 0 ? "已导入 \(added) 条服务端书签到本机阅读器。" : "所有服务端书签均已在本机阅读器中。"
+    }
+
+    private func pushLocalBookmarks(
+        _ batch: [(localID: UUID, payload: ShioriRemoteBookmarks.CreatePayload)],
+        local: Reading
+    ) async {
+        guard !batch.isEmpty else { return }
+        isUpdatingBookmark = true
+        defer { isUpdatingBookmark = false }
+        var uploaded = 0
+        do {
+            for item in batch {
+                let created = try await client.createBookmark(bookID: local.edition.id, payload: item.payload)
+                bookmarkStore.markSynced(id: item.localID, remoteID: created.id, editionVersion: created.asset_version)
+                uploaded += 1
+            }
+            remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
+            bookmarkNotice = "已同步 \(uploaded) 条本机阅读器书签到服务器。"
+        } catch {
+            if uploaded > 0 {
+                remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
+            }
+            bookmarkNotice = OPDSClient.failureMessage(for: error)
+        }
     }
 
     private func addRemoteBookmark(from local: Reading) async {
         isUpdatingBookmark = true
         defer { isUpdatingBookmark = false }
+        let cleanLabel = newBookmarkLabel
         let payload = ShioriRemoteBookmarks.CreatePayload(
             edition: local.edition,
             page: local.page ?? 0,
             textOffset: local.textOffset ?? 0,
-            label: newBookmarkLabel
+            label: cleanLabel
         )
         do {
-            _ = try await client.createBookmark(bookID: local.edition.id, payload: payload)
+            let created = try await client.createBookmark(bookID: local.edition.id, payload: payload)
+            if !localBookKey.isEmpty {
+                _ = bookmarkStore.importRemoteBookmarks([created], bookKey: localBookKey, edition: local.edition, isPrivate: isPrivate)
+            }
             newBookmarkLabel = ""
             remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
-            bookmarkNotice = "已保存书签到服务器。"
+            bookmarkNotice = "已保存书签到服务器并同步至本机阅读器。"
         } catch {
             bookmarkNotice = OPDSClient.failureMessage(for: error)
         }
@@ -314,10 +382,16 @@ private struct ShioriProgressView: View {
                 state = .finished(action == .adopt ? "已更新本机阅读位置，下次打开本册生效。" : "服务器已确认新的阅读进度。")
             } else {
                 let local = try localProgress()
+                let resolvedKey: String = {
+                    guard let entry = shelf.entries.first(where: { $0.id == local.shelfID }),
+                          let resolved = try? shelf.resolve(entry) else { return "" }
+                    return resolved.url.standardizedFileURL.path
+                }()
                 let remote = try await client.readingProgress(local)
                 let bms = (try? await client.listBookmarks(bookID: local.edition.id)) ?? []
                 try Task.checkCancellation()
                 guard try localProgress() == local else { throw Reading.Failure.changed }
+                localBookKey = resolvedKey
                 remoteBookmarks = bms
                 state = .ready(local, remote)
             }

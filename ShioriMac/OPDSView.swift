@@ -12,6 +12,7 @@ struct OPDSView: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var shelf: LocalComicShelf
     @EnvironmentObject private var servers: OPDSServerStore
+    @Environment(CommunityReaderPresentation.self) private var reader
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
     @State private var grouping: OPDSDirectoryIdentity?
     @State private var dissolving: LocalComicShelfIndex.Group?
@@ -22,6 +23,8 @@ struct OPDSView: View {
     @State private var showsLibraryUpdates = false
     @State private var librarySearchQuery = ""
     @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
+    @State private var serverTokenScope: String?
+    @State private var openingDownloadError: String?
     @State private var selectedCategoryFilter = ""
     @State private var selectedFormatFilter: OPDSAcquisition.Format?
     @State private var editingCategorySeriesID: String?
@@ -38,6 +41,33 @@ struct OPDSView: View {
     }
 
     var body: some View {
+        opdsMainContent
+            .modifier(opdsDialogModifier)
+            .dropDestination(for: URL.self) { items, _ in
+                let files = items.filter(\.isFileURL)
+                guard session.client?.library != nil, serverTokenScope != "read", !files.isEmpty else { return false }
+                stagedIngestURLs = files
+                showsIngestSheet = true
+                return true
+            } isTargeted: { targeted in
+                isIngestDropTargeted = targeted
+            }
+            .overlay {
+                if isIngestDropTargeted, session.client?.library != nil, serverTokenScope != "read" {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                        .padding(12)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onChange(of: workspace?.pendingIngestRevision, initial: true) { _, _ in
+                guard session.client?.library != nil, let incoming = workspace?.consumePendingIngestURLs(), !incoming.isEmpty else { return }
+                stagedIngestURLs = incoming
+                showsIngestSheet = true
+            }
+    }
+
+    private var opdsMainContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             if session.status != nil || session.failure != nil {
                 VStack(alignment: .leading, spacing: 8) {
@@ -70,8 +100,15 @@ struct OPDSView: View {
                     ))
                     .task(id: page.id) {
                         if !Task.isCancelled { session.classifyExistingDownloads(in: shelf) }
-                        if client.library != nil, let cats = try? await client.fetchCategories(), !Task.isCancelled {
-                            serverCategories = cats
+                        if client.library != nil {
+                            if let summary = try? await client.librarySummary(), !Task.isCancelled {
+                                serverTokenScope = summary.token_scope
+                            }
+                            if let cats = try? await client.fetchCategories(), !Task.isCancelled {
+                                serverCategories = cats
+                            }
+                        } else {
+                            serverTokenScope = nil
                         }
                     }
                     .onChange(of: page.id, initial: true) { _, _ in
@@ -129,8 +166,10 @@ struct OPDSView: View {
                             Label("入库…", systemImage: "doc.badge.plus")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .disabled(session.isWorking)
-                        .help("批量或单卷预检 CBZ / EPUB 并通过 Shiori Server 核验发布（⇧⌘I）")
+                        .disabled(session.isWorking || serverTokenScope == "read")
+                        .help(serverTokenScope == "read"
+                              ? "当前连接为只读令牌，请换用 write 权限设备令牌后再入库"
+                              : "批量或单卷预检 CBZ / EPUB 并通过 Shiori Server 核验发布（⇧⌘I）")
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -142,103 +181,27 @@ struct OPDSView: View {
             isWorking: session.isWorking,
             refresh: session.refresh,
             showLibraryUpdates: session.canSearchLibrary ? { showsLibraryUpdates = true } : nil,
-            showIngest: session.client?.library != nil ? { showsIngestSheet = true } : nil,
+            showIngest: (session.client?.library != nil && serverTokenScope != "read") ? { showsIngestSheet = true } : nil,
             disconnect: { session.disconnect(using: servers) }
         ))
-        .alert("按 OPDS 目录归组？", isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }), presenting: grouping) { directory in
-            Button("归为一组") { session.group(directory, into: shelf) }
-            Button("取消", role: .cancel) { }
-        } message: { directory in
-            Text("「\(directory.title)」中已记录来源且未分组的卷，以及后续从此目录下载的卷，会在本地书库合为一张卡片。已手动归组的卷不变。")
-        }
-        .confirmationDialog("解散 OPDS 归组？", isPresented: Binding(get: { dissolving != nil }, set: { if !$0 { dissolving = nil } }), presenting: dissolving) { group in
-            Button("解散归组", role: .destructive) { session.dissolve(group, in: shelf) }
-            Button("取消", role: .cancel) { }
-        } message: { _ in
-            Text("此目录后续下载将不再自动归组。已下载的各卷会回到本地书库，文件和页码不变。")
-        }
-        .confirmationDialog("移除已保存的服务器？", isPresented: Binding(
-            get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }
-        ), presenting: removingServer) { server in
-            Button("移除服务器", role: .destructive) { session.removeServer(server.id, using: servers) }
-            Button("取消", role: .cancel) { }
-        } message: { server in
-            Text("「\(server.name)」和保存的凭据会被移除，已下载漫画和阅读进度不变。")
-        }
-        .sheet(isPresented: $showsIngestSheet, onDismiss: { stagedIngestURLs = [] }) {
-            if let client = session.client, let library = client.library, let store = ShioriIngestStore(library: library) {
-                ShioriIngestSheet(session: session, client: client, store: store, initialURLs: stagedIngestURLs)
-            }
-        }
-        .sheet(isPresented: $showsLibraryUpdates) {
-            if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
-                ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
-            }
-        }
-        .alert("设置系列分类", isPresented: Binding(
-            get: { editingCategorySeriesID != nil },
-            set: { if !$0 { editingCategorySeriesID = nil } }
-        )) {
-            TextField("分类名称（留空则清除分类）", text: $editingCategoryDraft)
-            Button("保存") {
-                if let sid = editingCategorySeriesID, let client = session.client {
-                    let targetCategory = editingCategoryDraft
-                    editingCategorySeriesID = nil
-                    Task { @MainActor in
-                        do {
-                            try await client.updateSeriesCategory(seriesID: sid, category: targetCategory)
-                            if let cats = try? await client.fetchCategories() { serverCategories = cats }
-                            session.refresh()
-                        } catch {
-                            // Surface any permission/network error safely on next refresh or alert.
-                        }
-                    }
-                }
-            }
-            Button("取消", role: .cancel) { editingCategorySeriesID = nil }
-        } message: {
-            Text("分类保存在 Shiori Server 数据库中，不会修改网盘文件路径，也不会影响旧 OPDS 客户端。")
-        }
-        .onDrop(of: [.fileURL], isTargeted: $isIngestDropTargeted) { providers in
-            guard session.client?.library != nil, !providers.isEmpty else { return false }
-            Task { @MainActor in
-                var urls: [URL] = []
-                for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                    if let url = await loadDroppedURL(provider) { urls.append(url) }
-                }
-                guard !urls.isEmpty else { return }
-                stagedIngestURLs = urls
-                showsIngestSheet = true
-            }
-            return true
-        }
-        .overlay {
-            if isIngestDropTargeted, session.client?.library != nil {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                    .padding(12)
-                    .allowsHitTesting(false)
-            }
-        }
-        .onChange(of: workspace?.pendingIngestRevision, initial: true) { _, _ in
-            guard session.client?.library != nil, let incoming = workspace?.consumePendingIngestURLs(), !incoming.isEmpty else { return }
-            stagedIngestURLs = incoming
-            showsIngestSheet = true
-        }
     }
 
-    private func loadDroppedURL(_ provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
+    private var opdsDialogModifier: OPDSDialogPresentations {
+        OPDSDialogPresentations(
+            session: session,
+            shelf: shelf,
+            servers: servers,
+            grouping: $grouping,
+            dissolving: $dissolving,
+            removingServer: $removingServer,
+            showsIngestSheet: $showsIngestSheet,
+            stagedIngestURLs: $stagedIngestURLs,
+            showsLibraryUpdates: $showsLibraryUpdates,
+            editingCategorySeriesID: $editingCategorySeriesID,
+            editingCategoryDraft: $editingCategoryDraft,
+            serverCategories: $serverCategories,
+            openingDownloadError: $openingDownloadError
+        )
     }
 
     private var connectionForm: some View {
@@ -521,6 +484,14 @@ struct OPDSView: View {
                         size: .compact
                     )
                     .monospacedDigit()
+
+                    if let scope = serverTokenScope, session.client?.library != nil {
+                        ShioriMacGlassTag(
+                            text: scope == "write" ? "读写令牌" : "只读令牌",
+                            tone: scope == "write" ? .teal : .indigo,
+                            size: .compact
+                        )
+                    }
                 }
             }
 
@@ -615,16 +586,28 @@ struct OPDSView: View {
         let gapAnalysis: ShioriMissingVolumes.Analysis = !feed.missingVolumes.isEmpty
             ? .init(missing: feed.missingVolumes, hasUnnumbered: feed.hasUnnumberedVolumes)
             : ShioriMissingVolumes.analyze(volumeNumbers: rows.map(\.number))
+        let undownloadedBatch = batchDownloadCandidates(in: feed)
         let header = VStack(alignment: .leading, spacing: 10) {
             volumeHeader(in: directory, client: client)
-            if feed.seriesID != nil || !gapAnalysis.isEmpty || feed.seriesCategory != nil {
+            if feed.seriesID != nil || !gapAnalysis.isEmpty || feed.seriesCategory != nil || !undownloadedBatch.isEmpty {
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
+                        if !undownloadedBatch.isEmpty {
+                            Button {
+                                enqueueBatchDownloads(undownloadedBatch)
+                            } label: {
+                                Label("下载本页未下载（\(undownloadedBatch.count) 册）", systemImage: "arrow.down.to.line")
+                                    .shioriMacGlassPill(.prominent)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(session.isWorking)
+                            .help("将当前目录尚未下载的卷按顺序加入下载队列")
+                        }
                         if let cat = feed.seriesCategory, !cat.isEmpty {
                             Text("分类：\(cat)")
                                 .shioriMacGlassPill(.tinted)
                         }
-                        if let sid = feed.seriesID, client.library != nil {
+                        if let sid = feed.seriesID, client.library != nil, serverTokenScope != "read" {
                             Button {
                                 editingCategoryDraft = feed.seriesCategory ?? ""
                                 editingCategorySeriesID = sid
@@ -841,6 +824,15 @@ struct OPDSView: View {
                     .foregroundStyle(.secondary)
             case .complete:
                 HStack(spacing: 6) {
+                    Button {
+                        openDownloadedAcquisition(acquisition)
+                    } label: {
+                        Label("阅读", systemImage: "book.fill")
+                            .shioriMacGlassPill(.prominent)
+                    }
+                    .buttonStyle(.plain)
+                    .help("直接在阅读器中打开《\(title)》")
+
                     downloadButton(acquisition, title: title, downloaded: true)
                     ShioriProgressButton(session: session, shelf: shelf, acquisition: acquisition, title: title)
                 }
@@ -900,6 +892,123 @@ struct OPDSView: View {
         }
     }
 
+    private func batchDownloadCandidates(in feed: OPDSCatalogue) -> [(acquisition: OPDSAcquisition, title: String)] {
+        feed.entries.compactMap { entry in
+            guard let acquisition = entry.acquisitions.first,
+                  let key = session.acquisitionKey(for: acquisition) else { return nil }
+            switch session.downloads.state(for: key, shelf: shelf) {
+            case .available, .failed(_, false):
+                return (acquisition, entry.title)
+            default:
+                return nil
+            }
+        }
+    }
+
+    private func enqueueBatchDownloads(_ items: [(acquisition: OPDSAcquisition, title: String)]) {
+        for item in items {
+            session.download(item.acquisition, title: item.title, into: shelf)
+        }
+    }
+
+    private func openDownloadedAcquisition(_ acquisition: OPDSAcquisition) {
+        guard let key = session.acquisitionKey(for: acquisition),
+              let entry = shelf.index.opdsDownload(for: key) else {
+            openingDownloadError = "本地书库中未找到已下载副本，请重新下载。"
+            return
+        }
+        Task { @MainActor in
+            do {
+                let doc = try await shelf.loadDocument(for: entry)
+                reader.openLocal(doc, shelfID: entry.id)
+            } catch {
+                openingDownloadError = "无法打开本地文件：\(error.localizedDescription)"
+            }
+        }
+    }
+
+}
+
+private struct OPDSDialogPresentations: ViewModifier {
+    @Bindable var session: OPDSWindowSession
+    @ObservedObject var shelf: LocalComicShelf
+    @ObservedObject var servers: OPDSServerStore
+    @Binding var grouping: OPDSDirectoryIdentity?
+    @Binding var dissolving: LocalComicShelfIndex.Group?
+    @Binding var removingServer: OPDSSavedServer?
+    @Binding var showsIngestSheet: Bool
+    @Binding var stagedIngestURLs: [URL]
+    @Binding var showsLibraryUpdates: Bool
+    @Binding var editingCategorySeriesID: String?
+    @Binding var editingCategoryDraft: String
+    @Binding var serverCategories: [ShioriServerLibrary.CategoryItem]
+    @Binding var openingDownloadError: String?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("按 OPDS 目录归组？", isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }), presenting: grouping) { directory in
+                Button("归为一组") { session.group(directory, into: shelf) }
+                Button("取消", role: .cancel) { }
+            } message: { directory in
+                Text("「\(directory.title)」中已记录来源且未分组的卷，以及后续从此目录下载的卷，会在本地书库合为一张卡片。已手动归组的卷不变。")
+            }
+            .confirmationDialog("解散 OPDS 归组？", isPresented: Binding(get: { dissolving != nil }, set: { if !$0 { dissolving = nil } }), presenting: dissolving) { group in
+                Button("解散归组", role: .destructive) { session.dissolve(group, in: shelf) }
+                Button("取消", role: .cancel) { }
+            } message: { _ in
+                Text("此目录后续下载将不再自动归组。已下载的各卷会回到本地书库，文件和页码不变。")
+            }
+            .confirmationDialog("移除已保存的服务器？", isPresented: Binding(
+                get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }
+            ), presenting: removingServer) { server in
+                Button("移除服务器", role: .destructive) { session.removeServer(server.id, using: servers) }
+                Button("取消", role: .cancel) { }
+            } message: { server in
+                Text("「\(server.name)」和保存的凭据会被移除，已下载漫画和阅读进度不变。")
+            }
+            .sheet(isPresented: $showsIngestSheet, onDismiss: { stagedIngestURLs = [] }) {
+                if let client = session.client, let library = client.library, let store = ShioriIngestStore(library: library) {
+                    ShioriIngestSheet(session: session, client: client, store: store, initialURLs: stagedIngestURLs)
+                }
+            }
+            .sheet(isPresented: $showsLibraryUpdates) {
+                if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
+                    ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+                }
+            }
+            .alert("设置系列分类", isPresented: Binding(
+                get: { editingCategorySeriesID != nil },
+                set: { if !$0 { editingCategorySeriesID = nil } }
+            )) {
+                TextField("分类名称（留空则清除分类）", text: $editingCategoryDraft)
+                Button("保存") {
+                    if let sid = editingCategorySeriesID, let client = session.client {
+                        let targetCategory = editingCategoryDraft
+                        editingCategorySeriesID = nil
+                        Task { @MainActor in
+                            do {
+                                try await client.updateSeriesCategory(seriesID: sid, category: targetCategory)
+                                if let cats = try? await client.fetchCategories() { serverCategories = cats }
+                                session.refresh()
+                            } catch {
+                                // Surface any permission/network error safely on next refresh or alert.
+                            }
+                        }
+                    }
+                }
+                Button("取消", role: .cancel) { editingCategorySeriesID = nil }
+            } message: {
+                Text("分类保存在 Shiori Server 数据库中，不会修改网盘文件路径，也不会影响旧 OPDS 客户端。")
+            }
+            .alert("无法打开已下载书籍", isPresented: Binding(
+                get: { openingDownloadError != nil },
+                set: { if !$0 { openingDownloadError = nil } }
+            )) {
+                Button("好") { openingDownloadError = nil }
+            } message: {
+                Text(openingDownloadError ?? "")
+            }
+    }
 }
 
 private struct OPDSMacToolbarSearch: ViewModifier {

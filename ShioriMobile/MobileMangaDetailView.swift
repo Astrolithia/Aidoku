@@ -690,7 +690,7 @@ struct MobileMangaDetailView: View {
                             Button("下载", systemImage: "arrow.down.circle") {
                                 enqueueDownloads([chapter], from: loadedSource.source)
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.glass)
                             .labelStyle(.iconOnly)
                             .foregroundStyle(.secondary)
                         }

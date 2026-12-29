@@ -153,6 +153,42 @@ enum OPDSM5Checks {
         let decodedRemote = try ShioriRemoteBookmarks.decodeList(remoteListJSON, expectedBookID: "nov_1")
         precondition(decodedRemote.count == 1 && decodedRemote[0].resolvedTextOffset == 18_500)
 
+        // 6. Bidirectional local <-> server bookmark sync & token_scope summary decoding.
+        let summaryJSON = Data(#"{"series":3,"books":7,"novels":2,"changes":12,"token_scope":"write"}"#.utf8)
+        let summary = try library.summary(summaryJSON)
+        precondition(summary.novels == 2 && summary.isWriteToken && !summary.isReadOnlyToken)
+        let roSummary = try library.summary(Data(#"{"series":3,"books":7,"changes":12,"token_scope":"read"}"#.utf8))
+        precondition(roSummary.isReadOnlyToken && !roSummary.isWriteToken)
+
+        let localBookPath = "/synthetic/shelf/nov1.epub"
+        let importedCount = bmStore.importRemoteBookmarks(decodedRemote, bookKey: localBookPath, chapterKey: "local-pages", edition: novelEdition, isPrivate: false)
+        precondition(importedCount == 1)
+        // Re-importing the exact same remote bookmark is idempotent (0 duplicates) and visible across iOS/macOS chapter keys.
+        precondition(bmStore.importRemoteBookmarks(decodedRemote, bookKey: localBookPath, chapterKey: "local-ios-uuid", edition: novelEdition, isPrivate: false) == 0)
+        precondition(bmStore.bookmarks(sourceID: ShioriBookmarkStore.localSourceID, bookKey: localBookPath, chapterKey: "local-ios-uuid").count == 1)
+
+        // Adding a new local bookmark produces exactly 1 unsynced payload until marked synced.
+        let localOnly = bmStore.add(
+            sourceID: ShioriBookmarkStore.localSourceID,
+            bookKey: localBookPath,
+            chapterKey: "local-pages",
+            format: .epub,
+            textOffset: 54_000,
+            label: "终章伏笔",
+            excerpt: "银色书签滑落",
+            editionVersion: 2,
+            isPrivate: false
+        )!
+        bmStore.updateLabel(id: localOnly.id, label: "终章核心伏笔")
+        let unsynced = bmStore.unsyncedPayloads(bookKey: localBookPath, edition: novelEdition, existingRemote: decodedRemote)
+        precondition(unsynced.count == 1 && unsynced[0].localID == localOnly.id && unsynced[0].payload.text_offset == 54_000 && unsynced[0].payload.label == "终章核心伏笔")
+        bmStore.markSynced(id: localOnly.id, remoteID: "bm_2", editionVersion: 2)
+        let afterSyncRemote = try ShioriRemoteBookmarks.decodeList(
+            Data(#"{"items":[{"id":"bm_1","book_id":"nov_1","asset_version":2,"format":"epub","page":0,"text_offset":18500,"created_at":100},{"id":"bm_2","book_id":"nov_1","asset_version":2,"format":"epub","page":0,"text_offset":54000,"label":"终章核心伏笔","created_at":101}]}"#.utf8),
+            expectedBookID: "nov_1"
+        )
+        precondition(bmStore.unsyncedPayloads(bookKey: localBookPath, edition: novelEdition, existingRemote: afterSyncRemote).isEmpty)
+
         print("Shiori M5 novel EPUB separation, categories, missing-volume analysis, character-offset progress and bookmarks passed")
     }
 }

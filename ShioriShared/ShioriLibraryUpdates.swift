@@ -1,10 +1,23 @@
 import Foundation
 
 extension ShioriServerLibrary {
-    nonisolated struct Summary: Decodable, Sendable {
+    nonisolated struct Summary: Decodable, Equatable, Sendable {
         let series: Int
         let books: Int
         let changes: Int64
+        let novels: Int?
+        let token_scope: String?
+
+        init(series: Int, books: Int, changes: Int64, novels: Int? = nil, token_scope: String? = nil) {
+            self.series = series
+            self.books = books
+            self.changes = changes
+            self.novels = novels
+            self.token_scope = token_scope
+        }
+
+        var isReadOnlyToken: Bool { token_scope == "read" }
+        var isWriteToken: Bool { token_scope == "write" }
     }
 
     nonisolated struct Updates: Sendable {

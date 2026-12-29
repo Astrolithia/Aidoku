@@ -272,7 +272,7 @@ struct MobileMangaPagedReader: View {
                     loadErrors[index] = nil
                     retryNonce &+= 1
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onTapGesture(perform: onToggleTools)

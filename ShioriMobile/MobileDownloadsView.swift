@@ -257,11 +257,11 @@ struct MobileDownloadsView: View {
                     }
                     Spacer()
                     Button("重试") { downloads.retry(failure.id) }
+                        .buttonStyle(.glass)
                         .frame(minHeight: 44)
                 }
             }
         }
-        .buttonStyle(.borderless)
     }
 
     private func workRow(_ work: CommunityDownloadWork, readDates: [String: Date]) -> some View {
@@ -560,7 +560,7 @@ private struct MobileDownloadCleanupSheet: View {
                         Button("删除所选", role: .destructive) {
                             submit(chosen)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                         .tint(.red)
                         .disabled(chosen.isEmpty || isCleaning)
                     }
