@@ -11,12 +11,12 @@ fi
 [[ $(uname -s) == Darwin ]] || fail 'Run on macOS with Xcode selected.'
 
 output=${1:-"$HOME/Downloads"}
-cache=${AIDOKU_MOBILE_CACHE_DIR:-"$HOME/Library/Caches/AidokuMobile-ipa"}
+cache=${SHIORI_MOBILE_CACHE_DIR:-"${AIDOKU_MOBILE_CACHE_DIR:-"$HOME/Library/Caches/ShioriMobile-ipa"}"}
 mkdir -p -- "$output" "$cache"
 output=$(cd -- "$output" && pwd -P)
 cache=$(cd -- "$cache" && pwd -P)
-if [[ -n ${AIDOKU_SOURCE_PACKAGES:-} ]]; then
-    packages=$(cd -- "$AIDOKU_SOURCE_PACKAGES" && pwd -P)
+if [[ -n ${SHIORI_SOURCE_PACKAGES:-${AIDOKU_SOURCE_PACKAGES:-}} ]]; then
+    packages=$(cd -- "${SHIORI_SOURCE_PACKAGES:-$AIDOKU_SOURCE_PACKAGES}" && pwd -P)
 else
     packages="$cache/SourcePackages"
 fi
@@ -25,7 +25,7 @@ cd -- "$repo"
 revision=$(git rev-parse --short=8 HEAD)
 if [[ -n $(git status --porcelain) ]]; then revision="$revision-dirty"; fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/aidoku-mobile-ipa.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/shiori-mobile-ipa.XXXXXX")
 pending_output=''
 cleanup() {
     if [[ -n $pending_output ]]; then rm -f -- "$pending_output"; fi
@@ -37,13 +37,13 @@ trap 'exit 143' TERM
 
 log="$cache/last-build.log"
 xcode_options=(-jobs 2)
-if [[ ${AIDOKU_CI_PACKAGING:-0} == 1 ]]; then
+if [[ ${SHIORI_CI_PACKAGING:-${AIDOKU_CI_PACKAGING:-0}} == 1 ]]; then
     xcode_options+=(-onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation)
 fi
 
 printf 'Building Shiori iOS Release (%s)…\nLog: %s\n' "$revision" "$log"
 if ! xcodebuild \
-    -project Aidoku.xcodeproj -scheme AidokuMobile -configuration Release \
+    -project Shiori.xcodeproj -scheme ShioriMobile -configuration Release \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$cache/DerivedData" -clonedSourcePackagesDirPath "$packages" \
     "${xcode_options[@]}" \
@@ -58,7 +58,7 @@ info="$app/Info.plist"
 [[ -f $info ]] || fail "could not find $app"
 
 source scripts/shiori-package.sh
-check_shiori_bundle "$info" com.astrolithia.AidokuMobile
+check_shiori_bundle "$info" com.astrolithia.ShioriMobile
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
 archs=$(xcrun lipo -archs "$app/$executable")
 [[ $archs == arm64 ]] || fail "unexpected architecture: $archs"
@@ -77,7 +77,7 @@ printf 'Packaging %s…\n' "$name"
 # Check the exact entry directly: an early grep -q exit can give unzip SIGPIPE under pipefail.
 /usr/bin/unzip -tqq "$archive" 'Payload/Shiori.app/Info.plist' || fail 'missing or invalid Info.plist inside IPA'
 
-pending_output=$(mktemp "$output/.aidoku-ipa.XXXXXX")
+pending_output=$(mktemp "$output/.shiori-ipa.XXXXXX")
 cp -- "$archive" "$pending_output"
 chmod 0644 "$pending_output"
 publish_shiori_package "$pending_output" "$output/$name"

@@ -42,9 +42,9 @@
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
-    AidokuShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-    AidokuShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
-    AidokuShared/WebDAV{Merge,Client}.swift Tests/WebDAVSyncChecks.swift -o "$tmp/check"
+    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
+    ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
+    ShioriShared/WebDAV{Merge,Client}.swift Tests/WebDAVSyncChecks.swift -o "$tmp/check"
   "$tmp/check"
 )
 ```
@@ -58,12 +58,12 @@ WebDAV 快照沿用 Shiori 运行库的阅读方向编码（1 从左向右、2 �
   set -e
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  p="$HOME/Library/Caches/AidokuMac-dmg/DerivedData/Build/Products/Release"
+  p="$HOME/Library/Caches/ShioriMac-dmg/DerivedData/Build/Products/Release"
   m="$p/../../Intermediates.noindex/GeneratedModuleMaps"
   xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
-    AidokuShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-    AidokuShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift AidokuShared/WebDAVMerge.swift \
-    AidokuShared/Community{Library,WorkRecovery,ImageURL,MangaTitle,CoverRepairs}.swift Tests/CommunityCoverRepairChecks.swift \
+    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
+    ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift ShioriShared/WebDAVMerge.swift \
+    ShioriShared/Community{Library,WorkRecovery,ImageURL,MangaTitle,CoverRepairs}.swift Tests/CommunityCoverRepairChecks.swift \
     -I "$p" -Xcc -I"$HOME/Developer/AidokuMacBuild/SourcePackages/checkouts/Wasm3/Sources/wasm3-c/include" \
     -Xcc -fmodule-map-file="$m/wasm3-c.modulemap" -Xcc -fmodule-map-file="$m/wasm3-support.modulemap" \
     "$p"/{AidokuMacRunner,SwiftSoup,Wasm3,wasm3-c,wasm3-support}.o -o "$tmp/check"

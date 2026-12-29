@@ -1,79 +1,46 @@
 # Shiori · 栞
 
-[下载 Shiori（iPhone / Mac）](https://github.com/Astrolithia/Aidoku/releases/latest) · [版本与构建](docs/mac-dmg.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md) · [Bangumi 追踪](docs/bangumi.md) · [漫画图像增强](docs/image-enhancement.md) · [识别文字与查词](docs/page-ocr.md) · [生词本与笔记](docs/vocabulary-notes.md) · [Komga 书库](docs/komga.md) · [Kavita 书库](docs/kavita.md)
+[下载 Shiori（iOS / iPadOS / macOS）](https://github.com/Astrolithia/Shiori/releases/latest) · [版本与构建](docs/mac-dmg.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md) · [Bangumi 追踪](docs/bangumi.md) · [漫画图像增强](docs/image-enhancement.md) · [识别文字与查词](docs/page-ocr.md) · [生词本与笔记](docs/vocabulary-notes.md) · [Komga 书库](docs/komga.md) · [Kavita 书库](docs/kavita.md)
 
-Shiori 是本分支的独立阅读器，原名 Aidoku+（iPhone）和 AidokuMac（Mac）。升级请保留旧数据，iPhone 使用原签名身份和应用标识覆盖安装，不要先卸载。下方的原版 Aidoku 截图、TestFlight 和 AltStore 链接不适用于 Shiori。
+Shiori（栞）是面向 Apple 平台（macOS / iOS / iPadOS）的独立漫画与轻小说阅读器，基于 [Aidoku](https://github.com/Aidoku/Aidoku) 社区生态演进而来。
 
-## Aidoku (upstream)
+> 从 **Shiori 2.0.0** 起，仓库、工程、目录与应用标识全面统一为 Shiori 标准（`Shiori.xcodeproj`、`ShioriMac`、`ShioriMobile`、`ShioriShared`、`com.astrolithia.ShioriMac` / `com.astrolithia.ShioriMobile`）。旧版用户请先在旧应用中导出 `.aib` 备份或通过 WebDAV 同步，再在新应用中导入并重新登录书源与服务器。
 
-A free and open source manga reading application for iOS, iPadOS, and macOS.
+## 项目结构
 
-<p>
-	<img src="https://raw.githubusercontent.com/Aidoku/Website/refs/heads/main/static/images/library-noframe.png" width="25%" alt="Library">
-	<img src="https://raw.githubusercontent.com/Aidoku/Website/refs/heads/main/static/images/source-noframe.png" width="25%" alt="Source">
-	<img src="https://raw.githubusercontent.com/Aidoku/Website/refs/heads/main/static/images/reader-noframe.png" width="25%" alt="Reader">
-</p>
+- `Shiori.xcodeproj`：Xcode 工程（含 `ShioriMac` 与 `ShioriMobile` 两个 target）
+- `ShioriMac/`：macOS 27+ 原生应用代码与图标资源
+- `ShioriMobile/`：iOS / iPadOS 26+ 原生应用代码与图标资源
+- `ShioriShared/`：三端共享的阅读器、书架、书源、OPDS / Shiori Server、WebDAV、备份与追踪逻辑
+- `Tests/`：命令行合成回归测试套件（通过 `scripts/check-*.sh` 运行）
+- `scripts/`：双端 Release 打包、版本递增与回归检查脚本
 
-## Features
+## 双端构建
 
-- No ads
-- Local file reading (CBZ)
-- Built-in reading service providers (Komga, Kavita, Suwayomi)
-- WASM external source system
-- Downloads
-- Tracker integration (AniList, MyAnimeList, etc.)
-- OCR dictionary lookup
-
-## Installation
-
-For detailed installation instructions, check out [the website](https://aidoku.app).
-
-### TestFlight
-
-To join the TestFlight, you will need to join the [Aidoku Discord](https://discord.gg/kh2PYT8V8d).
-
-### AltStore
-
-We have an AltStore repo that contains the latest releases ipa. You can copy the [direct source URL](https://raw.githubusercontent.com/Aidoku/Aidoku/altstore/apps.json) and paste it into AltStore. Note that AltStore PAL is not supported.
-
-### Manual Installation
-
-The latest ipa file will always be available from the [releases page](https://github.com/Aidoku/Aidoku/releases). Nightly ipas are also built on each commit, but it's not recommended to use these since they may have in-progress changes that could cause issues when updating later.
-
-### Shiori (Astrolithia fork)
-
-On an Apple silicon Mac with Xcode 27 or later selected, run from this checkout:
+在选用 Xcode 27 的 Apple Silicon Mac 上运行：
 
 ```sh
 ./scripts/build-mac-dmg.sh
 ./scripts/build-ios-mobile-ipa.sh
 ```
 
-Both Release schemes use `Shiori.xcconfig`. The scripts save `Shiori-<version>-macOS.dmg` (macOS 27+) and `Shiori-<version>-iOS.ipa` (unsigned, iOS 26+) in `~/Downloads`. Pass a fresh output directory for test builds; existing files with different contents are never overwritten.
+两端共用 `Shiori.xcconfig`，输出 `Shiori-<version>-macOS.dmg`（Apple Silicon, macOS 27+, Ad Hoc 签名未公证）和 `Shiori-<version>-iOS.ipa`（arm64, iOS 26+, 未签名自行侧载）。默认输出至 `~/Downloads`，传入目录参数时输出到指定目录且不会覆盖已有异内容文件。Xcode 构建缓存分别位于 `~/Library/Caches/ShioriMac-dmg` 与 `~/Library/Caches/ShioriMobile-ipa`。
 
-The DMG contains the app and an Applications link. The app is ad-hoc signed for personal use, not notarized. The script verifies the disk image and the mounted app's signature and entitlements; it does not run the app or install anything. Xcode build output is cached in `~/Library/Caches/AidokuMac-dmg`.
+通过 Homebrew 安装或更新 macOS 版：
 
-### Offline Mac acceptance fixture
+```sh
+brew tap astrolithia/tap
+brew install --cask shiori
+```
 
-For a separate, sandboxed Debug app with a repeatable synthetic shelf, see
-[the shelf acceptance guide](docs/shelf-acceptance.md). It never launches the normal app.
+### 离线验收版（macOS）
 
-## Contributing
+如需构建独立沙盒、带可复现样例书架的 Debug 验收版（`ShioriMacAcceptance.app`），参见 [shelf-acceptance.md](docs/shelf-acceptance.md)。
 
-Aidoku is still in a beta phase, and there are a lot of planned features and fixes. If you're interested in contributing, I'd first recommend checking with me on [Discord](https://discord.gg/kh2PYT8V8d) in the app development channel.
+### 社区图源运行时
 
-This repo (excluding translations) is licensed under [GPLv3](https://github.com/Aidoku/Aidoku/blob/main/LICENSE), but contributors must also sign the project [CLA](https://gist.github.com/Skittyblock/893952ff23f0df0e5cd02abbaddc2be9). Essentially, this just gives me (Skittyblock) the ability to distribute Aidoku via TestFlight/the App Store, but others must obtain an exception from me in order to do the same. Otherwise, GPLv3 applies and this code can be used freely as long as the modified source code is made available.
+`ShioriMac` 与 `ShioriMobile` 均使用固定版本的 [AidokuMacRunner](https://github.com/Astrolithia/AidokuMacRunner) 运行 `.aix` Wasm 图源。
 
-### Translations
+## 许可与致谢
 
-Interested in translating Aidoku? We use [Weblate](https://hosted.weblate.org/engage/aidoku/) to crowdsource translations, so anyone can create an account and contribute!
-
-Translations are licensed separately from the app code, under [Apache 2.0](https://spdx.org/licenses/Apache-2.0.html).
-
-### macOS community source authentication
-
-`AidokuMac` uses the pinned [AidokuMacRunner](https://github.com/Astrolithia/AidokuMacRunner)
-product for its optional per-source Wasm settings store. The iOS target still uses
-upstream AidokuRunner. For 再漫画, a successful login uses a bearer token kept in
-memory; quitting, signing out, or an expired token requires signing in again.
-The app does not retain the password for automatic renewal.
+本项目沿用 [GPLv3](LICENSE) 协议，感谢 [Aidoku](https://github.com/Aidoku/Aidoku) 及其社区生态。

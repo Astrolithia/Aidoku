@@ -5,18 +5,18 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [[ $# -le 1 ]] || fail "usage: $0 [output-directory]"
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail 'Run on an Apple silicon Mac with Xcode selected.'
 
-bundle_id=com.astrolithia.AidokuMac.Acceptance
+bundle_id=com.astrolithia.ShioriMac.Acceptance
 output=${1:-"$HOME/Downloads"}
-cache="$HOME/Library/Caches/AidokuMacAcceptance"
+cache="$HOME/Library/Caches/ShioriMacAcceptance"
 mkdir -p -- "$output" "$cache"
 output=$(cd -- "$output" && pwd -P)
 cache=$(cd -- "$cache" && pwd -P)
-packages=${AIDOKU_SOURCE_PACKAGES:-"$cache/SourcePackages"}
+packages=${SHIORI_SOURCE_PACKAGES:-${AIDOKU_SOURCE_PACKAGES:-"$cache/SourcePackages"}}
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd -- "$repo"
 
-work=$(mktemp -d "$output/.aidoku-acceptance.XXXXXX")
-target="$output/AidokuMacAcceptance.app"
+work=$(mktemp -d "$output/.shiori-acceptance.XXXXXX")
+target="$output/ShioriMacAcceptance.app"
 cleanup() {
     if [[ -d $work/previous.app && ! -e $target && ! -L $target ]]; then
         mv -- "$work/previous.app" "$target" || return
@@ -43,10 +43,10 @@ PLIST
 log="$cache/last-build.log"
 printf 'Building isolated shelf acceptance app…\nLog: %s\n' "$log"
 if ! xcodebuild \
-    -project Aidoku.xcodeproj -scheme AidokuMac -configuration Debug \
+    -project Shiori.xcodeproj -scheme ShioriMac -configuration Debug \
     -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$cache/DerivedData" -clonedSourcePackagesDirPath "$packages" \
-    -jobs 2 PRODUCT_BUNDLE_IDENTIFIER="$bundle_id" INFOPLIST_KEY_CFBundleDisplayName=AidokuMacAcceptance \
+    -jobs 2 PRODUCT_BUNDLE_IDENTIFIER="$bundle_id" INFOPLIST_KEY_CFBundleDisplayName=ShioriMacAcceptance \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
     CODE_SIGN_ENTITLEMENTS="$work/Offline.entitlements" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
     ENABLE_APP_SANDBOX=YES ENABLE_OUTGOING_NETWORK_CONNECTIONS=NO ENABLE_INCOMING_NETWORK_CONNECTIONS=NO \
@@ -57,7 +57,7 @@ fi
 
 # The project product names also apply to Swift packages, so rename only the enclosing app copy.
 app="$cache/DerivedData/Build/Products/Debug/Shiori.app"
-staged="$work/AidokuMacAcceptance.app"
+staged="$work/ShioriMacAcceptance.app"
 /usr/bin/ditto "$app" "$staged"
 /usr/bin/codesign --verify --deep --strict "$staged"
 actual=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$staged/Contents/Info.plist")

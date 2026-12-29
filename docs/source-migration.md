@@ -21,9 +21,9 @@
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
-    AidokuShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-    AidokuShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
-    AidokuShared/{WebDAVMerge,CommunityMigrationPlan}.swift Tests/CommunityMigrationChecks.swift -o "$tmp/check"
+    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
+    ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
+    ShioriShared/{WebDAVMerge,CommunityMigrationPlan}.swift Tests/CommunityMigrationChecks.swift -o "$tmp/check"
   "$tmp/check"
 )
 ```

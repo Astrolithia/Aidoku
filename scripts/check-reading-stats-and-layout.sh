@@ -10,15 +10,15 @@ check() {
         "$@" "Tests/${test}Checks.swift" -o "$tmp/$test"
     "$tmp/$test"
 }
-check CommunityReadingLog AidokuShared/CommunityReadingLog.swift
-check CommunityReadingMeter AidokuShared/CommunityReading{Meter,Log}.swift
+check CommunityReadingLog ShioriShared/CommunityReadingLog.swift
+check CommunityReadingMeter ShioriShared/CommunityReading{Meter,Log}.swift
 "$tmp/CommunityReadingMeter" --corrupt
-check MobilePaperFold AidokuMobile/MobilePaperFold.swift
-check MobileSourceBookLayout AidokuMobile/MobileSourceBookLayout.swift
-check MobileBannerLayout AidokuMobile/MobileBannerLayout.swift
-check MobileNovelBookLayout AidokuShared/CommunityNovelBookLayout.swift AidokuMobile/MobileNovelBookLayout.swift
+check MobilePaperFold ShioriMobile/MobilePaperFold.swift
+check MobileSourceBookLayout ShioriMobile/MobileSourceBookLayout.swift
+check MobileBannerLayout ShioriMobile/MobileBannerLayout.swift
+check MobileNovelBookLayout ShioriShared/CommunityNovelBookLayout.swift ShioriMobile/MobileNovelBookLayout.swift
 for test in CommunityNovelBookLayout CommunityNovelPageTurn; do
-    check "$test" AidokuShared/Community{MangaTurnInput,MangaCurlGeometry,NovelBookLayout,NovelPageTurn}.swift
+    check "$test" ShioriShared/Community{MangaTurnInput,MangaCurlGeometry,NovelBookLayout,NovelPageTurn}.swift
 done
-check CommunityNovelPageSlice AidokuShared/CommunityNovelPageSlice.swift
-check CommunityNovelParagraphSpacing AidokuShared/CommunityNovelParagraphSpacing.swift
+check CommunityNovelPageSlice ShioriShared/CommunityNovelPageSlice.swift
+check CommunityNovelParagraphSpacing ShioriShared/CommunityNovelParagraphSpacing.swift

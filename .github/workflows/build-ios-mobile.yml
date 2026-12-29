@@ -7,10 +7,10 @@ on:
     tags: ['aidokumobile-v*']
     paths:
       - '.github/workflows/build-ios-mobile.yml'
-      - 'AidokuMobile/**'
-      - 'AidokuShared/**'
-      - 'AidokuMobile-Info.plist'
-      - 'Aidoku.xcodeproj/**'
+      - 'ShioriMobile/**'
+      - 'ShioriShared/**'
+      - 'ShioriMobile-Info.plist'
+      - 'Shiori.xcodeproj/**'
       - 'Shiori.xcconfig'
       - 'scripts/shiori-package.sh'
       - 'scripts/build-ios-mobile-ipa.sh'
@@ -30,7 +30,7 @@ jobs:
       artifact_name: ${{ steps.package.outputs.name }}
       commit: ${{ steps.package.outputs.commit }}
     env:
-      AIDOKU_CI_PACKAGING: '1'
+      SHIORI_CI_PACKAGING: '1'
     steps:
       - name: Check out the build revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,8 +92,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          output="$RUNNER_TEMP/aidoku-mobile-ipa"
-          export AIDOKU_MOBILE_CACHE_DIR="$RUNNER_TEMP/aidoku-mobile-cache"
+          output="$RUNNER_TEMP/shiori-mobile-ipa"
+          export SHIORI_MOBILE_CACHE_DIR="$RUNNER_TEMP/shiori-mobile-cache"
           ./scripts/build-ios-mobile-ipa.sh "$output"
           cd "$output"
           shopt -s nullglob
@@ -122,8 +122,8 @@ jobs:
         with:
           name: ${{ steps.package.outputs.name }}
           path: |
-            ${{ runner.temp }}/aidoku-mobile-ipa/*.ipa
-            ${{ runner.temp }}/aidoku-mobile-ipa/SHA256SUMS.txt
+            ${{ runner.temp }}/shiori-mobile-ipa/*.ipa
+            ${{ runner.temp }}/shiori-mobile-ipa/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 30

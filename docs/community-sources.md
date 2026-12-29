@@ -34,7 +34,7 @@ Mac 在「浏览」工具栏点列表按钮；iPhone 点「浏览」的添加图
 
 ## 隔离回归
 
-构建 Mac Release 后运行 `./scripts/check-community-sources.sh`。默认使用 `~/Library/Caches/AidokuMac-dmg/DerivedData/Build/Products/Release` 和 `~/Developer/AidokuMacBuild/SourcePackages`；可通过 `SHIORI_MAC_RELEASE` 与 `AIDOKU_SOURCE_PACKAGES` 指定路径。
+构建 Mac Release 后运行 `./scripts/check-community-sources.sh`。默认使用 `~/Library/Caches/ShioriMac-dmg/DerivedData/Build/Products/Release` 和 `~/Library/Caches/ShioriMac-dmg/SourcePackages`；可通过 `SHIORI_MAC_RELEASE` 与 `SHIORI_SOURCE_PACKAGES` 指定路径。
 
 测试用独立偏好域验证置顶顺序、同名不同 ID、停用、恢复和卸载。更新测试用临时安装目录、拦截全部请求的临时网络会话及依赖中自带的测试 WASM，不读取应用书库或账户。用真实加载器校验损坏 ZIP、错误 ID、错误版本、损坏 WASM 之后，逐次检查旧版元数据和模块字节、重开插件、确认无残留目录，最后尝试有效更新。本地导入测试还会更改预览后的原文件、模拟重复安装及试加载失败，确认不会误装或覆盖。`Tests/CommunitySourceFixture.swift` 在内存中生成自造新版模块，经真实解释器走通搜索 Lantern → 获取 Light 章节 → 读取第一页文本 Hello。`Tests/CommunityLegacyFixture.py` 生成旧版样本，验证重开、中英文标题搜索、双榜单分页、缺失榜单时的搜索回退、重开后仅取章续读、依赖详情字段／没有详情接口／作品 ID 不符、首屏文字和内嵌 PNG，以及旧版初始化陷阱回滚、错误签名、越界、非有限章节号、远程页面与超限图片拒绝。测试替身在旧版查找登录会话或恢复令牌时直接失败。样本不访问第三方站点，不代表已验证真实第三方插件或设备界面。
 

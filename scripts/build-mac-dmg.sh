@@ -11,12 +11,12 @@ fi
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail 'Run on an Apple silicon Mac with Xcode selected.'
 
 output=${1:-"$HOME/Downloads"}
-cache=${AIDOKU_DMG_CACHE_DIR:-"$HOME/Library/Caches/AidokuMac-dmg"}
+cache=${SHIORI_DMG_CACHE_DIR:-"${AIDOKU_DMG_CACHE_DIR:-"$HOME/Library/Caches/ShioriMac-dmg"}"}
 mkdir -p -- "$output" "$cache"
 output=$(cd -- "$output" && pwd -P)
 cache=$(cd -- "$cache" && pwd -P)
-if [[ -n ${AIDOKU_SOURCE_PACKAGES:-} ]]; then
-    packages=$(cd -- "$AIDOKU_SOURCE_PACKAGES" && pwd -P)
+if [[ -n ${SHIORI_SOURCE_PACKAGES:-${AIDOKU_SOURCE_PACKAGES:-}} ]]; then
+    packages=$(cd -- "${SHIORI_SOURCE_PACKAGES:-$AIDOKU_SOURCE_PACKAGES}" && pwd -P)
 else
     packages="$cache/SourcePackages"
 fi
@@ -25,7 +25,7 @@ cd -- "$repo"
 revision=$(git rev-parse --short=8 HEAD)
 if [[ -n $(git status --porcelain) ]]; then revision="$revision-dirty"; fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/aidoku-mac-dmg.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/shiori-mac-dmg.XXXXXX")
 mountpoint="$work/mount"
 mounted=false
 pending_output=''
@@ -43,13 +43,13 @@ trap 'exit 143' TERM
 
 log="$cache/last-build.log"
 xcode_options=(-jobs 2)
-if [[ ${AIDOKU_CI_PACKAGING:-0} == 1 ]]; then
+if [[ ${SHIORI_CI_PACKAGING:-${AIDOKU_CI_PACKAGING:-0}} == 1 ]]; then
     # On the disposable hosted runner, trust the reviewed plugin revisions pinned in Package.resolved.
     xcode_options+=(-onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation)
 fi
 printf 'Building Shiori macOS Release (%s)…\nLog: %s\n' "$revision" "$log"
 if ! xcodebuild \
-    -project Aidoku.xcodeproj -scheme AidokuMac -configuration Release \
+    -project Shiori.xcodeproj -scheme ShioriMac -configuration Release \
     -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$cache/DerivedData" -clonedSourcePackagesDirPath "$packages" \
     "${xcode_options[@]}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
@@ -62,7 +62,7 @@ app="$cache/DerivedData/Build/Products/Release/Shiori.app"
 info="$app/Contents/Info.plist"
 [[ -f $info ]] || fail "could not find $app"
 source scripts/shiori-package.sh
-check_shiori_bundle "$info" com.astrolithia.AidokuMac
+check_shiori_bundle "$info" com.astrolithia.ShioriMac
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
 archs=$(xcrun lipo -archs "$app/Contents/MacOS/$executable")
 [[ $archs == arm64 ]] || fail "unexpected architecture: $archs"
@@ -95,7 +95,7 @@ debug_entitlement=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-ta
 mounted=false
 
 # Publish only after verifying the mounted copy. Rename on the destination filesystem.
-pending_output=$(mktemp "$output/.aidoku-dmg.XXXXXX")
+pending_output=$(mktemp "$output/.shiori-dmg.XXXXXX")
 cp -- "$image" "$pending_output"
 chmod 0644 "$pending_output"
 publish_shiori_package "$pending_output" "$output/$name"
