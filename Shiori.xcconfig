@@ -4,5 +4,5 @@ PRODUCT_MODULE_NAME = $(TARGET_NAME)
 INFOPLIST_KEY_CFBundleDisplayName = $(PRODUCT_NAME)
 
 // One version and build number per release, not per platform or compilation.
-MARKETING_VERSION = 2.4.2
-CURRENT_PROJECT_VERSION = 80
+MARKETING_VERSION = 2.4.3
+CURRENT_PROJECT_VERSION = 81
