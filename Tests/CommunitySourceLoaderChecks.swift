@@ -3,8 +3,8 @@ import Foundation
 import ZIPFoundation
 
 // Standalone executable only. The real loader and interpreter use disposable storage, no app session.
-enum CommunityMacStorage {
-    nonisolated static let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+nonisolated enum CommunityMacStorage {
+    static let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static func root() throws -> URL { folder }
 }
 enum CommunityZeroLogin { static let sourceID = "unused" }

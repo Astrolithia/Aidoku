@@ -65,6 +65,7 @@ struct CommunitySourcesView: View {
     @State private var migrationScope: CommunityMigrationScope?
     @State private var policy = CommunitySourcePolicy()
     @State private var showsInstaller = false
+    @State private var showsMihonExtensions = false
     @State private var selectingPackage = false
     @State private var showsIndexes = false
     @State private var installQuery = ""
@@ -134,6 +135,9 @@ struct CommunitySourcesView: View {
         .toolbar {
             if loadedSource == nil {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button("Mihon 扩展…", systemImage: "puzzlepiece.extension.fill") { showsMihonExtensions = true }
+                        .disabled(isBusy)
+                        .help("管理 Mihon 图源扩展仓库、.apk 插件与运行时")
                     Button("自定义图源索引…", systemImage: "list.bullet.rectangle") { showsIndexes = true }
                         .disabled(isBusy)
                         .help("管理自定义图源索引")
@@ -154,6 +158,12 @@ struct CommunitySourcesView: View {
                 showInstaller()
             }
         }
+        .onChange(of: menuRouter.pendingMihonExtensions, initial: true) { _, _ in
+            if menuRouter.consumeMihonExtensions(), !isBusy {
+                loadedSource = nil
+                showsMihonExtensions = true
+            }
+        }
         .onChange(of: menuRouter.pendingImportPackage, initial: true) { _, _ in
             if menuRouter.consumeImportPackage(), !isBusy {
                 loadedSource = nil
@@ -167,6 +177,14 @@ struct CommunitySourcesView: View {
             }
         }
         .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
+        .sheet(isPresented: $showsMihonExtensions) {
+            MihonExtensionsView { sourceID in
+                refreshInstalled()
+                if let match = installedSources.first(where: { $0.id == sourceID }) {
+                    Task { await openSource(match) }
+                }
+            }
+        }
         .sheet(item: $migrationScope) { scope in
             CommunityMigrationView(scope: scope)
         }
@@ -354,6 +372,15 @@ struct CommunitySourcesView: View {
                         Button(action: showInstaller) {
                             Label("添加扩展", systemImage: "plus")
                                 .shioriMacGlassPill(.prominent)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+
+                        Button {
+                            showsMihonExtensions = true
+                        } label: {
+                            Label("Mihon 图源扩展", systemImage: "puzzlepiece.extension.fill")
+                                .shioriMacGlassPill(.regular)
                         }
                         .buttonStyle(.plain)
                         .disabled(isBusy)
@@ -682,6 +709,16 @@ struct CommunitySourcesView: View {
 
                     Button {
                         showsInstaller = false
+                        DispatchQueue.main.async { showsMihonExtensions = true }
+                    } label: {
+                        Label("Mihon 扩展…", systemImage: "puzzlepiece.extension.fill")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+
+                    Button {
+                        showsInstaller = false
                         DispatchQueue.main.async { showsIndexes = true }
                     } label: {
                         Label("自定义索引…", systemImage: "list.bullet.rectangle")
@@ -994,7 +1031,14 @@ private struct InstalledSourceCard: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(isDisabled ? .secondary : .primary)
                                 .lineLimit(1)
-                            ShioriMacGlassTag(text: "v\(source.version)", tone: tone, size: .compact)
+                            GlassEffectContainer(spacing: 5) {
+                                HStack(spacing: 5) {
+                                    if source.isMihon {
+                                        ShioriMacGlassTag(text: "Mihon", tone: .indigo, size: .compact)
+                                    }
+                                    ShioriMacGlassTag(text: "v\(source.version)", tone: tone, size: .compact)
+                                }
+                            }
                         }
                         Text(subtitleText)
                             .font(.caption)

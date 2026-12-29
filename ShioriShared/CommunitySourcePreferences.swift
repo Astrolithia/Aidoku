@@ -30,6 +30,7 @@ nonisolated struct CommunitySourcePreferences: Sendable {
     enum Value: Equatable, Sendable {
         case toggle(Bool)
         case selection(String)
+        case multiSelection([String])
     }
 
     struct Choice: Identifiable, Sendable {
@@ -41,6 +42,7 @@ nonisolated struct CommunitySourcePreferences: Sendable {
         enum Kind: Sendable {
             case toggle(defaultValue: Bool, subtitle: String?)
             case select(choices: [Choice], defaultValue: String)
+            case multiSelect(choices: [Choice], defaultValue: [String])
         }
 
         let id: String
@@ -143,6 +145,11 @@ nonisolated struct CommunitySourcePreferences: Sendable {
             defaults.set(enabled, forKey: key)
         case (.select(let choices, _), .selection(let id)) where choices.contains(where: { $0.id == id }):
             defaults.set(id, forKey: key)
+        case (.multiSelect(let choices, _), .multiSelection(let ids)):
+            let validSet = Set(choices.map(\.id))
+            guard ids.allSatisfy({ validSet.contains($0) }) else { return false }
+            let ordered = choices.map(\.id).filter { ids.contains($0) }
+            defaults.set(ordered, forKey: key)
         default: return false
         }
         return true
@@ -157,6 +164,11 @@ nonisolated struct CommunitySourcePreferences: Sendable {
         case .select(let choices, let fallback):
             guard let id = stored as? String, choices.contains(where: { $0.id == id }) else { return .selection(fallback) }
             return .selection(id)
+        case .multiSelect(let choices, let fallback):
+            guard let arr = stored as? [String] else { return .multiSelection(fallback) }
+            let validSet = Set(choices.map(\.id))
+            let filtered = choices.map(\.id).filter { arr.contains($0) && validSet.contains($0) }
+            return .multiSelection(filtered)
         }
     }
 
@@ -200,6 +212,17 @@ nonisolated struct CommunitySourcePreferences: Sendable {
             guard let first = choices.first else { return nil }
             let fallback = select.defaultValue.flatMap { value in choices.contains { $0.id == value } ? value : nil } ?? first.id
             return .select(choices: choices, defaultValue: fallback)
+        case .multiselect(let multi) where multi.authToOpen != true:
+            var seen = Set<String>()
+            let choices = multi.values.enumerated().compactMap { offset, value -> Choice? in
+                guard seen.insert(value).inserted else { return nil }
+                let title = multi.titles.flatMap { $0.indices.contains(offset) ? $0[offset] : nil }
+                return Choice(id: value, title: title ?? (value.isEmpty ? "（空值）" : value))
+            }
+            guard !choices.isEmpty else { return nil }
+            let declaredDefaults = Set(multi.defaultValue ?? [])
+            let fallback = choices.map(\.id).filter { declaredDefaults.contains($0) }
+            return .multiSelect(choices: choices, defaultValue: fallback)
         default: return nil
         }
     }

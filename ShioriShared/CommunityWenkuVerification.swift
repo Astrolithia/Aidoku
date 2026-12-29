@@ -8,7 +8,9 @@ import SwiftUI
 import WebKit
 
 /// One user-initiated login attempt, one nonpersistent browser, at most one challenge/retry.
-/// The password POST stays in URLSession; the browser loads a clean GET for manual verification.
+/// When Cloudflare gates `www.wenku8.net`, the user completes verification manually in the visible
+/// `WKWebView`, and subsequent same-origin `https://www.wenku8.net` requests run through that same
+/// WebKit network context so `cf_clearance` matches WebKit's TLS fingerprint and Client Hints.
 @MainActor
 final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
     enum Failure: LocalizedError {
@@ -27,61 +29,85 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
     @Published private(set) var notice = "请在下方完成官网验证，无需在网页中重新输入账号密码。"
     private(set) var failure: Failure?
     private(set) var userAgent: String?
+    private(set) var hasVerified = false
+    private var isPromotedToSession = false
     let webView: WKWebView
 #if os(macOS)
     private var window: NSWindow?
+    private weak var sheetParentWindow: NSWindow?
 #elseif os(iOS)
     private var presentedController: UIViewController?
 #endif
     private var completion: CheckedContinuation<[HTTPCookie], Error>?
     private var timeout: Task<Void, Never>?
-    private var hasVerified = false
     private var inspectedCookies = false
     private var oldClearance: Set<String> = []
 
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = WKWebView(frame: .init(x: 0, y: 0, width: 760, height: 540), configuration: config)
         super.init()
         webView.navigationDelegate = self
         config.websiteDataStore.httpCookieStore.add(self)
+    }
+
+    func promoteToActiveSession() {
+        isPromotedToSession = true
+        webView.configuration.websiteDataStore.httpCookieStore.remove(self)
+    }
+
+    func cancelIfUnpromoted() {
+        guard !isPromotedToSession else { return }
+        cancel()
+    }
+
+    func allWebsiteCookies() async -> [HTTPCookie] {
+        let all = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        return all.filter(CommunityWenkuLogin.isWebsiteCookie)
     }
 
     func data(for original: URLRequest, using transport: URLSession) async throws -> (Data, URLResponse) {
         if let failure { throw failure }
         try Task.checkCancellation()
         guard CommunityWenkuLogin.permitsLoginRequest(original) else { throw URLError(.unsupportedURL) }
-        if userAgent == nil {
-            guard let agent = try? await webView.evaluateJavaScript("navigator.userAgent") as? String, !agent.isEmpty else {
-                failure = .unavailable
-                throw Failure.unavailable
+
+        // Once verified in WebKit, stay on WebKit's TLS + cookie stack so cf_clearance remains valid.
+        if hasVerified {
+            let retried = try await performWebKitFetch(original)
+            if CommunityWenkuLogin.requiresVerification(retried.0, response: retried.1) {
+                failure = .notVerified
+                throw Failure.notVerified
             }
-            userAgent = agent
-            webView.customUserAgent = agent
+            return retried
         }
-        try Task.checkCancellation()
-        if let failure { throw failure }
+
         var request = original
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let userAgent {
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        }
         let result = try await transport.data(for: request)
         guard CommunityWenkuLogin.requiresVerification(result.0, response: result.1) else { return result }
-        guard !hasVerified else { failure = .notVerified; throw Failure.notVerified }
         do {
-            guard let jar = transport.configuration.httpCookieStorage else { throw Failure.unavailable }
-            let seed = (jar.cookies ?? []).filter(CommunityWenkuLogin.isWebsiteCookie)
-            oldClearance = Set(seed.filter(CommunityWenkuLogin.isClearance).map(\.value))
-            for cookie in seed { await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) }
+            let jar = transport.configuration.httpCookieStorage
+            let seed = (jar?.cookies ?? []).filter(CommunityWenkuLogin.isWebsiteCookie)
+            let existingWebCookies = await allWebsiteCookies()
+            oldClearance = Set((seed + existingWebCookies).filter(CommunityWenkuLogin.isClearance).map(\.value))
+            for cookie in seed {
+                await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            }
             try Task.checkCancellation()
-            // Never send a password body, arbitrary query or Authorization header into the WebView.
+            // Never send a password body, arbitrary query or Authorization header into the WebView navigation.
             let path = original.url?.path == "/login.php" ? "login.php" : ""
             let url = path.isEmpty ? CommunityWenkuLogin.home : CommunityWenkuLogin.home.appendingPathComponent(path)
             let verified = try await verify(at: url)
             try Task.checkCancellation()
             if let failure { throw failure }
             hasVerified = true
-            for cookie in verified { jar.setCookie(cookie) }
-            let retried = try await transport.data(for: request)
+            if let jar {
+                for cookie in verified { jar.setCookie(cookie) }
+            }
+            let retried = try await performWebKitFetch(original)
             if CommunityWenkuLogin.requiresVerification(retried.0, response: retried.1) {
                 throw Failure.notVerified
             }
@@ -92,6 +118,111 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
         }
     }
 
+    /// Executes an authenticated same-origin `https://www.wenku8.net` request inside the verified `WKWebView`
+    /// during active browsing/reading so Cloudflare does not reject `URLSession`'s different TLS fingerprint.
+    func performSessionRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try Task.checkCancellation()
+        guard hasVerified, CommunityWenkuLogin.permits(request.url) else {
+            throw URLError(.unsupportedURL)
+        }
+        return try await performWebKitFetch(request)
+    }
+
+    private func performWebKitFetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let targetURL = request.url, CommunityWenkuLogin.permits(targetURL) else {
+            throw URLError(.unsupportedURL)
+        }
+        if !CommunityWenkuLogin.permits(webView.url) {
+            throw Failure.unavailable
+        }
+
+        let method = (request.httpMethod ?? "GET").uppercased()
+        var safeHeaders: [String: String] = [:]
+        var referrer = "https://www.wenku8.net/login.php"
+        for (rawKey, value) in request.allHTTPHeaderFields ?? [:] {
+            let lower = rawKey.lowercased()
+            if lower == "referer" {
+                if CommunityWenkuLogin.permits(URL(string: value)) {
+                    referrer = value
+                }
+                continue
+            }
+            if ["content-type", "accept", "accept-language"].contains(lower) {
+                safeHeaders[rawKey] = value
+            }
+        }
+        let bodyBase64 = request.httpBody?.base64EncodedString() ?? ""
+
+        let js = """
+        const opts = {
+          method: method,
+          headers: headers,
+          credentials: 'include',
+          redirect: 'follow',
+          referrer: referrer
+        };
+        if (bodyBase64 && bodyBase64.length > 0 && method !== 'GET' && method !== 'HEAD') {
+          const bin = atob(bodyBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          opts.body = bytes;
+        }
+        const resp = await fetch(targetURL, opts);
+        const buf = await resp.arrayBuffer();
+        if (buf.byteLength > 8388608) {
+          throw new Error('Response exceeds 8 MiB limit');
+        }
+        const arr = new Uint8Array(buf);
+        const chunks = [];
+        const step = 0x8000;
+        for (let i = 0; i < arr.length; i += step) {
+          chunks.push(String.fromCharCode.apply(null, arr.subarray(i, i + step)));
+        }
+        const outHeaders = {};
+        resp.headers.forEach((v, k) => { outHeaders[k] = v; });
+        return {
+          status: resp.status,
+          finalURL: resp.url || targetURL,
+          headers: outHeaders,
+          bodyBase64: btoa(chunks.join(''))
+        };
+        """
+
+        let rawResult = try await webView.callAsyncJavaScript(
+            js,
+            arguments: [
+                "targetURL": targetURL.absoluteString,
+                "method": method,
+                "headers": safeHeaders,
+                "referrer": referrer,
+                "bodyBase64": bodyBase64
+            ],
+            in: nil,
+            contentWorld: .defaultClient
+        )
+        guard let dict = rawResult as? [String: Any],
+              let status = dict["status"] as? Int,
+              let finalURLString = dict["finalURL"] as? String,
+              let finalURL = URL(string: finalURLString),
+              CommunityWenkuLogin.permits(finalURL),
+              let b64 = dict["bodyBase64"] as? String,
+              let data = Data(base64Encoded: b64) else {
+            throw URLError(.badServerResponse)
+        }
+        let headerFields = dict["headers"] as? [String: String]
+        guard let http = HTTPURLResponse(
+            url: finalURL,
+            statusCode: status,
+            httpVersion: "HTTP/2",
+            headerFields: headerFields
+        ) else {
+            throw URLError(.badServerResponse)
+        }
+        return (data, http)
+    }
+
     private func verify(at url: URL) async throws -> [HTTPCookie] {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw Failure.unavailable }
@@ -100,7 +231,8 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
             throw Failure.unavailable
         }
 #if os(macOS)
-        guard NSApp.keyWindow != nil else { throw Failure.unavailable }
+        let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible)
+        guard hostWindow != nil else { throw Failure.unavailable }
 #elseif os(iOS)
         guard let presenter = Self.topViewController() else { throw Failure.unavailable }
 #endif
@@ -108,16 +240,25 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
             try await withCheckedThrowingContinuation { continuation in
                 completion = continuation
 #if os(macOS)
-                let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 760, height: 600),
-                                      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-                window.title = "轻小说文库 · 网站验证"
-                window.minSize = .init(width: 520, height: 440)
-                window.isReleasedWhenClosed = false
-                window.delegate = self
-                window.contentView = NSHostingView(rootView: VerificationScreen(verification: self))
-                self.window = window
-                window.center()
-                window.makeKeyAndOrderFront(nil)
+                let panel = NSWindow(
+                    contentRect: .init(x: 0, y: 0, width: 760, height: 600),
+                    styleMask: [.titled, .closable, .resizable],
+                    backing: .buffered,
+                    defer: false
+                )
+                panel.title = "轻小说文库 · 网站验证"
+                panel.minSize = .init(width: 520, height: 440)
+                panel.isReleasedWhenClosed = false
+                panel.delegate = self
+                panel.contentView = NSHostingView(rootView: VerificationScreen(verification: self))
+                self.window = panel
+                if let parent = hostWindow?.sheetParent ?? hostWindow {
+                    self.sheetParentWindow = parent
+                    parent.beginSheet(panel)
+                } else {
+                    panel.center()
+                    panel.makeKeyAndOrderFront(nil)
+                }
 #elseif os(iOS)
                 let controller = UIHostingController(rootView: VerificationScreen(verification: self))
                 controller.modalPresentationStyle = .pageSheet
@@ -153,6 +294,7 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
 #endif
 
     func cancel() {
+        isPromotedToSession = false
         failure = failure ?? .cancelled
         finish(.failure(failure ?? .cancelled))
         webView.stopLoading()
@@ -170,11 +312,19 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
         if let window {
             self.window = nil
             window.delegate = nil
+            webView.removeFromSuperview()
+            window.contentView = nil
+            if let parent = sheetParentWindow {
+                sheetParentWindow = nil
+                parent.endSheet(window)
+            }
+            window.orderOut(nil)
             window.close()
         }
 #elseif os(iOS)
         if let controller = presentedController {
             presentedController = nil
+            webView.removeFromSuperview()
             controller.dismiss(animated: true)
         }
 #endif
@@ -197,22 +347,36 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
         defer { inspectedCookies = false }
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         guard completion != nil, failure == nil else { return }
-        guard cookies.contains(where: { CommunityWenkuLogin.isClearance($0) && !oldClearance.contains($0.value) }) else {
-            if manual { notice = "还未收到新的验证凭据。请先完成官网显示的验证，再点继续。" }
+        let hasNewClearance = cookies.contains { CommunityWenkuLogin.isClearance($0) && !oldClearance.contains($0.value) }
+        // Read-only inspection: detect only Cloudflare's interstitial challenge page, never click or solve widgets.
+        let script = """
+        (() => {
+          const title = (document.title || '').toLowerCase();
+          return title.includes('just a moment')
+            || title.includes('attention required')
+            || document.getElementById('challenge-error-title') !== null
+            || document.getElementById('challenge-error-text') !== null
+            || document.getElementById('challenge-running') !== null
+            || document.getElementById('challenge-stage') !== null;
+        })()
+        """
+        let isStillChallengePage = (try? await webView.evaluateJavaScript(script) as? Bool) ?? true
+        guard completion != nil, failure == nil, !webView.isLoading,
+              CommunityWenkuLogin.permits(webView.url) else {
             return
         }
-        // Read-only inspection: never click, solve a widget or synthesize verification tokens.
-        let script = """
-        (() => document.title.toLowerCase().includes('just a moment')
-          || document.getElementById('challenge-error-title') !== null
-          || document.getElementById('challenge-error-text') !== null
-          || document.querySelector('input[name="cf-turnstile-response"]') !== null)()
-        """
-        let challenge = try? await webView.evaluateJavaScript(script) as? Bool
-        guard completion != nil, failure == nil, !webView.isLoading,
-              CommunityWenkuLogin.permits(webView.url), challenge == false else {
-            if manual { notice = "验证页面还未结束，请等待网站跳转后再继续。" }
+        guard !isStillChallengePage && (hasNewClearance || manual) else {
+            if manual {
+                notice = isStillChallengePage
+                    ? "验证页面还未结束，请先在上方完成官网显示的验证。"
+                    : "还未收到新的验证凭据。请完成验证或点击重新载入后再试。"
+            }
             return
+        }
+        if userAgent == nil,
+           let agent = try? await webView.evaluateJavaScript("navigator.userAgent") as? String,
+           !agent.isEmpty {
+            userAgent = agent
         }
         finish(.success(cookies.filter(CommunityWenkuLogin.isWebsiteCookie)))
     }
@@ -221,10 +385,8 @@ final class CommunityWenkuVerification: NSObject, ObservableObject, WKNavigation
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame != false {
-            // No new windows, external login redirects, HTTP downgrade, custom schemes or credential URLs.
             decisionHandler(CommunityWenkuLogin.permits(url) && navigationAction.targetFrame != nil ? .allow : .cancel)
         } else {
-            // The official challenge widget may render in a Cloudflare-owned HTTPS frame.
             let emptyFrame = ["about:blank", "about:srcdoc"].contains(url.absoluteString)
                 && CommunityWenkuLogin.permits(webView.url)
             let allowed = emptyFrame || CommunityWenkuLogin.permits(url) || Self.isChallengeFrame(url)
@@ -267,12 +429,18 @@ private struct VerificationScreen: View {
             Text(verification.notice).font(.callout).foregroundStyle(.secondary)
             VerificationWebView(webView: verification.webView)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack {
-                Button("取消登录") { verification.cancel() }.keyboardShortcut(.cancelAction)
-                Button("重新载入验证页") { verification.webView.reload() }
-                Spacer()
-                Button("已完成验证，继续登录") { verification.checkManually() }
-                    .keyboardShortcut(.defaultAction)
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button("取消登录") { verification.cancel() }
+                        .buttonStyle(.glass)
+                        .keyboardShortcut(.cancelAction)
+                    Button("重新载入验证页") { verification.webView.reload() }
+                        .buttonStyle(.glass)
+                    Spacer()
+                    Button("已完成验证，继续登录") { verification.checkManually() }
+                        .buttonStyle(.glassProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(14)

@@ -16,6 +16,7 @@ nonisolated struct InstalledCommunitySource: Identifiable, Sendable {
     var defaultAdultRating: CommunitySourceAdultRating = .safe
     var allowsCommunityUpdates = true
     var customReceipt: CommunityCustomIndex.Receipt? = nil
+    var isMihon = false
 }
 
 extension CommunitySourceCatalog.Entry {
@@ -84,6 +85,9 @@ enum CommunitySourceLoader {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return CommunityShelfFixture.Source(rawValue: sourceID) != nil }
 #endif
+        if MihonSourceStore.isMihonSourceID(sourceID) {
+            return MihonSourceStore.isInstalled(sourceID)
+        }
         guard let folder = try? installedFolder(for: sourceID) else {
             return false
         }
@@ -96,9 +100,12 @@ enum CommunitySourceLoader {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return CommunityShelfAcceptance.sources }
 #endif
+        let mihonInstalled = (try? MihonSourceStore.installedSources()) ?? []
         let manager = FileManager.default
         let root = try installedSourcesRoot()
-        guard manager.fileExists(atPath: root.path) else { return [] }
+        guard manager.fileExists(atPath: root.path) else {
+            return mihonInstalled.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
 
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
         let folders = try manager.contentsOfDirectory(
@@ -108,10 +115,11 @@ enum CommunitySourceLoader {
         )
 
 
-        return folders.compactMap { folder -> InstalledCommunitySource? in
+        let aixInstalled = folders.compactMap { folder -> InstalledCommunitySource? in
             guard let values = try? folder.resourceValues(forKeys: keys),
                   values.isDirectory == true,
                   values.isSymbolicLink != true,
+                  !MihonSourceStore.isMihonSourceID(folder.lastPathComponent),
                   isInstalled(folder.lastPathComponent) else { return nil }
 
             let manifest = folder.appendingPathComponent("source.json")
@@ -131,7 +139,8 @@ enum CommunitySourceLoader {
                 customReceipt: custom ? receipt(in: folder, manifest: source) : nil
             )
         }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return (aixInstalled + mihonInstalled)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     nonisolated static func adultRating(from rating: AidokuMacRunner.SourceContentRating?) -> CommunitySourceAdultRating {
@@ -157,6 +166,12 @@ enum CommunitySourceLoader {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfAcceptance.open(sourceID) }
 #endif
+        if MihonSourceStore.isMihonSourceID(sourceID) {
+            let loaded = try await MihonSourceStore.openInstalled(sourceID)
+            try Task.checkCancellation()
+            try CommunitySourcePolicy.requireEnabled(sourceID)
+            return loaded
+        }
         let folder = try installedFolder(for: sourceID)
         let manifest = try sourceInfo(in: folder, matching: sourceID)
         if manifest.legacy {
@@ -182,6 +197,13 @@ enum CommunitySourceLoader {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { throw CocoaError(.fileWriteNoPermission) }
 #endif
+        if MihonSourceStore.isMihonSourceID(sourceID) {
+            try MihonSourceStore.removeCached(sourceID)
+            CommunitySourceSession.discard(sourceID)
+            CommunitySourcePolicy.apply(.uninstall, to: sourceID)
+            notifySourcesChanged(sourceID, fromSync: fromSync)
+            return
+        }
         let folder = try installedFolder(for: sourceID)
         let manager = FileManager.default
         if manager.fileExists(atPath: folder.path) {

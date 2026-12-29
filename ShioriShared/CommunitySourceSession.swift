@@ -8,6 +8,8 @@ final class CommunitySourceSession: ObservableObject {
     @Published private(set) var isSigningIn = false
     @Published private(set) var zeroSessionNotice: String?
     @Published private(set) var remembersZeroSession = false
+    @Published private(set) var remembersNoySession = false
+    @Published private(set) var noySessionNotice: String?
     @Published private(set) var remembersTokenSession = false
     @Published private(set) var tokenSessionNotice: String?
     @Published private(set) var copySessionVersion = 0
@@ -16,21 +18,30 @@ final class CommunitySourceSession: ObservableObject {
     private static var sessions: [String: CommunitySourceSession] = [:]
     private let zaimanhuaDefaults: CommunityZaimanhuaDefaults?
     private let copyDefaults: CommunityCopyDefaults?
+    private let picacomicDefaults: CommunityPicacomicDefaults?
+    private let noyDefaults: CommunityNoyAcgDefaults?
     private let tokenVault: CommunityTokenVault?
     private var activeCopyMirror: URL?
+    private var activeNoyDomain: String?
     private var tokenRestore: Task<Void, Never>?
     private var tokenRetryAfter = Date.distantPast
     private var usesToken: Bool { tokenVault != nil }
     private let usesZeroSession: Bool
+    private let usesNoySession: Bool
     private let usesWenkuSession: Bool
+    private let isMihonSource: Bool
     private let extractsBaoziCover: Bool
     private var baoziCovers: [String: CommunityWorkRecovery.BaoziCoverObservation] = [:]
     private var baoziCoverOrder: [String] = []
     private var wenkuUserAgent: String?
+    private var activeWenkuTransport: CommunityWenkuVerification?
     private var pendingWenkuVerification: CommunityWenkuVerification?
     private var zeroSession: URLSession?
     private var zeroRestore: Task<Void, Never>?
     private var zeroRetryAfter = Date.distantPast
+    private var noySession: URLSession?
+    private var noyRestore: Task<Void, Never>?
+    private var noyRetryAfter = Date.distantPast
     private var session: URLSession
     private var copyAuthSession: URLSession?
     private var pendingSignIn: URLSession?
@@ -46,15 +57,22 @@ final class CommunitySourceSession: ObservableObject {
         let kind = CommunityTokenLogin(rawValue: sourceID)
         tokenVault = kind.map(CommunityTokenVault.init)
         copyDefaults = kind == .copy ? CommunityCopyDefaults(live: true) : nil
+        picacomicDefaults = kind == .picacomic ? CommunityPicacomicDefaults(live: true) : nil
         usesZeroSession = sourceID == CommunityZeroLogin.sourceID
+        usesNoySession = sourceID == CommunityNoyAcgLogin.sourceID
+        noyDefaults = usesNoySession ? CommunityNoyAcgDefaults(live: true) : nil
         usesWenkuSession = sourceID == CommunityWenkuLogin.sourceID
+        isMihonSource = MihonSourceStore.isMihonSourceID(sourceID)
         extractsBaoziCover = sourceID == CommunityWorkRecovery.baoziSourceID
         remembersZeroSession = usesZeroSession && CommunityZeroSessionVault.rememberedID != nil
+        remembersNoySession = usesNoySession && CommunityNoyAcgSessionVault.rememberedID != nil
         zaimanhuaDefaults = kind == .zaimanhua ? .init(preferences: .standard) : nil
-        session = URLSession(configuration: Self.makeConfiguration(usesToken: kind == .zaimanhua))
+        session = URLSession(configuration: Self.makeConfiguration(usesToken: kind == .zaimanhua || kind == .picacomic))
         copyAuthSession = kind == .copy ? URLSession(configuration: Self.makeConfiguration(usesToken: true)) : nil
         remembersTokenSession = tokenVault?.id != nil
         if kind == .copy { CommunityCopyDefaults.removeLegacyAuthentication() }
+        if kind == .picacomic { CommunityPicacomicDefaults.removeLegacyAuthentication() }
+        if usesNoySession { CommunityNoyAcgDefaults.removeLegacyAuthentication() }
     }
 
     static func forSource(_ id: String) -> CommunitySourceSession {
@@ -67,14 +85,23 @@ final class CommunitySourceSession: ObservableObject {
     static func discard(_ id: String) {
         if let session = sessions.removeValue(forKey: id) { session.signOut() }
         else if id == CommunityZeroLogin.sourceID { CommunityZeroSessionVault.forget() }
+        else if id == CommunityNoyAcgLogin.sourceID {
+            CommunityNoyAcgSessionVault.forget()
+            CommunityNoyAcgDefaults.removeLegacyAuthentication()
+        }
         else if let kind = CommunityTokenLogin(rawValue: id) {
             CommunityTokenVault(kind).forget()
             if kind == .copy { CommunityCopyDefaults.removeLegacyAuthentication() }
+            if kind == .picacomic { CommunityPicacomicDefaults.removeLegacyAuthentication() }
         }
     }
 
     var interpreterConfiguration: AidokuMacRunner.InterpreterConfiguration {
-        let store: (any SourceDefaultsStore)? = (zaimanhuaDefaults as (any SourceDefaultsStore)?) ?? copyDefaults
+        let store: (any SourceDefaultsStore)? =
+            (zaimanhuaDefaults as (any SourceDefaultsStore)?)
+            ?? (copyDefaults as (any SourceDefaultsStore)?)
+            ?? (picacomicDefaults as (any SourceDefaultsStore)?)
+            ?? (noyDefaults as (any SourceDefaultsStore)?)
         return .init(printHandler: { _ in }, requestHandler: { [self] request in
             try await data(for: request)
         }, defaultsStore: store)
@@ -95,9 +122,32 @@ final class CommunitySourceSession: ObservableObject {
             }
             return result
         }
+        if usesNoySession {
+            let domain = CommunityNoyAcgLogin.activeDomain()
+            if let activeNoyDomain, activeNoyDomain != domain {
+                noyServerDidChange()
+            }
+            if let noySession, CommunityNoyAcgLogin.permitsAPI(request.url, domain: domain) {
+                let active = generation
+                let result = try await noySession.data(for: request, delegate: NoLoginRedirects.shared)
+                if generation == active, CommunityNoyAcgLogin.isExpiredPayload(result.0) {
+                    signOut()
+                    noySessionNotice = "NoyAcg 登录已失效，请重新登录。"
+                }
+                return result
+            }
+            var anon = request
+            anon.httpShouldHandleCookies = false
+            anon.setValue(nil, forHTTPHeaderField: "Cookie")
+            anon.setValue(nil, forHTTPHeaderField: "Authorization")
+            return try await session.data(for: anon)
+        }
         if usesWenkuSession {
             var scoped = request
             if CommunityWenkuLogin.permits(request.url) {
+                if let activeWenkuTransport, activeWenkuTransport.hasVerified {
+                    return try await activeWenkuTransport.performSessionRequest(scoped)
+                }
                 if let wenkuUserAgent { scoped.setValue(wenkuUserAgent, forHTTPHeaderField: "User-Agent") }
                 return try await session.data(for: scoped, delegate: CommunityWenkuNetworkPolicy())
             }
@@ -107,8 +157,21 @@ final class CommunitySourceSession: ObservableObject {
             scoped.setValue(nil, forHTTPHeaderField: "Authorization")
             return try await session.data(for: scoped, delegate: NoLoginRedirects.shared)
         }
-        let hasAuthorization = request.value(forHTTPHeaderField: "Authorization") != nil
+        let authValue = request.value(forHTTPHeaderField: "Authorization")
+        let hasAuthorization = authValue != nil && authValue?.isEmpty == false
         let hasCookie = request.value(forHTTPHeaderField: "Cookie") != nil
+        if let picacomicDefaults, hasAuthorization || hasCookie {
+            guard CommunityPicacomicLogin.permitsSessionRequest(request, token: picacomicDefaults.token) else {
+                throw URLError(.userAuthenticationRequired)
+            }
+            let active = generation
+            let result = try await session.data(for: request, delegate: NoLoginRedirects.shared)
+            if generation == active, let http = result.1 as? HTTPURLResponse,
+               CommunityPicacomicLogin.isExpired(status: http.statusCode, data: result.0) {
+                expireTokenSession()
+            }
+            return result
+        }
         if let copyDefaults, let copyAuthSession, hasAuthorization || hasCookie {
             guard activeCopyMirror == copyDefaults.mirror,
                   CommunityTokenLogin.permitsCopySession(request, token: copyDefaults.token, mirror: activeCopyMirror) else {
@@ -124,6 +187,9 @@ final class CommunitySourceSession: ObservableObject {
             return result
         }
         guard let zaimanhuaDefaults, hasAuthorization || hasCookie else {
+            if isMihonSource, hasAuthorization {
+                return try await session.data(for: request, delegate: NoLoginRedirects.shared)
+            }
             let result = try await session.data(for: request)
             if extractsBaoziCover, (request.httpMethod ?? "GET").uppercased() == "GET",
                let http = result.1 as? HTTPURLResponse, http.statusCode == 200,
@@ -159,32 +225,44 @@ final class CommunitySourceSession: ObservableObject {
 
         if usesToken, setting.key != CommunityTokenLogin.settingKey || username.utf8.count > 512 { throw SignInError.unavailable }
         if usesWenkuSession, setting.key != CommunityWenkuLogin.settingKey { throw SignInError.unavailable }
+        if usesNoySession, setting.key != CommunityNoyAcgLogin.settingKey || username.utf8.count > 512 { throw SignInError.unavailable }
         let wenku = usesWenkuSession ? CommunityWenkuVerification() : nil
         let stage = zaimanhuaDefaults.map { _ in CommunityZaimanhuaDefaults() }
         let mirror = copyDefaults?.mirror
         if copyDefaults != nil, mirror == nil { throw SignInError.noSecureHost }
         let copyStage = copyDefaults.map { _ in CommunityCopyDefaults(mirror: mirror) }
-        let store: (any SourceDefaultsStore)? = (stage as (any SourceDefaultsStore)?) ?? copyStage
+        let picaStage = picacomicDefaults.map { _ in CommunityPicacomicDefaults(live: false) }
+        let noyDomain = usesNoySession ? CommunityNoyAcgLogin.activeDomain() : nil
+        let noyStage = usesNoySession ? CommunityNoyAcgDefaults(live: false) : nil
+        let store: (any SourceDefaultsStore)? =
+            (stage as (any SourceDefaultsStore)?)
+            ?? (copyStage as (any SourceDefaultsStore)?)
+            ?? (picaStage as (any SourceDefaultsStore)?)
+            ?? (noyStage as (any SourceDefaultsStore)?)
         let websitePolicy = HTTPSLoginPolicy(urls: source.urls, zeroOnly: usesZeroSession)
-        guard usesToken || !websitePolicy.hosts.isEmpty else { throw SignInError.noSecureHost }
+        guard usesToken || usesNoySession || !websitePolicy.hosts.isEmpty else { throw SignInError.noSecureHost }
         let config = Self.makeConfiguration(usesToken: usesToken)
         let cookies = config.httpCookieStorage
         let delegate: any URLSessionTaskDelegate
         if wenku != nil { delegate = CommunityWenkuNetworkPolicy() }
-        else { delegate = usesToken ? NoLoginRedirects.shared : websitePolicy }
+        else if usesToken || usesNoySession { delegate = NoLoginRedirects.shared }
+        else { delegate = websitePolicy }
         let authSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         let attempt = generation
         pendingSignIn = authSession
         pendingWenkuVerification = wenku
         isSigningIn = true
         if usesZeroSession { zeroSessionNotice = nil }
+        if usesNoySession { noySessionNotice = nil }
         if usesToken { tokenSessionNotice = nil }
         defer {
             authSession.invalidateAndCancel()
             stage?.clear()
             copyStage?.clear()
+            picaStage?.clear()
+            noyStage?.clear()
             pendingSignIn = nil
-            wenku?.cancel()
+            wenku?.cancelIfUnpromoted()
             pendingWenkuVerification = nil
             isSigningIn = false
         }
@@ -197,6 +275,10 @@ final class CommunitySourceSession: ObservableObject {
                     CommunityZaimanhuaLogin.permitsSignIn(request, token: stage.token)
                 } else if copyStage != nil {
                     CommunityTokenLogin.permitsCopySignIn(request, mirror: mirror)
+                } else if picaStage != nil {
+                    CommunityPicacomicLogin.permitsSignIn(request)
+                } else if let noyDomain {
+                    CommunityNoyAcgLogin.permitsSignIn(request, domain: noyDomain)
                 } else {
                     websitePolicy.permits(request.url)
                 }
@@ -221,9 +303,14 @@ final class CommunitySourceSession: ObservableObject {
 
         if usesToken {
             guard copyDefaults?.mirror == mirror else { throw CancellationError() }
-            guard let token = stage?.token ?? copyStage?.token, CommunityTokenLogin.validToken(token) else { throw SignInError.noSession }
+            guard let token = stage?.token ?? copyStage?.token ?? picaStage?.token,
+                  CommunityTokenLogin.validToken(token) else {
+                throw SignInError.noSession
+            }
             if let stage, let zaimanhuaDefaults {
                 guard zaimanhuaDefaults.adopt(stage, username: username) else { throw SignInError.noSession }
+            } else if let picaStage, let picacomicDefaults {
+                guard picacomicDefaults.adopt(picaStage, username: username) else { throw SignInError.noSession }
             } else {
                 copyDefaults?.adopt(token: token, username: username)
                 activeCopyMirror = mirror
@@ -235,8 +322,28 @@ final class CommunitySourceSession: ObservableObject {
             await persistToken(.init(token: token, username: username, mirror: mirror), remember: rememberSession)
             Self.notifySessionChanged(for: source.key)
             return
-        } else {
+        } else if usesNoySession, let noyDomain {
             let received = cookies?.cookies ?? []
+            let scoped = received.filter { CommunityNoyAcgLogin.isCookieForDomain($0, domain: noyDomain) }
+            guard !scoped.isEmpty else { throw SignInError.noSession }
+            noySession?.invalidateAndCancel()
+            noySession = Self.makeNoySession(scoped)
+            noyDefaults?.adopt(username: username)
+            activeNoyDomain = noyDomain
+            forgetNoySession()
+            generation &+= 1
+            signedInSettingKey = setting.key
+            if rememberSession, setting.key == CommunityNoyAcgLogin.settingKey {
+                await saveNoySession(scoped, username: username, domain: noyDomain)
+            }
+            Self.notifySessionChanged(for: source.key)
+            return
+        } else {
+            var received = cookies?.cookies ?? []
+            if let wenku, wenku.hasVerified {
+                let webCookies = await wenku.allWebsiteCookies()
+                received.append(contentsOf: webCookies)
+            }
             if usesZeroSession {
                 let scoped = received.filter(CommunityZeroLogin.isCookieForWebsite)
                 guard !scoped.isEmpty else { throw SignInError.noSession }
@@ -252,7 +359,16 @@ final class CommunitySourceSession: ObservableObject {
             let acceptedCookies = usesWenkuSession ? received.filter(CommunityWenkuLogin.isWebsiteCookie) : received
             guard !acceptedCookies.isEmpty else { throw SignInError.noSession }
             replaceSession(with: acceptedCookies)
-            if let wenku { wenkuUserAgent = wenku.userAgent }
+            if let wenku {
+                wenkuUserAgent = wenku.userAgent
+                activeWenkuTransport?.cancel()
+                if wenku.hasVerified {
+                    wenku.promoteToActiveSession()
+                    activeWenkuTransport = wenku
+                } else {
+                    activeWenkuTransport = nil
+                }
+            }
         }
         generation &+= 1
         signedInSettingKey = setting.key
@@ -266,6 +382,10 @@ final class CommunitySourceSession: ObservableObject {
     }
 
     func prepareTokenSession(for source: AidokuMacRunner.Source) async {
+        if usesNoySession {
+            await restoreNoyIfNeeded()
+            return
+        }
         guard let vault = tokenVault else { return }
         let previousMirror = copyDefaults?.mirror
         copyDefaults?.configure(urls: source.urls)
@@ -312,6 +432,7 @@ final class CommunitySourceSession: ObservableObject {
             case .accepted:
                 zaimanhuaDefaults?.adopt(token: saved.token, username: saved.username)
                 copyDefaults?.adopt(token: saved.token, username: saved.username)
+                picacomicDefaults?.adopt(token: saved.token, username: saved.username)
                 activeCopyMirror = saved.mirror
                 signedInSettingKey = CommunityTokenLogin.settingKey
                 if copyDefaults != nil { copySessionVersion &+= 1 }
@@ -458,10 +579,116 @@ final class CommunitySourceSession: ObservableObject {
         return URLSession(configuration: config, delegate: HTTPSLoginPolicy(urls: [CommunityZeroLogin.home], zeroOnly: true), delegateQueue: nil)
     }
 
+    // MARK: - NoyAcg Session Restoration & Vault
+
+    func noyServerDidChange() {
+        guard usesNoySession else { return }
+        let hadSession = isSignedIn || remembersNoySession
+        signOut()
+        if hadSession { noySessionNotice = "NoyAcg 分流已切换，请在当前分流重新登录。" }
+    }
+
+    func restoreNoyIfNeeded() async {
+        guard usesNoySession, !isSignedIn, !isSigningIn else { return }
+        if let noyRestore { await noyRestore.value; return }
+        guard Date.now >= noyRetryAfter, let id = CommunityNoyAcgSessionVault.rememberedID else { return }
+        noyRetryAfter = Date.now.addingTimeInterval(45)
+        let task = Task { [weak self] in await self?.restoreNoySession(id) ?? () }
+        noyRestore = task
+        await task.value
+        noyRestore = nil
+    }
+
+    private func restoreNoySession(_ id: UUID) async {
+        let attempt = generation
+        do {
+            guard let saved = try await CommunityNoyAcgSessionVault.load(for: id),
+                  !Task.isCancelled, generation == attempt, !isSigningIn, !isSignedIn else {
+                return
+            }
+            let currentDomain = CommunityNoyAcgLogin.activeDomain()
+            guard saved.serverDomain == currentDomain else {
+                noyServerDidChange()
+                return
+            }
+            let cookies = CommunityNoyAcgLogin.restore(saved.cookies, domain: currentDomain)
+            guard !cookies.isEmpty, let probe = CommunityNoyAcgLogin.probeRequest(domain: currentDomain) else {
+                forgetNoySession(id)
+                noySessionNotice = "没有可恢复的 NoyAcg 会话，请重新登录。"
+                return
+            }
+            let candidate = Self.makeNoySession(cookies)
+            var adopted = false
+            defer { if !adopted { candidate.invalidateAndCancel() } }
+            let (data, response) = try await candidate.data(for: probe, delegate: NoLoginRedirects.shared)
+            guard !Task.isCancelled, generation == attempt, !isSigningIn, !isSignedIn,
+                  CommunityNoyAcgSessionVault.rememberedID == id else {
+                return
+            }
+            switch CommunityNoyAcgLogin.verifyProbe(data, response: response, domain: currentDomain) {
+            case .signedIn:
+                noySession = candidate
+                adopted = true
+                noyDefaults?.adopt(username: saved.username)
+                activeNoyDomain = currentDomain
+                signedInSettingKey = CommunityNoyAcgLogin.settingKey
+                remembersNoySession = true
+                noySessionNotice = nil
+            case .guest:
+                forgetNoySession(id)
+                noySessionNotice = "NoyAcg 登录已失效，请重新登录。"
+            case .inconclusive:
+                noySessionNotice = "暂时无法验证 NoyAcg 登录，已保留保存的会话。"
+            }
+        } catch {
+            if !Task.isCancelled && generation == attempt && !isSigningIn && !isSignedIn {
+                noySessionNotice = "暂时无法恢复 NoyAcg 登录，已保留保存的会话。"
+            }
+        }
+    }
+
+    private func saveNoySession(_ cookies: [HTTPCookie], username: String, domain: String) async {
+        let snapshot = CommunityNoyAcgLogin.snapshot(from: cookies, domain: domain)
+        guard !snapshot.isEmpty else {
+            noySessionNotice = "登录成功，但未获取到可保存的会话。"
+            return
+        }
+        let attempt = generation
+        do {
+            let payload = CommunityNoyAcgLogin.SavedSession(username: username, serverDomain: domain, cookies: snapshot)
+            let id = try await CommunityNoyAcgSessionVault.stage(payload)
+            guard generation == attempt, !Task.isCancelled, isSignedIn else {
+                CommunityNoyAcgSessionVault.delete(id)
+                return
+            }
+            CommunityNoyAcgSessionVault.use(id)
+            remembersNoySession = true
+        } catch {
+            if generation == attempt { noySessionNotice = "登录成功，但未能将会话存入钥匙串。" }
+        }
+    }
+
+    func forgetNoySession(_ id: UUID? = nil) {
+        guard usesNoySession else { return }
+        CommunityNoyAcgSessionVault.forget(ifMatching: id)
+        remembersNoySession = CommunityNoyAcgSessionVault.rememberedID != nil
+    }
+
+    private static func makeNoySession(_ cookies: [HTTPCookie]) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.waitsForConnectivity = false
+        for cookie in cookies { config.httpCookieStorage?.setCookie(cookie) }
+        return URLSession(configuration: config, delegate: NoLoginRedirects.shared, delegateQueue: nil)
+    }
+
     func signOut() {
         generation &+= 1
         pendingSignIn?.invalidateAndCancel()
         pendingWenkuVerification?.cancel()
+        activeWenkuTransport?.cancel()
+        activeWenkuTransport = nil
         wenkuUserAgent = nil
         baoziCovers.removeAll()
         baoziCoverOrder.removeAll()
@@ -470,8 +697,16 @@ final class CommunitySourceSession: ObservableObject {
         zeroSession = nil
         zeroSessionNotice = nil
         forgetZeroSession()
+        noyRestore?.cancel()
+        noySession?.invalidateAndCancel()
+        noySession = nil
+        noySessionNotice = nil
+        noyDefaults?.clear()
+        activeNoyDomain = nil
+        forgetNoySession()
         zaimanhuaDefaults?.clear()
         copyDefaults?.clear()
+        picacomicDefaults?.clear()
         activeCopyMirror = nil
         tokenRestore?.cancel()
         forgetTokenSession()

@@ -20,6 +20,7 @@ struct MobileSourcesView: View {
     @State private var adultRatingFilter: CommunitySourceAdultRating? = nil
     @State private var selectingPackage = false
     @State private var showsIndexes = false
+    @State private var showsMihonExtensions = false
     @State private var searchText = ""
 
     @State private var installed: [InstalledCommunitySource] = []
@@ -86,6 +87,8 @@ struct MobileSourcesView: View {
                 Menu {
                     CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
                     Divider()
+                    Button("Mihon 图源扩展", systemImage: "puzzlepiece.extension.fill") { showsMihonExtensions = true }
+                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
                     Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
                         .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
                     Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
@@ -108,6 +111,13 @@ struct MobileSourcesView: View {
         }
         .navigationDestination(item: $readingServer) { service in
             ReadingServerView(service: service).id(service)
+        }
+        .navigationDestination(isPresented: $showsMihonExtensions) {
+            MihonExtensionsView { sourceID in
+                showsMihonExtensions = false
+                reloadInstalled()
+                Task { await openInstalled(sourceID) }
+            }
         }
         .navigationDestination(item: Binding(
             get: { openingSource.map(MobileOpenedSourceRoute.init) },
@@ -219,6 +229,9 @@ struct MobileSourcesView: View {
                     sourceIcon(url: source.iconURL, size: iconSize)
                         .overlay(alignment: .topTrailing) { pinBadge(source.id) }
                     Text(source.name).font(.headline).lineLimit(1)
+                    if source.isMihon {
+                        ShioriTagPill(text: "Mihon", tone: .indigo)
+                    }
                 }
             }.buttonStyle(.plain).disabled(disabled)
             if activeSourceIDs.contains(source.id) {
@@ -301,6 +314,13 @@ struct MobileSourcesView: View {
                         isSelected: filter == .all
                     ) {
                         withAnimation(.snappy(duration: 0.2)) { filter = .all }
+                    }
+
+                    ShioriSmartPill(
+                        title: "Mihon 扩展",
+                        isSelected: false
+                    ) {
+                        showsMihonExtensions = true
                     }
 
                     if !updatableEntries.isEmpty || filter == .updates {
@@ -560,6 +580,9 @@ struct MobileSourcesView: View {
                 .lineLimit(1)
 
             HStack(spacing: 5) {
+                if source.isMihon {
+                    ShioriTagPill(text: "Mihon", tone: .indigo)
+                }
                 ShioriTagPill(
                     text: adultRating.shortTitle,
                     tone: adultRatingTone(adultRating)

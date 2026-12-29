@@ -12,8 +12,10 @@ struct CommunitySourceSettingsView: View {
     @State private var username = ""
     @State private var password = ""
     @AppStorage("community.zero.rememberSessionOnLogin") private var rememberZero = true
+    @AppStorage("community.noyacg.rememberSessionOnLogin") private var rememberNoyAcg = true
     @AppStorage("community.zaimanhua.rememberSessionOnLogin") private var rememberZaimanhua = true
     @AppStorage("community.copymanga.rememberSessionOnLogin") private var rememberCopy = true
+    @AppStorage("community.picacomic.rememberSessionOnLogin") private var rememberPicacomic = true
     @State private var isLoading = false
     @State private var showsForm = false
     @State private var feedback: String?
@@ -23,9 +25,16 @@ struct CommunitySourceSettingsView: View {
     @State private var preferenceFeedback: String?
 
     private var isZero: Bool { source.key == CommunityZeroLogin.sourceID }
+    private var isNoyAcg: Bool { source.key == CommunityNoyAcgLogin.sourceID }
     private var tokenLogin: CommunityTokenLogin? { CommunityTokenLogin(rawValue: source.key) }
 
-    private var rememberToken: Binding<Bool> { tokenLogin == .copy ? $rememberCopy : $rememberZaimanhua }
+    private var rememberToken: Binding<Bool> {
+        switch tokenLogin {
+        case .copy: $rememberCopy
+        case .picacomic: $rememberPicacomic
+        default: $rememberZaimanhua
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -40,7 +49,16 @@ struct CommunitySourceSettingsView: View {
             Text(source.name).font(.title3.weight(.semibold))
 
             Divider()
-            if isLoading, preferences == nil {
+            if let rawMihonID = MihonSourceStore.rawSourceID(from: source.key) {
+                ScrollView {
+                    MihonSourcePreferencesView(
+                        rawSourceID: rawMihonID,
+                        sourceName: source.name,
+                        onChanged: onSessionChange
+                    )
+                }
+                .frame(maxHeight: 360)
+            } else if isLoading, preferences == nil {
                 ProgressView("正在读取图源配置…")
             } else {
                 if let preferences, !preferences.groups.isEmpty {
@@ -118,6 +136,31 @@ struct CommunitySourceSettingsView: View {
                 ForEach(choices) { choice in Text(choice.title).tag(choice.id) }
             }
             .pickerStyle(.menu)
+        case .multiSelect(let choices, let fallback):
+            let currentIDs: [String] = {
+                if case .multiSelection(let ids)? = preferenceValues[control.id] { return ids }
+                return fallback
+            }()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(control.title)
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(choices) { choice in
+                            let selected = currentIDs.contains(choice.id)
+                            Button {
+                                var next = Set(currentIDs)
+                                if selected { next.remove(choice.id) } else { next.insert(choice.id) }
+                                let ordered = choices.map(\.id).filter { next.contains($0) }
+                                updatePreference(control, to: .multiSelection(ordered))
+                            } label: {
+                                Label(choice.title, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                                    .shioriMacGlassPill(selected ? .prominent : .regular)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -138,6 +181,8 @@ struct CommunitySourceSettingsView: View {
                 SecureField("密码", text: $password)
                 if isZero, selectedKey == CommunityZeroLogin.settingKey {
                     Toggle("记住 Zero 登录会话", isOn: $rememberZero)
+                } else if isNoyAcg, selectedKey == CommunityNoyAcgLogin.settingKey {
+                    Toggle("记住 NoyAcg 登录会话", isOn: $rememberNoyAcg)
                 } else if let tokenLogin, selectedKey == CommunityTokenLogin.settingKey {
                     Toggle("记住\(tokenLogin.name)登录会话", isOn: rememberToken)
                 }
@@ -181,6 +226,20 @@ struct CommunitySourceSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let notice = session.zeroSessionNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary)
+                }
+            } else if isNoyAcg {
+                if session.remembersNoySession {
+                    Button("忘记已保存的会话", systemImage: "key.slash") {
+                        session.forgetNoySession()
+                        rememberNoyAcg = false
+                    }
+                    .buttonStyle(.link)
+                }
+                Text("登录会话默认存入本机钥匙串，不保存密码。切换分流服务器后需重新登录。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let notice = session.noySessionNotice {
                     Text(notice).font(.caption).foregroundStyle(.secondary)
                 }
             } else if let tokenLogin {
@@ -257,6 +316,9 @@ struct CommunitySourceSettingsView: View {
         if tokenLogin == .copy, control.id == "url" {
             session.copyMirrorDidChange()
             onSessionChange()
+        } else if isNoyAcg, control.id == "server" {
+            session.noyServerDidChange()
+            onSessionChange()
         }
         CommunitySourceSession.notifySessionChanged(for: source.key)
         guard (control.notification != nil && source.features.handlesNotifications) || control.refreshesSettings else { return }
@@ -296,7 +358,13 @@ struct CommunitySourceSettingsView: View {
               let setting = options.first(where: { $0.key == selectedKey }) else { return }
         let enteredName = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let enteredPassword = password
-        let persistSession = isZero ? rememberZero : tokenLogin != nil && rememberToken.wrappedValue
+        let persistSession: Bool = if isZero {
+            rememberZero
+        } else if isNoyAcg {
+            rememberNoyAcg
+        } else {
+            tokenLogin != nil && rememberToken.wrappedValue
+        }
         guard !enteredName.isEmpty, !enteredPassword.isEmpty else { return }
         password = ""
         feedback = nil

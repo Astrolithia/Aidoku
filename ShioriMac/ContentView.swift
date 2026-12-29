@@ -12,6 +12,7 @@ extension Notification.Name {
 final class ShioriMacMenuRouter {
     private(set) var pendingLocalImport: UUID?
     private(set) var pendingInstallExtension: UUID?
+    private(set) var pendingMihonExtensions: UUID?
     private(set) var pendingImportPackage: UUID?
     private(set) var pendingCustomIndexes: UUID?
     private(set) var pendingRefreshDownloads: UUID?
@@ -28,6 +29,13 @@ final class ShioriMacMenuRouter {
     func consumeInstallExtension() -> Bool {
         guard pendingInstallExtension != nil else { return false }
         pendingInstallExtension = nil
+        return true
+    }
+
+    func requestMihonExtensions() { pendingMihonExtensions = UUID() }
+    func consumeMihonExtensions() -> Bool {
+        guard pendingMihonExtensions != nil else { return false }
+        pendingMihonExtensions = nil
         return true
     }
 
@@ -65,6 +73,7 @@ struct ShioriWindowMenuActions {
     let importSourcePackage: () -> Void
     let showReadingStatistics: () -> Void
     let showSourceInstaller: () -> Void
+    let showMihonExtensions: () -> Void
     let showCustomIndexes: () -> Void
     let refreshDownloadsStorage: () -> Void
     let cleanReadDownloads: () -> Void
@@ -170,6 +179,11 @@ struct ShioriMacMenuCommands: Commands {
         CommandMenu("图源") {
             Button("安装扩展…") {
                 windowActions?.showSourceInstaller()
+            }
+            .disabled(windowActions == nil)
+
+            Button("Mihon 图源扩展…") {
+                windowActions?.showMihonExtensions()
             }
             .disabled(windowActions == nil)
 
@@ -380,6 +394,11 @@ struct ContentView: View {
                 if reader.session != nil { reader.close() }
                 selection = .browse
                 menuRouter.requestInstallExtension()
+            },
+            showMihonExtensions: {
+                if reader.session != nil { reader.close() }
+                selection = .browse
+                menuRouter.requestMihonExtensions()
             },
             showCustomIndexes: {
                 if reader.session != nil { reader.close() }

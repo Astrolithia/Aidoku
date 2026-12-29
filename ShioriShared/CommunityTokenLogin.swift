@@ -4,6 +4,7 @@ import Foundation
 nonisolated enum CommunityTokenLogin: String {
     case zaimanhua = "zh.zaimanhua"
     case copy = "zh.copymanga"
+    case picacomic = "zh.picacomic"
 
     static let settingKey = "login"
     static let copyFavoritesListing = "f:fav"
@@ -24,7 +25,13 @@ nonisolated enum CommunityTokenLogin: String {
 
     enum Verification { case accepted, expired, inconclusive }
 
-    var name: String { self == .copy ? "拷贝漫画" : "再漫画" }
+    var name: String {
+        switch self {
+        case .copy: "拷贝漫画"
+        case .zaimanhua: "再漫画"
+        case .picacomic: "哔咔漫画"
+        }
+    }
 
     static func validToken(_ token: String) -> Bool {
         (1...4096).contains(token.utf8.count) && token.utf8.allSatisfy { (33...126).contains($0) && $0 != 44 && $0 != 59 }
@@ -83,6 +90,9 @@ nonisolated enum CommunityTokenLogin: String {
             request.setValue("Token \(saved.token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             return request
+        case .picacomic:
+            guard saved.mirror == nil else { return nil }
+            return CommunityPicacomicLogin.profileProbeRequest(token: saved.token)
         }
     }
 
@@ -99,6 +109,10 @@ nonisolated enum CommunityTokenLogin: String {
         case .copy:
             if json["code"] as? Int == 401 { return .expired }
             if let result = json["results"] as? [String: Any], result["list"] is [Any],
+               (json["code"] as? Int ?? 200) == 200 { return .accepted }
+        case .picacomic:
+            if json["code"] as? Int == 401 { return .expired }
+            if let payload = json["data"] as? [String: Any], payload["user"] is [String: Any],
                (json["code"] as? Int ?? 200) == 200 { return .accepted }
         }
         return .inconclusive

@@ -95,6 +95,9 @@ struct ShioriMacApp: App {
             }
             .environmentObject(localShelf)
             .environmentObject(opdsServers)
+            .task {
+                await MihonSourceStore.bootstrapActiveOrigin()
+            }
             .onAppear {
                 libraryUpdates.scheduleStartupCheck(in: library)
                 libraryUpdates.automation.activate(library: library, updates: libraryUpdates)

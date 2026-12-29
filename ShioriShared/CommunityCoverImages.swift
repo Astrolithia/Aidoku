@@ -34,8 +34,10 @@ enum CommunityCoverImages {
                   let asset = try? CommunityCoverAsset(data: data, previewLimit: 720) else { return nil }
             return .init(value: asset.preview, byteCount: asset.preview.bytesPerRow * asset.preview.height)
         }
-        let request = URLRequest(url: url)
-        guard let (data, response) = try? await response(for: request, using: session), let response = response as? HTTPURLResponse,
+        let mihonReq = MihonRuntimeActiveOrigin.authenticatedRequest(for: url)
+        let request = mihonReq ?? URLRequest(url: url)
+        guard let (data, response) = try? await response(for: request, using: session, noRedirect: mihonReq != nil),
+              let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { return nil }
         guard let image = thumbnail(from: data) else {
             session.configuration.urlCache?.removeCachedResponse(for: request)
@@ -53,14 +55,17 @@ enum CommunityCoverImages {
         try Task.checkCancellation()
         if url.isFileURL { return try CommunityCoverAsset(data: CommunityCoverAsset.readFile(url)) }
         guard CommunityImageURL.coverAddress(url.absoluteString) != nil else { throw CommunityCoverAsset.Failure.unavailable }
-        let request = URLRequest(url: url)
+        let mihonReq = MihonRuntimeActiveOrigin.authenticatedRequest(for: url)
+        let request = mihonReq ?? URLRequest(url: url)
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive {
             let (data, _) = try CommunityShelfFixture.response(for: request)
             return try CommunityCoverAsset(data: data)
         }
 #endif
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = mihonReq != nil
+            ? try await session.bytes(for: request, delegate: MihonNoRedirectDelegate.shared)
+            : try await session.bytes(for: request)
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               CommunityImageURL.coverAddress(http.url?.absoluteString) != nil else { throw CommunityCoverAsset.Failure.unavailable }
@@ -87,10 +92,17 @@ enum CommunityCoverImages {
     }
 
     @concurrent
-    private static func response(for request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
+    private static func response(
+        for request: URLRequest,
+        using session: URLSession,
+        noRedirect: Bool = false
+    ) async throws -> (Data, URLResponse) {
 #if os(macOS) && DEBUG
         if CommunityShelfFixture.isActive { return try CommunityShelfFixture.response(for: request) }
 #endif
+        if noRedirect {
+            return try await session.data(for: request, delegate: MihonNoRedirectDelegate.shared)
+        }
         return try await session.data(for: request)
     }
 }
