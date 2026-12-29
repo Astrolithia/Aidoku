@@ -1,0 +1,32 @@
+import SwiftUI
+
+struct OPDSLoginFields: View {
+    @Bindable var session: OPDSWindowSession
+    let hasSavedSecret: Bool
+
+    var body: some View {
+        Picker("认证方式", selection: $session.authentication) {
+            Text("匿名或 HTTP Basic").tag(OPDSAuthentication.standard)
+            Text("Bearer 令牌").tag(OPDSAuthentication.bearer)
+        }
+        if session.authentication == .bearer {
+            SecureField("只读令牌", text: $session.password,
+                        prompt: Text(hasSavedSecret ? "留空则使用钥匙串令牌" : "输入令牌，不含 Bearer 前缀"))
+                .autocorrectionDisabled()
+#if os(iOS)
+                .textInputAutocapitalization(.never)
+#endif
+            Text("Shiori Server 请填写完整目录地址，例如 https://example.org/opds/index.xml。令牌请填在上方，不要放进网址。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else {
+            TextField("用户名（可选）", text: $session.username)
+                .autocorrectionDisabled()
+#if os(iOS)
+                .textInputAutocapitalization(.never)
+#endif
+            SecureField("密码（可选）", text: $session.password,
+                        prompt: Text(hasSavedSecret ? "留空则使用钥匙串密码" : "匿名访问请留空"))
+        }
+    }
+}

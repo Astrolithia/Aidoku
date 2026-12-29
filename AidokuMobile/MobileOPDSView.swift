@@ -29,7 +29,7 @@ struct MobileOPDSView: View {
                                     Text(server.name)
                                         .font(.headline)
                                         .foregroundStyle(.primary)
-                                    Text(server.address.absoluteString)
+                                    Text(server.subtitle)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -46,7 +46,7 @@ struct MobileOPDSView: View {
                                 session.removeServer(server.id, using: opdsServers)
                             }
                             if server.remembersPassword {
-                                Button("忘记密码") {
+                                Button("忘记\(server.mode.secretLabel)") {
                                     session.forgetServerPassword(server.id, using: opdsServers)
                                 }
                                 .tint(.orange)
@@ -54,7 +54,7 @@ struct MobileOPDSView: View {
                         }
                     }
 
-                    if let previous = opdsServers.previousServer {
+                    if let previous = opdsServers.previousServer, previous.remembersPassword || (previous.mode == .standard && previous.username.isEmpty) {
                         Button("快速连接上次服务器：\(previous.name)", systemImage: "bolt.fill") {
                             session.selectServer(previous)
                             session.connect(using: opdsServers, restoring: true)
@@ -70,15 +70,17 @@ struct MobileOPDSView: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 TextField("显示名称（可选）", text: $session.serverName)
-                TextField("用户名（可选）", text: $session.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("密码（可选）", text: $session.password)
+                OPDSLoginFields(session: session, hasSavedSecret: opdsServers.servers.contains(where: session.canUsePassword(from:)))
 
-                Toggle("保存此服务器", isOn: $session.savesServer)
-                    .disabled(!session.canSaveInputAddress)
-                if session.savesServer && !session.username.isEmpty {
-                    Toggle("记住密码到钥匙串", isOn: $session.remembersPassword)
+                if session.canSaveInputAddress && !opdsServers.loadFailed {
+                    Toggle("保存此服务器", isOn: $session.savesServer)
+                    if session.savesServer && session.usesSecret {
+                        Toggle("将\(session.authentication.secretLabel)存入钥匙串", isOn: $session.remembersPassword)
+                    }
+                } else {
+                    Text(opdsServers.loadFailed ? "无法读取已保存的服务器，仅临时连接。" : "含查询参数的地址仅临时连接，不保存地址或凭据。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Button {
@@ -97,6 +99,7 @@ struct MobileOPDSView: View {
                 }
                 .disabled(session.isWorking || session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .disabled(session.isWorking || opdsServers.isUpdating)
 
             if let status = session.status {
                 Section {

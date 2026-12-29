@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class OPDSClient {
     private let origin: OPDSOrigin
+    private let credentials: OPDSCredentials
     private let session: URLSession
     private let delegate: OPDSRequestDelegate
     private let anonymousDelegate: OPDSRequestDelegate
@@ -19,12 +20,17 @@ final class OPDSClient {
         return .init(value: preview, byteCount: size, cacheControl: response.cacheControl)
     }
 
-    init?(url: URL, username: String, password: String) {
+    init?(url: URL, credentials: OPDSCredentials) {
         guard let origin = OPDSOrigin(url) else { return nil }
         self.origin = origin
+        self.credentials = credentials
         session = Self.makeSession()
-        delegate = OPDSRequestDelegate(origin: origin, username: username, password: password)
         anonymousDelegate = OPDSRequestDelegate(origin: origin, username: "", password: "")
+        if case .basic(let username, let password) = credentials {
+            delegate = OPDSRequestDelegate(origin: origin, username: username, password: password)
+        } else {
+            delegate = anonymousDelegate
+        }
     }
 
     private static func makeSession() -> URLSession {
@@ -169,7 +175,8 @@ final class OPDSClient {
         }
 #endif
         // A new request and a distinct session ensure no Authorization or cookies from the catalogue are forwarded.
-        let request = Self.getRequest(route.url, accepts: format.acceptHeader)
+        guard let request = credentials.request(for: route.url, origin: origin, accepts: format.acceptHeader,
+                                                usesCredentials: route.usesCredentials) else { throw Failure.address }
         let transport: URLSession
         if route.usesCredentials {
             transport = session
@@ -188,13 +195,7 @@ final class OPDSClient {
     }
 
     private func request(_ url: URL, accepts: String) throws -> URLRequest {
-        guard OPDSOrigin(url) == origin else { throw Failure.address }
-        return Self.getRequest(url, accepts: accepts)
-    }
-
-    private static func getRequest(_ url: URL, accepts: String) -> URLRequest {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue(accepts, forHTTPHeaderField: "Accept")
+        guard let request = credentials.request(for: url, origin: origin, accepts: accepts) else { throw Failure.address }
         return request
     }
 
@@ -219,7 +220,7 @@ final class OPDSClient {
         var errorDescription: String? {
             switch self {
             case .address: "请输入有效的 HTTPS 目录地址；地址中不要包含账号或密码。"
-            case .authentication: "无法登录。请核对账号和密码；目前仅支持 HTTP Basic。"
+            case .authentication: "无法登录。请核对认证方式、账号密码或只读令牌，以及目录访问权限。"
             case .status(300..<400): "OPDS 服务返回了不支持的跳转响应。"
             case .status(let code): "OPDS 服务返回 HTTP \(code)。"
             case .archiveSize: "下载为空或超过 512 MiB。"

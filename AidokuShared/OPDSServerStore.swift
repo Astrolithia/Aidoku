@@ -38,13 +38,13 @@ final class OPDSServerStore: ObservableObject {
         return servers.first { $0.id.uuidString == lastServer }
     }
 
-    func recordConnection(to url: URL, username: String) {
-        guard let match = servers.first(where: { $0.matches(url, username: username) }) else { return }
+    func recordConnection(to url: URL, username: String, authentication: OPDSAuthentication) {
+        guard let match = servers.first(where: { $0.matches(url, username: username, authentication: authentication) }) else { return }
         lastServer = match.id.uuidString
     }
 
-    func clearPreviousConnection(to url: URL, username: String) {
-        guard previousServer?.matches(url, username: username) == true else { return }
+    func clearPreviousConnection(to url: URL, username: String, authentication: OPDSAuthentication) {
+        guard previousServer?.matches(url, username: username, authentication: authentication) == true else { return }
         lastServer = "" // A deliberate disconnect is different from a first upgrade.
     }
 
@@ -62,14 +62,14 @@ final class OPDSServerStore: ObservableObject {
     }
 
     /// Save metadata even if the opted-in keychain operation is denied. The caller keeps its live connection.
-    func save(address: URL, username: String, name: String, rememberedPassword: String?) async throws {
+    func save(address: URL, username: String, authentication: OPDSAuthentication, name: String, rememberedPassword: String?) async throws {
         guard let address = OPDSSavedServer.persistableAddress(address) else { throw Failure.unsafeAddress }
         try beginUpdate()
         defer { isUpdating = false }
         var next = servers
-        let index = next.firstIndex { $0.matches(address, username: username) } ?? next.endIndex
+        let index = next.firstIndex { $0.matches(address, username: username, authentication: authentication) } ?? next.endIndex
         if index == next.endIndex {
-            next.append(OPDSSavedServer(id: UUID(), name: name, address: address, username: username))
+            next.append(OPDSSavedServer(id: UUID(), name: name, address: address, username: username, authentication: authentication))
         } else { next[index].name = name }
         try write(next)
 

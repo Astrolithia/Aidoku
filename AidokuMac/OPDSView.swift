@@ -91,7 +91,7 @@ struct OPDSView: View {
             Button("移除服务器", role: .destructive) { session.removeServer(server.id, using: servers) }
             Button("取消", role: .cancel) { }
         } message: { server in
-            Text("「\(server.name)」和保存的密码会被移除，已下载漫画和阅读进度不变。")
+            Text("「\(server.name)」和保存的凭据会被移除，已下载漫画和阅读进度不变。")
         }
     }
 
@@ -107,21 +107,20 @@ struct OPDSView: View {
                 }
                 Form {
                     TextField("目录地址", text: $session.address, prompt: Text("https://example.org/opds/index.xml"))
-                    TextField("账号", text: $session.username)
-                    SecureField("密码", text: $session.password, prompt: Text(hasSavedPassword ? "留空则使用钥匙串密码" : "若服务器要求登录"))
+                    OPDSLoginFields(session: session, hasSavedSecret: hasSavedPassword)
                     if session.canSaveInputAddress, !servers.loadFailed {
                         Toggle("保存服务器", isOn: $session.savesServer)
                         if session.savesServer {
                             TextField("显示名称", text: $session.serverName, prompt: Text("留空则使用目录名称"))
-                            Toggle("将密码存入 macOS 钥匙串", isOn: $session.remembersPassword)
-                                .disabled(session.username.isEmpty)
+                            Toggle("将\(session.authentication.secretLabel)存入 macOS 钥匙串", isOn: $session.remembersPassword)
+                                .disabled(!session.usesSecret)
                         }
                     } else if !session.canSaveInputAddress {
-                        Text("含查询参数的地址可能带有令牌，只临时连接，不保存地址或密码。")
+                        Text("含查询参数的地址可能带有令牌，只临时连接，不保存地址或凭据。")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    Text("支持 OPDS 1.x 和 HTTP Basic。新登录默认保存服务器，密码仅存入本机钥匙串。可以取消勾选。")
+                    Text("支持 OPDS 1.x。登录凭据仅存入本机钥匙串。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("连接", systemImage: "link") { session.connect(using: servers) }
@@ -153,7 +152,7 @@ struct OPDSView: View {
                                 .foregroundStyle(.tint)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(server.name).lineLimit(1)
-                                Text(server.address.absoluteString)
+                                Text(server.subtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -169,7 +168,7 @@ struct OPDSView: View {
                     .help("填入服务器地址和账号")
                     Menu {
                         if server.remembersPassword {
-                            Button("忘记密码", systemImage: "key.slash") { session.forgetServerPassword(server.id, using: servers) }
+                            Button("忘记\(server.mode.secretLabel)", systemImage: "key.slash") { session.forgetServerPassword(server.id, using: servers) }
                         }
                         Button("移除服务器…", systemImage: "trash", role: .destructive) { removingServer = server }
                     } label: {
