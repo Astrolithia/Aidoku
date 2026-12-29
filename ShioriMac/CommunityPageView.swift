@@ -485,6 +485,10 @@ struct CommunityPageView: View {
         if let novel {
             CommunityNovelReaderView(
                 text: novel,
+                sourceID: origin.sourceID,
+                bookKey: manga.key,
+                chapterKey: chapter.key,
+                isPrivate: !policy.recordsActivity,
                 startingOffset: novelOffset,
                 showsTools: showsTools,
                 onContentClick: onToggleTools,
@@ -1653,7 +1657,13 @@ struct CommunityPageView: View {
         guard policy.recordsActivity else { return }
         if case .local(let local) = origin {
             let entry = local.shelfID.flatMap { id in localShelf.entries.first { $0.id == id } }
-            LocalComicReadingPosition.recordText(offset, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID)
+            LocalComicReadingPosition.recordText(
+                offset,
+                url: local.document.url,
+                shelfID: entry?.id,
+                groupID: entry?.groupID,
+                edition: local.document.shioriEdition
+            )
             return
         }
         progress.recordTextPosition(offset, reachedEnd: reachedEnd)

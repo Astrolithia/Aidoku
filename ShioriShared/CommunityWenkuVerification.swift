@@ -291,10 +291,10 @@ private struct VerificationScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack(spacing: 12) {
                     Button("重新载入") { verification.webView.reload() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.glass)
                     Spacer()
                     Button("已完成验证，继续登录") { verification.checkManually() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                 }
                 .padding()
             }

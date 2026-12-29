@@ -78,6 +78,97 @@ final class OPDSClient {
         return try await library.summary(readLibraryJSON(library.summaryURL))
     }
 
+    func fetchCategories() async throws -> [ShioriServerLibrary.CategoryItem] {
+        guard let library else { throw Failure.address }
+        var req = try request(library.categoriesURL, accepts: "application/json")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, _) = try await Self.read(req, session: session, delegate: delegate, limit: 256 * 1024)
+        return try library.decodeCategories(data)
+    }
+
+    func updateSeriesCategory(seriesID: String, category: String) async throws {
+        guard let library else { throw Failure.address }
+        let url = try library.seriesCategoryURL(seriesID: seriesID)
+        var req = try request(url, accepts: "application/json")
+        req.httpMethod = "PATCH"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let clean = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        req.httpBody = try JSONEncoder().encode(["category": clean])
+        let (_, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 64 * 1024)
+        switch http.statusCode {
+        case 200:
+            return
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriIngest.Failure.permission
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
+    func listBookmarks(bookID: String) async throws -> [ShioriRemoteBookmarks.RemoteItem] {
+        guard let library else { throw Failure.address }
+        let url = try ShioriRemoteBookmarks.bookmarksURL(bookID: bookID, in: library)
+        var req = try request(url, accepts: "application/json")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (data, _) = try await Self.read(req, session: session, delegate: delegate, limit: 256 * 1024)
+        return try ShioriRemoteBookmarks.decodeList(data, expectedBookID: bookID)
+    }
+
+    func createBookmark(bookID: String, payload: ShioriRemoteBookmarks.CreatePayload) async throws -> ShioriRemoteBookmarks.RemoteItem {
+        guard let library else { throw Failure.address }
+        guard !UserDefaults.standard.bool(forKey: CommunityReadingPolicy.key) else {
+            throw ShioriRemoteBookmarks.Failure.privacy
+        }
+        let url = try ShioriRemoteBookmarks.bookmarksURL(bookID: bookID, in: library)
+        var req = try request(url, accepts: "application/json")
+        req.httpMethod = "POST"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 64 * 1024)
+        switch http.statusCode {
+        case 200, 201:
+            return try ShioriRemoteBookmarks.decodeSingle(data, expectedBookID: bookID)
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriRemoteBookmarks.Failure.permission
+        case 409:
+            throw ShioriRemoteBookmarks.Failure.versionConflict
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
+    func deleteBookmark(bookID: String, bookmarkID: String) async throws {
+        guard let library else { throw Failure.address }
+        guard !UserDefaults.standard.bool(forKey: CommunityReadingPolicy.key) else {
+            throw ShioriRemoteBookmarks.Failure.privacy
+        }
+        let url = try ShioriRemoteBookmarks.bookmarkURL(bookID: bookID, bookmarkID: bookmarkID, in: library)
+        var req = try request(url, accepts: "application/json")
+        req.httpMethod = "DELETE"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (_, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 16 * 1024)
+        switch http.statusCode {
+        case 200, 204:
+            return
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriRemoteBookmarks.Failure.permission
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
     func libraryUpdates(after cursor: Int64) async throws -> ShioriServerLibrary.Updates {
         guard let library else { throw Failure.address }
         return try await library.updates(readLibraryJSON(library.changesURL(after: cursor)), after: cursor)
@@ -353,6 +444,7 @@ final class OPDSClient {
         // Foundation transport errors may embed a signed download URL.
         if let error = error as? Failure { return error.localizedDescription }
         if let error = error as? ShioriReadingProgress.Failure { return error.localizedDescription }
+        if let error = error as? ShioriRemoteBookmarks.Failure { return error.localizedDescription }
         if let error = error as? ShioriIngest.Failure { return error.localizedDescription }
         if let error = error as? ShioriServerLibrary.InvalidPage { return error.localizedDescription }
         if let error = error as? OPDSCatalogue.Failure { return error.localizedDescription }

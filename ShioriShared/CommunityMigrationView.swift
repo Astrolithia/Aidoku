@@ -76,7 +76,7 @@ struct CommunityMigrationView: View {
                 Text("逐本选择目标并预览。只有加入清单的作品才会迁移。")
                 if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
                 if !staged.isEmpty {
-                    Button("确认迁移 \(staged.count) 本…") { confirming = true }.buttonStyle(.borderedProminent)
+                    Button("确认迁移 \(staged.count) 本…") { confirming = true }.buttonStyle(.glassProminent)
                 }
             } header: { Text(scope.books.first?.sourceName ?? "原书源") }
             ForEach(scope.books) { book in
@@ -94,7 +94,7 @@ struct CommunityMigrationView: View {
                         HStack {
                             Button(staged[book.id] == nil ? "选择书源" : "重新选择") { selected = book }
                             if staged[book.id] != nil { Button("移出清单") { staged[book.id] = nil; failures[book.id] = nil } }
-                        }.buttonStyle(.borderless)
+                        }.buttonStyle(.glass)
                     }
                 }.padding(.vertical, 4)
             }
@@ -274,8 +274,8 @@ private struct CommunityMigrationPicker: View {
             }
             Button(single ? "确认迁移" : "加入迁移清单") {
                 do { try confirm(value) } catch { message = error.localizedDescription }
-            }.buttonStyle(.borderedProminent)
-            Button("返回搜索结果") { preview = nil; message = nil }.buttonStyle(.borderless)
+            }.buttonStyle(.glassProminent)
+            Button("返回搜索结果") { preview = nil; message = nil }.buttonStyle(.glass)
         }
         Section("本地阅读记录 · 匹配 \(matches.count)/\(plan.rows.count)") {
             if plan.rows.isEmpty { Text("没有已保存的章节进度或历史。") }

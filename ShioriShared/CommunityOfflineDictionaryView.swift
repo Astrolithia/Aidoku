@@ -44,7 +44,7 @@ struct CommunityOfflineDictionaryView: View {
                             Spacer()
                             if importing {
                                 Button("取消导入") { operation?.cancel() }
-                                    .buttonStyle(.borderless)
+                                    .buttonStyle(.glass)
                             }
                         }
                     }
@@ -69,7 +69,7 @@ struct CommunityOfflineDictionaryView: View {
                                         onSelect(result)
                                         dismiss()
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.glass)
                                 }
                             }
                             .padding(.vertical, 4)
@@ -88,7 +88,7 @@ struct CommunityOfflineDictionaryView: View {
                             }
                             Spacer()
                             Button("移除", role: .destructive) { removal = book }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.glass)
                         }
                     }
                     Button("导入 Yomitan 词典", systemImage: "square.and.arrow.down") { showingImporter = true }

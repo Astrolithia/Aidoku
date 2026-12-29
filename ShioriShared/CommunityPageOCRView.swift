@@ -274,7 +274,7 @@ private struct OCRResultText: View {
                 .sheet(item: $lookup) { OCRDictionary(term: $0.value) }
                 #endif
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
         }
         .sheet(item: $offlineTerm, onDismiss: {
             vocabularyDraft = pendingDraft

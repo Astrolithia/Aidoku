@@ -87,11 +87,12 @@ struct SourcePackagePreview: View {
             HStack {
                 Spacer()
                 Button(installed || failure != nil ? "完成" : "取消") { dismiss() }
+                    .buttonStyle(.glass)
                     .disabled(installing)
                 if package != nil, !installed, failure == nil {
                     if installing { ProgressView().controlSize(.small) }
                     Button(previous == nil ? "信任并安装" : "信任并更新") { installing = true }
-                        .buttonStyle(.borderedProminent).disabled(installing)
+                        .buttonStyle(.glassProminent).disabled(installing)
                 }
             }
         }

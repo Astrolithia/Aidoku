@@ -18,43 +18,80 @@ enum OPDSIngestChecks {
         precondition(library.seriesID(from: URL(string: "https://other.example/reader/api/v1/series/ser_1/books")!) == nil)
 
         // Relative path validation.
-        for valid in ["星海旅记/星海旅记 - 卷01.cbz", "Sample & Test #1/vol.cbz", "single.cbz"] {
+        for valid in ["星海旅记/星海旅记 - 卷01.cbz", "Sample & Test #1/vol.cbz", "single.cbz", "轻小说/第一卷.epub"] {
             precondition(ShioriIngest.isValidRelativePath(valid), "expected valid path: \(valid)")
         }
         for invalid in ["", "/abs/a.cbz", "a/b/", "a\\b.cbz", "../escape.cbz", "a/../b.cbz", "./a.cbz", "a//b.cbz", " lead/a.cbz", "a/\u{0000}.cbz"] {
             precondition(!ShioriIngest.isValidRelativePath(invalid), "expected invalid path: \(invalid)")
         }
 
-        // Suggested relative path formatting.
+        // Suggested relative path formatting (CBZ, image-EPUB -> CBZ, and native novel EPUB).
         precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "星海旅记", volume: "1", originalFilename: "raw.cbz") == "星海旅记/星海旅记 - 卷01.cbz")
         precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "星海旅记", volume: "12", originalFilename: "raw.cbz") == "星海旅记/星海旅记 - 卷12.cbz")
         precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "星海旅记", volume: "", originalFilename: "序章.cbz") == "星海旅记/序章.cbz")
+        precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "星海旅记", volume: "", originalFilename: "图片版.epub", format: .cbz) == "星海旅记/图片版.cbz")
+        precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "异界手札", volume: "2", originalFilename: "vol2.epub", format: .epub) == "异界手札/异界手札 - 卷02.epub")
+        precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "异界手札", volume: "", originalFilename: "短篇集.epub", format: .epub) == "异界手札/短篇集.epub")
 
-        // Deterministic series identity & idempotency key.
+        // Deterministic series identity & idempotency key (comic and novel namespaces never collide).
         let idA = ShioriIngest.seriesIdentity(for: "星海旅记")
         let idB = ShioriIngest.seriesIdentity(for: "  星海旅记  ")
+        let idNovel = ShioriIngest.seriesIdentity(for: "星海旅记", format: .epub)
         precondition(idA == idB && idA.legacyID.hasPrefix("urn:comic:series:") && idA.feed.hasPrefix("series/") && idA.feed.hasSuffix(".xml"))
+        precondition(idNovel.legacyID.hasPrefix("urn:novel:series:") && idNovel.legacyID != idA.legacyID && idNovel.feed != idA.feed)
         let sha = String(repeating: "a", count: 64)
+        let shaOther = String(repeating: "b", count: 64)
         let key1 = ShioriIngest.idempotencyKey(sha256: sha, relativePath: "星海旅记/星海旅记 - 卷01.cbz")
         let key2 = ShioriIngest.idempotencyKey(sha256: sha, relativePath: "星海旅记/星海旅记 - 卷02.cbz")
-        precondition(key1 != key2 && key1.utf8.count <= 200)
+        let keyNovel = ShioriIngest.idempotencyKey(sha256: sha, relativePath: "星海旅记/星海旅记 - 卷01.epub", format: .epub)
+        precondition(key1 != key2 && key1.hasPrefix("mac-cbz-") && keyNovel.hasPrefix("mac-epub-") && key1.utf8.count <= 200)
 
-        // ComicInfo.xml parsing (including XML safety with external entities disabled).
-        let xml = Data("""
-        <?xml version="1.0" encoding="UTF-8"?>
-        <ComicInfo>
-          <Title>星海旅记 - 卷04</Title>
-          <Series>星海旅记 · 合成测试</Series>
-          <Number>4</Number>
-          <Writer>合成作者甲</Writer>
-          <PageCount>5</PageCount>
-        </ComicInfo>
-        """.utf8)
-        let parsed = ShioriIngest.parseComicInfoXML(xml)
-        precondition(parsed == ShioriIngest.ComicInfoMetadata(title: "星海旅记 - 卷04", series: "星海旅记 · 合成测试", volume: "4", writer: "合成作者甲"))
+        // ComicInfo.xml write + parse round-trip (including XML entity escaping & XXE safety).
+        let meta = ShioriIngest.ComicInfoMetadata(
+            title: "星海 & <旅记> \"卷04\"",
+            series: "星海旅记 · '合成测试'",
+            volume: "4",
+            writer: "合成作者甲 & 乙"
+        )
+        let writtenXML = ShioriIngest.writeComicInfoXML(meta, pageCount: 18)
+        let roundTripped = ShioriIngest.parseComicInfoXML(writtenXML)
+        precondition(roundTripped == meta, "ComicInfo round-trip mismatch: \(String(describing: roundTripped))")
         precondition(ShioriIngest.parseComicInfoXML(Data()) == nil)
 
-        // Request validation & JSON contract encoding.
+        // Batch planning: unified series/writer/category application MUST NOT auto-fill missing volume numbers.
+        let batchInput = [
+            ShioriIngest.BatchDraft(originalFilename: "v1.cbz", format: .cbz, sha256: sha, seriesTitle: "旧名", title: "第一卷", volume: "1", bookPosition: 1),
+            ShioriIngest.BatchDraft(originalFilename: "特典.cbz", format: .cbz, sha256: shaOther, seriesTitle: "旧名", title: "特典番外", volume: "", bookPosition: 2)
+        ]
+        let updatedBatch = ShioriIngest.BatchPlan.applyOverrides(
+            to: batchInput,
+            seriesTitle: "星海旅记",
+            writer: "作者甲",
+            category: "奇幻",
+            backend: "openlist-115",
+            regeneratePaths: true
+        )
+        precondition(updatedBatch[0].seriesTitle == "星海旅记" && updatedBatch[0].relativePath == "星海旅记/星海旅记 - 卷01.cbz")
+        precondition(updatedBatch[1].volume == "", "Missing volume must remain empty")
+        precondition(updatedBatch[1].relativePath == "星海旅记/特典.cbz" && updatedBatch[1].seriesCategory == "奇幻")
+        precondition(ShioriIngest.BatchPlan.detectConflicts(in: updatedBatch).isEmpty)
+
+        // Batch conflict detection: same path different SHA-256 & duplicate volume numbers.
+        let conflictingBatch = [
+            ShioriIngest.BatchDraft(originalFilename: "a.cbz", format: .cbz, sha256: sha, seriesTitle: "星海旅记", title: "卷1A", volume: "1", relativePath: "星海旅记/星海旅记 - 卷01.cbz"),
+            ShioriIngest.BatchDraft(originalFilename: "b.cbz", format: .cbz, sha256: shaOther, seriesTitle: "星海旅记", title: "卷1B", volume: "1", relativePath: "星海旅记/星海旅记 - 卷01.cbz")
+        ]
+        let detected = ShioriIngest.BatchPlan.detectConflicts(in: conflictingBatch)
+        precondition(detected.contains(where: {
+            if case .samePathDifferentContent("星海旅记/星海旅记 - 卷01.cbz") = $0.kind { return true }
+            return false
+        }))
+        precondition(detected.contains(where: {
+            if case .duplicateSeriesVolume(series: "星海旅记", volume: "1") = $0.kind { return true }
+            return false
+        }))
+
+        // Request validation & JSON contract encoding (M3 CBZ omits nil M5 fields; M5 EPUB emits format/category/characters).
         let req = ShioriIngest.Request(
             series_id: "ser_1",
             series_legacy_id: idA.legacyID,
@@ -80,7 +117,35 @@ enum OPDSIngestChecks {
         precondition(json["expected_size"] as? Int == 12345)
         precondition(json["expected_digest"] as? String == sha)
         precondition(json["relative_path"] as? String == "星海旅记/星海旅记 - 卷04.cbz")
-        precondition((json["cover_jpeg"] as? String)?.isEmpty == false)
+        precondition(json["format"] == nil && json["series_category"] == nil && json["characters"] == nil)
+
+        let novelReq = ShioriIngest.Request(
+            series_id: nil,
+            series_legacy_id: idNovel.legacyID,
+            series_feed: idNovel.feed,
+            series_title: "异界手札",
+            series_position: 1,
+            series_category: "轻小说",
+            book_legacy_id: nil,
+            title: "异界手札 第一卷",
+            writer: "作者乙",
+            volume: "1",
+            position: 1,
+            source_mtime: 1700000000,
+            backend: ShioriIngest.defaultBackend,
+            relative_path: "异界手札/异界手札 - 卷01.epub",
+            format: "epub",
+            pages: 80,
+            characters: 118500,
+            expected_size: 45678,
+            expected_digest: sha,
+            cover_jpeg: Data([0xFF, 0xD8, 0xFF, 0xD9])
+        )
+        try novelReq.validate()
+        let novelJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(novelReq)) as! [String: Any]
+        precondition(novelJSON["format"] as? String == "epub")
+        precondition(novelJSON["series_category"] as? String == "轻小说")
+        precondition(novelJSON["characters"] as? Int == 118500)
 
         // Reject invalid digest or traversal path.
         let badDigest = ShioriIngest.Request(
@@ -117,6 +182,6 @@ enum OPDSIngestChecks {
         store.remove(id: "job1")
         precondition(store.records.isEmpty)
 
-        print("Shiori M3 ingest validation, ComicInfo parsing, conflict handling and durable job store passed")
+        print("Shiori M3/M5 ingest validation, batch conflict planning, ComicInfo round-trip and durable job store passed")
     }
 }

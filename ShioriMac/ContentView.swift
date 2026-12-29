@@ -191,11 +191,15 @@ struct ShioriMacMenuCommands: Commands {
             }
             .disabled(opdsActions?.showLibraryUpdates == nil || opdsActions?.isWorking == true)
 
-            Button("入库 CBZ…") {
+            Button("入库 CBZ / EPUB…") {
                 opdsActions?.showIngest?()
             }
             .keyboardShortcut("i", modifiers: [.command, .shift])
             .disabled(opdsActions?.showIngest == nil || opdsActions?.isWorking == true)
+
+            Button("安装 Finder 入库快速操作…") {
+                _ = try? ShioriFinderQuickAction.installInteractively()
+            }
 
             Button("断开 OPDS 连接") {
                 opdsActions?.disconnect()
@@ -263,6 +267,7 @@ struct ContentView: View {
     }
 
     @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var localShelf: LocalComicShelf
     @ObservedObject private var vocabularyStore = CommunityVocabularyStore.shared
     @ObservedObject private var sync = WebDAVSync.shared
     @Environment(\.openSettings) private var openSettings
@@ -327,6 +332,31 @@ struct ContentView: View {
         .sheet(isPresented: $showsReadingStatistics) {
             CommunityReadingStatisticsView()
                 .frame(minWidth: 440, idealWidth: 520, minHeight: 520, idealHeight: 720)
+        }
+        .onOpenURL { url in
+            handleIncomingFileURL(url)
+        }
+    }
+
+    private func handleIncomingFileURL(_ url: URL) {
+        guard url.isFileURL else { return }
+        if reader.session != nil { reader.close() }
+        if opdsWorkspace.connectedShioriServerSession != nil {
+            selection = .opds
+            opdsWorkspace.enqueueIngestURLs([url])
+            return
+        }
+        selection = .library
+        shelfScope = .local
+        Task { @MainActor in
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            guard let files = try? await ShioriCBZInspection.discoverCandidateFiles(in: [url]) else { return }
+            for file in files where localShelf.entry(for: file) == nil {
+                if let doc = try? await LocalComicDocument.open(url: file) {
+                    _ = try? localShelf.add(url: file, title: doc.title)
+                }
+            }
         }
     }
 

@@ -55,7 +55,7 @@ struct CommunityCustomIndexesView: View {
                                     do { try Index.set(url, included: false) }
                                     catch { failure = error.localizedDescription }
                                 }.labelStyle(.iconOnly).disabled(request != nil)
-                            }.buttonStyle(.borderless)
+                            }.buttonStyle(.glass)
                         }
                     }
                 }
@@ -78,14 +78,14 @@ struct CommunityCustomIndexesView: View {
                                        (try? Index.download(entry.downloadURL, from: index)) != nil {
                                         Button("预览更新") {
                                             download = Download(url: index, entry: entry, previous: previous)
-                                        }.buttonStyle(.bordered)
+                                        }.buttonStyle(.glass)
                                     } else {
                                         Text("已安装 v\(current.version)").font(.caption)
                                     }
                                 } else if (try? Index.download(entry.downloadURL, from: index)) == nil {
                                     Text("地址不受支持").font(.caption)
                                 } else {
-                                    Button("预览") { download = Download(url: index, entry: entry, previous: nil) }.buttonStyle(.bordered)
+                                    Button("预览") { download = Download(url: index, entry: entry, previous: nil) }.buttonStyle(.glass)
                                 }
                             }
                         }

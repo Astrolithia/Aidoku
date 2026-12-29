@@ -18,16 +18,16 @@ struct ShioriProgressButton: View {
                     .shioriMacGlassCircle()
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("比较阅读进度")
-            .help("比较本机和服务器的阅读进度")
+            .accessibilityLabel("进度与书签")
+            .help("比较跨设备阅读进度与书签")
             .sheet(isPresented: $presented) {
                 ShioriProgressView(session: session, shelf: shelf, acquisition: acquisition, title: title, client: client)
             }
             #else
-            Button("比较阅读进度", systemImage: "bookmark.circle") { presented = true }
+            Button("进度与书签", systemImage: "bookmark.circle") { presented = true }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("比较本机和服务器的阅读进度")
+                .buttonStyle(.glass)
+                .help("比较跨设备阅读进度与书签")
                 .sheet(isPresented: $presented) {
                     ShioriProgressView(session: session, shelf: shelf, acquisition: acquisition, title: title, client: client)
                 }
@@ -53,72 +53,244 @@ private struct ShioriProgressView: View {
     @State private var requestID = UUID()
     @State private var pending: Reading.Action?
     @State private var confirmed: Reading.Action?
+    @State private var remoteBookmarks: [ShioriRemoteBookmarks.RemoteItem] = []
+    @State private var newBookmarkLabel = ""
+    @State private var bookmarkNotice: String?
+    @State private var isUpdatingBookmark = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section { Text(title).font(.headline) }
+                Section {
+                    HStack {
+                        Text(title).font(.headline)
+                        Spacer()
+                        if acquisition.format == .epub {
+                            Text("轻小说 EPUB")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 switch state {
                 case .loading:
-                    ProgressView("正在比较阅读进度…")
+                    ProgressView("正在读取阅读进度与书签…")
                 case .ready(let local, let remote):
                     comparison(local, remote)
+                    bookmarksSection(local)
                 case .failed(let message):
                     Text(message)
                     Button("重新比较") { restart() }
+                        .buttonStyle(.glass)
                 case .finished(let message):
                     Label(message, systemImage: "checkmark.circle")
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("阅读进度")
+            .navigationTitle("阅读进度与书签")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }.disabled(confirmed != nil)
+                    Button("关闭") { dismiss() }
+                        .buttonStyle(.glass)
+                        .disabled(confirmed != nil || isUpdatingBookmark)
                 }
             }
         }
 #if os(macOS)
-        .frame(minWidth: 390, idealWidth: 440, minHeight: 340, idealHeight: 400)
+        .frame(minWidth: 440, idealWidth: 500, minHeight: 440, idealHeight: 540)
 #endif
-        .interactiveDismissDisabled(confirmed != nil)
+        .interactiveDismissDisabled(confirmed != nil || isUpdatingBookmark)
         .task(id: requestID) { await perform() }
         .onChange(of: isPrivate) { _, value in if value { dismiss() } }
         .confirmationDialog("确认更改阅读进度？", isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }
         ), titleVisibility: .visible, presenting: pending) { action in
-            Button(action == .adopt ? "更新本机书签" : "提交到服务器") {
+            Button(action == .adopt ? "采用服务器位置" : "提交到服务器") {
                 confirmed = action
                 requestID = UUID()
             }
         } message: { action in
-            Text(action == .adopt ? "下次打开本卷时从服务器页码继续，不会更改其他设备。" : "将本机页码和阅读状态写入服务器，其他设备也能看到。需要有写入权限的设备令牌。")
+            Text(action == .adopt ? "下次打开本册时从服务器记录的位置继续，不会更改其他设备。" : "将本机进度和阅读状态写入服务器，其他设备也能同步接续。需要具有写入权限的设备令牌。")
         }
     }
 
     @ViewBuilder
     private func comparison(_ local: Reading, _ remote: Reading.Remote) -> some View {
-        Section("文件版本 \(local.edition.version) · 共 \(local.edition.pages) 页") {
-            LabeledContent("本机", value: local.page.map { "第 \($0 + 1) 页" } ?? "暂无书签")
-            LabeledContent("服务器", value: remote.revision == 0 ? "暂无记录" :
-                "第 \(remote.page + 1) 页" + (remote.status == .completed ? " · 已读完" : ""))
+        let headerText = local.isNovel
+            ? "文件版本 \(local.edition.version) · 轻小说共 \(local.edition.characters.formatted()) 字"
+            : "文件版本 \(local.edition.version) · 漫画共 \(local.edition.pages) 页"
+        Section(headerText) {
+            LabeledContent("本机", value: localDisplay(local))
+            LabeledContent("服务器", value: remoteDisplay(local, remote))
         }
         Section {
             if confirmed != nil {
                 ProgressView("正在核对并更新…")
             } else if local.canAdopt(remote) {
-                Button("采用服务器第 \(remote.page + 1) 页") { pending = .adopt }
-            } else if local.canSubmit(to: remote), let page = local.page {
-                Button("提交本机第 \(page + 1) 页") { pending = .submit }
-            } else if remote.revision > 0 && local.page == remote.page {
-                Text("两边的页码相同。")
+                Button(adoptButtonLabel(local, remote)) { pending = .adopt }
+                    .buttonStyle(.glassProminent)
+            } else if local.canSubmit(to: remote) {
+                Button(submitButtonLabel(local)) { pending = .submit }
+                    .buttonStyle(.glassProminent)
+            } else if remote.revision > 0 && isSamePosition(local, remote) {
+                Text("本机与服务器的阅读位置一致。")
             } else if remote.status == .completed {
-                Text("服务器已标记读完，不会覆盖完成状态。")
+                Text("服务器已标记读完，不会回退覆盖完成状态。")
             } else {
-                Text("本机还没有当前文件版本的阅读记录。请先在本地书架打开这一卷。")
+                Text("本机还没有当前文件版本的阅读记录。请先在本地书架打开阅读。")
             }
         } footer: {
-            Text("只向前更新。比较不会修改进度，提交末页会标记读完。")
+            Text(local.isNovel ? "轻小说按字符偏移独立同步（不与漫画页码混用），只向前更新。" : "只向前更新。比较不会修改进度，提交末页会标记读完。")
+        }
+    }
+
+    @ViewBuilder
+    private func bookmarksSection(_ local: Reading) -> some View {
+        Section {
+            if hasLocalPosition(local) {
+                HStack(spacing: 8) {
+                    TextField("为当前本机阅读位置添加书签备注（可选）", text: $newBookmarkLabel)
+                    Button("保存书签") {
+                        Task { await addRemoteBookmark(from: local) }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(isUpdatingBookmark)
+                }
+            }
+            if let bookmarkNotice {
+                Text(bookmarkNotice)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if remoteBookmarks.isEmpty {
+                Text("暂无服务端书签。")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(remoteBookmarks) { bm in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(bm.label?.isEmpty == false ? bm.label! : bm.displayLocator)
+                                .font(.callout.weight(.medium))
+                            if bm.label?.isEmpty == false {
+                                Text(bm.displayLocator)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let excerpt = bm.excerpt, !excerpt.isEmpty {
+                                Text(excerpt)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer()
+                        Button("跳转至此") {
+                            jumpToBookmark(bm, local: local)
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(isUpdatingBookmark)
+
+                        Button(role: .destructive) {
+                            Task { await removeRemoteBookmark(id: bm.id, bookID: local.edition.id) }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(isUpdatingBookmark)
+                    }
+                }
+            }
+        } header: {
+            Text("服务端书签（版本绑定）")
+        }
+    }
+
+    private func hasLocalPosition(_ local: Reading) -> Bool {
+        local.isNovel ? (local.textOffset != nil) : (local.page != nil)
+    }
+
+    private func localDisplay(_ local: Reading) -> String {
+        if local.isNovel {
+            guard let offset = local.textOffset else { return "暂无记录" }
+            let pct = local.edition.characters > 0 ? min(100, Int(Double(offset) * 100.0 / Double(local.edition.characters))) : 0
+            return "第 \(offset.formatted()) 字（\(pct)%）"
+        }
+        return local.page.map { "第 \($0 + 1) 页" } ?? "暂无书签"
+    }
+
+    private func remoteDisplay(_ local: Reading, _ remote: Reading.Remote) -> String {
+        guard remote.revision > 0 else { return "暂无记录" }
+        let suffix = remote.status == .completed ? " · 已读完" : ""
+        if local.isNovel {
+            let offset = remote.resolvedTextOffset
+            let pct = local.edition.characters > 0 ? min(100, Int(Double(offset) * 100.0 / Double(local.edition.characters))) : 0
+            return "第 \(offset.formatted()) 字（\(pct)%）" + suffix
+        }
+        return "第 \(remote.page + 1) 页" + suffix
+    }
+
+    private func adoptButtonLabel(_ local: Reading, _ remote: Reading.Remote) -> String {
+        if local.isNovel {
+            return "采用服务器进度（第 \(remote.resolvedTextOffset.formatted()) 字）"
+        }
+        return "采用服务器第 \(remote.page + 1) 页"
+    }
+
+    private func submitButtonLabel(_ local: Reading) -> String {
+        if local.isNovel, let offset = local.textOffset {
+            return "提交本机进度（第 \(offset.formatted()) 字）"
+        }
+        if let page = local.page {
+            return "提交本机第 \(page + 1) 页"
+        }
+        return "提交本机进度"
+    }
+
+    private func isSamePosition(_ local: Reading, _ remote: Reading.Remote) -> Bool {
+        if local.isNovel {
+            return local.textOffset == remote.resolvedTextOffset
+        }
+        return local.page == remote.page
+    }
+
+    private func jumpToBookmark(_ bm: ShioriRemoteBookmarks.RemoteItem, local: Reading) {
+        let key = "reader.localShelf.page.\(local.shelfID.uuidString)"
+        if local.isNovel {
+            UserDefaults.standard.set(bm.resolvedTextOffset, forKey: key + ".textOffset")
+        } else {
+            UserDefaults.standard.set(bm.page, forKey: key)
+        }
+        bookmarkNotice = "已将本机打开位置定位到 \(bm.displayLocator)，下次打开生效。"
+    }
+
+    private func addRemoteBookmark(from local: Reading) async {
+        isUpdatingBookmark = true
+        defer { isUpdatingBookmark = false }
+        let payload = ShioriRemoteBookmarks.CreatePayload(
+            edition: local.edition,
+            page: local.page ?? 0,
+            textOffset: local.textOffset ?? 0,
+            label: newBookmarkLabel
+        )
+        do {
+            _ = try await client.createBookmark(bookID: local.edition.id, payload: payload)
+            newBookmarkLabel = ""
+            remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
+            bookmarkNotice = "已保存书签到服务器。"
+        } catch {
+            bookmarkNotice = OPDSClient.failureMessage(for: error)
+        }
+    }
+
+    private func removeRemoteBookmark(id: String, bookID: String) async {
+        isUpdatingBookmark = true
+        defer { isUpdatingBookmark = false }
+        do {
+            try await client.deleteBookmark(bookID: bookID, bookmarkID: id)
+            remoteBookmarks.removeAll { $0.id == id }
+            bookmarkNotice = "已删除书签。"
+        } catch {
+            bookmarkNotice = OPDSClient.failureMessage(for: error)
         }
     }
 
@@ -139,12 +311,14 @@ private struct ShioriProgressView: View {
         do {
             if let action = confirmed, case .ready(let local, let remote) = state {
                 try await local.apply(action, comparedWith: remote, current: localProgress, exchange: client.readingProgress)
-                state = .finished(action == .adopt ? "已更新本机书签，下次打开本卷生效。" : "服务器已确认新的阅读进度。")
+                state = .finished(action == .adopt ? "已更新本机阅读位置，下次打开本册生效。" : "服务器已确认新的阅读进度。")
             } else {
                 let local = try localProgress()
                 let remote = try await client.readingProgress(local)
+                let bms = (try? await client.listBookmarks(bookID: local.edition.id)) ?? []
                 try Task.checkCancellation()
                 guard try localProgress() == local else { throw Reading.Failure.changed }
+                remoteBookmarks = bms
                 state = .ready(local, remote)
             }
         } catch {

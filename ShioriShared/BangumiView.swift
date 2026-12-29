@@ -178,7 +178,7 @@ struct BangumiView: View {
                 Spacer()
                 Button("解除绑定", role: .destructive) { removing = book }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.glass)
         }.padding(.vertical, 4)
     }
 

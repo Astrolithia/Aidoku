@@ -1530,7 +1530,7 @@ struct CommunityVocabularyView: View {
                     Button("新建一条记录", systemImage: "plus") {
                         openNewDraft(kind: .vocabulary)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if visibleEntries.isEmpty {
@@ -1545,11 +1545,12 @@ struct CommunityVocabularyView: View {
                             selectedWorkID = nil
                             searchText = ""
                         }
+                        .buttonStyle(.glass)
                     }
                     Button("新建记录", systemImage: "plus") {
                         openNewDraft(kind: filter == .note ? .note : .vocabulary)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

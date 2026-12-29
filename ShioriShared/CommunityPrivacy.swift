@@ -74,7 +74,7 @@ struct CommunityPrivacyGate<Content: View>: View {
                     Button { privacy.authenticate(.unlock) } label: {
                         Label(privacy.state.pending == nil ? "解锁" : "正在验证…", systemImage: "lock.open")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .controlSize(.large)
                     .disabled(privacy.state.pending != nil)
                     if let message = privacy.message {

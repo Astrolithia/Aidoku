@@ -5,6 +5,13 @@ struct MobileOPDSView: View {
     @EnvironmentObject private var localShelf: LocalComicShelf
 
     @State private var session = OPDSWindowSession()
+    @State private var showsLibraryUpdates = false
+    @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
+    @State private var selectedCategoryFilter = ""
+    @State private var selectedFormatFilter: OPDSAcquisition.Format?
+    @State private var editingCategorySeriesID: String?
+    @State private var editingCategoryDraft = ""
+    @AppStorage("mobile.opds.gridMode") private var prefersGrid = true
 
     var body: some View {
         Group {
@@ -14,12 +21,37 @@ struct MobileOPDSView: View {
                 connectionView
             }
         }
+        .sheet(isPresented: $showsLibraryUpdates) {
+            if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
+                ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+            }
+        }
+        .alert("设置系列分类", isPresented: Binding(
+            get: { editingCategorySeriesID != nil },
+            set: { if !$0 { editingCategorySeriesID = nil } }
+        )) {
+            TextField("分类名称（留空则清除）", text: $editingCategoryDraft)
+            Button("保存") {
+                if let sid = editingCategorySeriesID, let client = session.client {
+                    let targetCategory = editingCategoryDraft
+                    editingCategorySeriesID = nil
+                    Task { @MainActor in
+                        try? await client.updateSeriesCategory(seriesID: sid, category: targetCategory)
+                        if let cats = try? await client.fetchCategories() { serverCategories = cats }
+                        session.refresh()
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { editingCategorySeriesID = nil }
+        } message: {
+            Text("分类保存在 Shiori Server 中，不会影响网盘原路径或旧版 OPDS 客户端。")
+        }
     }
 
     private var connectionView: some View {
         Form {
             if !opdsServers.servers.isEmpty {
-                Section("已保存的 OPDS 服务器") {
+                Section("已保存的 OPDS / Shiori Server") {
                     ForEach(opdsServers.servers) { server in
                         Button {
                             session.selectServer(server)
@@ -65,7 +97,7 @@ struct MobileOPDSView: View {
             }
 
             Section("连接配置") {
-                TextField("OPDS 目录地址（https://…）", text: $session.address)
+                TextField("目录地址（https://…/opds/index.xml 或 /api/v1）", text: $session.address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -91,12 +123,13 @@ struct MobileOPDSView: View {
                         if session.isWorking {
                             ProgressView()
                         } else {
-                            Text("连接 OPDS 目录")
+                            Text("连接书库目录")
                                 .fontWeight(.semibold)
                         }
                         Spacer()
                     }
                 }
+                .buttonStyle(.glassProminent)
                 .disabled(session.isWorking || session.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .disabled(session.isWorking || opdsServers.isUpdating)
@@ -120,99 +153,250 @@ struct MobileOPDSView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ShioriTheme.canvas)
     }
 
     private func catalogueView(page: OPDSWindowSession.Page) -> some View {
         let feed = page.visibleFeed
-        return List {
-            Section {
-                HStack {
+        let gapSummary: String? = {
+            if !feed.missingVolumes.isEmpty {
+                return ShioriMissingVolumes.Analysis(missing: feed.missingVolumes, hasUnnumbered: feed.hasUnnumberedVolumes).summaryText
+            }
+            guard !page.isCatalogueRoot, let dir = page.directory else { return nil }
+            let titles = feed.entries.filter { !$0.acquisitions.isEmpty }.map(\.title)
+            return ShioriMissingVolumes.analyze(titles: titles, seriesTitle: dir.title).summaryText
+        }()
+
+        return GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    headerControlsBar(feed: feed, gapSummary: gapSummary)
+                        .padding(.horizontal, 16)
+
+                    if session.canSearchLibrary {
+                        ShioriSeriesSearch(session: session)
+                            .padding(.horizontal, 16)
+                        serverFilterChips
+                    }
+
+                    if session.downloads.active != nil || !session.downloads.pending.isEmpty || !session.downloads.failures.isEmpty {
+                        opdsQueueCard
+                            .padding(.horizontal, 16)
+                    }
+
+                    if let failure = session.failure {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 16)
+                    }
+
+                    if feed.entries.isEmpty {
+                        ContentUnavailableView(page.emptyMessage, systemImage: "books.vertical")
+                            .padding(.top, 36)
+                    } else if prefersGrid {
+                        LazyVGrid(columns: ShioriTheme.evenShelfColumns(for: proxy.size.width), spacing: 18) {
+                            ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
+                                opdsGridTile(entry).id(entry)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
+                                opdsEntryRow(entry)
+                                    .padding(12)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .id(entry)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
+                    if let nextURL = page.feed.next {
+                        HStack {
+                            Spacer()
+                            Button {
+                                session.browseNext(nextURL)
+                            } label: {
+                                if session.isWorking {
+                                    ProgressView()
+                                } else {
+                                    Label("加载下一页", systemImage: "chevron.down")
+                                }
+                            }
+                            .buttonStyle(.glass)
+                            .disabled(session.isWorking)
+                            Spacer()
+                        }
+                        .padding(.top, 8)
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+            }
+            .background(ShioriTheme.canvas)
+            .opdsPageSearch(session)
+            .refreshable { await session.pullToRefresh() }
+            .task(id: page.id) {
+                if let client = session.client, client.library != nil,
+                   let cats = try? await client.fetchCategories(), !Task.isCancelled {
+                    serverCategories = cats
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func headerControlsBar(feed: OPDSCatalogue, gapSummary: String?) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     if session.route.count > 1 {
-                        Button("返回上级", systemImage: "chevron.backward") {
+                        Button("返回", systemImage: "chevron.backward") {
                             session.goBack()
                         }
+                        .buttonStyle(.glass)
                         .disabled(session.isWorking)
                     } else {
                         Label(session.displayName, systemImage: "externaldrive.connected.to.line.below")
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                     }
+
                     Spacer()
+
+                    if session.canSearchLibrary {
+                        Button {
+                            showsLibraryUpdates = true
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityLabel("书库更新")
+                    }
+
+                    Button {
+                        prefersGrid.toggle()
+                    } label: {
+                        Image(systemName: prefersGrid ? "list.bullet" : "square.grid.2x2")
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityLabel(prefersGrid ? "切换列表视图" : "切换封面墙视图")
+
                     Button("断开", role: .destructive) {
                         session.disconnect(using: opdsServers)
                     }
-                    .font(.subheadline)
-                }
-                .buttonStyle(.borderless)
-
-                if session.canSearchLibrary { ShioriSeriesSearch(session: session) }
-                if let status = session.status {
-                    HStack {
-                        ProgressView(status)
-                        Spacer()
-                        Button("取消", action: session.cancelWork).buttonStyle(.borderless)
-                    }
-                }
-                if let series = session.recognizedSeries {
-                    HStack {
-                        Label("识别为连载系列：\(series.title)", systemImage: "square.stack.3d.up")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("归组已下载卷") {
-                            session.classifyExistingDownloads(in: localShelf)
-                        }
-                        .font(.caption.weight(.semibold))
-                    }
+                    .buttonStyle(.glass)
                 }
             }
 
-            if session.downloads.active != nil || !session.downloads.pending.isEmpty || !session.downloads.failures.isEmpty {
-                opdsQueueSection
-            }
-
-            if let failure = session.failure {
-                Section {
-                    Text(failure)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
+            if let status = session.status {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("取消", action: session.cancelWork)
+                        .buttonStyle(.glass)
                 }
             }
 
-            Section(feed.entries.count == page.feed.entries.count ? feed.title : "\(feed.title) · 匹配 \(feed.entries.count) / \(page.feed.entries.count)") {
-                if feed.entries.isEmpty {
-                    Text(page.emptyMessage)
+            if let series = session.recognizedSeries {
+                HStack {
+                    Label("连载系列：\(series.title)", systemImage: "square.stack.3d.up")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
-                        opdsEntryRow(entry).id(entry)
+                    Spacer()
+                    Button("归组已下载卷") {
+                        session.classifyExistingDownloads(in: localShelf)
                     }
+                    .buttonStyle(.glass)
+                    .font(.caption.weight(.semibold))
                 }
+            }
 
-                if let nextURL = page.feed.next {
-                    Button {
-                        session.browseNext(nextURL)
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if session.isWorking {
-                                ProgressView()
-                            } else {
-                                Text("加载下一页")
+            if feed.seriesID != nil || gapSummary != nil || feed.seriesCategory != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if let cat = feed.seriesCategory, !cat.isEmpty {
+                                ShioriTagPill(text: cat, tone: .indigo, showDot: false)
                             }
-                            Spacer()
+                            if let sid = feed.seriesID, session.client?.library != nil {
+                                Button {
+                                    editingCategoryDraft = feed.seriesCategory ?? ""
+                                    editingCategorySeriesID = sid
+                                } label: {
+                                    Label(feed.seriesCategory == nil ? "设置分类" : "修改分类", systemImage: "tag")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.glass)
+                            }
+                            if let gapSummary {
+                                ShioriTagPill(text: gapSummary, tone: .amber, showDot: true)
+                            }
                         }
                     }
-                    .disabled(session.isWorking)
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .opdsPageSearch(session)
-        .refreshable { await session.pullToRefresh() }
     }
 
-    private var opdsQueueSection: some View {
-        Section("OPDS 下载队列（存入本地书架）") {
+    @ViewBuilder
+    private func filterChip(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        if isSelected {
+            Button(title, action: action)
+                .buttonStyle(.glassProminent)
+                .font(.footnote.weight(.semibold))
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.glass)
+                .font(.footnote.weight(.semibold))
+        }
+    }
+
+    private var serverFilterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    filterChip("全部", isSelected: selectedFormatFilter == nil) {
+                        applyFilter(category: selectedCategoryFilter, format: nil)
+                    }
+                    filterChip("漫画 CBZ", isSelected: selectedFormatFilter == .cbz) {
+                        applyFilter(category: selectedCategoryFilter, format: .cbz)
+                    }
+                    filterChip("轻小说 EPUB", isSelected: selectedFormatFilter == .epub) {
+                        applyFilter(category: selectedCategoryFilter, format: .epub)
+                    }
+
+                    if !serverCategories.isEmpty || !selectedCategoryFilter.isEmpty {
+                        filterChip("全部分类", isSelected: selectedCategoryFilter.isEmpty) {
+                            applyFilter(category: "", format: selectedFormatFilter)
+                        }
+                        ForEach(serverCategories) { cat in
+                            filterChip("\(cat.name) (\(cat.series))", isSelected: selectedCategoryFilter == cat.name) {
+                                applyFilter(category: cat.name, format: selectedFormatFilter)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func applyFilter(category: String, format: OPDSAcquisition.Format?) {
+        selectedCategoryFilter = category
+        selectedFormatFilter = format
+        session.searchLibrary("", category: category.isEmpty ? nil : category, format: format)
+    }
+
+    private var opdsQueueCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("下载队列（存入本地书架）")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
             if let active = session.downloads.active {
                 HStack {
                     ProgressView()
@@ -223,41 +407,88 @@ struct MobileOPDSView: View {
                     Button("取消", role: .destructive) {
                         session.downloads.cancel(active.id)
                     }
-                    .font(.caption)
+                    .buttonStyle(.glass)
                 }
             }
             ForEach(session.downloads.pending) { job in
                 HStack {
-                    Text(job.title)
-                        .font(.footnote)
-                        .lineLimit(1)
+                    Text(job.title).font(.footnote).lineLimit(1)
                     Spacer()
-                    Text("等待中")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .swipeActions(edge: .trailing) {
                     Button("取消", role: .destructive) {
                         session.downloads.cancel(job.id)
                     }
+                    .buttonStyle(.glass)
                 }
             }
             ForEach(session.downloads.failures) { failed in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(failed.job.title)
-                            .font(.footnote.weight(.medium))
-                            .lineLimit(1)
-                        Text(failed.reason)
-                            .font(.caption2)
-                            .foregroundStyle(.red)
+                        Text(failed.job.title).font(.footnote.weight(.medium)).lineLimit(1)
+                        Text(failed.reason).font(.caption2).foregroundStyle(.red)
                     }
                     Spacer()
                     Button("重试") {
                         session.retryDownload(failed.id, into: localShelf)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.glass)
+                }
+            }
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func opdsGridTile(_ entry: OPDSCatalogue.Entry) -> some View {
+        let missingBadge = ShioriMissingVolumes.Analysis(missing: entry.missingVolumes, hasUnnumbered: false).compactBadgeText
+        let subtitle: String = {
+            if let cat = entry.category {
+                return entry.mediaFormat == .epub ? "轻小说 · \(cat)" : cat
+            }
+            if entry.mediaFormat == .epub { return "轻小说 EPUB" }
+            if entry.directory != nil { return "目录" }
+            return entry.acquisitions.map(\.format.label).joined(separator: " / ")
+        }()
+
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                if let client = session.client {
+                    MobileOPDSCoverView(client: client, entry: entry)
+                        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                }
+                if let missingBadge {
+                    Text(missingBadge)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.red.opacity(0.88), in: Capsule())
+                        .padding(6)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let directory = entry.directory, !session.isWorking {
+                    session.browseDirectory(directory, title: entry.title)
+                }
+            }
+
+            Text(entry.title)
+                .font(.footnote.weight(.semibold))
+                .lineLimit(2)
+
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if !entry.acquisitions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(entry.acquisitions, id: \.self) { acquisition in
+                        if let key = session.acquisitionKey(for: acquisition) {
+                            downloadActionButton(acquisition: acquisition, key: key, title: entry.title)
+                        }
+                    }
                 }
             }
         }
@@ -268,21 +499,30 @@ struct MobileOPDSView: View {
         HStack(spacing: 12) {
             if let client = session.client {
                 MobileOPDSCoverView(client: client, entry: entry)
-                    .frame(width: 44, height: 66)
+                    .frame(width: 48, height: 72)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
-                if entry.directory != nil {
-                    Text("目录")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if !entry.acquisitions.isEmpty {
-                    Text(entry.acquisitions.map(\.format.label).joined(separator: " / "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if let cat = entry.category {
+                        Text(cat).font(.caption).foregroundStyle(.secondary)
+                    } else if entry.directory != nil {
+                        Text(entry.mediaFormat == .epub ? "轻小说系列" : "目录")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if !entry.acquisitions.isEmpty {
+                        Text(entry.acquisitions.map(\.format.label).joined(separator: " / "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let missing = ShioriMissingVolumes.Analysis(missing: entry.missingVolumes, hasUnnumbered: false).compactBadgeText {
+                        Text(missing)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.red)
+                    }
                 }
             }
 
@@ -323,8 +563,8 @@ struct MobileOPDSView: View {
             Button(acquisition.format == .epub ? "下载 EPUB" : "下载") {
                 session.download(acquisition, title: title, into: localShelf)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(.glassProminent)
+            .font(.caption.weight(.semibold))
         case .waiting:
             Text("排队中")
                 .font(.caption)
@@ -333,27 +573,26 @@ struct MobileOPDSView: View {
             ProgressView()
                 .controlSize(.small)
         case .complete:
-            if acquisition.edition != nil {
-                ShioriProgressButton(session: session, shelf: localShelf, acquisition: acquisition, title: title)
+            HStack(spacing: 4) {
+                if acquisition.edition != nil {
+                    ShioriProgressButton(session: session, shelf: localShelf, acquisition: acquisition, title: title)
+                }
                 Menu {
-                    Button("重新下载这一卷", systemImage: "arrow.clockwise") {
+                    Button("重新下载这一册", systemImage: "arrow.clockwise") {
                         session.download(acquisition, title: title, into: localShelf)
                     }
                 } label: {
-                    Label("已入书架，下载选项", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly)
+                    Label("已入书架", systemImage: "checkmark.circle.fill")
+                        .labelStyle(.iconOnly)
                 }
                 .foregroundStyle(.green)
-            } else {
-                Label("已入书架", systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.green)
             }
         case .failed(let failed, _):
             Button("重试") {
                 session.retryDownload(failed.id, into: localShelf)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(.glass)
+            .font(.caption)
         }
     }
 }
@@ -364,7 +603,7 @@ private struct MobileOPDSCoverView: View {
     @State private var image: CGImage?
 
     var body: some View {
-        CommunityCoverFrame(cornerRadius: 6) {
+        CommunityCoverFrame(cornerRadius: 8) {
             if let image = image ?? client.cachedCover(for: entry) {
                 GeometryReader { proxy in
                     Image(decorative: image, scale: 1)

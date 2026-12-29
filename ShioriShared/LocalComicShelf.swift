@@ -41,7 +41,13 @@ final class LocalComicShelf: ObservableObject {
     func loadDocument(for entry: Entry) async throws -> LocalComicDocument {
         let resolved = try resolve(entry)
         var book = try await LocalComicDocument.open(url: resolved.url, title: entry.title, managed: entry.managedArchive == true)
-        if entry.shioriEdition?.pages == book.pageCount { book.shioriEdition = entry.shioriEdition }
+        if let edition = entry.shioriEdition {
+            if edition.format == .cbz, edition.pages == book.pageCount {
+                book.shioriEdition = edition
+            } else if edition.format == .epub, let text = book.novelText, edition.characters == text.count {
+                book.shioriEdition = edition
+            }
+        }
         if resolved.isStale, let bookmark = try? Self.bookmark(for: resolved.url) {
             try? refreshBookmark(bookmark, for: entry.id)
         }
@@ -109,7 +115,18 @@ final class LocalComicShelf: ObservableObject {
     ) throws {
         let file = archive.url
         let isEPUB = archive.format == .epub
-        let verified = !isEPUB && edition?.pages == archive.pageCount ? edition : nil
+        let verified: ShioriBookEdition?
+        if let edition {
+            if !isEPUB, edition.format == .cbz, edition.pages == archive.pageCount {
+                verified = edition
+            } else if isEPUB, edition.format == .epub, edition.characters > 0, edition.characters == archive.characterCount {
+                verified = edition
+            } else {
+                verified = nil
+            }
+        } else {
+            verified = nil
+        }
         var newFile: URL?
         do {
             let replacedID: Entry.ID? = try updateIndex { next in

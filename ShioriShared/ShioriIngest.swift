@@ -5,6 +5,20 @@ nonisolated enum ShioriIngest {
     static let defaultBackend = "openlist-115"
     static let maxCoverBytes = 4 * 1024 * 1024
     static let maxComicInfoBytes = 1024 * 1024
+    static let maxBatchCount = 200
+
+    enum MediaFormat: String, Codable, CaseIterable, Equatable, Sendable {
+        case cbz
+        case epub
+
+        var fileExtension: String { rawValue }
+        var label: String {
+            switch self {
+            case .cbz: "漫画 CBZ"
+            case .epub: "小说 EPUB"
+            }
+        }
+    }
 
     enum Failure: LocalizedError, Equatable {
         case invalidRequest(String)
@@ -23,7 +37,7 @@ nonisolated enum ShioriIngest {
             case .conflict:
                 return "入库任务发生冲突（目标路径、书目或幂等键已存在不同内容），请核对后再新建任务。"
             case .verificationFailed:
-                return "远端对象核验失败：文件大小或 SHA-256 摘要与本地 CBZ 不一致，未发布。"
+                return "远端对象核验失败：文件大小或 SHA-256 摘要与本地文件不一致，未发布。"
             case .storageUnavailable:
                 return "服务端存储适配器当前不可用或不支持对象核验，请稍后重试。"
             case .invalidResponse:
@@ -45,6 +59,7 @@ nonisolated enum ShioriIngest {
         let series_feed: String
         let series_title: String
         let series_position: Int
+        let series_category: String?
         let book_legacy_id: String?
         let title: String
         let writer: String
@@ -53,14 +68,72 @@ nonisolated enum ShioriIngest {
         let source_mtime: Double
         let backend: String
         let relative_path: String
+        let format: String?
         let pages: Int
+        let characters: Int?
         let expected_size: Int64
         let expected_digest: String
         let cover_jpeg: Data
 
+        init(
+            series_id: String?,
+            series_legacy_id: String,
+            series_feed: String,
+            series_title: String,
+            series_position: Int,
+            series_category: String? = nil,
+            book_legacy_id: String?,
+            title: String,
+            writer: String,
+            volume: String,
+            position: Int,
+            source_mtime: Double,
+            backend: String,
+            relative_path: String,
+            format: String? = nil,
+            pages: Int,
+            characters: Int? = nil,
+            expected_size: Int64,
+            expected_digest: String,
+            cover_jpeg: Data
+        ) {
+            self.series_id = series_id
+            self.series_legacy_id = series_legacy_id
+            self.series_feed = series_feed
+            self.series_title = series_title
+            self.series_position = series_position
+            let cleanCategory = series_category?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.series_category = cleanCategory.isEmpty ? nil : cleanCategory
+            self.book_legacy_id = book_legacy_id
+            self.title = title
+            self.writer = writer
+            self.volume = volume
+            self.position = position
+            self.source_mtime = source_mtime
+            self.backend = backend
+            self.relative_path = relative_path
+            let cleanFormat = format?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            self.format = (cleanFormat.isEmpty || cleanFormat == MediaFormat.cbz.rawValue) ? nil : cleanFormat
+            self.pages = pages
+            self.characters = (characters ?? 0) > 0 ? characters : nil
+            self.expected_size = expected_size
+            self.expected_digest = expected_digest
+            self.cover_jpeg = cover_jpeg
+        }
+
+        var resolvedFormat: MediaFormat {
+            if let format, let parsed = MediaFormat(rawValue: format.lowercased()) {
+                return parsed
+            }
+            return .cbz
+        }
+
         func validate() throws {
             guard !series_title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw Failure.invalidRequest("请填写系列名称。")
+            }
+            if let series_category, series_category.utf8.count > 64 {
+                throw Failure.invalidRequest("系列分类名称不能超过 64 字节。")
             }
             guard series_position >= 1 else {
                 throw Failure.invalidRequest("系列排序必须大于等于 1。")
@@ -71,8 +144,17 @@ nonisolated enum ShioriIngest {
             guard position >= 1 else {
                 throw Failure.invalidRequest("卷内排序必须大于等于 1。")
             }
-            guard pages >= 1 else {
-                throw Failure.invalidRequest("CBZ 至少需要包含 1 页可读图片。")
+            if let format, MediaFormat(rawValue: format) == nil {
+                throw Failure.invalidRequest("不支持的媒体格式：\(format)。")
+            }
+            if resolvedFormat == .cbz {
+                guard pages >= 1 else {
+                    throw Failure.invalidRequest("CBZ 至少需要包含 1 页可读图片。")
+                }
+            } else {
+                guard (characters ?? 0) >= 1 || pages >= 1 else {
+                    throw Failure.invalidRequest("小说 EPUB 至少需要包含可读正文内容。")
+                }
             }
             guard source_mtime >= 0 else {
                 throw Failure.invalidRequest("文件修改时间无效。")
@@ -84,7 +166,7 @@ nonisolated enum ShioriIngest {
                 throw Failure.invalidRequest("目标相对路径不合法：禁止以 / 开头、包含反斜杠或 .. 越界段。")
             }
             guard expected_size > 0 else {
-                throw Failure.invalidRequest("本地 CBZ 文件大小无效。")
+                throw Failure.invalidRequest("本地文件大小无效。")
             }
             guard ShioriIngest.isValidSHA256Hex(expected_digest) else {
                 throw Failure.invalidRequest("SHA-256 摘要格式无效。")
@@ -117,6 +199,167 @@ nonisolated enum ShioriIngest {
 
     struct ErrorEnvelope: Decodable, Sendable {
         let error: String
+    }
+
+    /// Pure-Foundation editable draft for single and batch M3/M5 ingest queues.
+    struct BatchDraft: Identifiable, Equatable, Sendable {
+        let id: UUID
+        let originalFilename: String
+        let format: MediaFormat
+        let sha256: String
+        var seriesTitle: String
+        var seriesCategory: String
+        var seriesPosition: Int
+        var title: String
+        var writer: String
+        var volume: String
+        var bookPosition: Int
+        var backend: String
+        var relativePath: String
+
+        init(
+            id: UUID = UUID(),
+            originalFilename: String,
+            format: MediaFormat = .cbz,
+            sha256: String,
+            seriesTitle: String,
+            seriesCategory: String = "",
+            seriesPosition: Int = 1,
+            title: String,
+            writer: String = "",
+            volume: String = "",
+            bookPosition: Int = 1,
+            backend: String = ShioriIngest.defaultBackend,
+            relativePath: String? = nil
+        ) {
+            self.id = id
+            self.originalFilename = originalFilename
+            self.format = format
+            self.sha256 = sha256
+            self.seriesTitle = seriesTitle
+            self.seriesCategory = seriesCategory
+            self.seriesPosition = max(1, seriesPosition)
+            self.title = title
+            self.writer = writer
+            self.volume = volume
+            self.bookPosition = max(1, bookPosition)
+            self.backend = backend
+            self.relativePath = relativePath ?? ShioriIngest.suggestedRelativePath(
+                seriesTitle: seriesTitle,
+                volume: volume,
+                originalFilename: originalFilename,
+                format: format
+            )
+        }
+    }
+
+    struct BatchConflict: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case duplicateRelativePath(String)
+            case duplicateSeriesVolume(series: String, volume: String)
+            case samePathDifferentContent(String)
+        }
+        let kind: Kind
+        let itemIDs: [UUID]
+
+        var message: String {
+            switch kind {
+            case .duplicateRelativePath(let path):
+                return "存在完全相同的目标相对路径「\(path)」，请区分文件名或卷号。"
+            case .duplicateSeriesVolume(let series, let volume):
+                return "系列「\(series)」中存在重复卷号「\(volume)」，请确认是否为不同版本。"
+            case .samePathDifferentContent(let path):
+                return "目标路径「\(path)」对应了不同 SHA-256 的文件，禁止静默覆盖。"
+            }
+        }
+    }
+
+    enum BatchPlan {
+        /// Applies unified series metadata across a batch while never auto-filling missing volume numbers.
+        static func applyOverrides(
+            to items: [BatchDraft],
+            seriesTitle: String? = nil,
+            writer: String? = nil,
+            category: String? = nil,
+            backend: String? = nil,
+            regeneratePaths: Bool = true
+        ) -> [BatchDraft] {
+            let cleanSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanWriter = writer?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanBackend = backend?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            return items.enumerated().map { index, item in
+                var next = item
+                if let cleanSeries, !cleanSeries.isEmpty {
+                    next.seriesTitle = cleanSeries
+                    // Re-detect volume only if currently empty? Plan constraint: 缺卷号不自动补写!
+                    // Keep next.volume untouched!
+                }
+                if let cleanWriter, !cleanWriter.isEmpty {
+                    next.writer = cleanWriter
+                }
+                if let cleanCategory {
+                    next.seriesCategory = cleanCategory
+                }
+                if let cleanBackend, !cleanBackend.isEmpty {
+                    next.backend = cleanBackend
+                }
+                if let parsedVol = Int(next.volume.trimmingCharacters(in: .whitespacesAndNewlines)), parsedVol > 0 {
+                    next.bookPosition = parsedVol
+                } else if next.bookPosition < 1 {
+                    next.bookPosition = index + 1
+                }
+                if regeneratePaths {
+                    next.relativePath = ShioriIngest.suggestedRelativePath(
+                        seriesTitle: next.seriesTitle,
+                        volume: next.volume,
+                        originalFilename: next.originalFilename,
+                        format: next.format
+                    )
+                }
+                return next
+            }
+        }
+
+        /// Detects duplicate target paths, same-path-different-SHA conflicts, and duplicate volume numbers within a batch.
+        static func detectConflicts(in items: [BatchDraft]) -> [BatchConflict] {
+            var conflicts: [BatchConflict] = []
+            var byPath: [String: [BatchDraft]] = [:]
+            var bySeriesVolume: [String: [BatchDraft]] = [:]
+
+            for item in items {
+                let path = item.relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !path.isEmpty {
+                    byPath[path, default: []].append(item)
+                }
+                let series = item.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                let vol = item.volume.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !series.isEmpty, !vol.isEmpty {
+                    bySeriesVolume["\(series)\u{0}\(vol)", default: []].append(item)
+                }
+            }
+
+            for path in byPath.keys.sorted() {
+                guard let group = byPath[path], group.count > 1 else { continue }
+                let distinctHashes = Set(group.map(\.sha256))
+                let ids = group.map(\.id)
+                if distinctHashes.count > 1 {
+                    conflicts.append(BatchConflict(kind: .samePathDifferentContent(path), itemIDs: ids))
+                } else {
+                    conflicts.append(BatchConflict(kind: .duplicateRelativePath(path), itemIDs: ids))
+                }
+            }
+
+            for key in bySeriesVolume.keys.sorted() {
+                guard let group = bySeriesVolume[key], group.count > 1 else { continue }
+                let parts = key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false)
+                let series = String(parts[0])
+                let volume = parts.count > 1 ? String(parts[1]) : ""
+                conflicts.append(BatchConflict(kind: .duplicateSeriesVolume(series: series, volume: volume), itemIDs: group.map(\.id)))
+            }
+            return conflicts
+        }
     }
 
     static func importsURL(in library: ShioriServerLibrary) -> URL {
@@ -168,33 +411,52 @@ nonisolated enum ShioriIngest {
     }
 
     /// Deterministic legacy identifiers for a newly created series, matching historical 12-hex style.
-    static func seriesIdentity(for seriesTitle: String) -> (legacyID: String, feed: String) {
+    /// Novel series use a distinct namespace prefix so comic and novel identities never collide.
+    static func seriesIdentity(for seriesTitle: String, format: MediaFormat = .cbz) -> (legacyID: String, feed: String) {
         let normalized = seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let digest = SHA256.hash(data: Data(normalized.utf8))
+        let seed = format == .cbz ? normalized : "epub:\(normalized)"
+        let digest = SHA256.hash(data: Data(seed.utf8))
         let short = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
-        return ("urn:comic:series:\(short)", "series/\(short).xml")
+        let prefix = format == .cbz ? "urn:comic:series:" : "urn:novel:series:"
+        let feedPrefix = format == .cbz ? "series/" : "series/novel-"
+        return ("\(prefix)\(short)", "\(feedPrefix)\(short).xml")
     }
 
     /// Stable per-content+path idempotency key so retrying the same registration replays the same job.
-    static func idempotencyKey(sha256: String, relativePath: String) -> String {
+    static func idempotencyKey(sha256: String, relativePath: String, format: MediaFormat = .cbz) -> String {
         let pathDigest = SHA256.hash(data: Data(relativePath.utf8))
         let shortPath = pathDigest.prefix(8).map { String(format: "%02x", $0) }.joined()
         let shortContent = String(sha256.prefix(24))
-        return "mac-cbz-\(shortContent)-\(shortPath)"
+        return "mac-\(format.rawValue)-\(shortContent)-\(shortPath)"
     }
 
-    /// Suggests "<Series>/<Series> - 卷01.cbz" when a volume number is known,
-    /// otherwise preserves the original filename under "<Series>/".
-    static func suggestedRelativePath(seriesTitle: String, volume: String, originalFilename: String) -> String {
+    /// Suggests "<Series>/<Series> - 卷01.<ext>" when a volume number is known,
+    /// otherwise preserves the original filename stem under "<Series>/".
+    static func suggestedRelativePath(
+        seriesTitle: String,
+        volume: String,
+        originalFilename: String,
+        format: MediaFormat = .cbz
+    ) -> String {
         let cleanSeries = sanitizeSegment(seriesTitle, fallback: "未命名系列")
         let trimmedVolume = volume.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ext = format.fileExtension
         let filename: String
         if let number = Int(trimmedVolume), number > 0 {
             let padded = number < 10 ? String(format: "%02d", number) : String(number)
-            filename = sanitizeSegment("\(cleanSeries) - 卷\(padded).cbz", fallback: "volume.cbz")
+            filename = sanitizeSegment("\(cleanSeries) - 卷\(padded).\(ext)", fallback: "volume.\(ext)")
         } else {
-            let base = originalFilename.lowercased().hasSuffix(".cbz") ? originalFilename : originalFilename + ".cbz"
-            filename = sanitizeSegment(base, fallback: "volume.cbz")
+            let nsName = originalFilename as NSString
+            let currentExt = nsName.pathExtension.lowercased()
+            let base: String
+            if currentExt == ext {
+                base = originalFilename
+            } else if !currentExt.isEmpty {
+                base = nsName.deletingPathExtension + ".\(ext)"
+            } else {
+                base = originalFilename + ".\(ext)"
+            }
+            filename = sanitizeSegment(base, fallback: "volume.\(ext)")
         }
         return "\(cleanSeries)/\(filename)"
     }
@@ -209,6 +471,33 @@ nonisolated enum ShioriIngest {
             return fallback
         }
         return cleaned
+    }
+
+    /// Generates standard UTF-8 ComicInfo.xml for lossless image-EPUB -> CBZ packaging.
+    static func writeComicInfoXML(_ metadata: ComicInfoMetadata, pageCount: Int) -> Data {
+        func escape(_ text: String) -> String {
+            text
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "'", with: "&apos;")
+        }
+        var lines = [
+            #"<?xml version="1.0" encoding="UTF-8"?>"#,
+            "<ComicInfo>"
+        ]
+        let cleanTitle = metadata.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSeries = metadata.series.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanVolume = metadata.volume.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanWriter = metadata.writer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty { lines.append("  <Title>\(escape(cleanTitle))</Title>") }
+        if !cleanSeries.isEmpty { lines.append("  <Series>\(escape(cleanSeries))</Series>") }
+        if !cleanVolume.isEmpty { lines.append("  <Number>\(escape(cleanVolume))</Number>") }
+        if !cleanWriter.isEmpty { lines.append("  <Writer>\(escape(cleanWriter))</Writer>") }
+        if pageCount > 0 { lines.append("  <PageCount>\(pageCount)</PageCount>") }
+        lines.append("</ComicInfo>")
+        return Data(lines.joined(separator: "\n").utf8)
     }
 
     /// Parses optional ComicInfo.xml safely without resolving external entities.
@@ -277,6 +566,8 @@ nonisolated struct ShioriIngestRecord: Codable, Equatable, Identifiable, Sendabl
     var errorCode: String?
     var bookID: String?
     var updatedAt: Int64
+    var format: ShioriIngest.MediaFormat? = nil
+    var category: String? = nil
 }
 
 @MainActor
@@ -305,7 +596,7 @@ struct ShioriIngestStore {
         } else {
             current.insert(record, at: 0)
         }
-        save(Array(current.prefix(50)))
+        save(Array(current.prefix(120)))
     }
 
     func update(job: ShioriIngest.Job) {

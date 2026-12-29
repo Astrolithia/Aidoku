@@ -225,6 +225,12 @@ private struct MobileSettingsView: View {
                         Label("生词本与阅读笔记", systemImage: "text.book.closed")
                     }
                 }
+
+                NavigationLink {
+                    CommunityReadingStatisticsView()
+                } label: {
+                    Label("阅读时长与统计", systemImage: "chart.bar.xaxis")
+                }
             }
 
             Section {

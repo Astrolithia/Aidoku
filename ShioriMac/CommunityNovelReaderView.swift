@@ -13,18 +13,29 @@ struct CommunityNovelReaderView: View {
     }
 
     let text: String
+    var sourceID: String = LocalComicDocument.sourceID
+    var bookKey: String = ""
+    var chapterKey: String = ""
+    var isPrivate: Bool = false
     let showsTools: Bool
     let onContentClick: () -> Void
     let onRead: (Int, Bool) -> Void
     let onAdvanceChapter: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var bookmarkStore = ShioriBookmarkStore.shared
     @State private var offset: Int
+    @State private var scrollJumpRevision = 0
+    @State private var showsBookmarksPopover = false
     @State private var prepared: PreparedNovel?
     private var preferences = CommunityNovelPreferences()
 
     init(
         text: String,
+        sourceID: String = LocalComicDocument.sourceID,
+        bookKey: String = "",
+        chapterKey: String = "",
+        isPrivate: Bool = false,
         startingOffset: Int,
         showsTools: Bool,
         onContentClick: @escaping () -> Void,
@@ -32,11 +43,25 @@ struct CommunityNovelReaderView: View {
         onAdvanceChapter: @escaping () -> Void
     ) {
         self.text = text
+        self.sourceID = sourceID
+        self.bookKey = bookKey
+        self.chapterKey = chapterKey
+        self.isPrivate = isPrivate
         self.showsTools = showsTools
         self.onContentClick = onContentClick
         self.onRead = onRead
         self.onAdvanceChapter = onAdvanceChapter
         _offset = State(initialValue: min(max(0, startingOffset), max(0, text.utf16.count - 1)))
+    }
+
+    private var chapterBookmarks: [ShioriBookmarkItem] {
+        guard !bookKey.isEmpty else { return [] }
+        return bookmarkStore.bookmarks(sourceID: sourceID, bookKey: bookKey, chapterKey: chapterKey)
+    }
+
+    private var currentNearbyBookmark: ShioriBookmarkItem? {
+        guard !bookKey.isEmpty else { return nil }
+        return bookmarkStore.hasNovelBookmark(sourceID: sourceID, bookKey: bookKey, chapterKey: chapterKey, nearOffset: offset)
     }
 
     var body: some View {
@@ -66,7 +91,7 @@ struct CommunityNovelReaderView: View {
                             onRead: reportScroll,
                             onAdvanceChapter: onAdvanceChapter
                         )
-                        .id(prepared.appearance)
+                        .id("\(prepared.appearance.hashValue)-\(scrollJumpRevision)")
                         .frame(width: min(geometry.size.width, 752))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -81,12 +106,118 @@ struct CommunityNovelReaderView: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onContentClick)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if showsTools, !isPrivate, !bookKey.isEmpty {
+                novelBookmarkBar
+                    .padding(.trailing, 24)
+                    .padding(.bottom, 20)
+            }
+        }
         .onChange(of: Appearance(typography: preferences.typography, theme: preferences.theme), initial: true) { _, appearance in
             prepared = PreparedNovel(
                 text: CommunityNovelTextLayout.styledText(text, typography: appearance.typography, theme: appearance.theme),
                 appearance: appearance
             )
         }
+    }
+
+    private var novelBookmarkBar: some View {
+        let activeBM = currentNearbyBookmark
+        let total = chapterBookmarks.count
+        let pct = text.utf16.count > 0 ? min(100, Int(Double(offset) * 100.0 / Double(max(1, text.utf16.count)))) : 0
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Text("\(pct)%")
+                    .monospacedDigit()
+                    .shioriMacGlassPill(.regular)
+
+                Button {
+                    if let activeBM {
+                        bookmarkStore.remove(id: activeBM.id)
+                    } else {
+                        let excerpt = ShioriBookmarkStore.makeNovelExcerpt(in: text, utf16Offset: offset)
+                        _ = bookmarkStore.add(
+                            sourceID: sourceID,
+                            bookKey: bookKey,
+                            chapterKey: chapterKey,
+                            format: .epub,
+                            textOffset: offset,
+                            label: "进度 \(pct)%",
+                            excerpt: excerpt,
+                            isPrivate: isPrivate
+                        )
+                    }
+                } label: {
+                    Label(activeBM != nil ? "已加书签" : "加书签", systemImage: activeBM != nil ? "bookmark.fill" : "bookmark")
+                        .shioriMacGlassPill(activeBM != nil ? .prominent : .regular)
+                }
+                .buttonStyle(.plain)
+
+                if total > 0 {
+                    Button {
+                        showsBookmarksPopover.toggle()
+                    } label: {
+                        Label("书签 \(total)", systemImage: "list.bullet")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showsBookmarksPopover, arrowEdge: .top) {
+                        novelBookmarksPopoverContent
+                    }
+                }
+            }
+        }
+    }
+
+    private var novelBookmarksPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("本章书签（\(chapterBookmarks.count)）")
+                .font(.callout.weight(.semibold))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(chapterBookmarks) { bm in
+                        HStack(alignment: .top, spacing: 10) {
+                            Button {
+                                jumpToNovelOffset(bm.textOffset)
+                                showsBookmarksPopover = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(bm.label.isEmpty ? bm.displayLocator : "\(bm.label) · \(bm.displayLocator)")
+                                        .font(.callout.weight(.medium))
+                                    if !bm.excerpt.isEmpty {
+                                        Text(bm.excerpt)
+                                            .font(.callout)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button(role: .destructive) {
+                                bookmarkStore.remove(id: bm.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        Divider()
+                    }
+                }
+            }
+            .frame(maxHeight: 260)
+        }
+        .padding(14)
+        .frame(width: 340)
+    }
+
+    private func jumpToNovelOffset(_ target: Int) {
+        let clamped = min(max(0, target), max(0, text.utf16.count - 1))
+        offset = clamped
+        scrollJumpRevision &+= 1
+        onRead(clamped, false)
     }
 
     private func reportScroll(_ location: Int, _ reachedEnd: Bool) {

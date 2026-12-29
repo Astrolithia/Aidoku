@@ -177,11 +177,18 @@ struct LocalComicShelfView: View {
     private func volumeList(_ group: LocalComicShelfIndex.Group) -> some View {
         let volumes = shelf.index.volumes(in: group.id)
         let front = coverVolume(in: group, volumes: volumes)
-        let header = ComicVolumeDetailsHeader(title: group.title,
-                                              source: group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS · 本地书库",
-                                              sourceIcon: "books.vertical", count: volumes.count) {
-            if let front { LocalShelfCover(entry: front).id(front.id) }
-            else { CommunityMangaCover(cover: nil) }
+        let missingSummary = ShioriMissingVolumes.analyze(titles: volumes.map(\.title), seriesTitle: group.title).summaryText
+        let header = VStack(alignment: .leading, spacing: 8) {
+            ComicVolumeDetailsHeader(title: group.title,
+                                     source: group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS · 本地书库",
+                                     sourceIcon: "books.vertical", count: volumes.count) {
+                if let front { LocalShelfCover(entry: front).id(front.id) }
+                else { CommunityMangaCover(cover: nil) }
+            }
+            if let missingSummary {
+                Label(missingSummary, systemImage: "exclamationmark.triangle")
+                    .shioriMacGlassPill(.tinted)
+            }
         }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {

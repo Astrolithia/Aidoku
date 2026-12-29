@@ -348,13 +348,8 @@ private struct ReadingServerPagination: View {
                 Spacer()
                 Button("下一页", systemImage: "chevron.right") { page += 1 }.disabled(last)
             }
-            #if os(macOS)
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            #else
-            .buttonStyle(.bordered)
-            #endif
         }
     }
 }

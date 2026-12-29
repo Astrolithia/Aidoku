@@ -15,6 +15,7 @@ struct MobileNovelReader: View {
     let bookTitle: String
     let chapter: AidokuMacRunner.Chapter
     let rawText: String
+    var showsTools: Bool = false
     var initialOffsetOverride: Int? = nil
     var onTextOffsetChange: ((Int) -> Void)? = nil
     let onToggleTools: () -> Void
@@ -23,10 +24,13 @@ struct MobileNovelReader: View {
     let onPreviousChapter: () -> Void
 
     private var prefs = MobileNovelPreferences()
+    @ObservedObject private var bookmarkStore = ShioriBookmarkStore.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: CommunityMangaTurn?
     @State private var curl: MobilePaperTurn?
+    @State private var scrollJumpRevision = 0
+    @State private var showsBookmarksSheet = false
 
     private var resolvedTraitCollection: UITraitCollection {
         UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
@@ -75,6 +79,7 @@ struct MobileNovelReader: View {
                     )
                     MobileNovelScrollTextView(
                         chapterKey: chapter.key,
+                        jumpRevision: scrollJumpRevision,
                         attributedText: attributed,
                         paperColor: paperUI,
                         horizontalPadding: ShioriTheme.isPad ? layout.outerHorizontalPadding : prefs.typography.horizontalPadding,
@@ -147,6 +152,22 @@ struct MobileNovelReader: View {
                 }
                 .ignoresSafeArea(.container, edges: ShioriTheme.isPad ? .vertical : [])
             }
+
+            if showsTools, policy.recordsActivity {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        mobileNovelBookmarkCapsule(attributed: attributed)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 92)
+                }
+            }
+        }
+        .sheet(isPresented: $showsBookmarksSheet) {
+            mobileNovelBookmarksSheet(attributed: attributed)
+                .presentationDetents([.medium, .large])
         }
         .onChange(of: animationStyle) { turn = nil; curl = nil }
         .onChange(of: prefs.direction) { turn = nil; curl = nil }
@@ -159,6 +180,125 @@ struct MobileNovelReader: View {
             readingAnchor = anchor
             if policy.recordsActivity && onTextOffsetChange == nil && !rawText.isEmpty {
                 progress.recordTextPosition(anchor, reachedEnd: false)
+            }
+        }
+    }
+
+    private var chapterBookmarks: [ShioriBookmarkItem] {
+        bookmarkStore.bookmarks(sourceID: sourceID, bookKey: mangaKey, chapterKey: chapter.key)
+    }
+
+    private var activeNearbyBookmark: ShioriBookmarkItem? {
+        bookmarkStore.hasNovelBookmark(sourceID: sourceID, bookKey: mangaKey, chapterKey: chapter.key, nearOffset: currentOffset)
+    }
+
+    @ViewBuilder
+    private func mobileNovelBookmarkCapsule(attributed: NSAttributedString) -> some View {
+        let activeBM = activeNearbyBookmark
+        let total = chapterBookmarks.count
+        let pct = rawText.utf16.count > 0 ? min(100, Int(Double(currentOffset) * 100.0 / Double(max(1, rawText.utf16.count)))) : 0
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                if activeBM != nil {
+                    Button {
+                        MobileHaptics.light()
+                        if let activeBM {
+                            bookmarkStore.remove(id: activeBM.id)
+                        }
+                    } label: {
+                        Label("已加书签", systemImage: "bookmark.fill")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.glassProminent)
+                } else {
+                    Button {
+                        MobileHaptics.light()
+                        let excerpt = ShioriBookmarkStore.makeNovelExcerpt(in: rawText, utf16Offset: currentOffset)
+                        _ = bookmarkStore.add(
+                            sourceID: sourceID,
+                            bookKey: mangaKey,
+                            chapterKey: chapter.key,
+                            format: .epub,
+                            textOffset: currentOffset,
+                            label: "进度 \(pct)%",
+                            excerpt: excerpt,
+                            isPrivate: !policy.recordsActivity
+                        )
+                    } label: {
+                        Label("书签", systemImage: "bookmark")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.glass)
+                }
+
+                if total > 0 {
+                    Button {
+                        MobileHaptics.selection()
+                        showsBookmarksSheet = true
+                    } label: {
+                        Label("\(total)", systemImage: "list.bullet")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.glass)
+                }
+            }
+        }
+    }
+
+    private func mobileNovelBookmarksSheet(attributed: NSAttributedString) -> some View {
+        NavigationStack {
+            List {
+                if chapterBookmarks.isEmpty {
+                    ContentUnavailableView("本章暂无书签", systemImage: "bookmark")
+                } else {
+                    ForEach(chapterBookmarks) { bm in
+                        Button {
+                            jumpToMobileOffset(bm.textOffset, attributed: attributed)
+                            showsBookmarksSheet = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(bm.label.isEmpty ? bm.displayLocator : "\(bm.label) · \(bm.displayLocator)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                if !bm.excerpt.isEmpty {
+                                    Text(bm.excerpt)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("删除", role: .destructive) {
+                                bookmarkStore.remove(id: bm.id)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("本章书签")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showsBookmarksSheet = false }
+                        .buttonStyle(.glass)
+                }
+            }
+        }
+    }
+
+    private func jumpToMobileOffset(_ target: Int, attributed: NSAttributedString) {
+        let clamped = min(max(0, target), max(0, rawText.utf16.count - 1))
+        readingAnchor = clamped
+        scrollJumpRevision &+= 1
+        if let activeLayout {
+            repaginate(attributed: attributed, layout: activeLayout, anchorOffset: clamped)
+        }
+        if policy.recordsActivity {
+            if let onTextOffsetChange {
+                onTextOffsetChange(clamped)
+            } else {
+                recordNovelPosition(clamped, reachedEnd: false)
             }
         }
     }
@@ -537,6 +677,7 @@ private struct MobileNovelPageSliceView: UIViewRepresentable {
 
 private struct MobileNovelScrollTextView: UIViewRepresentable {
     let chapterKey: String
+    let jumpRevision: Int
     let attributedText: NSAttributedString
     let paperColor: UIColor
     let horizontalPadding: CGFloat
@@ -583,8 +724,12 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
         }
         if context.coordinator.chapterKey != chapterKey {
             context.coordinator.chapterKey = chapterKey
+            context.coordinator.jumpRevision = jumpRevision
             context.coordinator.hasRestoredOffset = false
             context.coordinator.applyInitialOffset(initialUTF16Offset, in: view)
+        } else if context.coordinator.jumpRevision != jumpRevision {
+            context.coordinator.jumpRevision = jumpRevision
+            context.coordinator.scrollToCharacterOffset(initialUTF16Offset, in: view)
         }
     }
 
@@ -594,6 +739,7 @@ private struct MobileNovelScrollTextView: UIViewRepresentable {
         var onToggleTools: () -> Void
         var onReadingScrollStart: (() -> Void)?
         var chapterKey = ""
+        var jumpRevision = 0
         var hasRestoredOffset = false
 
         init(

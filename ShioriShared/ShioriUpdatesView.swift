@@ -108,7 +108,7 @@ struct ShioriUpdatesView: View {
                     bookmark.acknowledge(updates)
                     refreshID = UUID()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .padding()
             }
         }

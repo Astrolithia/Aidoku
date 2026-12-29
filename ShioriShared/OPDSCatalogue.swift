@@ -23,7 +23,7 @@ nonisolated struct OPDSOrigin: Equatable, Sendable {
 }
 
 nonisolated struct OPDSAcquisition: Hashable, Sendable {
-    enum Format: String, CaseIterable, Sendable {
+    enum Format: String, Codable, CaseIterable, Sendable {
         case cbz, epub
 
         var label: String { rawValue.uppercased() }
@@ -57,6 +57,33 @@ nonisolated struct OPDSCatalogue: Sendable {
         let acquisitions: [OPDSAcquisition]
         let publication: URL?
         let artwork: OPDSArtwork
+        let category: String?
+        let mediaFormat: OPDSAcquisition.Format?
+        let missingVolumes: [Int]
+        let characters: Int?
+
+        init(
+            title: String,
+            directory: URL?,
+            acquisitions: [OPDSAcquisition],
+            publication: URL?,
+            artwork: OPDSArtwork,
+            category: String? = nil,
+            mediaFormat: OPDSAcquisition.Format? = nil,
+            missingVolumes: [Int] = [],
+            characters: Int? = nil
+        ) {
+            self.title = title
+            self.directory = directory
+            self.acquisitions = acquisitions
+            self.publication = publication
+            self.artwork = artwork
+            let cleanCat = category?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.category = cleanCat.isEmpty ? nil : cleanCat
+            self.mediaFormat = mediaFormat
+            self.missingVolumes = missingVolumes
+            self.characters = (characters ?? 0) > 0 ? characters : nil
+        }
 
         // Only CBZ acquisitions are evidence for comic volume grouping.
         var archive: URL? { acquisitions.first { $0.format == .cbz }?.url }
@@ -66,6 +93,31 @@ nonisolated struct OPDSCatalogue: Sendable {
     let entries: [Entry]
     let next: URL?
     let artwork: OPDSArtwork
+    let seriesID: String?
+    let seriesCategory: String?
+    let missingVolumes: [Int]
+    let hasUnnumberedVolumes: Bool
+
+    init(
+        title: String,
+        entries: [Entry],
+        next: URL?,
+        artwork: OPDSArtwork,
+        seriesID: String? = nil,
+        seriesCategory: String? = nil,
+        missingVolumes: [Int] = [],
+        hasUnnumberedVolumes: Bool = false
+    ) {
+        self.title = title
+        self.entries = entries
+        self.next = next
+        self.artwork = artwork
+        self.seriesID = seriesID
+        let cleanCat = seriesCategory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.seriesCategory = cleanCat.isEmpty ? nil : cleanCat
+        self.missingVolumes = missingVolumes
+        self.hasUnnumberedVolumes = hasUnnumberedVolumes
+    }
 
     /// Filter only what has already loaded. Don't send a reading interest to the catalogue or fetch sibling pages.
     func matching(_ query: String) -> Self {
@@ -76,7 +128,16 @@ nonisolated struct OPDSCatalogue: Sendable {
                 entry.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
             }
         }
-        return Self(title: title, entries: results, next: next, artwork: artwork)
+        return Self(
+            title: title,
+            entries: results,
+            next: next,
+            artwork: artwork,
+            seriesID: seriesID,
+            seriesCategory: seriesCategory,
+            missingVolumes: missingVolumes,
+            hasUnnumberedVolumes: hasUnnumberedVolumes
+        )
     }
 
     /// A folder preview describes only this page, without traversing nested folders or pagination.

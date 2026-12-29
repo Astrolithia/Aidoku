@@ -120,9 +120,9 @@ nonisolated struct LocalComicDocument: Sendable {
 @MainActor @Observable
 final class LocalComicPlayback {
     let document: LocalComicDocument
-    var shelfID: LocalComicShelf.Entry.ID?
+    var shelfID: LocalComicShelfIndex.Entry.ID?
 
-    init(document: LocalComicDocument, shelfID: LocalComicShelf.Entry.ID?) {
+    init(document: LocalComicDocument, shelfID: LocalComicShelfIndex.Entry.ID?) {
         self.document = document
         self.shelfID = shelfID
     }

@@ -480,6 +480,7 @@ struct MobileImmersiveReader: View {
                         bookTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
                         chapter: activeChapter,
                         rawText: text,
+                        showsTools: showsTools,
                         initialOffsetOverride: localInitialTextOffset,
                         onTextOffsetChange: localOffsetWriter,
                         onToggleTools: toggleTools,
@@ -1320,7 +1321,13 @@ struct MobileImmersiveReader: View {
     private var localOffsetWriter: ((Int) -> Void)? {
         guard case .local(let document, let shelfID, let groupID) = activeOrigin else { return nil }
         return { offset in
-            LocalComicReadingPosition.recordText(offset, url: document.url, shelfID: shelfID, groupID: groupID)
+            LocalComicReadingPosition.recordText(
+                offset,
+                url: document.url,
+                shelfID: shelfID,
+                groupID: groupID,
+                edition: document.shioriEdition
+            )
         }
     }
 

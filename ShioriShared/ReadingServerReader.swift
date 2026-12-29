@@ -48,7 +48,7 @@ struct ReadingServerReader: View {
                 if let failure {
                     VStack {
                         Text(failure).foregroundStyle(.white)
-                        Button("重新加载") { revision += 1 }.buttonStyle(.borderedProminent)
+                        Button("重新加载") { revision += 1 }.buttonStyle(.glassProminent)
                     }
                 } else if let image, displayedPage == page {
                     Image(platformImage: image).resizable().scaledToFit()

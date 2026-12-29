@@ -1,8 +1,10 @@
 import CoreGraphics
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct OPDSView: View {
     @Bindable var session: OPDSWindowSession
+    var workspace: OPDSWorkspace? = nil
     let onShowLocalShelf: () -> Void
 
     private let columns = ShioriMacPosterGrid.columns
@@ -15,8 +17,15 @@ struct OPDSView: View {
     @State private var dissolving: LocalComicShelfIndex.Group?
     @State private var removingServer: OPDSSavedServer?
     @State private var showsIngestSheet = false
+    @State private var stagedIngestURLs: [URL] = []
+    @State private var isIngestDropTargeted = false
     @State private var showsLibraryUpdates = false
     @State private var librarySearchQuery = ""
+    @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
+    @State private var selectedCategoryFilter = ""
+    @State private var selectedFormatFilter: OPDSAcquisition.Format?
+    @State private var editingCategorySeriesID: String?
+    @State private var editingCategoryDraft = ""
 
     private var activeLibraryQuery: String? {
         guard session.canSearchLibrary, let url = session.route.last?.url else { return nil }
@@ -61,6 +70,9 @@ struct OPDSView: View {
                     ))
                     .task(id: page.id) {
                         if !Task.isCancelled { session.classifyExistingDownloads(in: shelf) }
+                        if client.library != nil, let cats = try? await client.fetchCategories(), !Task.isCancelled {
+                            serverCategories = cats
+                        }
                     }
                     .onChange(of: page.id, initial: true) { _, _ in
                         librarySearchQuery = activeLibraryQuery ?? ""
@@ -111,13 +123,14 @@ struct OPDSView: View {
                 if session.client?.library != nil {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
+                            stagedIngestURLs = []
                             showsIngestSheet = true
                         } label: {
-                            Label("入库 CBZ…", systemImage: "doc.badge.plus")
+                            Label("入库…", systemImage: "doc.badge.plus")
                                 .labelStyle(.titleAndIcon)
                         }
                         .disabled(session.isWorking)
-                        .help("检查本地 CBZ 并通过 Shiori Server 核验发布（⇧⌘I）")
+                        .help("批量或单卷预检 CBZ / EPUB 并通过 Shiori Server 核验发布（⇧⌘I）")
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -152,14 +165,78 @@ struct OPDSView: View {
         } message: { server in
             Text("「\(server.name)」和保存的凭据会被移除，已下载漫画和阅读进度不变。")
         }
-        .sheet(isPresented: $showsIngestSheet) {
+        .sheet(isPresented: $showsIngestSheet, onDismiss: { stagedIngestURLs = [] }) {
             if let client = session.client, let library = client.library, let store = ShioriIngestStore(library: library) {
-                ShioriIngestSheet(session: session, client: client, store: store)
+                ShioriIngestSheet(session: session, client: client, store: store, initialURLs: stagedIngestURLs)
             }
         }
         .sheet(isPresented: $showsLibraryUpdates) {
             if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
                 ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+            }
+        }
+        .alert("设置系列分类", isPresented: Binding(
+            get: { editingCategorySeriesID != nil },
+            set: { if !$0 { editingCategorySeriesID = nil } }
+        )) {
+            TextField("分类名称（留空则清除分类）", text: $editingCategoryDraft)
+            Button("保存") {
+                if let sid = editingCategorySeriesID, let client = session.client {
+                    let targetCategory = editingCategoryDraft
+                    editingCategorySeriesID = nil
+                    Task { @MainActor in
+                        do {
+                            try await client.updateSeriesCategory(seriesID: sid, category: targetCategory)
+                            if let cats = try? await client.fetchCategories() { serverCategories = cats }
+                            session.refresh()
+                        } catch {
+                            // Surface any permission/network error safely on next refresh or alert.
+                        }
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { editingCategorySeriesID = nil }
+        } message: {
+            Text("分类保存在 Shiori Server 数据库中，不会修改网盘文件路径，也不会影响旧 OPDS 客户端。")
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isIngestDropTargeted) { providers in
+            guard session.client?.library != nil, !providers.isEmpty else { return false }
+            Task { @MainActor in
+                var urls: [URL] = []
+                for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                    if let url = await loadDroppedURL(provider) { urls.append(url) }
+                }
+                guard !urls.isEmpty else { return }
+                stagedIngestURLs = urls
+                showsIngestSheet = true
+            }
+            return true
+        }
+        .overlay {
+            if isIngestDropTargeted, session.client?.library != nil {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: workspace?.pendingIngestRevision, initial: true) { _, _ in
+            guard session.client?.library != nil, let incoming = workspace?.consumePendingIngestURLs(), !incoming.isEmpty else { return }
+            stagedIngestURLs = incoming
+            showsIngestSheet = true
+        }
+    }
+
+    private func loadDroppedURL(_ provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
             }
         }
     }
@@ -267,9 +344,10 @@ struct OPDSView: View {
 
     private func isVolumeDetail(_ page: OPDSWindowSession.Page) -> Bool {
         guard !page.isCatalogueRoot, let directory = page.directory else { return false }
+        if page.feed.seriesID != nil { return true }
         return shelf.index.group(forDirectory: directory.key) != nil || session.route.contains { related in
             !related.isCatalogueRoot && related.directory?.key == directory.key
-                && related.feed.entries.contains { $0.archive != nil }
+                && related.feed.entries.contains { !$0.acquisitions.isEmpty }
         }
     }
 
@@ -281,12 +359,86 @@ struct OPDSView: View {
                 .padding(.top, 14)
                 .padding(.bottom, 10)
 
+            if session.canSearchLibrary {
+                shioriServerFilterBar
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            }
+
             if let directory = page.directory, isVolumeDetail(page) {
-                volumes(feed, in: directory, client: client, inferred: session.recognizedSeries != nil)
+                volumes(feed, in: directory, client: client, inferred: session.recognizedSeries != nil || feed.seriesID != nil)
             } else {
                 catalogueGrid(feed, client: client)
             }
         }
+    }
+
+    private var shioriServerFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        applyServerFilter(category: selectedCategoryFilter, format: nil)
+                    } label: {
+                        Text("全部媒体")
+                            .shioriMacGlassPill(selectedFormatFilter == nil ? .prominent : .regular)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.isWorking)
+
+                    Button {
+                        applyServerFilter(category: selectedCategoryFilter, format: .cbz)
+                    } label: {
+                        Text("漫画 CBZ")
+                            .shioriMacGlassPill(selectedFormatFilter == .cbz ? .prominent : .regular)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.isWorking)
+
+                    Button {
+                        applyServerFilter(category: selectedCategoryFilter, format: .epub)
+                    } label: {
+                        Text("轻小说 EPUB")
+                            .shioriMacGlassPill(selectedFormatFilter == .epub ? .prominent : .regular)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.isWorking)
+
+                    if !serverCategories.isEmpty || !selectedCategoryFilter.isEmpty {
+                        Divider().frame(height: 18)
+                        Button {
+                            applyServerFilter(category: "", format: selectedFormatFilter)
+                        } label: {
+                            Text("全部分类")
+                                .shioriMacGlassPill(selectedCategoryFilter.isEmpty ? .tinted : .regular)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.isWorking)
+
+                        ForEach(serverCategories) { cat in
+                            Button {
+                                applyServerFilter(category: cat.name, format: selectedFormatFilter)
+                            } label: {
+                                Text("\(cat.name) (\(cat.series))")
+                                    .shioriMacGlassPill(selectedCategoryFilter == cat.name ? .prominent : .regular)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(session.isWorking)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyServerFilter(category: String, format: OPDSAcquisition.Format?) {
+        selectedCategoryFilter = category
+        selectedFormatFilter = format
+        session.searchLibrary(
+            librarySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines),
+            category: category.isEmpty ? nil : category,
+            format: format
+        )
     }
 
     private func submitLibrarySearch() {
@@ -295,13 +447,21 @@ struct OPDSView: View {
             clearLibrarySearch()
             return
         }
-        session.searchLibrary(trimmed)
+        session.searchLibrary(
+            trimmed,
+            category: selectedCategoryFilter.isEmpty ? nil : selectedCategoryFilter,
+            format: selectedFormatFilter
+        )
     }
 
     private func clearLibrarySearch() {
         guard activeLibraryQuery != nil else { return }
         librarySearchQuery = ""
-        session.searchLibrary("")
+        session.searchLibrary(
+            "",
+            category: selectedCategoryFilter.isEmpty ? nil : selectedCategoryFilter,
+            format: selectedFormatFilter
+        )
     }
 
     private func opdsBreadcrumbBar(feed: OPDSCatalogue, total: Int) -> some View {
@@ -442,7 +602,7 @@ struct OPDSView: View {
     private func volumes(_ feed: OPDSCatalogue, in directory: OPDSDirectoryIdentity, client: OPDSClient, inferred: Bool) -> some View {
         let rows = feed.entries.enumerated().map { index, entry in
             VolumeRow(id: index, entry: entry,
-                      number: entry.archive == nil ? nil : LocalComicVolumeTitle.number(in: entry.title, work: directory.title))
+                      number: entry.acquisitions.isEmpty ? nil : LocalComicVolumeTitle.number(in: entry.title, work: directory.title))
         }
         let numbered = rows.filter { $0.number != nil }.sorted { lhs, rhs in
             let first = lhs.number ?? 0
@@ -452,7 +612,37 @@ struct OPDSView: View {
         let others = rows.filter { $0.number == nil }
         let primary = inferred ? numbered : numbered + others
         let secondary = inferred ? others : []
-        let header = volumeHeader(in: directory, client: client)
+        let gapAnalysis: ShioriMissingVolumes.Analysis = !feed.missingVolumes.isEmpty
+            ? .init(missing: feed.missingVolumes, hasUnnumbered: feed.hasUnnumberedVolumes)
+            : ShioriMissingVolumes.analyze(volumeNumbers: rows.map(\.number))
+        let header = VStack(alignment: .leading, spacing: 10) {
+            volumeHeader(in: directory, client: client)
+            if feed.seriesID != nil || !gapAnalysis.isEmpty || feed.seriesCategory != nil {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if let cat = feed.seriesCategory, !cat.isEmpty {
+                            Text("分类：\(cat)")
+                                .shioriMacGlassPill(.tinted)
+                        }
+                        if let sid = feed.seriesID, client.library != nil {
+                            Button {
+                                editingCategoryDraft = feed.seriesCategory ?? ""
+                                editingCategorySeriesID = sid
+                            } label: {
+                                Label(feed.seriesCategory == nil ? "设置分类…" : "修改分类…", systemImage: "tag")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(session.isWorking)
+                        }
+                        if let missingSummary = gapAnalysis.summaryText {
+                            Label(missingSummary, systemImage: "exclamationmark.triangle")
+                                .shioriMacGlassPill(.tinted)
+                        }
+                    }
+                }
+            }
+        }
         if volumeLayout == .cards {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -502,7 +692,7 @@ struct OPDSView: View {
 
     private func volumeHeader(in directory: OPDSDirectoryIdentity, client: OPDSClient) -> some View {
         let books = session.route.filter { !$0.isCatalogueRoot && $0.directory?.key == directory.key }
-            .flatMap { $0.feed.entries }.filter { $0.archive != nil }
+            .flatMap { $0.feed.entries }.filter { !$0.acquisitions.isEmpty }
         let numbered = books.compactMap { book in
             LocalComicVolumeTitle.number(in: book.title, work: directory.title).map { (book, $0) }
         }
@@ -755,9 +945,19 @@ private struct OPDSPosterTile: View {
         let badgeText = isDirectory ? (folder?.stackLabel ?? "目录") : nil
         let isStack = backBooks > 0
         let tagText: String = if isDirectory {
-            isStack ? "多册合集" : "目录"
-        } else if let format = entry.acquisitions.first?.format.label {
-            format
+            if let category = entry.category {
+                entry.mediaFormat == .epub ? "小说 · \(category)" : category
+            } else if entry.mediaFormat == .epub {
+                "轻小说系列"
+            } else {
+                isStack ? "多册合集" : "目录"
+            }
+        } else if let format = entry.acquisitions.first?.format {
+            if format == .epub, let chars = entry.characters {
+                "EPUB · \((chars / 1000).formatted())k字"
+            } else {
+                format.label
+            }
         } else {
             "书目"
         }
@@ -798,8 +998,12 @@ private struct OPDSPosterTile: View {
                     .clipShape(shape)
             },
             topTrailingBadges: {
-                if isDownloaded || badgeText != nil {
+                let missingBadge = ShioriMissingVolumes.Analysis(missing: entry.missingVolumes, hasUnnumbered: false).compactBadgeText
+                if isDownloaded || badgeText != nil || missingBadge != nil {
                     HStack(spacing: 5) {
+                        if let missingBadge {
+                            ShioriMacCornerBadge(text: missingBadge, style: .crimson)
+                        }
                         if isDownloaded {
                             ShioriMacCornerBadge(text: "已入库", style: .crimson)
                         }

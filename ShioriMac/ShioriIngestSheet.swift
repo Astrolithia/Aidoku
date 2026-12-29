@@ -3,202 +3,492 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ShioriIngestSheet: View {
+    struct QueueItem: Identifiable {
+        let inspection: ShioriCBZInspection
+        var draft: ShioriIngest.BatchDraft
+        var job: ShioriIngest.Job?
+        var awaitingRemoteObject = false
+        var itemError: String?
+
+        var id: UUID { draft.id }
+    }
+
     let session: OPDSWindowSession
     let client: OPDSClient
     let store: ShioriIngestStore
+    var initialURLs: [URL] = []
+
     @Environment(\.dismiss) private var dismiss
 
-    @State private var inspection: ShioriCBZInspection?
-    @State private var seriesTitle = ""
-    @State private var title = ""
-    @State private var writer = ""
-    @State private var volume = ""
-    @State private var seriesPosition = 1
-    @State private var bookPosition = 1
-    @State private var backend = ShioriIngest.defaultBackend
-    @State private var relativePath = ""
+    @State private var queue: [QueueItem] = []
+    @State private var selectedID: UUID?
+    @State private var batchSeriesTitle = ""
+    @State private var batchWriter = ""
+    @State private var batchCategory = ""
+    @State private var batchBackend = ShioriIngest.defaultBackend
+
     @State private var isWorking = false
+    @State private var workerTask: Task<Void, Never>?
     @State private var statusMessage: String?
     @State private var noticeMessage: String?
     @State private var errorMessage: String?
-    @State private var activeJob: ShioriIngest.Job?
+    @State private var isDropTargeted = false
     @State private var records: [ShioriIngestRecord] = []
     @State private var publishedAny = false
+    @State private var didConsumeInitialURLs = false
+
+    private var conflicts: [ShioriIngest.BatchConflict] {
+        ShioriIngest.BatchPlan.detectConflicts(in: queue.map(\.draft))
+    }
+
+    private var convertedItemsCount: Int {
+        queue.filter { $0.inspection.kind.stagedCBZURL != nil }.count
+    }
+
+    private var pendingJobCountInQueue: Int {
+        queue.filter { $0.job?.status == .pending }.count
+    }
+
+    private var unregisteredCountInQueue: Int {
+        queue.filter { $0.job == nil }.count
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                sourceSection
-                if let inspection {
-                    metadataSection(inspection)
-                    registerSection(inspection)
-                }
-                if let activeJob {
-                    activeJobSection(activeJob)
-                }
-                if !records.isEmpty {
-                    persistedJobsSection
-                }
+            HSplitView {
+                queueSidebar
+                    .frame(minWidth: 270, idealWidth: 300, maxWidth: 360)
+                detailInspector
+                    .frame(minWidth: 460, maxWidth: .infinity)
             }
-            .formStyle(.grouped)
-            .navigationTitle("单卷 CBZ 入库")
+            .navigationTitle(queue.count > 1 ? "批量入库队列（\(queue.count) 册）" : "漫画与轻小说入库")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") {
+                        workerTask?.cancel()
                         if publishedAny { session.refresh() }
                         dismiss()
                     }
-                    .disabled(isWorking)
+                    .buttonStyle(.glass)
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button("选择文件或文件夹…", systemImage: "folder.badge.plus", action: pickArchives)
+                        .buttonStyle(.glass)
+                        .disabled(isWorking)
+
+                    if convertedItemsCount > 0 {
+                        Button("导出转换后的 CBZ（\(convertedItemsCount)）…", systemImage: "square.and.arrow.up", action: exportConvertedArchives)
+                            .buttonStyle(.glass)
+                            .disabled(isWorking)
+                    }
+
+                    if !queue.isEmpty {
+                        Button("全部登记（\(max(1, unregisteredCountInQueue))）", systemImage: "tray.and.arrow.down") {
+                            startTask { await registerAll() }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .disabled(isWorking || !conflicts.isEmpty)
+                    }
+
+                    if pendingJobCountInQueue > 0 || records.contains(where: { $0.status == .pending }) {
+                        Button("全部核验并发布", systemImage: "checkmark.seal") {
+                            startTask { await completeAllPending() }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .disabled(isWorking)
+                    }
                 }
             }
         }
-        .frame(minWidth: 560, idealWidth: 620, minHeight: 520, idealHeight: 620)
+        .frame(minWidth: 820, idealWidth: 920, minHeight: 580, idealHeight: 680)
         .interactiveDismissDisabled(isWorking)
-        .onAppear { records = store.records }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onAppear {
+            records = store.records
+            if !didConsumeInitialURLs, !initialURLs.isEmpty {
+                didConsumeInitialURLs = true
+                startTask { await inspectURLs(initialURLs, append: false) }
+            }
+        }
+        .onDisappear {
+            workerTask?.cancel()
+        }
     }
 
-    private var sourceSection: some View {
+    private var queueSidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("待入库队列", systemImage: "books.vertical")
+                        .font(.callout.weight(.semibold))
+                    Spacer()
+                    if !queue.isEmpty {
+                        Button("清空") {
+                            queue.removeAll()
+                            selectedID = nil
+                            noticeMessage = nil
+                            errorMessage = nil
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .disabled(isWorking)
+                    }
+                }
+
+                Text("支持拖入多卷 CBZ、图片型 EPUB（自动无损转 CBZ）、轻小说 EPUB 或整个系列文件夹。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("添加文件…", systemImage: "plus", action: pickArchives)
+                            .buttonStyle(.glass)
+                            .font(.callout)
+                            .disabled(isWorking)
+
+                        Button("Finder 快速操作…", systemImage: "bolt.horizontal") {
+                            installQuickAction()
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .disabled(isWorking)
+                    }
+                }
+            }
+            .padding(14)
+
+            Divider()
+
+            if queue.isEmpty {
+                ContentUnavailableView {
+                    Label("拖入文件或系列文件夹", systemImage: "arrow.down.doc")
+                } description: {
+                    Text("只读预检页序、提取封面并计算 SHA-256，绝不修改本地原件。")
+                } actions: {
+                    Button("选择本地 CBZ / EPUB 或文件夹…", action: pickArchives)
+                        .buttonStyle(.glassProminent)
+                        .font(.callout)
+                        .disabled(isWorking)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(selection: $selectedID) {
+                    ForEach(queue) { item in
+                        queueRow(item)
+                            .tag(item.id)
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+    }
+
+    private func queueRow(_ item: QueueItem) -> some View {
+        HStack(spacing: 10) {
+            if let image = NSImage(data: item.inspection.coverJPEG) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 36, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.draft.title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.inspection.kind.badgeTitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    if !item.draft.volume.isEmpty {
+                        Text("· 卷\(item.draft.volume)")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("· 无卷号")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let job = item.job {
+                    Text(item.awaitingRemoteObject ? "待远端文件可见" : statusLabel(job.status))
+                        .font(.callout)
+                        .foregroundStyle(statusColor(job.status))
+                } else if let err = item.itemError {
+                    Text(err)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.vertical, 3)
+        .contextMenu {
+            Button("从队列移除", role: .destructive) {
+                removeQueueItem(item.id)
+            }
+            .disabled(isWorking)
+        }
+    }
+
+    private var detailInspector: some View {
+        Form {
+            statusBannerSection
+
+            if queue.count > 1 {
+                batchOverrideSection
+            }
+
+            if !conflicts.isEmpty {
+                conflictSection
+            }
+
+            if let index = selectedQueueIndex {
+                selectedItemSection(index: index)
+            }
+
+            if !records.isEmpty {
+                persistedJobsSection
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var statusBannerSection: some View {
+        if isWorking || statusMessage != nil || noticeMessage != nil || errorMessage != nil {
+            Section {
+                if let statusMessage {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(statusMessage)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if isWorking {
+                            Button("取消") {
+                                workerTask?.cancel()
+                            }
+                            .buttonStyle(.glass)
+                            .font(.callout)
+                        }
+                    }
+                }
+                if let noticeMessage {
+                    Label(noticeMessage, systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private var batchOverrideSection: some View {
         Section {
+            TextField("统一系列名称", text: $batchSeriesTitle)
+            TextField("统一作者（可选）", text: $batchWriter)
+            TextField("系列分类（可选，如 奇幻 / 科幻 / 轻小说）", text: $batchCategory)
+            TextField("统一存储后端", text: $batchBackend)
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button("应用到全部队列（\(queue.count) 册）") {
+                        applyBatchOverrides()
+                    }
+                    .buttonStyle(.glassProminent)
+                    .font(.callout)
+                    .disabled(isWorking)
+
+                    if convertedItemsCount > 0 {
+                        Button("导出全部转换后的 CBZ…", action: exportConvertedArchives)
+                            .buttonStyle(.glass)
+                            .font(.callout)
+                            .disabled(isWorking)
+                    }
+                }
+            }
+        } header: {
+            Text("批量系列设置")
+        } footer: {
+            Text("批量应用会同步重算规范相对路径，但严格保留缺失卷号为空（绝不自动补写卷号）。")
+        }
+    }
+
+    private var conflictSection: some View {
+        Section("检测到批内路径或卷号冲突（解决后才允许批量登记）") {
+            ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
+                Label(conflict.message, systemImage: "exclamationmark.octagon.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var selectedQueueIndex: Int? {
+        if let selectedID, let idx = queue.firstIndex(where: { $0.id == selectedID }) {
+            return idx
+        }
+        return queue.indices.first
+    }
+
+    @ViewBuilder
+    private func selectedItemSection(index: Int) -> some View {
+        let item = queue[index]
+        Section("1. 当前选中卷预检摘要") {
             HStack(spacing: 14) {
-                if let inspection, let image = NSImage(data: inspection.coverJPEG) {
+                if let image = NSImage(data: item.inspection.coverJPEG) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 64, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator, lineWidth: 0.5))
-                } else {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(.quaternary)
-                        .frame(width: 64, height: 96)
-                        .overlay(Image(systemName: "doc.zipper").font(.title2).foregroundStyle(.secondary))
+                        .frame(width: 68, height: 100)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.separator, lineWidth: 0.5))
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    if let inspection {
-                        Text(inspection.filename).font(.headline).lineLimit(2)
-                        Text("\(inspection.pages) 页 · \(ByteCountFormatter.string(fromByteCount: inspection.fileSize, countStyle: .file)) · SHA-256 \(inspection.sha256.prefix(12))…")
-                            .font(.caption)
+                    Text(item.inspection.filename)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(2)
+                    let metricText = item.inspection.format == .epub
+                        ? "轻小说 EPUB · \(item.inspection.characters.formatted()) 字 · \(ByteCountFormatter.string(fromByteCount: item.inspection.fileSize, countStyle: .file))"
+                        : "\(item.inspection.pages) 页 · \(ByteCountFormatter.string(fromByteCount: item.inspection.fileSize, countStyle: .file)) · SHA-256 \(item.inspection.sha256.prefix(12))…"
+                    Text(metricText)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+
+                    switch item.inspection.kind {
+                    case .cbz:
+                        Text(item.inspection.hasComicInfo ? "已读取 ComicInfo.xml 元数据" : "未包含 ComicInfo.xml，已按文件名推断")
+                            .font(.callout)
                             .foregroundStyle(.secondary)
-                        Text(inspection.hasComicInfo ? "已读取 ComicInfo.xml 元数据" : "未包含 ComicInfo.xml，已按文件名推断元数据")
-                            .font(.caption)
+                    case .convertedImageEPUB(let originalName, let stagedURL):
+                        Text("已从图片型 EPUB「\(originalName)」无损提取原图生成标准 CBZ（原文件未改动）")
+                            .font(.callout)
                             .foregroundStyle(.secondary)
-                    } else {
-                        Text("选择本地 CBZ 漫画进行预检与入库登记")
-                            .font(.headline)
-                        Text("只读检查页序、提取 JPEG 封面并计算 SHA-256，不会修改或删除本地原件。")
-                            .font(.caption)
+                        Button("导出此转换后的 CBZ…") {
+                            exportSingleStagedCBZ(stagedURL: stagedURL, filename: item.inspection.filename)
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .disabled(isWorking)
+                    case .novelEPUB:
+                        Text("识别为文字型轻小说 EPUB，作为独立媒体类型直接入库，不转换为 CBZ")
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    Button(inspection == nil ? "选择 CBZ 文件…" : "重新选择 CBZ…", action: pickCBZ)
-                        .disabled(isWorking)
                 }
             }
-            if let statusMessage {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(statusMessage).foregroundStyle(.secondary)
-                }
-            }
-            if let noticeMessage {
-                Label(noticeMessage, systemImage: "info.circle")
-                    .foregroundStyle(.secondary)
-            }
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
-            }
-        } header: {
-            Text("1. 本地整理与预检")
         }
-    }
 
-    private func metadataSection(_ inspection: ShioriCBZInspection) -> some View {
         Section {
-            TextField("系列名称", text: $seriesTitle)
-            TextField("单卷标题", text: $title)
-            TextField("作者（可选）", text: $writer)
-            TextField("卷号（缺失请留空）", text: $volume)
-            if inspection.missingVolume && volume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Label("未识别到卷号，已保留为空；如需指定卷号请手动填写。", systemImage: "info.circle")
-                    .font(.caption)
+            TextField("系列名称", text: $queue[index].draft.seriesTitle)
+            TextField("系列分类（可选）", text: $queue[index].draft.seriesCategory)
+            TextField("单卷标题", text: $queue[index].draft.title)
+            TextField("作者（可选）", text: $queue[index].draft.writer)
+            TextField("卷号（缺失请留空）", text: $queue[index].draft.volume)
+            if item.inspection.missingVolume && queue[index].draft.volume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Label("未识别到卷号，已按规范保留为空；如需指定卷号请手动填写。", systemImage: "info.circle")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            Stepper("系列排序：\(seriesPosition)", value: $seriesPosition, in: 1...99999)
-            Stepper("卷内排序：\(bookPosition)", value: $bookPosition, in: 1...99999)
-            TextField("存储后端", text: $backend)
-            HStack {
-                TextField("目标相对路径", text: $relativePath)
-                    .font(.system(.body, design: .monospaced))
-                Button("按规范生成") {
-                    relativePath = ShioriIngest.suggestedRelativePath(
-                        seriesTitle: seriesTitle,
-                        volume: volume,
-                        originalFilename: inspection.filename
-                    )
+            Stepper("系列排序：\(queue[index].draft.seriesPosition)", value: $queue[index].draft.seriesPosition, in: 1...99999)
+            Stepper("卷内排序：\(queue[index].draft.bookPosition)", value: $queue[index].draft.bookPosition, in: 1...99999)
+            TextField("存储后端", text: $queue[index].draft.backend)
+            HStack(spacing: 8) {
+                TextField("目标相对路径", text: $queue[index].draft.relativePath)
+                    .font(.system(.callout, design: .monospaced))
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("按规范生成") {
+                            let d = queue[index].draft
+                            queue[index].draft.relativePath = ShioriIngest.suggestedRelativePath(
+                                seriesTitle: d.seriesTitle,
+                                volume: d.volume,
+                                originalFilename: d.originalFilename,
+                                format: d.format
+                            )
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .disabled(isWorking)
+
+                        Button("仅文件名") {
+                            queue[index].draft.relativePath = item.inspection.filename
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .disabled(isWorking)
+                    }
                 }
-                .disabled(isWorking)
-                Button("仅文件名") {
-                    relativePath = inspection.filename
-                }
-                .disabled(isWorking)
-                .help("文件直接位于存储根目录下时使用")
             }
         } header: {
             Text("2. 书目信息与远端对象路径")
         } footer: {
-            Text("请将该 CBZ 上传到网盘/存储根下与「目标相对路径」完全一致的位置（例如通过 115 桌面端上传），再点击下方核验并发布。")
+            Text("请将对应文件上传到网盘/存储根下与「目标相对路径」一致的位置（若为图片 EPUB 转 CBZ，请上传导出的 CBZ 文件），再执行核验并发布。")
         }
-    }
 
-    private func registerSection(_ inspection: ShioriCBZInspection) -> some View {
-        Section {
-            HStack {
-                Button("登记入库任务") {
-                    Task { await register(inspection) }
+        Section("3. 单卷操作与状态") {
+            if let job = item.job {
+                LabeledContent("任务 ID", value: job.id)
+                LabeledContent("状态", value: item.awaitingRemoteObject ? "待核验（远端暂未可见）" : statusLabel(job.status))
+                if let bookID = job.book_id, !bookID.isEmpty {
+                    LabeledContent("已发布书籍 ID", value: bookID)
                 }
-                .buttonStyle(.glassProminent)
-                .disabled(isWorking)
-
-                if let activeJob, activeJob.status == .pending {
-                    Button("核验并发布") {
-                        Task { await complete(jobID: activeJob.id) }
-                    }
-                    .disabled(isWorking)
+                if let code = job.error_code, !code.isEmpty {
+                    LabeledContent("错误码", value: code)
                 }
             }
-        } footer: {
-            Text("使用按文件内容与路径生成的幂等键登记：重复点击不会创建第二本书；上传完成不等于发布完成，服务端核验大小与 SHA-256 后才会发布。")
-        }
-    }
-
-    private func activeJobSection(_ job: ShioriIngest.Job) -> some View {
-        Section("3. 当前任务状态") {
-            LabeledContent("任务 ID", value: job.id)
-            LabeledContent("状态", value: statusLabel(job.status))
-            if let bookID = job.book_id, !bookID.isEmpty {
-                LabeledContent("已发布书籍 ID", value: bookID)
+            if let err = item.itemError {
+                Label(err, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.red)
             }
-            if let code = job.error_code, !code.isEmpty {
-                LabeledContent("错误码", value: code)
-            }
-            HStack {
-                if job.status == .pending {
-                    Button("核验并发布") {
-                        Task { await complete(jobID: job.id) }
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button("登记此卷任务") {
+                        let targetID = item.id
+                        startTask { await registerSingle(id: targetID) }
                     }
                     .buttonStyle(.glassProminent)
+                    .font(.callout)
                     .disabled(isWorking)
-                }
-                Button("查询服务端状态") {
-                    Task { await refreshJob(jobID: job.id) }
-                }
-                .disabled(isWorking)
-                if job.status == .published {
-                    Button("刷新书库") {
-                        session.refresh()
-                        dismiss()
+
+                    if let job = item.job, job.status == .pending {
+                        Button("核验并发布此卷") {
+                            startTask { await completeSingle(jobID: job.id) }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .font(.callout)
+                        .disabled(isWorking)
                     }
-                    .buttonStyle(.glassProminent)
+
+                    if let job = item.job {
+                        Button("查询服务端状态") {
+                            startTask { await refreshJob(jobID: job.id) }
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .disabled(isWorking)
+                    }
+
+                    Button("移出队列", role: .destructive) {
+                        removeQueueItem(item.id)
+                    }
+                    .buttonStyle(.glass)
+                    .font(.callout)
                     .disabled(isWorking)
                 }
             }
@@ -206,124 +496,377 @@ struct ShioriIngestSheet: View {
     }
 
     private var persistedJobsSection: some View {
-        Section("已保存的任务（断网或重启后可恢复核验）") {
+        Section("已保存的任务记录（断网或重启后可恢复核验）") {
             ForEach(records) { record in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(record.title).font(.headline).lineLimit(1)
+                        Text(record.title)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                        if let format = record.format, format == .epub {
+                            Text("EPUB")
+                                .shioriMacGlassPill(.regular)
+                        }
+                        if let category = record.category, !category.isEmpty {
+                            Text(category)
+                                .shioriMacGlassPill(.regular)
+                        }
                         Spacer()
                         Text(statusLabel(record.status))
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(statusColor(record.status))
                     }
                     Text(record.relativePath)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(.system(.callout, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    HStack(spacing: 10) {
-                        if record.status == .pending {
-                            Button("核验并发布") {
-                                Task { await complete(jobID: record.id) }
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if record.status == .pending {
+                                Button("核验并发布") {
+                                    startTask { await completeSingle(jobID: record.id) }
+                                }
+                                .buttonStyle(.glassProminent)
+                                .font(.callout)
+                                .disabled(isWorking)
                             }
+                            Button("查询状态") {
+                                startTask { await refreshJob(jobID: record.id) }
+                            }
+                            .buttonStyle(.glass)
+                            .font(.callout)
+                            .disabled(isWorking)
+                            Spacer()
+                            Button("移除记录", role: .destructive) {
+                                store.remove(id: record.id)
+                                records = store.records
+                            }
+                            .buttonStyle(.glass)
+                            .font(.callout)
                             .disabled(isWorking)
                         }
-                        Button("查询状态") {
-                            Task { await refreshJob(jobID: record.id) }
-                        }
-                        .disabled(isWorking)
-                        Spacer()
-                        Button("移除记录", role: .destructive) {
-                            store.remove(id: record.id)
-                            records = store.records
-                        }
-                        .disabled(isWorking)
                     }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 4)
             }
         }
     }
 
-    private func pickCBZ() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        let cbzType = UTType(filenameExtension: "cbz") ?? .zip
-        panel.allowedContentTypes = [cbzType, .zip]
-        panel.message = "选择一本本地 CBZ 漫画（只读检查，不会修改原文件）"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await inspect(url: url) }
+    private func startTask(_ operation: @escaping @MainActor () async -> Void) {
+        workerTask?.cancel()
+        workerTask = Task { @MainActor in
+            await operation()
+        }
     }
 
-    private func inspect(url: URL) async {
+    private func pickArchives() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        let cbzType = UTType(filenameExtension: "cbz") ?? .zip
+        panel.allowedContentTypes = [cbzType, .zip, .epub, .folder]
+        panel.message = "选择一卷或多卷 CBZ / EPUB，或直接选择整个系列文件夹（只读预检，不修改原件）"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let urls = panel.urls
+        startTask { await inspectURLs(urls, append: !queue.isEmpty) }
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !isWorking, !providers.isEmpty else { return false }
+        startTask {
+            var dropped: [URL] = []
+            for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                if let url = await loadDroppedFileURL(from: provider) {
+                    dropped.append(url)
+                }
+            }
+            if !dropped.isEmpty {
+                await inspectURLs(dropped, append: !queue.isEmpty)
+            }
+        }
+        return true
+    }
+
+    private func loadDroppedFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private func inspectURLs(_ urls: [URL], append: Bool) async {
         isWorking = true
-        statusMessage = "正在检查 CBZ 页序、提取封面并计算 SHA-256…"
+        statusMessage = "正在扫描并预检归档文件…"
         noticeMessage = nil
         errorMessage = nil
-        activeJob = nil
         defer {
             isWorking = false
             statusMessage = nil
         }
         do {
-            let result = try await ShioriCBZInspection.inspect(url: url)
-            inspection = result
-            seriesTitle = result.seriesTitle
-            title = result.title
-            writer = result.writer
-            volume = result.volume
-            bookPosition = result.suggestedPosition
-            relativePath = result.suggestedRelativePath
-            noticeMessage = "本地 CBZ 完整可读，请确认信息后登记任务。"
+            let candidates = try await ShioriCBZInspection.discoverCandidateFiles(in: urls)
+            var addedItems: [QueueItem] = []
+            var failures: [String] = []
+            let existingPaths = Set(append ? queue.map { $0.inspection.sourceURL.standardizedFileURL.path } : [])
+
+            for (idx, candidate) in candidates.enumerated() {
+                try Task.checkCancellation()
+                if existingPaths.contains(candidate.standardizedFileURL.path) { continue }
+                statusMessage = "正在预检（\(idx + 1)/\(candidates.count)）：\(candidate.lastPathComponent)…"
+                do {
+                    let result = try await ShioriCBZInspection.inspect(url: candidate)
+                    let draft = ShioriIngest.BatchDraft(
+                        originalFilename: result.filename,
+                        format: result.format,
+                        sha256: result.sha256,
+                        seriesTitle: result.seriesTitle,
+                        seriesCategory: batchCategory,
+                        seriesPosition: 1,
+                        title: result.title,
+                        writer: result.writer,
+                        volume: result.volume,
+                        bookPosition: result.suggestedPosition,
+                        backend: batchBackend,
+                        relativePath: result.suggestedRelativePath
+                    )
+                    addedItems.append(QueueItem(inspection: result, draft: draft))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    failures.append("\(candidate.lastPathComponent)：\(error.localizedDescription)")
+                }
+            }
+
+            if !append {
+                queue = addedItems
+            } else {
+                queue.append(contentsOf: addedItems)
+            }
+            if selectedID == nil || !queue.contains(where: { $0.id == selectedID }) {
+                selectedID = queue.first?.id
+            }
+            if let first = queue.first {
+                if batchSeriesTitle.isEmpty { batchSeriesTitle = first.draft.seriesTitle }
+                if batchWriter.isEmpty { batchWriter = first.draft.writer }
+            }
+            let converted = addedItems.filter { $0.inspection.kind.stagedCBZURL != nil }.count
+            if !addedItems.isEmpty {
+                var summary = "已加入 \(addedItems.count) 册待入库文件。"
+                if converted > 0 {
+                    summary += "其中 \(converted) 册图片型 EPUB 已无损生成标准 CBZ，请点击「导出转换后的 CBZ」以便上传到网盘。"
+                }
+                noticeMessage = summary
+            }
+            if !failures.isEmpty {
+                errorMessage = failures.prefix(4).joined(separator: "\n")
+            }
+        } catch is CancellationError {
+            noticeMessage = "已取消文件预检。"
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func register(_ inspection: ShioriCBZInspection) async {
+    private func applyBatchOverrides() {
+        let drafts = ShioriIngest.BatchPlan.applyOverrides(
+            to: queue.map(\.draft),
+            seriesTitle: batchSeriesTitle,
+            writer: batchWriter,
+            category: batchCategory,
+            backend: batchBackend,
+            regeneratePaths: true
+        )
+        for idx in queue.indices where idx < drafts.count {
+            queue[idx].draft = drafts[idx]
+        }
+        noticeMessage = "已将批量设置同步到队列中的 \(queue.count) 册书籍。"
+    }
+
+    private func removeQueueItem(_ id: UUID) {
+        queue.removeAll { $0.id == id }
+        if selectedID == id {
+            selectedID = queue.first?.id
+        }
+    }
+
+    private func exportSingleStagedCBZ(stagedURL: URL, filename: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "导出到此文件夹"
+        panel.message = "选择导出目录（不会覆盖同名异内容文件）"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        startTask {
+            isWorking = true
+            statusMessage = "正在导出转换后的 CBZ…"
+            defer {
+                isWorking = false
+                statusMessage = nil
+            }
+            do {
+                let out = try await ShioriCBZInspection.exportStagedCBZ(from: stagedURL, preferredFilename: filename, to: folder)
+                noticeMessage = "已导出 CBZ 至：\(out.lastPathComponent)"
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportConvertedArchives() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "批量导出 CBZ"
+        panel.message = "选择导出目录以保存无损转换的 CBZ 文件（用于上传网盘）"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let targets = queue.compactMap { item -> (URL, String)? in
+            guard let staged = item.inspection.kind.stagedCBZURL else { return nil }
+            let targetName = (item.draft.relativePath as NSString).lastPathComponent
+            return (staged, targetName.isEmpty ? item.inspection.filename : targetName)
+        }
+        startTask {
+            isWorking = true
+            statusMessage = "正在批量导出 \(targets.count) 册 CBZ…"
+            errorMessage = nil
+            defer {
+                isWorking = false
+                statusMessage = nil
+            }
+            var exported = 0
+            var failures: [String] = []
+            for (staged, name) in targets {
+                do {
+                    try Task.checkCancellation()
+                    _ = try await ShioriCBZInspection.exportStagedCBZ(from: staged, preferredFilename: name, to: folder)
+                    exported += 1
+                } catch is CancellationError {
+                    break
+                } catch {
+                    failures.append(error.localizedDescription)
+                }
+            }
+            noticeMessage = "成功导出 \(exported) 册转换后的 CBZ。"
+            if !failures.isEmpty {
+                errorMessage = failures.prefix(3).joined(separator: "\n")
+            }
+        }
+    }
+
+    private func installQuickAction() {
+        do {
+            if let installed = try ShioriFinderQuickAction.installInteractively() {
+                noticeMessage = "已安装 Finder 快速操作：\(installed.lastPathComponent)。现在可在 Finder 右键文件或文件夹选择「快速操作 → 用 Shiori 预检入库」。"
+            }
+        } catch {
+            errorMessage = "安装 Finder 快速操作失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func registerSingle(id: UUID) async {
+        guard let idx = queue.firstIndex(where: { $0.id == id }) else { return }
         isWorking = true
-        statusMessage = "正在向服务端登记入库任务…"
+        statusMessage = "正在登记入库任务：\(queue[idx].draft.title)…"
         noticeMessage = nil
         errorMessage = nil
         defer {
             isWorking = false
             statusMessage = nil
         }
-        let cleanSeries = seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanWriter = writer.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanVolume = volume.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanBackend = backend.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanPath = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seriesCache: [String: String] = [:]
+        await registerQueueIndex(idx, seriesCache: &seriesCache)
+    }
 
-        let identity = ShioriIngest.seriesIdentity(for: cleanSeries)
-        let matchedSeriesID = await findExistingSeriesID(matching: cleanSeries)
+    private func registerAll() async {
+        guard conflicts.isEmpty else {
+            errorMessage = "请先解决批内路径或卷号冲突后再批量登记。"
+            return
+        }
+        isWorking = true
+        noticeMessage = nil
+        errorMessage = nil
+        defer {
+            isWorking = false
+            statusMessage = nil
+        }
+        var seriesCache: [String: String] = [:]
+        var registeredCount = 0
+        var failedCount = 0
+        for idx in queue.indices {
+            if Task.isCancelled { break }
+            if queue[idx].job?.status == .published { continue }
+            statusMessage = "正在批量登记（\(idx + 1)/\(queue.count)）：\(queue[idx].draft.title)…"
+            let ok = await registerQueueIndex(idx, seriesCache: &seriesCache)
+            if ok { registeredCount += 1 } else { failedCount += 1 }
+        }
+        noticeMessage = "批量登记完成：成功 \(registeredCount) 册" + (failedCount > 0 ? "，失败 \(failedCount) 册（已保留可单独重试）。" : "。请确认网盘文件就位后点击「全部核验并发布」。")
+    }
+
+    @discardableResult
+    private func registerQueueIndex(_ idx: Int, seriesCache: inout [String: String]) async -> Bool {
+        let item = queue[idx]
+        let draft = item.draft
+        let cleanSeries = draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCategory = draft.seriesCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanWriter = draft.writer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanVolume = draft.volume.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBackend = draft.backend.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPath = draft.relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let identity = ShioriIngest.seriesIdentity(for: cleanSeries, format: draft.format)
+        let cacheKey = "\(draft.format.rawValue):\(cleanSeries)"
+        let matchedSeriesID: String?
+        if let cached = seriesCache[cacheKey] {
+            matchedSeriesID = cached
+        } else if let found = await findExistingSeriesID(matching: cleanSeries) {
+            seriesCache[cacheKey] = found
+            matchedSeriesID = found
+        } else {
+            matchedSeriesID = nil
+        }
+
         let payload = ShioriIngest.Request(
             series_id: matchedSeriesID,
             series_legacy_id: identity.legacyID,
             series_feed: identity.feed,
             series_title: cleanSeries,
-            series_position: seriesPosition,
+            series_position: draft.seriesPosition,
+            series_category: cleanCategory.isEmpty ? nil : cleanCategory,
             book_legacy_id: nil,
             title: cleanTitle,
             writer: cleanWriter,
             volume: cleanVolume,
-            position: bookPosition,
-            source_mtime: inspection.sourceMTime,
+            position: draft.bookPosition,
+            source_mtime: item.inspection.sourceMTime,
             backend: cleanBackend,
             relative_path: cleanPath,
-            pages: inspection.pages,
-            expected_size: inspection.fileSize,
-            expected_digest: inspection.sha256,
-            cover_jpeg: inspection.coverJPEG
+            format: draft.format == .cbz ? nil : draft.format.rawValue,
+            pages: item.inspection.pages,
+            characters: item.inspection.characters > 0 ? item.inspection.characters : nil,
+            expected_size: item.inspection.fileSize,
+            expected_digest: item.inspection.sha256,
+            cover_jpeg: item.inspection.coverJPEG
         )
-        let key = ShioriIngest.idempotencyKey(sha256: inspection.sha256, relativePath: cleanPath)
+        let key = ShioriIngest.idempotencyKey(sha256: item.inspection.sha256, relativePath: cleanPath, format: draft.format)
         do {
             let job = try await client.createIngestJob(payload, idempotencyKey: key)
-            activeJob = job
+            queue[idx].job = job
+            queue[idx].itemError = nil
+            if let sid = job.series_id, !sid.isEmpty {
+                seriesCache[cacheKey] = sid
+            }
             store.upsert(ShioriIngestRecord(
                 id: job.id,
                 idempotencyKey: job.idempotency_key,
@@ -331,26 +874,29 @@ struct ShioriIngestSheet: View {
                 seriesTitle: cleanSeries,
                 relativePath: cleanPath,
                 backend: cleanBackend,
-                expectedSize: inspection.fileSize,
-                sha256Prefix: String(inspection.sha256.prefix(12)),
+                expectedSize: item.inspection.fileSize,
+                sha256Prefix: String(item.inspection.sha256.prefix(12)),
                 status: job.status,
                 errorCode: job.error_code,
                 bookID: job.book_id,
-                updatedAt: job.updated_at
+                updatedAt: job.updated_at,
+                format: draft.format,
+                category: cleanCategory.isEmpty ? nil : cleanCategory
             ))
             records = store.records
             if job.status == .published {
                 publishedAny = true
-                noticeMessage = "该任务此前已发布，幂等重放返回同一书籍记录。"
-            } else {
-                noticeMessage = "任务已登记（状态：待核验）。请确认文件已上传至目标相对路径，然后点击「核验并发布」。"
             }
+            return true
         } catch {
-            errorMessage = OPDSClient.failureMessage(for: error)
+            let msg = OPDSClient.failureMessage(for: error)
+            queue[idx].itemError = msg
+            errorMessage = msg
+            return false
         }
     }
 
-    private func complete(jobID: String) async {
+    private func completeSingle(jobID: String) async {
         isWorking = true
         statusMessage = "正在通知服务端核验远端对象并发布…"
         noticeMessage = nil
@@ -359,24 +905,81 @@ struct ShioriIngestSheet: View {
             isWorking = false
             statusMessage = nil
         }
+        _ = await performComplete(jobID: jobID)
+    }
+
+    private func completeAllPending() async {
+        isWorking = true
+        noticeMessage = nil
+        errorMessage = nil
+        defer {
+            isWorking = false
+            statusMessage = nil
+        }
+        var targetIDs: [String] = []
+        var seen: Set<String> = []
+        for item in queue {
+            if let job = item.job, job.status == .pending, seen.insert(job.id).inserted {
+                targetIDs.append(job.id)
+            }
+        }
+        for record in records where record.status == .pending {
+            if seen.insert(record.id).inserted {
+                targetIDs.append(record.id)
+            }
+        }
+        var published = 0
+        var waiting = 0
+        var failed = 0
+        for (idx, jobID) in targetIDs.enumerated() {
+            if Task.isCancelled { break }
+            statusMessage = "正在核验并发布（\(idx + 1)/\(targetIDs.count)）…"
+            let outcome = await performComplete(jobID: jobID)
+            switch outcome {
+            case .published: published += 1
+            case .waiting: waiting += 1
+            case .failed: failed += 1
+            }
+        }
+        noticeMessage = "批量核验结束：已发布 \(published) 册"
+            + (waiting > 0 ? "，待远端可见 \(waiting) 册" : "")
+            + (failed > 0 ? "，核验失败 \(failed) 册" : "") + "。"
+    }
+
+    private enum CompleteOutcome { case published, waiting, failed }
+
+    private func performComplete(jobID: String) async -> CompleteOutcome {
         do {
             let (job, awaitingObject) = try await client.completeIngestJob(id: jobID)
-            activeJob = job
+            syncJobToQueue(job, awaiting: awaitingObject, error: nil)
             store.update(job: job)
             records = store.records
             if awaitingObject {
-                noticeMessage = "服务端存储中暂未看到该文件，任务保持待核验。请确认上传完成后再点「核验并发布」。"
+                noticeMessage = "服务端存储中暂未看到该文件，任务保持待核验。"
+                return .waiting
             } else if job.status == .published {
                 publishedAny = true
                 noticeMessage = "核验通过并已原子发布！原生 API 与 OPDS 现已同步可见。"
+                return .published
             }
+            return .failed
         } catch {
-            errorMessage = OPDSClient.failureMessage(for: error)
+            let msg = OPDSClient.failureMessage(for: error)
+            errorMessage = msg
             if let refreshed = try? await client.ingestJob(id: jobID) {
-                activeJob = refreshed
+                syncJobToQueue(refreshed, awaiting: false, error: msg)
                 store.update(job: refreshed)
                 records = store.records
             }
+            return .failed
+        }
+    }
+
+    private func syncJobToQueue(_ job: ShioriIngest.Job, awaiting: Bool, error: String?) {
+        for idx in queue.indices where queue[idx].job?.id == job.id {
+            queue[idx].job = job
+            queue[idx].awaitingRemoteObject = awaiting
+            if let error { queue[idx].itemError = error }
         }
     }
 
@@ -391,7 +994,7 @@ struct ShioriIngestSheet: View {
         }
         do {
             let job = try await client.ingestJob(id: jobID)
-            activeJob = job
+            syncJobToQueue(job, awaiting: false, error: nil)
             store.update(job: job)
             records = store.records
             if job.status == .published {

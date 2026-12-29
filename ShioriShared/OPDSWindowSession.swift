@@ -227,10 +227,10 @@ final class OPDSWindowSession: Identifiable {
 
     var canSearchLibrary: Bool { client?.library != nil && route.last?.isCatalogueRoot == true }
 
-    func searchLibrary(_ query: String) {
+    func searchLibrary(_ query: String, category: String? = nil, format: OPDSAcquisition.Format? = nil) {
         guard canSearchLibrary, let client, let library = client.library, let root = route.first else { return }
-        start("正在搜索系列…") { [weak self] in
-            let url = try library.series(matching: query)
+        start("正在读取系列…") { [weak self] in
+            let url = try library.series(matching: query, category: category, format: format)
             let feed = try await client.catalogue(at: url)
             try Task.checkCancellation()
             guard let self else { return }

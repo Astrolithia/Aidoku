@@ -1,10 +1,56 @@
 import Foundation
 
-/// Only a native download with a verified page count can participate in progress exchange.
+/// Only a native download with a verified page count (CBZ) or character count (EPUB) can participate in progress exchange.
 nonisolated struct ShioriBookEdition: Codable, Hashable, Sendable {
+    enum Format: String, Codable, CaseIterable, Hashable, Sendable {
+        case cbz, epub
+    }
+
     let id: String
     let version: Int
     let pages: Int
+    let format: Format
+    let characters: Int
+
+    init(
+        id: String,
+        version: Int,
+        pages: Int,
+        format: Format = .cbz,
+        characters: Int = 0
+    ) {
+        self.id = id
+        self.version = version
+        self.pages = pages
+        self.format = format
+        self.characters = max(0, characters)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, version, pages, format, characters
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        version = try c.decode(Int.self, forKey: .version)
+        pages = try c.decode(Int.self, forKey: .pages)
+        format = try c.decodeIfPresent(Format.self, forKey: .format) ?? .cbz
+        characters = max(0, try c.decodeIfPresent(Int.self, forKey: .characters) ?? 0)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(version, forKey: .version)
+        try c.encode(pages, forKey: .pages)
+        if format != .cbz {
+            try c.encode(format, forKey: .format)
+        }
+        if characters > 0 {
+            try c.encode(characters, forKey: .characters)
+        }
+    }
 }
 
 nonisolated struct LocalComicShelfIndex: Codable, Equatable {
@@ -97,8 +143,10 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
     }
 
     mutating func setEdition(_ edition: ShioriBookEdition?, for id: Entry.ID) {
-        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].opdsAcquisitionKey != nil,
-              entries[i].managedExtension == "cbz" else { return }
+        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].opdsAcquisitionKey != nil else { return }
+        if let edition {
+            guard entries[i].managedExtension == edition.format.rawValue else { return }
+        }
         entries[i].shioriEdition = edition
     }
 
@@ -216,9 +264,23 @@ nonisolated enum LocalComicReadingPosition {
         max(0, defaults.integer(forKey: textKey(url, shelfID: shelfID)))
     }
 
-    static func recordText(_ offset: Int, url: URL, shelfID: UUID?, groupID: UUID?, defaults: UserDefaults = .standard) {
+    static func shelfTextOffset(_ id: UUID, defaults: UserDefaults = .standard) -> Int? {
+        defaults.object(forKey: shelfKey(id) + ".textOffset") as? Int
+    }
+
+    static func adoptTextOffset(_ offset: Int, for id: UUID, replacing expected: Int?, defaults: UserDefaults = .standard) -> Bool {
+        guard offset > (expected ?? -1), shelfTextOffset(id, defaults: defaults) == expected else { return false }
+        defaults.removeObject(forKey: shelfKey(id) + ".edition")
+        defaults.set(offset, forKey: shelfKey(id) + ".textOffset")
+        return true
+    }
+
+    static func recordText(_ offset: Int, url: URL, shelfID: UUID?, groupID: UUID?, edition: ShioriBookEdition? = nil, defaults: UserDefaults = .standard) {
         defaults.set(offset, forKey: textKey(url, shelfID: nil))
         if let shelfID {
+            if let edition, edition != displayedEdition(shelfID, defaults: defaults) {
+                defaults.set(try? JSONEncoder().encode(edition), forKey: shelfKey(shelfID) + ".edition")
+            }
             defaults.set(offset, forKey: textKey(url, shelfID: shelfID))
             recordVolume(shelfID, groupID: groupID, defaults: defaults)
         }

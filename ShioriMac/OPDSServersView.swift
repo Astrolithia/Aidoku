@@ -7,7 +7,7 @@ struct OPDSServersView: View {
 
     var body: some View {
         let current = workspace.current
-        OPDSView(session: current, onShowLocalShelf: onShowLocalShelf)
+        OPDSView(session: current, workspace: workspace, onShowLocalShelf: onShowLocalShelf)
             .id(current.id)
             .onAppear { workspace.restorePreviousConnection(using: servers) }
             .toolbar {

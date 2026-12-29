@@ -8,29 +8,36 @@ struct ShioriSeriesSearch: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            TextField("全库搜索系列", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .onSubmit(submit)
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 10) {
+                TextField("全库搜索系列", text: $query)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .glassEffect(.regular, in: Capsule())
+                    .focused($focused)
+                    .onSubmit(submit)
 #if os(iOS)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
 #endif
-            Button("搜索", action: submit)
-                .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("书库更新", systemImage: "clock.arrow.circlepath") { showsUpdates = true }
-                .labelStyle(.iconOnly)
-                .help("查看书库更新")
-            if session.route.last?.url.query != nil {
-                Button("全部系列") {
-                    focused = false
-                    session.searchLibrary("")
+                Button("搜索", action: submit)
+                    .buttonStyle(.glassProminent)
+                    .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("书库更新", systemImage: "clock.arrow.circlepath") { showsUpdates = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .help("查看书库更新")
+                if session.route.last?.url.query != nil {
+                    Button("全部系列") {
+                        focused = false
+                        session.searchLibrary("")
+                    }
+                    .buttonStyle(.glass)
                 }
             }
         }
-        .buttonStyle(.borderless)
         .disabled(session.isWorking)
         .sheet(isPresented: $showsUpdates) {
             if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {

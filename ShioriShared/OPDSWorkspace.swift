@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 /// Sidebar navigation and server selection do not own the network connections.
@@ -6,6 +7,8 @@ final class OPDSWorkspace {
     private var sessions: [OPDSWindowSession]
     private(set) var current: OPDSWindowSession
     private var didRestorePrevious = false
+    private(set) var pendingIngestURLs: [URL] = []
+    private(set) var pendingIngestRevision: UUID?
 
     init() {
         let first = OPDSWindowSession()
@@ -15,6 +18,29 @@ final class OPDSWorkspace {
 
     var openSessions: [OPDSWindowSession] {
         sessions.filter { $0.client != nil || $0.isWorking || $0 === current }
+    }
+
+    /// Returns an active connected Shiori Server session if one is open in this workspace.
+    var connectedShioriServerSession: OPDSWindowSession? {
+        if current.client?.library != nil { return current }
+        return sessions.first { $0.client?.library != nil }
+    }
+
+    func enqueueIngestURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if let target = connectedShioriServerSession, target !== current {
+            show(target)
+        }
+        pendingIngestURLs.append(contentsOf: urls)
+        pendingIngestRevision = UUID()
+    }
+
+    func consumePendingIngestURLs() -> [URL] {
+        guard !pendingIngestURLs.isEmpty else { return [] }
+        let items = pendingIngestURLs
+        pendingIngestURLs.removeAll()
+        pendingIngestRevision = nil
+        return items
     }
 
     func restorePreviousConnection(using store: OPDSServerStore) {
@@ -44,6 +70,8 @@ final class OPDSWorkspace {
 
     func close() {
         didRestorePrevious = false
+        pendingIngestURLs.removeAll()
+        pendingIngestRevision = nil
         for session in sessions { session.disconnect() }
         let first = OPDSWindowSession()
         current = first

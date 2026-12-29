@@ -294,6 +294,7 @@ private struct MobileLocalGroupDetailView: View {
     var body: some View {
         let volumes = localShelf.index.volumes(in: group.id)
         let continuation = LocalComicReadingPosition.continuation(groupID: group.id, volumeIDs: volumes.map(\.id))
+        let missingSummary = ShioriMissingVolumes.analyze(titles: volumes.map(\.title), seriesTitle: group.title).summaryText
 
         List {
             if let first = volumes.first {
@@ -307,6 +308,11 @@ private struct MobileLocalGroupDetailView: View {
                             Text("共 \(volumes.count) 卷")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                            if let missingSummary {
+                                Label(missingSummary, systemImage: "exclamationmark.triangle")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.orange)
+                            }
                             if let resumeTarget = resumeEntry(for: continuation, in: volumes) {
                                 Button {
                                     Task { await openVolume(resumeTarget) }
@@ -314,8 +320,7 @@ private struct MobileLocalGroupDetailView: View {
                                     Label("继续：\(resumeTarget.title)", systemImage: "play.fill")
                                         .lineLimit(1)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+                                .buttonStyle(.glassProminent)
                             }
                         }
                     }
