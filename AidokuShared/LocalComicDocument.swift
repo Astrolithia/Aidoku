@@ -15,6 +15,7 @@ nonisolated struct LocalComicDocument: Sendable {
     let title: String
     let managed: Bool
     private let pages: [Page]
+    var shioriEdition: ShioriBookEdition? = nil
     var novelText: String? = nil
     private var epubCover: String? = nil
 

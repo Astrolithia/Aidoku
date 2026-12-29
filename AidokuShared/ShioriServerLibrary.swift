@@ -53,6 +53,8 @@ nonisolated struct ShioriServerLibrary: Sendable {
         let series_id: String
         let title: String
         let download_path: String
+        let pages: Int?
+        let asset_version: Int?
     }
 
     func validID(_ id: String) -> Bool {
@@ -101,7 +103,11 @@ nonisolated struct ShioriServerLibrary: Sendable {
                       book.download_path == "/api/v1/books/\(book.id)/download" else { throw InvalidPage() }
                 let download = base.appendingPathComponent("api/v1/books/\(book.id)/download")
                 let legacy = base.appendingPathComponent("opds/books/\(book.legacy_id)/download")
-                let acquisition = OPDSAcquisition(url: download, format: .cbz, identityURL: legacy)
+                var edition: ShioriBookEdition?
+                if let version = book.asset_version, version > 0, let pages = book.pages, (1...10_000).contains(pages) {
+                    edition = .init(id: book.id, version: version, pages: pages)
+                }
+                let acquisition = OPDSAcquisition(url: download, format: .cbz, identityURL: legacy, edition: edition)
                 return .init(title: book.title, directory: nil, acquisitions: [acquisition], publication: download,
                              artwork: try artwork(book.legacy_id))
             }

@@ -10,13 +10,13 @@ struct OPDSLoginFields: View {
             Text("Bearer 令牌").tag(OPDSAuthentication.bearer)
         }
         if session.authentication == .bearer {
-            SecureField("只读令牌", text: $session.password,
+            SecureField("设备令牌", text: $session.password,
                         prompt: Text(hasSavedSecret ? "留空则使用钥匙串令牌" : "输入令牌，不含 Bearer 前缀"))
                 .autocorrectionDisabled()
 #if os(iOS)
                 .textInputAutocapitalization(.never)
 #endif
-            Text("Shiori Server：原生书库地址如 https://example.org/api/v1/series，旧版使用 https://example.org/opds/index.xml。请勿将令牌放进网址。")
+            Text("Shiori Server：原生书库地址如 https://example.org/api/v1/series，旧版使用 https://example.org/opds/index.xml。只读令牌可比较进度，提交进度需写入权限。请勿将令牌放进网址。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else {

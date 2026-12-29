@@ -1455,7 +1455,8 @@ struct CommunityPageView: View {
         guard policy.recordsActivity else { return }
         if case .local(let local) = origin {
             let entry = local.shelfID.flatMap { id in localShelf.entries.first { $0.id == id } }
-            LocalComicReadingPosition.record(index, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID)
+            LocalComicReadingPosition.record(index, url: local.document.url, shelfID: entry?.id, groupID: entry?.groupID,
+                                             edition: local.document.shioriEdition)
             return
         }
         progress.recordDisplayedPage(

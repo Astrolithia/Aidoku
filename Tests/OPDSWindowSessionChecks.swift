@@ -27,7 +27,6 @@ struct OPDSServerStore {
     func remove(_ id: UUID) async throws { fatalError() }
 }
 
-enum LocalComicShelfIndex { struct Group { let id: UUID } }
 struct LocalComicShelf {
     func inferOPDSGroup(_ directory: OPDSDirectoryIdentity) throws { fatalError() }
     func groupOPDSDirectory(_ directory: OPDSDirectoryIdentity) throws { fatalError() }

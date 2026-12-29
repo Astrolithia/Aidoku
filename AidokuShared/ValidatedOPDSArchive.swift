@@ -6,7 +6,10 @@ nonisolated struct ValidatedOPDSArchive: Sendable {
     let url: URL
     let format: OPDSAcquisition.Format
 
-    private init(url: URL, format: OPDSAcquisition.Format) {
+    let pageCount: Int
+
+    private init(url: URL, format: OPDSAcquisition.Format, pageCount: Int) {
+        self.pageCount = pageCount
         self.url = url
         self.format = format
     }
@@ -49,7 +52,7 @@ nonisolated struct ValidatedOPDSArchive: Sendable {
             }
         }
         try Task.checkCancellation()
-        return Self(url: url, format: format)
+        return Self(url: url, format: format, pageCount: pageCount)
     }
 
     private static func validPage(_ item: Entry) -> Bool {

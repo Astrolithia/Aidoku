@@ -52,7 +52,8 @@ enum MobileReaderPageSource {
     func recordDisplayedPage(_ pageIndex: Int, mangaKey: String, chapter: AidokuMacRunner.Chapter, policy: CommunityReadingPolicy) {
         switch self {
         case .local(let document, let shelfID, let groupID):
-            LocalComicReadingPosition.record(pageIndex, url: document.url, shelfID: shelfID, groupID: groupID)
+            LocalComicReadingPosition.record(pageIndex, url: document.url, shelfID: shelfID, groupID: groupID,
+                                             edition: document.shioriEdition)
         case .online, .downloaded:
             let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapter.key)
             progress.recordDisplayedPage(pageIndex, pageCount: count, marksCompletion: true, isImageChapter: true)

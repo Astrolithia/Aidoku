@@ -83,6 +83,28 @@ final class OPDSClient {
         return try await library.updates(readLibraryJSON(library.changesURL(after: cursor)), after: cursor)
     }
 
+    func readingProgress(_ local: ShioriReadingProgress, submitting change: ShioriReadingProgress.Submission? = nil) async throws -> ShioriReadingProgress.Remote {
+        guard let library else { throw Failure.address }
+        guard !UserDefaults.standard.bool(forKey: CommunityReadingPolicy.key) else { throw ShioriReadingProgress.Failure.privacy }
+        try Task.checkCancellation()
+        var request = try request(local.endpoint(in: library), accepts: "application/json")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let change {
+            request.httpMethod = "PUT"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(change)
+        }
+        do {
+            let (data, _) = try await Self.read(request, session: session, delegate: delegate, limit: 64 * 1024)
+            return try local.response(data, submitted: change)
+        } catch Failure.status(409) {
+            throw ShioriReadingProgress.Failure.changed
+        } catch Failure.authentication where change != nil {
+            throw ShioriReadingProgress.Failure.permission
+        }
+    }
+
     private func readLibraryJSON(_ url: URL) async throws -> Data {
         let request = try request(url, accepts: "application/json")
         return try await Self.read(request, session: session, delegate: delegate, limit: OPDSCatalogue.maxFeedBytes).0
@@ -231,6 +253,7 @@ final class OPDSClient {
     static func failureMessage(for error: Error) -> String {
         // Foundation transport errors may embed a signed download URL.
         if let error = error as? Failure { return error.localizedDescription }
+        if let error = error as? ShioriReadingProgress.Failure { return error.localizedDescription }
         if let error = error as? ShioriServerLibrary.InvalidPage { return error.localizedDescription }
         if let error = error as? OPDSCatalogue.Failure { return error.localizedDescription }
         if let error = error as? OPDSDownloadRoute.Failure { return error.localizedDescription }
@@ -243,7 +266,7 @@ final class OPDSClient {
         var errorDescription: String? {
             switch self {
             case .address: "请输入有效的 HTTPS 目录地址；地址中不要包含账号或密码。"
-            case .authentication: "无法登录。请核对认证方式、账号密码或只读令牌，以及目录访问权限。"
+            case .authentication: "无法登录。请核对认证方式、账号密码或设备令牌，以及目录访问权限。"
             case .status(300..<400): "OPDS 服务返回了不支持的跳转响应。"
             case .status(let code): "OPDS 服务返回 HTTP \(code)。"
             case .archiveSize: "下载为空或超过 512 MiB。"

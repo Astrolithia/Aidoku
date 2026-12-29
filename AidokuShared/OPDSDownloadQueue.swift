@@ -100,7 +100,8 @@ final class OPDSDownloadQueue {
                 try Task.checkCancellation()
                 guard let self, self.active?.id == job.id else { return }
                 try shelf.importOPDSArchive(archive, title: job.title, directoryKey: job.directoryKey,
-                                            acquisitionKey: job.acquisitionKey, inferredSeries: job.inferredSeries)
+                                            acquisitionKey: job.acquisitionKey, inferredSeries: job.inferredSeries,
+                                            edition: job.acquisition.edition)
                 self.lastCompletedTitle = job.title
             } catch {
                 guard !Task.isCancelled, let self, self.active?.id == job.id else { return }

@@ -518,7 +518,10 @@ struct OPDSView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .complete:
-                downloadButton(acquisition, title: title, downloaded: true)
+                HStack(spacing: 6) {
+                    downloadButton(acquisition, title: title, downloaded: true)
+                    ShioriProgressButton(session: session, shelf: shelf, acquisition: acquisition, title: title)
+                }
             case .failed(let failure, let downloaded):
                 downloadButton(acquisition, title: title, downloaded: downloaded, failure: failure.reason)
             case .available:

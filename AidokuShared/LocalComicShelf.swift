@@ -40,7 +40,8 @@ final class LocalComicShelf: ObservableObject {
 
     func loadDocument(for entry: Entry) async throws -> LocalComicDocument {
         let resolved = try resolve(entry)
-        let book = try await LocalComicDocument.open(url: resolved.url, title: entry.title, managed: entry.managedArchive == true)
+        var book = try await LocalComicDocument.open(url: resolved.url, title: entry.title, managed: entry.managedArchive == true)
+        if entry.shioriEdition?.pages == book.pageCount { book.shioriEdition = entry.shioriEdition }
         if resolved.isStale, let bookmark = try? Self.bookmark(for: resolved.url) {
             try? refreshBookmark(bookmark, for: entry.id)
         }
@@ -103,10 +104,12 @@ final class LocalComicShelf: ObservableObject {
     }
 
     func importOPDSArchive(
-        _ archive: ValidatedOPDSArchive, title: String, directoryKey: String?, acquisitionKey: String, inferredSeries: OPDSDirectoryIdentity?
+        _ archive: ValidatedOPDSArchive, title: String, directoryKey: String?, acquisitionKey: String, inferredSeries: OPDSDirectoryIdentity?,
+        edition: ShioriBookEdition? = nil
     ) throws {
         let file = archive.url
         let isEPUB = archive.format == .epub
+        let verified = !isEPUB && edition?.pages == archive.pageCount ? edition : nil
         var newFile: URL?
         do {
             let replacedID: Entry.ID? = try updateIndex { next in
@@ -115,6 +118,7 @@ final class LocalComicShelf: ObservableObject {
                         throw OPDSClient.Failure.unreadableArchive(archive.format)
                     }
                     try Self.replaceOPDSArchive(file, for: existing)
+                    next.setEdition(verified, for: existing.id)
                     return existing.id
                 }
                 if !isEPUB, let series = inferredSeries, series.key == directoryKey {
@@ -122,6 +126,7 @@ final class LocalComicShelf: ObservableObject {
                 }
                 let entry = next.insert(title: title, bookmark: Data(), managedArchive: true, managedEPUB: isEPUB,
                                         opdsDirectoryKey: directoryKey, opdsAcquisitionKey: acquisitionKey)
+                next.setEdition(verified, for: entry.id)
                 let destination = try Self.managedURL(for: entry)
                 let files = FileManager.default
                 try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)

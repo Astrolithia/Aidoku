@@ -40,11 +40,13 @@ nonisolated struct OPDSAcquisition: Hashable, Sendable {
     let format: Format
     // Native requests use the API URL, but the same volume must keep its previous OPDS shelf key.
     let identityURL: URL
+    let edition: ShioriBookEdition?
 
-    init(url: URL, format: Format, identityURL: URL? = nil) {
+    init(url: URL, format: Format, identityURL: URL? = nil, edition: ShioriBookEdition? = nil) {
         self.url = url
         self.format = format
         self.identityURL = identityURL ?? url
+        self.edition = edition
     }
 }
 

@@ -333,9 +333,21 @@ struct MobileOPDSView: View {
             ProgressView()
                 .controlSize(.small)
         case .complete:
-            Label("已入书架", systemImage: "checkmark.circle.fill")
-                .font(.caption)
+            if acquisition.edition != nil {
+                ShioriProgressButton(session: session, shelf: localShelf, acquisition: acquisition, title: title)
+                Menu {
+                    Button("重新下载这一卷", systemImage: "arrow.clockwise") {
+                        session.download(acquisition, title: title, into: localShelf)
+                    }
+                } label: {
+                    Label("已入书架，下载选项", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly)
+                }
                 .foregroundStyle(.green)
+            } else {
+                Label("已入书架", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
         case .failed(let failed, _):
             Button("重试") {
                 session.retryDownload(failed.id, into: localShelf)

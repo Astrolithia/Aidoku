@@ -1,5 +1,12 @@
 import Foundation
 
+/// Only a native download with a verified page count can participate in progress exchange.
+nonisolated struct ShioriBookEdition: Codable, Hashable, Sendable {
+    let id: String
+    let version: Int
+    let pages: Int
+}
+
 nonisolated struct LocalComicShelfIndex: Codable, Equatable {
     struct Entry: Codable, Equatable, Identifiable {
         let id: UUID
@@ -11,6 +18,7 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
         let opdsDirectoryKey: String?
         let opdsAcquisitionKey: String?
         var groupID: Group.ID?
+        var shioriEdition: ShioriBookEdition? = nil
 
         var managedExtension: String { managedEPUB == true ? "epub" : "cbz" }
     }
@@ -86,6 +94,12 @@ nonisolated struct LocalComicShelfIndex: Codable, Equatable {
 
     func opdsDownload(for key: String) -> Entry? {
         entries.first { $0.managedArchive == true && $0.opdsAcquisitionKey == key }
+    }
+
+    mutating func setEdition(_ edition: ShioriBookEdition?, for id: Entry.ID) {
+        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].opdsAcquisitionKey != nil,
+              entries[i].managedExtension == "cbz" else { return }
+        entries[i].shioriEdition = edition
     }
 
     mutating func insert(
@@ -233,6 +247,23 @@ nonisolated enum LocalComicReadingPosition {
         return .none
     }
 
+    static func shelfPage(_ id: UUID, defaults: UserDefaults = .standard) -> Int? {
+        defaults.object(forKey: shelfKey(id)) as? Int
+    }
+
+    static func displayedEdition(_ id: UUID, defaults: UserDefaults = .standard) -> ShioriBookEdition? {
+        guard let data = defaults.data(forKey: shelfKey(id) + ".edition") else { return nil }
+        return try? JSONDecoder().decode(ShioriBookEdition.self, from: data)
+    }
+
+    /// Adopting a remote bookmark is not evidence that a page was displayed here.
+    static func adopt(_ page: Int, for id: UUID, replacing expected: Int?, defaults: UserDefaults = .standard) -> Bool {
+        guard page > (expected ?? -1), shelfPage(id, defaults: defaults) == expected else { return false }
+        defaults.removeObject(forKey: shelfKey(id) + ".edition")
+        defaults.set(page, forKey: shelfKey(id))
+        return true
+    }
+
     static func resume(url: URL, shelfID: UUID?, pageCount: Int, defaults: UserDefaults = .standard) -> Int {
         guard pageCount > 0 else { return 0 }
         let namedPosition = shelfID.flatMap { defaults.object(forKey: shelfKey($0)) as? Int }
@@ -241,9 +272,15 @@ nonisolated enum LocalComicReadingPosition {
     }
 
     /// Only call after successfully showing the page. Retain the old path key for unshelved reading.
-    static func record(_ page: Int, url: URL, shelfID: UUID?, groupID: UUID? = nil, defaults: UserDefaults = .standard) {
+    static func record(_ page: Int, url: URL, shelfID: UUID?, groupID: UUID? = nil, edition: ShioriBookEdition? = nil,
+                       defaults: UserDefaults = .standard) {
         defaults.set(page, forKey: pathKey(url))
         if let shelfID {
+            if edition != displayedEdition(shelfID, defaults: defaults) {
+                let key = shelfKey(shelfID) + ".edition"
+                if let edition { defaults.set(try? JSONEncoder().encode(edition), forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
             defaults.set(page, forKey: shelfKey(shelfID))
             recordVolume(shelfID, groupID: groupID, defaults: defaults)
         }
@@ -259,6 +296,7 @@ nonisolated enum LocalComicReadingPosition {
     static func forgetShelfPosition(_ id: UUID, defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: shelfKey(id))
         defaults.removeObject(forKey: lastReadKey(id))
+        defaults.removeObject(forKey: shelfKey(id) + ".edition")
         defaults.removeObject(forKey: shelfKey(id) + ".textOffset")
         // Keep the group's last volume ID so it can report a missing volume instead of jumping.
     }
