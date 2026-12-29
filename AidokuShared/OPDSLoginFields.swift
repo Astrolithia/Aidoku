@@ -16,7 +16,7 @@ struct OPDSLoginFields: View {
 #if os(iOS)
                 .textInputAutocapitalization(.never)
 #endif
-            Text("Shiori Server 请填写完整目录地址，例如 https://example.org/opds/index.xml。令牌请填在上方，不要放进网址。")
+            Text("Shiori Server：原生书库地址如 https://example.org/api/v1/series，旧版使用 https://example.org/opds/index.xml。请勿将令牌放进网址。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else {

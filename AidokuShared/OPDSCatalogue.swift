@@ -38,6 +38,14 @@ nonisolated struct OPDSAcquisition: Hashable, Sendable {
 
     let url: URL
     let format: Format
+    // Native requests use the API URL, but the same volume must keep its previous OPDS shelf key.
+    let identityURL: URL
+
+    init(url: URL, format: Format, identityURL: URL? = nil) {
+        self.url = url
+        self.format = format
+        self.identityURL = identityURL ?? url
+    }
 }
 
 nonisolated struct OPDSCatalogue: Sendable {
@@ -56,6 +64,18 @@ nonisolated struct OPDSCatalogue: Sendable {
     let entries: [Entry]
     let next: URL?
     let artwork: OPDSArtwork
+
+    /// Filter only what has already loaded. Don't send a reading interest to the catalogue or fetch sibling pages.
+    func matching(_ query: String) -> Self {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !terms.isEmpty else { return self }
+        let results = entries.filter { entry in
+            terms.allSatisfy { term in
+                entry.title.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
+            }
+        }
+        return Self(title: title, entries: results, next: next, artwork: artwork)
+    }
 
     /// A folder preview describes only this page, without traversing nested folders or pagination.
     var directoryPreview: OPDSDirectoryPreview {

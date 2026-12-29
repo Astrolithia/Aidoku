@@ -123,7 +123,8 @@ struct MobileOPDSView: View {
     }
 
     private func catalogueView(page: OPDSWindowSession.Page) -> some View {
-        List {
+        let feed = page.visibleFeed
+        return List {
             Section {
                 HStack {
                     if session.route.count > 1 {
@@ -141,7 +142,16 @@ struct MobileOPDSView: View {
                     }
                     .font(.subheadline)
                 }
+                .buttonStyle(.borderless)
 
+                if session.canSearchLibrary { ShioriSeriesSearch(session: session) }
+                if let status = session.status {
+                    HStack {
+                        ProgressView(status)
+                        Spacer()
+                        Button("取消", action: session.cancelWork).buttonStyle(.borderless)
+                    }
+                }
                 if let series = session.recognizedSeries {
                     HStack {
                         Label("识别为连载系列：\(series.title)", systemImage: "square.stack.3d.up")
@@ -168,13 +178,13 @@ struct MobileOPDSView: View {
                 }
             }
 
-            Section(page.feed.title) {
-                if page.feed.entries.isEmpty {
-                    Text("此目录为空。")
+            Section(feed.entries.count == page.feed.entries.count ? feed.title : "\(feed.title) · 匹配 \(feed.entries.count) / \(page.feed.entries.count)") {
+                if feed.entries.isEmpty {
+                    Text(page.emptyMessage)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(page.feed.entries.indices, id: \.self) { index in
-                        opdsEntryRow(page.feed.entries[index])
+                    ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
+                        opdsEntryRow(entry).id(entry)
                     }
                 }
 
@@ -197,6 +207,8 @@ struct MobileOPDSView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .opdsPageSearch(session)
+        .refreshable { await session.pullToRefresh() }
     }
 
     private var opdsQueueSection: some View {

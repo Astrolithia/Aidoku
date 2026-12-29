@@ -8,9 +8,22 @@ final class OPDSWindowSession: Identifiable {
 
     struct Page: Identifiable {
         let id = UUID()
+        let url: URL
         let feed: OPDSCatalogue
         let directory: OPDSDirectoryIdentity?
         let isCatalogueRoot: Bool
+        var query = ""
+
+        var visibleFeed: OPDSCatalogue { feed.matching(query) }
+        var emptyMessage: String { feed.entries.isEmpty ? "此目录没有书目" : "本页没有匹配的书目" }
+    }
+
+    var searchText: String {
+        get { route.last?.query ?? "" }
+        set {
+            guard let index = route.indices.last else { return }
+            route[index].query = newValue
+        }
     }
 
     var address = "" {
@@ -135,10 +148,10 @@ final class OPDSWindowSession: Identifiable {
                 self.connectedAccount = account
                 self.connectedAuthentication = mode
                 self.connectedAddress = url
-                let title = name.isEmpty ? (feed.title == "OPDS" ? url.host ?? feed.title : feed.title) : name
+                let title = name.isEmpty ? (feed.title == "OPDS" || candidate.library != nil ? url.host ?? feed.title : feed.title) : name
                 self.connectedName = title
                 let directory = OPDSDirectoryIdentity(url: url, account: account, title: feed.title, authentication: mode)
-                self.route = [Page(feed: feed, directory: directory, isCatalogueRoot: true)]
+                self.route = [Page(url: url, feed: feed, directory: directory, isCatalogueRoot: true)]
                 self.password = ""
                 if save {
                     // The metadata can already be saved even when permission to store the password is denied.
@@ -201,15 +214,49 @@ final class OPDSWindowSession: Identifiable {
 
     func browseNext(_ url: URL) {
         // The OPDS `next` link is a page of the current directory, not a new grouping identity.
-        browse(url, directory: route.last?.directory, isCatalogueRoot: route.last?.isCatalogueRoot ?? true)
+        browse(url, directory: route.last?.directory, isCatalogueRoot: route.last?.isCatalogueRoot ?? true, continuing: true)
     }
 
-    private func browse(_ url: URL, directory: OPDSDirectoryIdentity?, isCatalogueRoot: Bool) {
+    var canSearchLibrary: Bool { client?.library != nil && route.last?.isCatalogueRoot == true }
+
+    func searchLibrary(_ query: String) {
+        guard canSearchLibrary, let client, let library = client.library, let root = route.first else { return }
+        start("正在搜索系列…") { [weak self] in
+            let url = try library.series(matching: query)
+            let feed = try await client.catalogue(at: url)
+            try Task.checkCancellation()
+            guard let self else { return }
+            // A new search discards stale cursor history only after a valid response.
+            route = [Page(url: url, feed: feed, directory: root.directory, isCatalogueRoot: true)]
+        }
+    }
+
+    func refresh() {
+        guard let client, let page = route.last else { return }
+        start("正在刷新目录…") { [weak self] in
+            let feed = try await client.catalogue(at: page.url)
+            try Task.checkCancellation()
+            guard let self, let index = route.indices.last, route[index].id == page.id else { return }
+            let replacement = Page(url: page.url, feed: feed, directory: page.directory,
+                                   isCatalogueRoot: page.isCatalogueRoot, query: searchText)
+            route[index] = replacement
+        }
+    }
+
+    func pullToRefresh() async {
+        guard !isWorking else { return }
+        refresh()
+        await work?.value
+    }
+
+    private func browse(_ url: URL, directory: OPDSDirectoryIdentity?, isCatalogueRoot: Bool, continuing: Bool = false) {
         guard let client else { return }
         start("正在读取目录…") { [weak self] in
             let feed = try await client.catalogue(at: url)
             try Task.checkCancellation()
-            self?.route.append(Page(feed: feed, directory: directory, isCatalogueRoot: isCatalogueRoot))
+            guard let self else { return }
+            let query = continuing ? searchText : ""
+            route.append(Page(url: url, feed: feed, directory: directory, isCatalogueRoot: isCatalogueRoot, query: query))
         }
     }
 
@@ -230,7 +277,7 @@ final class OPDSWindowSession: Identifiable {
     }
 
     func acquisitionKey(for acquisition: OPDSAcquisition) -> String? {
-        OPDSLocalIdentity.acquisitionKey(url: acquisition.url, account: connectedAccount, format: acquisition.format,
+        OPDSLocalIdentity.acquisitionKey(url: acquisition.identityURL, account: connectedAccount, format: acquisition.format,
                                          authentication: connectedAuthentication)
     }
 

@@ -36,6 +36,7 @@ struct OPDSView: View {
             if let page = session.route.last, let client = session.client {
                 catalogue(page, client: client)
                     .id(page.id)
+                    .opdsPageSearch(session)
                     .task(id: page.id) {
                         if !Task.isCancelled { session.classifyExistingDownloads(in: shelf) }
                     }
@@ -49,6 +50,12 @@ struct OPDSView: View {
         .navigationTitle(navigationTitle)
         .toolbar {
             if let page = session.route.last {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("刷新目录", systemImage: "arrow.clockwise", action: session.refresh)
+                        .keyboardShortcut("r", modifiers: .command)
+                        .disabled(session.isWorking)
+                        .help("刷新当前页（⌘R）")
+                }
                 if isVolumeDetail(page) {
                     ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
                 }
@@ -197,9 +204,14 @@ struct OPDSView: View {
     }
 
     private func catalogue(_ page: OPDSWindowSession.Page, client: OPDSClient) -> some View {
-        let feed = page.feed
+        let feed = page.visibleFeed
         return VStack(alignment: .leading, spacing: 0) {
-            opdsBreadcrumbBar(feed: feed)
+            if session.canSearchLibrary {
+                ShioriSeriesSearch(session: session)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 12)
+            }
+            opdsBreadcrumbBar(feed: feed, total: page.feed.entries.count)
                 .padding(.horizontal, 28)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
@@ -212,7 +224,7 @@ struct OPDSView: View {
         }
     }
 
-    private func opdsBreadcrumbBar(feed: OPDSCatalogue) -> some View {
+    private func opdsBreadcrumbBar(feed: OPDSCatalogue, total: Int) -> some View {
         let crimson = ShioriMacPalette.crimson(for: colorScheme)
         let crumbs = session.route.map { $0.directory?.title ?? $0.feed.title }
         return HStack(spacing: 12) {
@@ -256,7 +268,7 @@ struct OPDSView: View {
                         .controlSize(.small)
                 }
             } else {
-                Text("\(feed.entries.count.formatted()) 项书目")
+                Text(feed.entries.count == total ? "\(total.formatted()) 项书目" : "本页匹配 \(feed.entries.count) / \(total) 项")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -271,13 +283,13 @@ struct OPDSView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if feed.entries.isEmpty {
-                    ContentUnavailableView("此目录没有书目", systemImage: "books.vertical")
+                    ContentUnavailableView(session.route.last?.emptyMessage ?? "此目录没有书目", systemImage: "books.vertical")
                         .frame(maxWidth: .infinity)
                         .padding(.top, 48)
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
                         ForEach(Array(feed.entries.enumerated()), id: \.offset) { _, entry in
-                            card(entry, client: client)
+                            card(entry, client: client).id(entry)
                         }
                     }
                 }
@@ -319,14 +331,14 @@ struct OPDSView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     if rows.isEmpty {
-                        Text("此目录没有书目。").foregroundStyle(.secondary)
+                        Text(session.route.last?.emptyMessage ?? "此目录没有书目").foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         LazyVGrid(columns: columns, alignment: .leading, spacing: ShioriMacPosterGrid.rowSpacing) {
-                            ForEach(primary) { row in card(row.entry, client: client, title: row.title) }
+                            ForEach(primary) { row in card(row.entry, client: client, title: row.title).id(row.entry) }
                             if !secondary.isEmpty {
                                 Section("其他条目") {
-                                    ForEach(secondary) { row in card(row.entry, client: client, title: row.title) }
+                                    ForEach(secondary) { row in card(row.entry, client: client, title: row.title).id(row.entry) }
                                 }
                             }
                         }
@@ -341,7 +353,7 @@ struct OPDSView: View {
             List {
                 Section { header }
                 if rows.isEmpty {
-                    Text("此目录没有书目。").foregroundStyle(.secondary)
+                    Text(session.route.last?.emptyMessage ?? "此目录没有书目").foregroundStyle(.secondary)
                 }
                 if !primary.isEmpty {
                     let count = primary.filter { $0.entry.archive != nil }.count

@@ -5,6 +5,7 @@ import Foundation
 final class OPDSClient {
     private let origin: OPDSOrigin
     private let credentials: OPDSCredentials
+    let library: ShioriServerLibrary?
     private let session: URLSession
     private let delegate: OPDSRequestDelegate
     private let anonymousDelegate: OPDSRequestDelegate
@@ -24,6 +25,7 @@ final class OPDSClient {
         guard let origin = OPDSOrigin(url) else { return nil }
         self.origin = origin
         self.credentials = credentials
+        if case .bearer = credentials { library = ShioriServerLibrary(root: url) } else { library = nil }
         session = Self.makeSession()
         anonymousDelegate = OPDSRequestDelegate(origin: origin, username: "", password: "")
         if case .basic(let username, let password) = credentials {
@@ -60,6 +62,11 @@ final class OPDSClient {
             return (try OPDSAcceptance.catalogue(at: url, signedIn: delegate.isFixtureLogin), nil)
         }
 #endif
+        if let library {
+            let request = try request(url, accepts: "application/json")
+            let (data, response) = try await Self.read(request, session: session, delegate: delegate, limit: OPDSCatalogue.maxFeedBytes)
+            return (try library.parse(data, from: url), response.value(forHTTPHeaderField: "Cache-Control"))
+        }
         let request = try request(url, accepts: "application/atom+xml, application/xml;q=0.9, text/xml;q=0.8")
         let (data, response) = try await Self.read(request, session: session, delegate: delegate, limit: OPDSCatalogue.maxFeedBytes)
         guard let url = response.url else { throw Failure.address }
@@ -81,7 +88,7 @@ final class OPDSClient {
         var image = cachedCover(for: entry)
         if preview != nil || image != nil { report(preview, image) }
         let linkedArt = entry.artwork.urls
-        let needsPreview = preview == nil && entry.directory != nil
+        let needsPreview = library == nil && preview == nil && entry.directory != nil
         let needsImage = image == nil && !(linkedArt.isEmpty && entry.directory == nil)
         guard needsPreview || needsImage, await coverQueue.acquire() else { return }
         defer { coverQueue.release() }
@@ -92,7 +99,7 @@ final class OPDSClient {
             image = await loadFirstCover(in: linkedArt)
             if !Task.isCancelled { report(preview, image) }
         }
-        if preview == nil, let directory = entry.directory, !Task.isCancelled {
+        if needsPreview, let directory = entry.directory, !Task.isCancelled {
             preview = await directoryPreviews.load(directory)
             if !Task.isCancelled { report(preview, image) }
         }
@@ -209,6 +216,7 @@ final class OPDSClient {
     static func failureMessage(for error: Error) -> String {
         // Foundation transport errors may embed a signed download URL.
         if let error = error as? Failure { return error.localizedDescription }
+        if let error = error as? ShioriServerLibrary.InvalidPage { return error.localizedDescription }
         if let error = error as? OPDSCatalogue.Failure { return error.localizedDescription }
         if let error = error as? OPDSDownloadRoute.Failure { return error.localizedDescription }
         return "操作失败。请检查网络、目录地址或本地存储后重试。"
