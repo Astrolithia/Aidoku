@@ -50,9 +50,16 @@ struct LoadedCommunitySource {
             try CommunitySourceLoader.duringLookup?(manga.key)
             if manga.key == "offline" { throw URLError(.notConnectedToInternet) }
             let returned = manga.key == "wrong" ? "other" : manga.key
-            return Manga(sourceKey: key, key: returned, title: "not the saved title",
-                         cover: "https://example.invalid/\(returned).jpg")
+            let cover = manga.key == "fallback" ? nil : "https://example.invalid/\(returned).jpg"
+            return Manga(sourceKey: key, key: returned, title: "not the saved title", cover: cover)
         }
+    }
+
+    @MainActor
+    func recoveredCover(for details: Manga) -> String? {
+        if let cover = details.cover { return cover }
+        if details.key == "fallback" { return "https://example.invalid/recovered-fallback.jpg" }
+        return nil
     }
 }
 
@@ -75,7 +82,7 @@ struct CommunityCoverRepairChecks {
         defer { try? FileManager.default.removeItem(at: CommunityMacStorage.folder) }
         typealias Work = CommunityLibraryEntry.ID
         func work(_ key: String) -> Work { Work(sourceID: key == "absent" ? "uninstalled" : "test", mangaKey: key) }
-        let keys = ["book", "custom", "wrong", "offline", "removed", "absent", "changed", "hidden", "later"]
+        let keys = ["book", "fallback", "custom", "wrong", "offline", "removed", "absent", "changed", "hidden", "later"]
         let shelf = DAVShelf(books: keys.map { .init(id: work($0), title: $0, sourceName: "Test", viewer: 1) })
         let library = CommunityLibrary()
         try library.installSyncedShelf(shelf)
@@ -102,10 +109,14 @@ struct CommunityCoverRepairChecks {
             library.coverRepairs.request(work(key), row: UUID(), library: library, overrides: overrides)
         }
         await library.coverRepairs.worker?.value
-        precondition(CommunitySourceLoader.calls.sorted() == ["book", "changed", "later", "offline", "removed", "wrong"])
+        precondition(CommunitySourceLoader.calls.sorted() == ["book", "changed", "fallback", "later", "offline", "removed", "wrong"])
         let reopened = CommunityLibrary()
         precondition(reopened.entries.map(\.title) == keys.filter { $0 != "removed" })
-        precondition(reopened.entries.compactMap(\.cover) == ["https://example.invalid/book.jpg", "https://example.invalid/prior.jpg"])
+        precondition(reopened.entries.compactMap(\.cover) == [
+            "https://example.invalid/book.jpg",
+            "https://example.invalid/recovered-fallback.jpg",
+            "https://example.invalid/prior.jpg"
+        ])
         print("PASS: WebDAV shelf → details only → persistent covers; deduplication, custom artwork, identity, offline, scroll and removal races")
 
         // A sync finished in Settings: there are no shelf rows to request artwork.

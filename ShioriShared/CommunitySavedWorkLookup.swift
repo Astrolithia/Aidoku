@@ -58,7 +58,12 @@ enum CommunitySavedWorkLookup {
         try Task.checkCancellation()
         let isPartial = value.key.isEmpty && loaded.source.key != CommunityWorkRecovery.zeroSourceID
         guard value.sourceKey == loaded.source.key, value.key == manga.key || isPartial else { throw Failure.differentWork }
-        return value
+        var resolved = value
+        if details, CommunityImageURL.coverAddress(resolved.cover) == nil,
+           let recovered = loaded.recoveredCover(for: resolved) {
+            resolved.cover = recovered
+        }
+        return resolved
     }
 
     private static func isConfirmedMissing(_ manga: AidokuMacRunner.Manga, from loaded: LoadedCommunitySource) async -> Bool {

@@ -23,6 +23,9 @@ final class CommunitySourceSession: ObservableObject {
     private var usesToken: Bool { tokenVault != nil }
     private let usesZeroSession: Bool
     private let usesWenkuSession: Bool
+    private let extractsBaoziCover: Bool
+    private var baoziCovers: [String: CommunityWorkRecovery.BaoziCoverObservation] = [:]
+    private var baoziCoverOrder: [String] = []
     private var wenkuUserAgent: String?
     private var pendingWenkuVerification: CommunityWenkuVerification?
     private var zeroSession: URLSession?
@@ -45,6 +48,7 @@ final class CommunitySourceSession: ObservableObject {
         copyDefaults = kind == .copy ? CommunityCopyDefaults(live: true) : nil
         usesZeroSession = sourceID == CommunityZeroLogin.sourceID
         usesWenkuSession = sourceID == CommunityWenkuLogin.sourceID
+        extractsBaoziCover = sourceID == CommunityWorkRecovery.baoziSourceID
         remembersZeroSession = usesZeroSession && CommunityZeroSessionVault.rememberedID != nil
         zaimanhuaDefaults = kind == .zaimanhua ? .init(preferences: .standard) : nil
         session = URLSession(configuration: Self.makeConfiguration(usesToken: kind == .zaimanhua))
@@ -120,7 +124,15 @@ final class CommunitySourceSession: ObservableObject {
             return result
         }
         guard let zaimanhuaDefaults, hasAuthorization || hasCookie else {
-            return try await session.data(for: request)
+            let result = try await session.data(for: request)
+            if extractsBaoziCover, (request.httpMethod ?? "GET").uppercased() == "GET",
+               let http = result.1 as? HTTPURLResponse, http.statusCode == 200,
+               let observation = CommunityWorkRecovery.baoziCoverObservation(
+                from: result.0, requestURL: request.url, finalURL: http.url
+               ) {
+                recordBaoziCover(observation)
+            }
+            return result
         }
         guard CommunityZaimanhuaLogin.permitsSessionRequest(request, token: zaimanhuaDefaults.token) else {
             throw URLError(.userAuthenticationRequired)
@@ -442,6 +454,8 @@ final class CommunitySourceSession: ObservableObject {
         pendingSignIn?.invalidateAndCancel()
         pendingWenkuVerification?.cancel()
         wenkuUserAgent = nil
+        baoziCovers.removeAll()
+        baoziCoverOrder.removeAll()
         zeroRestore?.cancel()
         zeroSession?.invalidateAndCancel()
         zeroSession = nil
@@ -480,6 +494,30 @@ final class CommunitySourceSession: ObservableObject {
             config.httpCookieStorage = nil
         }
         return config
+    }
+
+    private func recordBaoziCover(_ observation: CommunityWorkRecovery.BaoziCoverObservation) {
+        if baoziCovers[observation.mangaKey] == nil {
+            if baoziCoverOrder.count >= 128 {
+                let evicted = baoziCoverOrder.removeFirst()
+                baoziCovers.removeValue(forKey: evicted)
+            }
+            baoziCoverOrder.append(observation.mangaKey)
+        }
+        baoziCovers[observation.mangaKey] = observation
+    }
+
+    func recoveredBaoziCover(
+        for id: CommunityWorkRecovery.ID,
+        returnedURL: URL?,
+        allowedHosts: Set<String>
+    ) -> String? {
+        CommunityWorkRecovery.baoziRecoveredCover(
+            for: id,
+            returnedURL: returnedURL,
+            observation: baoziCovers[id.mangaKey],
+            allowedHosts: allowedHosts
+        )
     }
 
     enum SignInError: LocalizedError {
@@ -537,5 +575,23 @@ private final class HTTPSLoginPolicy: NSObject, URLSessionTaskDelegate, Sendable
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(permits(request.url) ? request : nil)
+    }
+}
+
+extension LoadedCommunitySource {
+    @MainActor
+    func recoveredCover(for details: AidokuMacRunner.Manga) -> String? {
+        if let cover = details.cover, CommunityImageURL.coverAddress(cover) != nil {
+            return cover
+        }
+        guard details.sourceKey == source.key, !details.key.isEmpty else { return nil }
+        let allowedHosts = Set(source.urls.compactMap { url in
+            url.scheme?.lowercased() == "https" ? url.host?.lowercased() : nil
+        })
+        return session.recoveredBaoziCover(
+            for: .init(sourceID: details.sourceKey, mangaKey: details.key),
+            returnedURL: details.url,
+            allowedHosts: allowedHosts
+        )
     }
 }

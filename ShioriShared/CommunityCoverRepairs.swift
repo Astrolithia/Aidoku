@@ -60,7 +60,7 @@ final class CommunityCoverRepairs {
                 guard let loaded, loaded.source.key == id.sourceID,
                       let details = try? await loaded.source.getMangaUpdate(
                         manga: entry.manga, needsDetails: true, needsChapters: false
-                      ), let address = details.cover else {
+                      ), let address = loaded.recoveredCover(for: details) else {
                     failedAt[id] = .now
                     continue
                 }
