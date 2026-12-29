@@ -44,7 +44,7 @@ final class LocalComicShelf: ObservableObject {
         if let edition = entry.shioriEdition {
             if edition.format == .cbz, edition.pages == book.pageCount {
                 book.shioriEdition = edition
-            } else if edition.format == .epub, let text = book.novelText, edition.characters == text.count {
+            } else if edition.format == .epub, let text = book.novelText, LocalEPUB.TextLength(text).matches(edition.characters) {
                 book.shioriEdition = edition
             }
         }
@@ -119,7 +119,7 @@ final class LocalComicShelf: ObservableObject {
         if let edition {
             if !isEPUB, edition.format == .cbz, edition.pages == archive.pageCount {
                 verified = edition
-            } else if isEPUB, edition.format == .epub, edition.characters > 0, edition.characters == archive.characterCount {
+            } else if isEPUB, edition.format == .epub, archive.textLength?.matches(edition.characters) == true {
                 verified = edition
             } else {
                 verified = nil

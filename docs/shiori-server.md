@@ -8,7 +8,7 @@ Shiori（macOS / iOS / iPadOS）同时支持标准 **OPDS 1.x** 书目目录与�
 
 - **标准 OPDS 1.x（匿名或 HTTP Basic Auth）**：填写 `https://example.org/opds/index.xml`，兼容任意 OPDS 1.x 服务或 `shiori-server` 的 `/opds/*` 兼容入口（权限恒为只读）。
 - **Shiori Server 原生接口（Bearer 设备令牌）**：填写 `https://example.org/api/v1`（自动规范化到 `/api/v1/series`），认证方式选择 **Bearer 令牌**，填入由服务端 `shiori-token create` 签发的设备令牌。
-  - 连接成功后，顶栏会显示 **`只读令牌`** 或 **`读写令牌`** 徽标（由 `GET /api/v1/library` 的 `token_scope` 实时判定）。
+  - 顶栏按 `GET /api/v1/library` 的 `token_scope` 显示 **只读连接** 或 **读写连接**。只读时仍可下载、比较和采用进度、查看及导入书签，不能提交进度、增删服务器书签、改分类或入库。首次查询中、查询失败或权限值未知时暂停写操作；刷新目录可重新查询。兼容旧版服务端成功返回但省略权限字段的情况，此时由服务端判断写权限。
   - 凭据仅存入本机系统钥匙串；含有查询参数的临时地址不会持久化保存；跨源下载（例如跳转至对象存储 CDN 签名直链）会自动剥离 `Authorization` 与 `Cookie`。
 
 ## 2. 浏览、筛选、批量下载与一键阅读
@@ -22,7 +22,7 @@ Shiori（macOS / iOS / iPadOS）同时支持标准 **OPDS 1.x** 书目目录与�
 
 ## 3. macOS 批量一键入库与无损图片型 EPUB 转换
 
-当 Mac 端以 **`读写令牌`（`write`）** 连接 Shiori Server 时，可通过工具栏 **入库…**（`⇧⌘I`）、直接将文件/系列文件夹拖入 OPDS 窗口，或安装 **Finder 快速操作** 打开批量入库工作台：
+Mac 端连接可写的 Shiori Server 后，可通过工具栏 **入库…**（`⇧⌘I`）、直接将文件/系列文件夹拖入 OPDS 窗口，或安装 **Finder 快速操作** 打开批量入库工作台：
 
 1. **本地预检（零改写源文件）**：
    - `.cbz`：校验 ZIP 条目与可读栅格页、解析或补齐 `ComicInfo.xml`、提取封面缩略图并计算精确字节数与 SHA-256。
@@ -37,7 +37,7 @@ Shiori（macOS / iOS / iPadOS）同时支持标准 **OPDS 1.x** 书目目录与�
 
 - **漫画与轻小说进度严格分离**：
   - 漫画（`cbz`）按从 `0` 开始的页码与文件 `asset_version` 同步；
-  - 轻小说（`epub`）按正文字符偏移（`text_offset`）与 `asset_version` 同步。
+  - 轻小说（`epub`）按正文 UTF-16 码元偏移（`text_offset`）与 `asset_version` 同步。新入库的 `characters` 也以 UTF-16 码元计，和两端阅读器一致。旧版按字素簇计数的副本仍可打开；超出旧版声明长度的位置仅保留在本机，不截断后上传。
   - 点击已下载卷旁的 **进度与书签**（`bookmark.circle`）可对比本机与服务器位置，单向向前提交或采用服务端进度；无痕阅读模式（`eye.slash`）下自动隐藏并拒绝任何远端写入。
 - **双端阅读器内书签与服务端双向同步**：
   - macOS、iPhone 与 iPad 的漫画/条漫阅读器（Mac 支持 `⌘D` 快捷键）与轻小说阅读器均内置原生 Liquid Glass 书签按钮与书签面板，支持一键标记当前页或段落摘录、编辑备注并秒级跳转。

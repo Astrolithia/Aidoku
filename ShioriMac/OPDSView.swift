@@ -23,7 +23,7 @@ struct OPDSView: View {
     @State private var showsLibraryUpdates = false
     @State private var librarySearchQuery = ""
     @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
-    @State private var serverTokenScope: String?
+    private var canWrite: Bool { session.client?.access.canWrite == true }
     @State private var openingDownloadError: String?
     @State private var selectedCategoryFilter = ""
     @State private var selectedFormatFilter: OPDSAcquisition.Format?
@@ -45,7 +45,7 @@ struct OPDSView: View {
             .modifier(opdsDialogModifier)
             .dropDestination(for: URL.self) { items, _ in
                 let files = items.filter(\.isFileURL)
-                guard session.client?.library != nil, serverTokenScope != "read", !files.isEmpty else { return false }
+                guard canWrite, !files.isEmpty else { return false }
                 stagedIngestURLs = files
                 showsIngestSheet = true
                 return true
@@ -53,18 +53,28 @@ struct OPDSView: View {
                 isIngestDropTargeted = targeted
             }
             .overlay {
-                if isIngestDropTargeted, session.client?.library != nil, serverTokenScope != "read" {
+                if isIngestDropTargeted, canWrite {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                         .padding(12)
                         .allowsHitTesting(false)
                 }
             }
-            .onChange(of: workspace?.pendingIngestRevision, initial: true) { _, _ in
-                guard session.client?.library != nil, let incoming = workspace?.consumePendingIngestURLs(), !incoming.isEmpty else { return }
-                stagedIngestURLs = incoming
-                showsIngestSheet = true
+            .onChange(of: workspace?.pendingIngestRevision, initial: true) { _, _ in receiveIngestFiles() }
+            .onChange(of: session.client.map(ObjectIdentifier.init)) { _, _ in
+                serverCategories = []
+                selectedCategoryFilter = ""
+                selectedFormatFilter = nil
+                editingCategorySeriesID = nil
+                stagedIngestURLs = []
+                showsIngestSheet = false
             }
+    }
+
+    private func receiveIngestFiles() {
+        guard let client = session.client, let incoming = workspace?.consumePendingIngestURLs(for: client), !incoming.isEmpty else { return }
+        stagedIngestURLs.append(contentsOf: incoming)
+        showsIngestSheet = true
     }
 
     private var opdsMainContent: some View {
@@ -101,14 +111,13 @@ struct OPDSView: View {
                     .task(id: page.id) {
                         if !Task.isCancelled { session.classifyExistingDownloads(in: shelf) }
                         if client.library != nil {
-                            if let summary = try? await client.librarySummary(), !Task.isCancelled {
-                                serverTokenScope = summary.token_scope
-                            }
-                            if let cats = try? await client.fetchCategories(), !Task.isCancelled {
+                            await session.refreshAccess(for: page, client: client)
+                            guard !Task.isCancelled, session.client === client else { return }
+                            if let cats = try? await client.fetchCategories(), !Task.isCancelled, session.client === client {
                                 serverCategories = cats
                             }
                         } else {
-                            serverTokenScope = nil
+                            serverCategories = []
                         }
                     }
                     .onChange(of: page.id, initial: true) { _, _ in
@@ -166,9 +175,9 @@ struct OPDSView: View {
                             Label("入库…", systemImage: "doc.badge.plus")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .disabled(session.isWorking || serverTokenScope == "read")
-                        .help(serverTokenScope == "read"
-                              ? "当前连接为只读令牌，请换用 write 权限设备令牌后再入库"
+                        .disabled(session.isWorking || !canWrite)
+                        .help(!canWrite
+                              ? "请确认服务器允许写入，并使用有写入权限的设备令牌"
                               : "批量或单卷预检 CBZ / EPUB 并通过 Shiori Server 核验发布（⇧⌘I）")
                     }
                 }
@@ -181,7 +190,7 @@ struct OPDSView: View {
             isWorking: session.isWorking,
             refresh: session.refresh,
             showLibraryUpdates: session.canSearchLibrary ? { showsLibraryUpdates = true } : nil,
-            showIngest: (session.client?.library != nil && serverTokenScope != "read") ? { showsIngestSheet = true } : nil,
+            showIngest: canWrite ? { showsIngestSheet = true } : nil,
             disconnect: { session.disconnect(using: servers) }
         ))
     }
@@ -199,7 +208,6 @@ struct OPDSView: View {
             showsLibraryUpdates: $showsLibraryUpdates,
             editingCategorySeriesID: $editingCategorySeriesID,
             editingCategoryDraft: $editingCategoryDraft,
-            serverCategories: $serverCategories,
             openingDownloadError: $openingDownloadError
         )
     }
@@ -485,10 +493,10 @@ struct OPDSView: View {
                     )
                     .monospacedDigit()
 
-                    if let scope = serverTokenScope, session.client?.library != nil {
+                    if let client = session.client, client.library != nil, let label = client.access.label {
                         ShioriMacGlassTag(
-                            text: scope == "write" ? "读写令牌" : "只读令牌",
-                            tone: scope == "write" ? .teal : .indigo,
+                            text: label,
+                            tone: client.access.canWrite ? .teal : .indigo,
                             size: .compact
                         )
                     }
@@ -522,7 +530,7 @@ struct OPDSView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if feed.entries.isEmpty {
-                    if client.library != nil, activeLibraryQuery == nil {
+                    if canWrite, activeLibraryQuery == nil {
                         ContentUnavailableView {
                             Label(session.route.last?.emptyMessage ?? "此目录没有书目", systemImage: "books.vertical")
                         } description: {
@@ -607,7 +615,7 @@ struct OPDSView: View {
                             Text("分类：\(cat)")
                                 .shioriMacGlassPill(.tinted)
                         }
-                        if let sid = feed.seriesID, client.library != nil, serverTokenScope != "read" {
+                        if let sid = feed.seriesID, canWrite {
                             Button {
                                 editingCategoryDraft = feed.seriesCategory ?? ""
                                 editingCategorySeriesID = sid
@@ -941,7 +949,6 @@ private struct OPDSDialogPresentations: ViewModifier {
     @Binding var showsLibraryUpdates: Bool
     @Binding var editingCategorySeriesID: String?
     @Binding var editingCategoryDraft: String
-    @Binding var serverCategories: [ShioriServerLibrary.CategoryItem]
     @Binding var openingDownloadError: String?
 
     func body(content: Content) -> some View {
@@ -968,7 +975,7 @@ private struct OPDSDialogPresentations: ViewModifier {
             }
             .sheet(isPresented: $showsIngestSheet, onDismiss: { stagedIngestURLs = [] }) {
                 if let client = session.client, let library = client.library, let store = ShioriIngestStore(library: library) {
-                    ShioriIngestSheet(session: session, client: client, store: store, initialURLs: stagedIngestURLs)
+                    ShioriIngestSheet(session: session, client: client, store: store, pendingURLs: $stagedIngestURLs)
                 }
             }
             .sheet(isPresented: $showsLibraryUpdates) {
@@ -982,20 +989,12 @@ private struct OPDSDialogPresentations: ViewModifier {
             )) {
                 TextField("分类名称（留空则清除分类）", text: $editingCategoryDraft)
                 Button("保存") {
-                    if let sid = editingCategorySeriesID, let client = session.client {
-                        let targetCategory = editingCategoryDraft
+                    if let sid = editingCategorySeriesID {
+                        session.saveCategory(editingCategoryDraft, for: sid)
                         editingCategorySeriesID = nil
-                        Task { @MainActor in
-                            do {
-                                try await client.updateSeriesCategory(seriesID: sid, category: targetCategory)
-                                if let cats = try? await client.fetchCategories() { serverCategories = cats }
-                                session.refresh()
-                            } catch {
-                                // Surface any permission/network error safely on next refresh or alert.
-                            }
-                        }
                     }
                 }
+                .disabled(session.isWorking || session.client?.access.canWrite != true)
                 Button("取消", role: .cancel) { editingCategorySeriesID = nil }
             } message: {
                 Text("分类保存在 Shiori Server 数据库中，不会修改网盘文件路径，也不会影响旧 OPDS 客户端。")

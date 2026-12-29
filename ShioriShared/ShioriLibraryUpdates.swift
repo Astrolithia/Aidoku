@@ -1,4 +1,48 @@
 import Foundation
+import Observation
+
+/// One per connection. Only a successful summary without token_scope indicates a legacy server.
+@MainActor @Observable
+final class ShioriLibraryAccess {
+    enum Mode { case checking, readOnly, write, legacy, unavailable }
+    private(set) var mode = Mode.checking
+    private var issued = 0
+    private var applied = 0
+    private var disconnected = false
+    var canWrite: Bool { mode == .write || mode == .legacy }
+    var label: String? {
+        switch mode {
+        case .checking: "正在确认权限"
+        case .readOnly: "只读连接"
+        case .write: "读写连接"
+        case .legacy: nil
+        case .unavailable: "权限未知，请刷新"
+        }
+    }
+
+    func begin() -> Int {
+        issued += 1
+        return issued
+    }
+
+    // A cancelled request must not invalidate a still-running page refresh.
+    func finish(_ id: Int, summary: ShioriServerLibrary.Summary?) {
+        guard !disconnected, id > applied else { return }
+        applied = id
+        guard let summary else {
+            mode = .unavailable
+            return
+        }
+        if summary.isWriteToken { mode = .write }
+        else if summary.isReadOnlyToken { mode = .readOnly }
+        else { mode = summary.token_scope == nil ? .legacy : .unavailable }
+    }
+
+    func disconnect() {
+        disconnected = true
+        mode = .unavailable
+    }
+}
 
 extension ShioriServerLibrary {
     nonisolated struct Summary: Decodable, Equatable, Sendable {
@@ -15,6 +59,18 @@ extension ShioriServerLibrary {
             self.novels = novels
             self.token_scope = token_scope
         }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            series = try values.decode(Int.self, forKey: .series)
+            books = try values.decode(Int.self, forKey: .books)
+            changes = try values.decode(Int64.self, forKey: .changes)
+            novels = try values.decodeIfPresent(Int.self, forKey: .novels)
+            // Explicit null is not the absent field sent by legacy servers.
+            token_scope = values.contains(.token_scope) ? try values.decode(String.self, forKey: .token_scope) : nil
+        }
+
+        private enum CodingKeys: String, CodingKey { case series, books, changes, novels, token_scope }
 
         var isReadOnlyToken: Bool { token_scope == "read" }
         var isWriteToken: Bool { token_scope == "write" }

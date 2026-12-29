@@ -3,6 +3,7 @@ import Foundation
 
 @MainActor
 final class OPDSClient {
+    let access = ShioriLibraryAccess()
     private let origin: OPDSOrigin
     private let credentials: OPDSCredentials
     let library: ShioriServerLibrary?
@@ -47,6 +48,7 @@ final class OPDSClient {
     }
 
     func disconnect() {
+        access.disconnect()
         coverQueue.close()
         session.invalidateAndCancel()
         anonymousSession?.invalidateAndCancel()
@@ -75,7 +77,16 @@ final class OPDSClient {
 
     func librarySummary() async throws -> ShioriServerLibrary.Summary {
         guard let library else { throw Failure.address }
-        return try await library.summary(readLibraryJSON(library.summaryURL))
+        let id = access.begin()
+        do {
+            let summary = try await library.summary(readLibraryJSON(library.summaryURL))
+            try Task.checkCancellation()
+            access.finish(id, summary: summary)
+            return summary
+        } catch {
+            if !Task.isCancelled { access.finish(id, summary: nil) }
+            throw error
+        }
     }
 
     func fetchCategories() async throws -> [ShioriServerLibrary.CategoryItem] {
@@ -88,6 +99,7 @@ final class OPDSClient {
 
     func updateSeriesCategory(seriesID: String, category: String) async throws {
         guard let library else { throw Failure.address }
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
         let url = try library.seriesCategoryURL(seriesID: seriesID)
         var req = try request(url, accepts: "application/json")
         req.httpMethod = "PATCH"
@@ -120,6 +132,7 @@ final class OPDSClient {
     }
 
     func createBookmark(bookID: String, payload: ShioriRemoteBookmarks.CreatePayload) async throws -> ShioriRemoteBookmarks.RemoteItem {
+        guard access.canWrite else { throw ShioriRemoteBookmarks.Failure.permission }
         guard let library else { throw Failure.address }
         guard !UserDefaults.standard.bool(forKey: CommunityReadingPolicy.key) else {
             throw ShioriRemoteBookmarks.Failure.privacy
@@ -147,6 +160,7 @@ final class OPDSClient {
     }
 
     func deleteBookmark(bookID: String, bookmarkID: String) async throws {
+        guard access.canWrite else { throw ShioriRemoteBookmarks.Failure.permission }
         guard let library else { throw Failure.address }
         guard !UserDefaults.standard.bool(forKey: CommunityReadingPolicy.key) else {
             throw ShioriRemoteBookmarks.Failure.privacy
@@ -182,6 +196,7 @@ final class OPDSClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         if let change {
+            guard access.canWrite else { throw ShioriReadingProgress.Failure.permission }
             request.httpMethod = "PUT"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(change)
@@ -197,6 +212,7 @@ final class OPDSClient {
     }
 
     func createIngestJob(_ payload: ShioriIngest.Request, idempotencyKey: String) async throws -> ShioriIngest.Job {
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
         guard let library else { throw Failure.address }
         try payload.validate()
         let key = idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -250,6 +266,7 @@ final class OPDSClient {
     }
 
     func completeIngestJob(id: String) async throws -> (job: ShioriIngest.Job, awaitingObject: Bool) {
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
         guard let library else { throw Failure.address }
         let url = try ShioriIngest.completeImportURL(id: id, in: library)
         var req = try request(url, accepts: "application/json")

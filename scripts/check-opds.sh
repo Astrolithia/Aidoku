@@ -13,5 +13,5 @@ for check in Catalogue DownloadRoute Authentication Library Updates Progress Ing
     "$out/check"
 done
 swiftc -swift-version 6 -parse-as-library -DOPDS_SESSION_CHECKS "${sources[@]}" \
-    ShioriShared/OPDSWindowSession.swift Tests/OPDSWindowSessionChecks.swift -o "$out/session"
+    ShioriShared/OPDSWindowSession.swift ShioriShared/OPDSWorkspace.swift Tests/OPDSWindowSessionChecks.swift -o "$out/session"
 "$out/session"

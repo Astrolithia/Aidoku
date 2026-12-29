@@ -5,6 +5,11 @@ import ImageIO
 import UniformTypeIdentifiers
 import ZIPFoundation
 
+// The archive validator needs only the client's error type, not a network session.
+enum OPDSClient {
+    enum Failure: Error { case unreadableArchive(OPDSAcquisition.Format) }
+}
+
 enum CommunityCoverImages {
     nonisolated static func thumbnail(from data: Data) -> CGImage? {
         let options: [CFString: Any] = [
@@ -86,6 +91,16 @@ enum ShioriArchiveInspectorChecks {
             preconditionFailure("Expected .novelEPUB, got \(inspectedNovel.kind)")
         }
         precondition(charCount > 20 && inspectedNovel.characters == charCount)
+        let validated = try await ValidatedOPDSArchive.open(novelEPUBURL, format: .epub)
+        let document = try await LocalComicDocument.open(url: novelEPUBURL, title: "异界手札", managed: true)
+        guard let text = document.novelText else { preconditionFailure("Missing EPUB text") }
+        precondition(text.contains("𠀀📖") && text.utf16.count > text.count)
+        precondition(inspectedNovel.characters == text.utf16.count, "Ingest must use reader offsets")
+        precondition(validated.textLength?.utf16 == text.utf16.count, "Downloaded EPUB must match ingestion")
+        precondition(validated.textLength?.matches(inspectedNovel.characters) == true)
+        precondition(validated.textLength?.matches(text.count) == true, "Keep pre-2.4.2 editions readable")
+        precondition(validated.textLength?.matches(text.utf16.count + 1) == false)
+        precondition(validated.textLength?.matches(0) == false)
         precondition(inspectedNovel.volume == "2" && inspectedNovel.suggestedRelativePath == "异界手札/异界手札 - 卷02.epub")
         // Verify editorial fallback cover is a valid decodable JPEG.
         let coverSource = CGImageSourceCreateWithData(inspectedNovel.coverJPEG as CFData, nil)
@@ -199,7 +214,7 @@ enum ShioriArchiveInspectorChecks {
         try addUTF8("""
         <html xmlns="http://www.w3.org/1999/xhtml"><body>
           <h1>第一章 银色书签</h1>
-          <p>星海在沉睡的观测塔外缓缓流转，远方的灯塔点亮了整片夜空。</p>
+          <p>𠀀📖 星海在沉睡的观测塔外缓缓流转，远方的灯塔点亮了整片夜空。</p>
           <p>这本合成轻小说作为独立 EPUB 媒体类型保存，绝不会被转换为漫画压缩包。</p>
         </body></html>
         """, path: "OEBPS/ch1.xhtml", to: archive)

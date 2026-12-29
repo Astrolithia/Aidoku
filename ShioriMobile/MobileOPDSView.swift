@@ -14,7 +14,7 @@ struct MobileOPDSView: View {
     @State private var session = OPDSWindowSession()
     @State private var showsLibraryUpdates = false
     @State private var serverCategories: [ShioriServerLibrary.CategoryItem] = []
-    @State private var serverTokenScope: String?
+
     @State private var openingLaunch: MobileOPDSReaderLaunch?
     @State private var openReaderError: String?
     @State private var selectedCategoryFilter = ""
@@ -30,6 +30,12 @@ struct MobileOPDSView: View {
             } else {
                 connectionView
             }
+        }
+        .onChange(of: session.client.map(ObjectIdentifier.init)) { _, _ in
+            serverCategories = []
+            selectedCategoryFilter = ""
+            selectedFormatFilter = nil
+            editingCategorySeriesID = nil
         }
         .sheet(isPresented: $showsLibraryUpdates) {
             if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
@@ -62,16 +68,12 @@ struct MobileOPDSView: View {
         )) {
             TextField("分类名称（留空则清除）", text: $editingCategoryDraft)
             Button("保存") {
-                if let sid = editingCategorySeriesID, let client = session.client {
-                    let targetCategory = editingCategoryDraft
+                if let sid = editingCategorySeriesID {
+                    session.saveCategory(editingCategoryDraft, for: sid)
                     editingCategorySeriesID = nil
-                    Task { @MainActor in
-                        try? await client.updateSeriesCategory(seriesID: sid, category: targetCategory)
-                        if let cats = try? await client.fetchCategories() { serverCategories = cats }
-                        session.refresh()
-                    }
                 }
             }
+            .disabled(session.isWorking || session.client?.access.canWrite != true)
             Button("取消", role: .cancel) { editingCategorySeriesID = nil }
         } message: {
             Text("分类保存在 Shiori Server 中，不会影响网盘原路径或旧版 OPDS 客户端。")
@@ -271,14 +273,13 @@ struct MobileOPDSView: View {
             .refreshable { await session.pullToRefresh() }
             .task(id: page.id) {
                 if let client = session.client, client.library != nil {
-                    if let summary = try? await client.librarySummary(), !Task.isCancelled {
-                        serverTokenScope = summary.token_scope
-                    }
-                    if let cats = try? await client.fetchCategories(), !Task.isCancelled {
+                    await session.refreshAccess(for: page, client: client)
+                    guard !Task.isCancelled, session.client === client else { return }
+                    if let cats = try? await client.fetchCategories(), !Task.isCancelled, session.client === client {
                         serverCategories = cats
                     }
                 } else {
-                    serverTokenScope = nil
+                    serverCategories = []
                 }
             }
         }
@@ -299,10 +300,10 @@ struct MobileOPDSView: View {
                         Label(session.displayName, systemImage: "externaldrive.connected.to.line.below")
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        if let scope = serverTokenScope, session.client?.library != nil {
+                        if let client = session.client, client.library != nil, let label = client.access.label {
                             ShioriTagPill(
-                                text: scope == "write" ? "读写令牌" : "只读令牌",
-                                tone: scope == "write" ? .teal : .indigo,
+                                text: label,
+                                tone: client.access.canWrite ? .teal : .indigo,
                                 showDot: false
                             )
                         }
@@ -379,7 +380,7 @@ struct MobileOPDSView: View {
                             if let cat = feed.seriesCategory, !cat.isEmpty {
                                 ShioriTagPill(text: cat, tone: .indigo, showDot: false)
                             }
-                            if let sid = feed.seriesID, session.client?.library != nil, serverTokenScope != "read" {
+                            if let sid = feed.seriesID, session.client?.access.canWrite == true {
                                 Button {
                                     editingCategoryDraft = feed.seriesCategory ?? ""
                                     editingCategorySeriesID = sid

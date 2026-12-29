@@ -9,6 +9,21 @@ nonisolated struct LocalEPUB {
     let pages: [String]
     let text: String?
 
+    /// TextKit positions are UTF-16 offsets. Pre-2.4.2 ingests advertised grapheme counts.
+    struct TextLength: Sendable {
+        let utf16: Int
+        private let legacy: Int
+
+        init(_ text: String) {
+            utf16 = text.utf16.count
+            legacy = text.count
+        }
+
+        func matches(_ advertised: Int) -> Bool {
+            advertised > 0 && (advertised == utf16 || advertised == legacy)
+        }
+    }
+
     private struct Item {
         let path: String
         let mime: String

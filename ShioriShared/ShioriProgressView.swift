@@ -111,6 +111,7 @@ private struct ShioriProgressView: View {
                 confirmed = action
                 requestID = UUID()
             }
+            .disabled(action == .submit && !client.access.canWrite)
         } message: { action in
             Text(action == .adopt ? "下次打开本册时从服务器记录的位置继续，不会更改其他设备。" : "将本机进度和阅读状态写入服务器，其他设备也能同步接续。需要具有写入权限的设备令牌。")
         }
@@ -128,12 +129,18 @@ private struct ShioriProgressView: View {
         Section {
             if confirmed != nil {
                 ProgressView("正在核对并更新…")
+            } else if local.exceedsServerLength {
+                Text("本机位置超出服务器声明的正文长度，仅保留在本机。仍可查看和导入服务器书签。")
             } else if local.canAdopt(remote) {
                 Button(adoptButtonLabel(local, remote)) { pending = .adopt }
                     .buttonStyle(.glassProminent)
             } else if local.canSubmit(to: remote) {
-                Button(submitButtonLabel(local)) { pending = .submit }
-                    .buttonStyle(.glassProminent)
+                if client.access.canWrite {
+                    Button(submitButtonLabel(local)) { pending = .submit }
+                        .buttonStyle(.glassProminent)
+                } else {
+                    Text("本机进度领先，当前连接不能提交进度。")
+                }
             } else if remote.revision > 0 && isSamePosition(local, remote) {
                 Text("本机与服务器的阅读位置一致。")
             } else if remote.status == .completed {
@@ -148,7 +155,9 @@ private struct ShioriProgressView: View {
 
     @ViewBuilder
     private func bookmarksSection(_ local: Reading) -> some View {
-        let unsynced = bookmarkStore.unsyncedPayloads(bookKey: localBookKey, edition: local.edition, existingRemote: remoteBookmarks)
+        let unsynced = client.access.canWrite
+            ? bookmarkStore.unsyncedPayloads(bookKey: localBookKey, edition: local.edition, existingRemote: remoteBookmarks)
+            : []
         let localCount = localBookKey.isEmpty ? 0 : bookmarkStore.bookmarks(sourceID: ShioriBookmarkStore.localSourceID, bookKey: localBookKey).count
         let unimportedCount = localBookKey.isEmpty ? 0 : remoteBookmarks.filter { remote in
             switch remote.format {
@@ -178,7 +187,10 @@ private struct ShioriProgressView: View {
                     }
                 }
             }
-            if hasLocalPosition(local) {
+            if !client.access.canWrite {
+                Text("当前连接可查看和导入书签，不能修改服务器书签。")
+                    .foregroundStyle(.secondary)
+            } else if hasLocalPosition(local), !local.exceedsServerLength {
                 HStack(spacing: 8) {
                     TextField("为当前本机阅读位置添加书签备注（可选）", text: $newBookmarkLabel)
                     Button("保存书签") {
@@ -221,13 +233,16 @@ private struct ShioriProgressView: View {
                         .buttonStyle(.glass)
                         .disabled(isUpdatingBookmark)
 
-                        Button(role: .destructive) {
-                            Task { await removeRemoteBookmark(id: bm.id, local: local) }
-                        } label: {
-                            Image(systemName: "trash")
+                        if client.access.canWrite {
+                            Button(role: .destructive) {
+                                Task { await removeRemoteBookmark(id: bm.id, local: local) }
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .accessibilityLabel("删除服务器书签")
+                            .buttonStyle(.glass)
+                            .disabled(isUpdatingBookmark)
                         }
-                        .buttonStyle(.glass)
-                        .disabled(isUpdatingBookmark)
                     }
                 }
             }
@@ -243,6 +258,7 @@ private struct ShioriProgressView: View {
     private func localDisplay(_ local: Reading) -> String {
         if local.isNovel {
             guard let offset = local.textOffset else { return "暂无记录" }
+            if local.exceedsServerLength { return "位置 \(offset.formatted())（仅本机）" }
             let pct = local.edition.characters > 0 ? min(100, Int(Double(offset) * 100.0 / Double(local.edition.characters))) : 0
             return "第 \(offset.formatted()) 字（\(pct)%）"
         }

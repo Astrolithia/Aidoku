@@ -140,6 +140,11 @@ final class OPDSWindowSession: Identifiable {
             do {
                 let feed = try await candidate.catalogue(at: url)
                 try Task.checkCancellation()
+                // Finder can target a connected library before its first view appears.
+                if candidate.library != nil {
+                    _ = try? await candidate.librarySummary()
+                    try Task.checkCancellation()
+                }
                 guard let self else {
                     candidate.disconnect()
                     return
@@ -152,6 +157,7 @@ final class OPDSWindowSession: Identifiable {
                 self.connectedName = title
                 let directory = OPDSDirectoryIdentity(url: url, account: account, title: feed.title, authentication: mode)
                 self.route = [Page(url: url, feed: feed, directory: directory, isCatalogueRoot: true)]
+                self.prefetchedAccessPage = self.route.first?.id
                 self.password = ""
                 if save {
                     // The metadata can already be saved even when permission to store the password is denied.
@@ -265,9 +271,30 @@ final class OPDSWindowSession: Identifiable {
         }
     }
 
-    func refresh() {
+    func saveCategory(_ category: String, for seriesID: String) {
+        guard let client, client.access.canWrite, route.last?.feed.seriesID == seriesID else { return }
+        refresh(saving: (seriesID, category))
+    }
+
+    private var prefetchedAccessPage: UUID?
+
+    func refreshAccess(for page: Page, client: OPDSClient) async {
+        guard self.client === client, route.last?.id == page.id else { return }
+        let prefetched = prefetchedAccessPage == page.id
+        prefetchedAccessPage = nil
+        if !prefetched { _ = try? await client.librarySummary() }
+    }
+
+    func refresh() { refresh(saving: nil) }
+
+    private func refresh(saving update: (seriesID: String, category: String)?) {
         guard let client, let page = route.last else { return }
-        start("正在刷新目录…") { [weak self] in
+        start(update == nil ? "正在刷新目录…" : "正在保存分类…") { [weak self] in
+            if let update {
+                try Task.checkCancellation()
+                try await client.updateSeriesCategory(seriesID: update.seriesID, category: update.category)
+                try Task.checkCancellation()
+            }
             let feed = try await client.catalogue(at: page.url)
             try Task.checkCancellation()
             guard let self, let index = route.indices.last, route[index].id == page.id else { return }

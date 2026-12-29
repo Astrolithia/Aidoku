@@ -7,11 +7,23 @@ final class OPDSClient {
     enum Failure: Error { case address, offline }
     static var load: (URL) async throws -> OPDSCatalogue = { _ in throw Failure.offline }
     let library: ShioriServerLibrary?
+    let access = ShioriLibraryAccess()
+    var categoryAttempts = 0
+    func updateSeriesCategory(seriesID: String, category: String) async throws {
+        categoryAttempts += 1
+        throw Failure.offline
+    }
     init?(url: URL, credentials: OPDSCredentials) { library = ShioriServerLibrary(root: url) }
     func catalogue(at url: URL) async throws -> OPDSCatalogue { try await Self.load(url) }
     static func failureMessage(for error: Error) -> String { "offline" }
-    func librarySummary() async throws -> ShioriServerLibrary.Summary { .init(series: 1, books: 2, changes: 7) }
-    func disconnect() {}
+    var summaryCount = 0
+    func librarySummary() async throws -> ShioriServerLibrary.Summary {
+        summaryCount += 1
+        let summary = ShioriServerLibrary.Summary(series: 1, books: 2, changes: 7, token_scope: "write")
+        access.finish(access.begin(), summary: summary)
+        return summary
+    }
+    func disconnect() { access.disconnect() }
 }
 
 enum LocalKeychainStore { enum Failure: Error {} }
@@ -19,6 +31,7 @@ struct OPDSServerStore {
     enum Failure: Error {}
     let servers: [OPDSSavedServer] = []
     let loadFailed = false
+    let previousServer: OPDSSavedServer? = nil
     func password(for server: OPDSSavedServer) async throws -> String? { fatalError() }
     func recordConnection(to url: URL, username: String, authentication: OPDSAuthentication) { fatalError() }
     func clearPreviousConnection(to url: URL, username: String, authentication: OPDSAuthentication) { fatalError() }
@@ -43,7 +56,8 @@ struct OPDSDownloadQueue {
 @main
 struct WindowChecks {
     @MainActor static func main() async throws {
-        let session = OPDSWindowSession()
+        let workspace = OPDSWorkspace()
+        let session = workspace.current
         let root = URL(string: "https://host.example/api/v1/series")!
         let library = ShioriServerLibrary(root: root)!
         let response = Data(#"{"items":[{"id":"s","title":"星"}],"next_cursor":"2"}"#.utf8)
@@ -57,6 +71,9 @@ struct WindowChecks {
         session.connect(using: OPDSServerStore())
         await finish()
         precondition(session.canSearchLibrary && session.password.isEmpty && session.route.first?.url == root)
+        precondition(workspace.writableIngestSession === session)
+        await session.refreshAccess(for: session.route[0], client: session.client!)
+        precondition(session.client?.summaryCount == 1)
         session.searchLibrary("星")
         await finish()
         let first = session.route[0]
@@ -74,6 +91,24 @@ struct WindowChecks {
         session.browseDirectory(first.feed.entries[0].directory!, title: "星")
         await finish()
         let original = session.route.last!
+        let client = session.client!
+        let fixture = URL(fileURLWithPath: "/synthetic/example.epub")
+        client.access.finish(client.access.begin(), summary: .init(series: 1, books: 2, changes: 18, token_scope: "read"))
+        workspace.enqueueIngestURLs([fixture])
+        session.saveCategory("test", for: "s")
+        await finish()
+        precondition(client.categoryAttempts == 0 && workspace.pendingIngestURLs.isEmpty)
+        client.access.finish(client.access.begin(), summary: .init(series: 1, books: 2, changes: 18, token_scope: "write"))
+        workspace.enqueueIngestURLs([fixture])
+        precondition(workspace.consumePendingIngestURLs(for: client) == [fixture])
+        workspace.enqueueIngestURLs([fixture])
+        client.access.finish(client.access.begin(), summary: .init(series: 1, books: 2, changes: 18, token_scope: "read"))
+        precondition(workspace.consumePendingIngestURLs(for: client).isEmpty)
+        client.access.finish(client.access.begin(), summary: .init(series: 1, books: 2, changes: 18, token_scope: "write"))
+        session.saveCategory("test", for: "another-series")
+        session.saveCategory("test", for: "s")
+        await finish()
+        precondition(client.categoryAttempts == 1 && session.failure != nil)
         session.searchText = "02"
         precondition(!session.canSearchLibrary && session.route.last?.visibleFeed.entries.count == 1)
         precondition(session.recognizedSeries != nil)
@@ -117,8 +152,28 @@ struct WindowChecks {
         session.reloadLibrary(after: 0, bookmark: bookmark)
         await finish()
         precondition(bookmark.cursor == 7 && session.route.count == 1 && session.route.first?.url == root)
-        session.disconnect()
-        precondition(session.route.isEmpty && session.client == nil)
+        let secondFile = URL(fileURLWithPath: "/synthetic/second.cbz")
+        workspace.enqueueIngestURLs([fixture])
+        workspace.enqueueIngestURLs([secondFile])
+        workspace.newConnection()
+        let other = workspace.current
+        other.address = "https://other.example/api/v1"
+        other.authentication = .bearer
+        other.password = "fixture"
+        other.savesServer = false
+        let secondLibrary = ShioriServerLibrary(root: URL(string: "https://other.example/api/v1/series")!)!
+        OPDSClient.load = { try secondLibrary.parse(response, from: $0) }
+        other.connect(using: OPDSServerStore())
+        while other.isWorking { await Task.yield() }
+        guard let secondClient = other.client else { preconditionFailure("second fixture did not connect") }
+        precondition(workspace.consumePendingIngestURLs(for: secondClient).isEmpty)
+        secondClient.access.finish(secondClient.access.begin(), summary: .init(series: 1, books: 2, changes: 19, token_scope: "read"))
+        workspace.enqueueIngestURLs([secondFile])
+        precondition(workspace.current === other && workspace.writableIngestSession == nil)
+        workspace.show(session)
+        precondition(workspace.consumePendingIngestURLs(for: client) == [fixture, secondFile])
+        workspace.close()
+        precondition(session.route.isEmpty && session.client == nil && !client.access.canWrite)
         print("Window search, paging, refresh failure, cancellation, grouping and navigation passed")
     }
 }

@@ -261,7 +261,7 @@ nonisolated struct ShioriCBZInspection: Sendable {
 
         // Case A: Text / Illustrated Light Novel EPUB — keep as native EPUB, NEVER convert to CBZ.
         if let text = epub.text, !text.isEmpty {
-            let charCount = max(1, text.count)
+            let charCount = text.utf16.count
             // Synthetic page estimate for legacy OPDS (<N 页> display), while native M5 records format="epub" & characters.
             let estimatedPages = max(1, (charCount + 1499) / 1500)
             let inferred = inferMetadata(url: url, explicitTitle: epub.title, explicitSeries: nil,

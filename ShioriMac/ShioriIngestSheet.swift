@@ -16,7 +16,7 @@ struct ShioriIngestSheet: View {
     let session: OPDSWindowSession
     let client: OPDSClient
     let store: ShioriIngestStore
-    var initialURLs: [URL] = []
+    @Binding var pendingURLs: [URL]
 
     @Environment(\.dismiss) private var dismiss
 
@@ -35,7 +35,6 @@ struct ShioriIngestSheet: View {
     @State private var isDropTargeted = false
     @State private var records: [ShioriIngestRecord] = []
     @State private var publishedAny = false
-    @State private var didConsumeInitialURLs = false
 
     private var conflicts: [ShioriIngest.BatchConflict] {
         ShioriIngest.BatchPlan.detectConflicts(in: queue.map(\.draft))
@@ -87,7 +86,7 @@ struct ShioriIngestSheet: View {
                             startTask { await registerAll() }
                         }
                         .buttonStyle(.glassProminent)
-                        .disabled(isWorking || !conflicts.isEmpty)
+                        .disabled(!client.access.canWrite || isWorking || !conflicts.isEmpty)
                     }
 
                     if pendingJobCountInQueue > 0 || records.contains(where: { $0.status == .pending }) {
@@ -95,7 +94,7 @@ struct ShioriIngestSheet: View {
                             startTask { await completeAllPending() }
                         }
                         .buttonStyle(.glassProminent)
-                        .disabled(isWorking)
+                        .disabled(!client.access.canWrite || isWorking)
                     }
                 }
             }
@@ -118,12 +117,9 @@ struct ShioriIngestSheet: View {
                     .allowsHitTesting(false)
             }
         }
-        .onAppear {
-            records = store.records
-            if !didConsumeInitialURLs, !initialURLs.isEmpty {
-                didConsumeInitialURLs = true
-                startTask { await inspectURLs(initialURLs, append: false) }
-            }
+        .onAppear { records = store.records }
+        .onChange(of: pendingURLs, initial: true) { _, urls in
+            if !urls.isEmpty && workerTask == nil { startTask {} }
         }
         .onDisappear {
             workerTask?.cancel()
@@ -471,7 +467,7 @@ struct ShioriIngestSheet: View {
                     }
                     .buttonStyle(.glassProminent)
                     .font(.callout)
-                    .disabled(isWorking)
+                    .disabled(!client.access.canWrite || isWorking)
 
                     if let job = item.job, job.status == .pending {
                         Button("核验并发布此卷") {
@@ -479,7 +475,7 @@ struct ShioriIngestSheet: View {
                         }
                         .buttonStyle(.glassProminent)
                         .font(.callout)
-                        .disabled(isWorking)
+                        .disabled(!client.access.canWrite || isWorking)
                     }
 
                     if let job = item.job {
@@ -535,7 +531,7 @@ struct ShioriIngestSheet: View {
                                 }
                                 .buttonStyle(.glassProminent)
                                 .font(.callout)
-                                .disabled(isWorking)
+                                .disabled(!client.access.canWrite || isWorking)
                             }
                             Button("查询状态") {
                                 startTask { await refreshJob(jobID: record.id) }
@@ -560,9 +556,16 @@ struct ShioriIngestSheet: View {
     }
 
     private func startTask(_ operation: @escaping @MainActor () async -> Void) {
-        workerTask?.cancel()
+        guard workerTask == nil else { return }
         workerTask = Task { @MainActor in
+            defer { workerTask = nil }
             await operation()
+            // Finder delivers one URL at a time, including while another batch is being inspected.
+            while !Task.isCancelled, !pendingURLs.isEmpty, session.client === client {
+                let files = pendingURLs
+                pendingURLs.removeAll()
+                await inspectURLs(files, append: !queue.isEmpty)
+            }
         }
     }
 

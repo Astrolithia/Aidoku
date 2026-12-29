@@ -7,11 +7,11 @@ nonisolated struct ValidatedOPDSArchive: Sendable {
     let format: OPDSAcquisition.Format
 
     let pageCount: Int
-    let characterCount: Int
+    let textLength: LocalEPUB.TextLength?
 
-    private init(url: URL, format: OPDSAcquisition.Format, pageCount: Int, characterCount: Int = 0) {
+    private init(url: URL, format: OPDSAcquisition.Format, pageCount: Int, textLength: LocalEPUB.TextLength?) {
         self.pageCount = pageCount
-        self.characterCount = max(0, characterCount)
+        self.textLength = textLength
         self.url = url
         self.format = format
     }
@@ -21,7 +21,7 @@ nonisolated struct ValidatedOPDSArchive: Sendable {
         let invalid = OPDSClient.Failure.unreadableArchive(format)
         guard let archive = try? Archive(url: url, accessMode: .read, pathEncoding: nil) else { throw invalid }
         var pageCount = 0
-        var characterCount = 0
+        var textLength: LocalEPUB.TextLength?
         for (index, item) in archive.enumerated() {
             try Task.checkCancellation()
             guard index < 10_000 else { throw invalid }
@@ -40,7 +40,7 @@ nonisolated struct ValidatedOPDSArchive: Sendable {
             do {
                 let book = try LocalEPUB.load(archive, coverOnly: false)
                 if let text = book.text {
-                    characterCount = text.count
+                    textLength = .init(text)
                 } else {
                     for path in book.pages {
                         try Task.checkCancellation()
@@ -57,7 +57,7 @@ nonisolated struct ValidatedOPDSArchive: Sendable {
             }
         }
         try Task.checkCancellation()
-        return Self(url: url, format: format, pageCount: pageCount, characterCount: characterCount)
+        return Self(url: url, format: format, pageCount: pageCount, textLength: textLength)
     }
 
     private static func validPage(_ item: Entry) -> Bool {

@@ -115,6 +115,15 @@ enum OPDSM5Checks {
         let remoteBehind = try localNovelProgress.response(remoteBehindData)
         precondition(localNovelProgress.canSubmit(to: remoteBehind) && !localNovelProgress.canAdopt(remoteBehind))
 
+        let invalidPage = Data(String(decoding: remoteBehindData, as: UTF8.self).replacingOccurrences(of: #""page":0"#, with: #""page":1"#).utf8)
+        precondition((try? localNovelProgress.response(invalidPage)) == nil)
+        LocalComicReadingPosition.recordText(120_001, url: novelFileURL, shelfID: boundNovelEntry.id, groupID: nil, edition: novelEdition, defaults: defaults)
+        let pastEnd = try ShioriReadingProgress(entry: boundNovelEntry, edition: novelEdition, isPrivate: false, defaults: defaults)
+        precondition(pastEnd.exceedsServerLength && !pastEnd.canSubmit(to: remoteBehind))
+        precondition((try? pastEnd.submission(to: remoteBehind)) == nil)
+        precondition(LocalComicReadingPosition.shelfTextOffset(boundNovelEntry.id, defaults: defaults) == 120_001)
+        LocalComicReadingPosition.recordText(18_500, url: novelFileURL, shelfID: boundNovelEntry.id, groupID: nil, edition: novelEdition, defaults: defaults)
+
         let novelSub = try localNovelProgress.submission(to: remoteBehind, now: Date(timeIntervalSince1970: 2000))
         let subObj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(novelSub)) as! [String: Any]
         precondition(subObj["text_offset"] as? Int == 18_500 && subObj["page"] as? Int == 0 && subObj["status"] as? String == "reading")
@@ -202,6 +211,8 @@ enum OPDSM5Checks {
         bmStore.updateLabel(id: localOnly.id, label: "终章核心伏笔")
         let unsynced = bmStore.unsyncedPayloads(bookKey: localBookPath, edition: novelEdition, existingRemote: decodedRemote)
         precondition(unsynced.count == 1 && unsynced[0].localID == localOnly.id && unsynced[0].payload.text_offset == 54_000 && unsynced[0].payload.label == "终章核心伏笔")
+        let shortEdition = ShioriBookEdition(id: "nov_1", version: 2, pages: 80, format: .epub, characters: 53_999)
+        precondition(bmStore.unsyncedPayloads(bookKey: localBookPath, edition: shortEdition, existingRemote: decodedRemote).isEmpty)
         bmStore.markSynced(id: localOnly.id, remoteID: "bm_2", editionVersion: 2)
         let afterSyncRemote = try ShioriRemoteBookmarks.decodeList(
             Data(#"{"items":[{"id":"bm_1","book_id":"nov_1","asset_version":2,"format":"epub","page":0,"text_offset":18500,"created_at":100},{"id":"bm_2","book_id":"nov_1","asset_version":2,"format":"epub","page":0,"text_offset":54000,"label":"终章核心伏笔","created_at":101}]}"#.utf8),

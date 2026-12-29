@@ -341,7 +341,7 @@ struct ContentView: View {
     private func handleIncomingFileURL(_ url: URL) {
         guard url.isFileURL else { return }
         if reader.session != nil { reader.close() }
-        if opdsWorkspace.connectedShioriServerSession != nil {
+        if opdsWorkspace.writableIngestSession != nil {
             selection = .opds
             opdsWorkspace.enqueueIngestURLs([url])
             return

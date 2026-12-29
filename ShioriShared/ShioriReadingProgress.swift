@@ -74,7 +74,8 @@ nonisolated struct ShioriReadingProgress: Equatable, Sendable {
         case .epub:
             guard edition.characters >= 1 else { throw Failure.edition }
             let savedOffset = LocalComicReadingPosition.shelfTextOffset(entry.id, defaults: defaults)
-            if let savedOffset, !(0...edition.characters).contains(savedOffset) { throw Failure.edition }
+            // Older ingests counted grapheme clusters, while readers always saved UTF-16 offsets.
+            if let savedOffset, savedOffset < 0 { throw Failure.edition }
             page = nil
             textOffset = savedOffset
         }
@@ -96,7 +97,7 @@ nonisolated struct ShioriReadingProgress: Equatable, Sendable {
 
         switch edition.format {
         case .cbz:
-            guard (0..<edition.pages).contains(remote.page),
+            guard remote.resolvedTextOffset == 0, (0..<edition.pages).contains(remote.page),
                   (remote.revision == 0 && remote.page == 0 && (remote.status == .empty || remote.status == .reading)) ||
                   (remote.revision > 0 && remote.status != .empty) else { throw Failure.invalid }
             if let submitted {
@@ -105,7 +106,7 @@ nonisolated struct ShioriReadingProgress: Equatable, Sendable {
             }
         case .epub:
             let offset = remote.resolvedTextOffset
-            guard (0...edition.characters).contains(offset),
+            guard remote.page == 0, (0...edition.characters).contains(offset),
                   (remote.revision == 0 && offset == 0 && (remote.status == .empty || remote.status == .reading)) ||
                   (remote.revision > 0 && remote.status != .empty) else { throw Failure.invalid }
             if let submitted {
@@ -124,8 +125,12 @@ nonisolated struct ShioriReadingProgress: Equatable, Sendable {
         return remote.page > (page ?? -1)
     }
 
+    var exceedsServerLength: Bool {
+        isNovel && (textOffset ?? 0) > edition.characters
+    }
+
     func canSubmit(to remote: Remote) -> Bool {
-        guard displayed, remote.status != .completed else { return false }
+        guard displayed, !exceedsServerLength, remote.status != .completed else { return false }
         if isNovel {
             guard let textOffset else { return false }
             return remote.revision == 0 || textOffset > remote.resolvedTextOffset

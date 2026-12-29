@@ -352,6 +352,10 @@ final class ShioriBookmarkStore: ObservableObject {
             if let rid = local.remoteID, compatible.contains(where: { $0.id == rid }) {
                 return nil
             }
+            // Never silently move a bookmark to the end of a shorter legacy edition.
+            if expectedFormat == .epub && (local.textOffset < 0 || local.textOffset > edition.characters) {
+                return nil
+            }
             let matchesExisting = compatible.contains { remote in
                 switch expectedFormat {
                 case .cbz:
@@ -364,11 +368,10 @@ final class ShioriBookmarkStore: ObservableObject {
             if expectedFormat == .cbz && (local.page < 0 || local.page >= edition.pages) {
                 return nil
             }
-            let clampedOffset = edition.characters > 0 ? min(max(0, local.textOffset), edition.characters) : max(0, local.textOffset)
             let payload = ShioriRemoteBookmarks.CreatePayload(
                 edition: edition,
                 page: expectedFormat == .cbz ? local.page : 0,
-                textOffset: expectedFormat == .epub ? clampedOffset : 0,
+                textOffset: expectedFormat == .epub ? local.textOffset : 0,
                 label: local.label,
                 excerpt: local.excerpt
             )

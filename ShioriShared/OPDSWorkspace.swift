@@ -7,6 +7,7 @@ final class OPDSWorkspace {
     private var sessions: [OPDSWindowSession]
     private(set) var current: OPDSWindowSession
     private var didRestorePrevious = false
+    private weak var pendingIngestClient: OPDSClient?
     private(set) var pendingIngestURLs: [URL] = []
     private(set) var pendingIngestRevision: UUID?
 
@@ -20,27 +21,28 @@ final class OPDSWorkspace {
         sessions.filter { $0.client != nil || $0.isWorking || $0 === current }
     }
 
-    /// Returns an active connected Shiori Server session if one is open in this workspace.
-    var connectedShioriServerSession: OPDSWindowSession? {
-        if current.client?.library != nil { return current }
-        return sessions.first { $0.client?.library != nil }
+    /// Never redirect a Finder action on a read-only library to a different server.
+    var writableIngestSession: OPDSWindowSession? {
+        if current.client?.library != nil { return current.client?.access.canWrite == true ? current : nil }
+        return sessions.first { $0.client?.library != nil && $0.client?.access.canWrite == true }
     }
 
     func enqueueIngestURLs(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        if let target = connectedShioriServerSession, target !== current {
-            show(target)
-        }
+        guard !urls.isEmpty, let target = writableIngestSession, let client = target.client else { return }
+        if target !== current { show(target) }
+        if pendingIngestClient !== client { pendingIngestURLs.removeAll() }
+        pendingIngestClient = client
         pendingIngestURLs.append(contentsOf: urls)
         pendingIngestRevision = UUID()
     }
 
-    func consumePendingIngestURLs() -> [URL] {
-        guard !pendingIngestURLs.isEmpty else { return [] }
+    func consumePendingIngestURLs(for client: OPDSClient) -> [URL] {
+        guard pendingIngestClient === client, current.client === client, !pendingIngestURLs.isEmpty else { return [] }
+        pendingIngestClient = nil
         let items = pendingIngestURLs
         pendingIngestURLs.removeAll()
         pendingIngestRevision = nil
-        return items
+        return client.access.canWrite ? items : []
     }
 
     func restorePreviousConnection(using store: OPDSServerStore) {
@@ -70,6 +72,7 @@ final class OPDSWorkspace {
 
     func close() {
         didRestorePrevious = false
+        pendingIngestClient = nil
         pendingIngestURLs.removeAll()
         pendingIngestRevision = nil
         for session in sessions { session.disconnect() }
