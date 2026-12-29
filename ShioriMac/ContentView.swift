@@ -101,6 +101,7 @@ struct ContentView: View {
     }
 
     @EnvironmentObject private var library: CommunityLibrary
+    @ObservedObject private var vocabularyStore = CommunityVocabularyStore.shared
     @ObservedObject private var sync = WebDAVSync.shared
     @Environment(\.openSettings) private var openSettings
     @State private var selection: Destination? = .library
@@ -165,7 +166,7 @@ struct ContentView: View {
                 Section("资料库") {
                     sidebarRow(.library, badge: library.entries.count)
                     sidebarRow(.history)
-                    sidebarRow(.vocabulary)
+                    sidebarRow(.vocabulary, badge: vocabularyStore.book.entries.count)
                     sidebarRow(.downloads)
                 }
                 Section("来源") {

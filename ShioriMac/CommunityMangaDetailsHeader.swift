@@ -146,7 +146,7 @@ struct CommunityMangaDetailsHeader<PrimaryActions: View>: View {
 
     private func styledCoverArtwork(width: CGFloat, height: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+        let hoverStroke = ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast)
         let border = ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
         return coverArtwork
             .frame(width: width, height: height)
@@ -154,16 +154,14 @@ struct CommunityMangaDetailsHeader<PrimaryActions: View>: View {
             .clipShape(shape)
             .overlay {
                 shape.strokeBorder(
-                    isCoverHovered
-                        ? crimson.opacity(colorSchemeContrast == .increased ? 0.80 : 0.45)
-                        : border,
-                    lineWidth: isCoverHovered || colorSchemeContrast == .increased ? 1.25 : 0.75
+                    isCoverHovered ? hoverStroke : border,
+                    lineWidth: isCoverHovered || colorSchemeContrast == .increased ? 1.0 : 0.5
                 )
             }
             .shadow(
-                color: .black.opacity(isCoverHovered ? (colorScheme == .dark ? 0.56 : 0.22) : (colorScheme == .dark ? 0.36 : 0.14)),
-                radius: isCoverHovered ? 18 : 11,
-                y: isCoverHovered ? 9 : 5
+                color: .black.opacity(isCoverHovered ? (colorScheme == .dark ? 0.68 : 0.22) : (colorScheme == .dark ? 0.48 : 0.14)),
+                radius: isCoverHovered ? 22 : 14,
+                y: isCoverHovered ? 11 : 6
             )
             .offset(y: isCoverHovered && !reduceMotion ? -3 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isCoverHovered)
@@ -189,9 +187,9 @@ struct CommunityMangaDetailsHeader<PrimaryActions: View>: View {
     private func sourceMetadataPills(tone: ShioriMacPalette.SourceTone) -> some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                ShioriMacGlassTag(text: sourceName, systemImage: "globe", tone: tone, size: .compact)
+                ShioriMacGlassTag(text: sourceName, systemImage: "globe", size: .regular)
                 if let publicationStatus {
-                    ShioriMacGlassTag(text: publicationStatus, size: .compact)
+                    ShioriMacGlassTag(text: publicationStatus, size: .regular)
                 }
             }
         }
@@ -209,7 +207,7 @@ struct CommunityMangaDetailsHeader<PrimaryActions: View>: View {
                     title.multilineTextAlignment(.leading)
                     Image(systemName: "magnifyingglass")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
@@ -231,43 +229,15 @@ struct CommunityMangaDetailsHeader<PrimaryActions: View>: View {
 
     @ViewBuilder
     private func interactiveTagPill(_ tag: String) -> some View {
-        let tintedFg = ShioriMacPalette.tintedCrimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
-        let prominentBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
-        let tintOpacity: Double = colorScheme == .dark ? 0.20 : 0.13
-        let base = HStack(spacing: 4) {
+        HStack(spacing: 4) {
             Text(tag)
-                .font(ShioriMacGlass.tagFont)
-                .lineLimit(2)
+                .lineLimit(1)
             Image(systemName: "chevron.forward")
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
-        .foregroundStyle(tintedFg)
-        .padding(.horizontal, 10)
-        .frame(minHeight: ShioriMacGlass.tagHeight)
-        .contentShape(Capsule())
-
-        if reduceTransparency {
-            base
-                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(
-                        tintedFg.opacity(colorSchemeContrast == .increased ? 0.75 : 0.40),
-                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
-                    )
-                }
-        } else {
-            base
-                .glassEffect(.regular.tint(prominentBg.opacity(tintOpacity)).interactive(), in: Capsule())
-                .overlay {
-                    if colorSchemeContrast == .increased {
-                        Capsule().strokeBorder(
-                            ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased),
-                            lineWidth: 1
-                        )
-                    }
-                }
-        }
+        .shioriMacGlassPill(.regular, horizontalPadding: 12)
     }
 
     private func credits(_ names: [String], role: CommunityMangaCreditRole) -> some View {
@@ -298,7 +268,7 @@ struct CommunityMangaDetailsHeader<PrimaryActions: View>: View {
         let link = Button(action: action) {
             Text(name)
                 .underline()
-                .foregroundStyle(ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .contentShape(Rectangle())
         }
