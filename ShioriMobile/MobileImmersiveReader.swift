@@ -51,6 +51,7 @@ struct MobileImmersiveReader: View {
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -80,6 +81,10 @@ struct MobileImmersiveReader: View {
     @State private var savingPage = false
     @State private var photoAccessDenied = false
     @State private var showsTools = false
+    @State private var hasInitializedTools = false
+    @State private var showsOCRInspector = false
+    @State private var spreadOCRCandidates: [MobileReaderOCRPageCandidate] = []
+    @State private var visibleSpreadRange: ClosedRange<Int>?
     @State private var showsSettings = false
     @State private var showsChapterList = false
     @State private var showsVocabulary = false
@@ -102,6 +107,24 @@ struct MobileImmersiveReader: View {
         _preloader = State(initialValue: CommunityReaderPreloader(chapterKey: initialChapter.key))
     }
 
+    private var isPadCinemaChrome: Bool {
+        horizontalSizeClass == .regular && novelText == nil && !isKnownNovelOrigin
+    }
+
+    private var showsInspectorPane: Bool {
+        isPadCinemaChrome && showsOCRInspector
+    }
+
+    private var effectiveOCRCandidates: [MobileReaderOCRPageCandidate] {
+        if !spreadOCRCandidates.isEmpty {
+            return spreadOCRCandidates
+        }
+        if let currentPageImage {
+            return [MobileReaderOCRPageCandidate(pageNumber: currentIndex + 1, image: currentPageImage)]
+        }
+        return []
+    }
+
     var body: some View {
         let mode = resolvedMode()
 
@@ -111,10 +134,43 @@ struct MobileImmersiveReader: View {
 
             readerContent(for: mode)
                 .id(activeChapter.key)
+                .padding(.trailing, showsInspectorPane ? 324 : 0)
+                .animation(.snappy(duration: 0.24), value: showsInspectorPane)
+
+            if showsInspectorPane {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    MobileReaderOCRInspector(
+                        pages: effectiveOCRCandidates,
+                        sourceContext: CommunityPageOCRSourceContext(
+                            sourceID: activeOrigin.sourceID,
+                            mangaKey: manga.key,
+                            workTitle: CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID),
+                            chapterTitle: activeChapter.communityDisplayTitle,
+                            isPrivate: policy.isPrivate
+                        ),
+                        onOpenVocabulary: { showsVocabulary = true },
+                        onClose: {
+                            withAnimation(.snappy(duration: 0.24)) {
+                                showsOCRInspector = false
+                            }
+                        }
+                    )
+                    .padding(.top, showsTools ? 66 : 16)
+                    .padding(.bottom, 16)
+                    .padding(.trailing, 14)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
 
             if showsTools {
-                chromeOverlay(for: mode)
-                    .transition(.opacity)
+                if isPadCinemaChrome {
+                    padChromeOverlay(for: mode)
+                        .transition(.opacity)
+                } else {
+                    chromeOverlay(for: mode)
+                        .transition(.opacity)
+                }
             }
 
             if let edgeNotice {
@@ -127,6 +183,7 @@ struct MobileImmersiveReader: View {
                         .glassEffect(.regular, in: Capsule())
                         .padding(.bottom, showsTools ? 100 : 32)
                 }
+                .padding(.trailing, showsInspectorPane ? 324 : 0)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -148,6 +205,12 @@ struct MobileImmersiveReader: View {
             await loadActiveChapter()
         }
         .onAppear {
+            if !hasInitializedTools {
+                hasInitializedTools = true
+                if horizontalSizeClass == .regular {
+                    showsTools = true
+                }
+            }
             preloader.setByteLimit(mobileCacheLimit.bytes)
             downloads.trackReader(sessionID, folderID: activeOrigin.downloadFolderID)
             if keepScreenAwake {
@@ -292,12 +355,367 @@ struct MobileImmersiveReader: View {
                         singlePageOverrides: $singlePageOverrides,
                         onSaveImage: savePageImage,
                         onCurrentImageChange: { currentPageImage = $0 },
+                        onSpreadPagesChange: { spreadOCRCandidates = $0 },
+                        onVisibleSpreadChange: { visibleSpreadRange = $0 },
                         onToggleTools: toggleTools,
                         onNextChapter: { switchChapter(nextChapter, emptyNotice: "已经是最后一话") },
                         onPreviousChapter: { switchChapter(previousChapter, emptyNotice: "已经是第一话") }
                     )
                 }
             }
+        }
+    }
+
+    private enum PadDisplaySegment: String, CaseIterable {
+        case single = "单页"
+        case doubleRTL = "双页右开"
+        case webtoon = "条漫"
+    }
+
+    private func activePadSegment(for mode: ResolvedMode) -> PadDisplaySegment {
+        switch mode {
+        case .webtoon:
+            return .webtoon
+        case .paged:
+            let layout = overrides.layout ?? mangaPrefs.layout
+            return layout == .single ? .single : .doubleRTL
+        case .loading, .novel:
+            return .doubleRTL
+        }
+    }
+
+    private func selectPadSegment(_ segment: PadDisplaySegment) {
+        switch segment {
+        case .single:
+            overrides.mode = .rightToLeft
+            overrides.layout = .single
+        case .doubleRTL:
+            overrides.mode = .rightToLeft
+            overrides.layout = .double
+        case .webtoon:
+            overrides.mode = .webtoon
+        }
+    }
+
+    private var activeEnhancement: CommunityImageEnhancement {
+        overrides.enhancement ?? mangaPrefs.enhancement
+    }
+
+    private func updateEnhancement(_ mutate: (inout CommunityImageEnhancement) -> Void) {
+        var next = activeEnhancement
+        mutate(&next)
+        overrides.enhancement = next
+    }
+
+    private func padPageCounterText(for mode: ResolvedMode, totalPages: Int) -> String {
+        guard totalPages > 0 else { return "0 / 0" }
+        if case .paged = mode,
+           let spread = visibleSpreadRange,
+           spread.lowerBound < spread.upperBound {
+            return "\(spread.lowerBound + 1)–\(spread.upperBound + 1) / \(totalPages)"
+        }
+        return "\(min(currentIndex + 1, totalPages)) / \(totalPages)"
+    }
+
+    private func padChromeOverlay(for mode: ResolvedMode) -> some View {
+        let totalPages = pageSource?.count ?? 0
+        let scheme = effectiveColorScheme(for: mode)
+        let isDark = scheme == .dark
+        let selectedSegment = activePadSegment(for: mode)
+        let activeSegFill = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.11)
+        let prominentFill: Color = isDark ? Color.white.opacity(0.94) : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let prominentFg: Color = isDark ? .black : .white
+        let enhancementActive = activeEnhancement != .init()
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.backward")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("返回书库")
+                                    .font(.system(size: 13.5, weight: .medium))
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 40)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+
+                        Button {
+                            showsChapterList = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                if policy.isPrivate {
+                                    Image(systemName: "eye.slash")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                Text(CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID))
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text("·")
+                                    .foregroundStyle(.tertiary)
+                                Text(activeChapter.communityDisplayTitle)
+                                    .font(.system(size: 13.5, weight: .regular))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 40)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    }
+                }
+
+                Spacer(minLength: 10)
+
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 2) {
+                            ForEach(PadDisplaySegment.allCases, id: \.self) { seg in
+                                let isSelected = selectedSegment == seg
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        selectPadSegment(seg)
+                                    }
+                                } label: {
+                                    Text(seg.rawValue)
+                                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 32)
+                                        .background {
+                                            if isSelected {
+                                                Capsule().fill(activeSegFill)
+                                            }
+                                        }
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(4)
+                        .frame(height: 40)
+                        .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+
+                        Menu {
+                            Toggle("自动裁切白边", isOn: Binding(
+                                get: { activeEnhancement.trim },
+                                set: { enabled in updateEnhancement { $0.trim = enabled } }
+                            ))
+
+                            Picker("对比度", selection: Binding(
+                                get: { activeEnhancement.contrast },
+                                set: { value in updateEnhancement { $0.contrast = value } }
+                            )) {
+                                Text("减弱 (-2)").tag(-2)
+                                Text("柔和 (-1)").tag(-1)
+                                Text("默认 (0)").tag(0)
+                                Text("增强 (+1)").tag(1)
+                                Text("鲜明 (+2)").tag(2)
+                                Text("高反差 (+3)").tag(3)
+                            }
+
+                            Picker("锐化清晰度", selection: Binding(
+                                get: { activeEnhancement.sharpness },
+                                set: { value in updateEnhancement { $0.sharpness = value } }
+                            )) {
+                                Text("关闭 (0)").tag(0)
+                                Text("轻度 (+1)").tag(1)
+                                Text("标准 (+2)").tag(2)
+                                Text("强力 (+3)").tag(3)
+                            }
+
+                            if enhancementActive || overrides.enhancement != nil {
+                                Divider()
+                                Button("恢复默认画质") {
+                                    overrides.enhancement = nil
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                Text("画质增强")
+                                    .font(.system(size: 13, weight: .medium))
+                                if enhancementActive {
+                                    Circle()
+                                        .fill(Color.primary)
+                                        .frame(width: 5, height: 5)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 13)
+                            .frame(height: 40)
+                            .contentShape(Capsule())
+                        }
+                        .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+
+                        Button {
+                            withAnimation(.snappy(duration: 0.24)) {
+                                showsOCRInspector.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "text.viewfinder")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("页面查词")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                            }
+                            .foregroundStyle(showsOCRInspector ? prominentFg : .primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 40)
+                            .background {
+                                if showsOCRInspector && reduceTransparency {
+                                    Capsule().fill(prominentFill)
+                                }
+                            }
+                            .glassEffect(
+                                showsOCRInspector
+                                    ? .regular.tint(prominentFill).interactive()
+                                    : .regular.interactive(),
+                                in: Capsule()
+                            )
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Menu {
+                            Button("阅读与排版设置", systemImage: "slider.horizontal.3") {
+                                showsSettings = true
+                            }
+                            Button("章节目录", systemImage: "list.bullet") {
+                                showsChapterList = true
+                            }
+                            if case .paged = mode {
+                                Button("旋转当前页", systemImage: "rotate.right") {
+                                    rotateCurrentPage()
+                                }
+                            }
+                            if let image = currentPageImage {
+                                ShareLink(
+                                    item: Image(uiImage: image),
+                                    preview: SharePreview(activeChapter.communityDisplayTitle, image: Image(uiImage: image))
+                                ) {
+                                    Label("保存或分享当前页", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                            Divider()
+                            Button("生词本与阅读笔记", systemImage: "text.book.closed") {
+                                showsVocabulary = true
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Circle())
+                        }
+                        .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                        .accessibilityLabel("更多阅读操作")
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+
+            Spacer()
+
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        switchChapter(previousChapter, emptyNotice: "已经是第一话")
+                    } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(previousChapter == nil ? .tertiary : .primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(previousChapter == nil)
+                    .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .accessibilityLabel("上一话")
+
+                    HStack(spacing: 12) {
+                        Text(padPageCounterText(for: mode, totalPages: totalPages))
+                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .fixedSize()
+
+                        if totalPages > 1 {
+                            Slider(
+                                value: Binding(
+                                    get: { Double(currentIndex) },
+                                    set: { currentIndex = Int($0.rounded()) }
+                                ),
+                                in: 0...Double(max(totalPages - 1, 1)),
+                                step: 1
+                            )
+                            .tint(.primary)
+                        } else {
+                            Spacer(minLength: 24)
+                        }
+
+                        Button {
+                            withAnimation(.snappy(duration: 0.24)) {
+                                showsOCRInspector.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "text.viewfinder")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("查词")
+                                    .font(.system(size: 12.5, weight: .medium))
+                            }
+                            .foregroundStyle(showsOCRInspector ? .primary : .secondary)
+                            .padding(.horizontal, 9)
+                            .frame(height: 28)
+                            .background(
+                                showsOCRInspector
+                                    ? Color.primary.opacity(isDark ? 0.16 : 0.10)
+                                    : Color.clear,
+                                in: Capsule()
+                            )
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: 520, minHeight: 46)
+                    .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+
+                    Button {
+                        switchChapter(nextChapter, emptyNotice: "已经是最后一话")
+                    } label: {
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(nextChapter == nil ? .tertiary : .primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(nextChapter == nil)
+                    .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .accessibilityLabel("下一话")
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, showsInspectorPane ? 332 : 14)
+            .padding(.bottom, 14)
+            .animation(.snappy(duration: 0.24), value: showsInspectorPane)
         }
     }
 
@@ -630,6 +1048,8 @@ struct MobileImmersiveReader: View {
         isLoadingChapter = true
         preloader.enterChapter(target.key)
         currentPageImage = nil
+        spreadOCRCandidates = []
+        visibleSpreadRange = nil
         activeOrigin = nextOrigin
         activeChapter = target
     }
@@ -664,6 +1084,8 @@ struct MobileImmersiveReader: View {
         novelText = nil
         detectedAutoMode = nil
         currentPageImage = nil
+        spreadOCRCandidates = []
+        visibleSpreadRange = nil
 
         let progress = CommunityChapterProgress(sourceID: activeOrigin.sourceID, mangaKey: manga.key, chapterKey: activeChapter.key)
         rotations = progress.pageRotations

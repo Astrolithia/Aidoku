@@ -102,9 +102,18 @@ struct MobileLibraryView: View {
 
         let showsHeroInline = showsContinueStage && !library.entries.isEmpty && library.loadError == nil
         VStack(spacing: 0) {
-            if initialScope == .all && horizontalSizeClass == .compact && !showsHeroInline {
-                smartPillStrip
-                    .padding(.vertical, 4)
+            if initialScope == .all && !showsHeroInline {
+                if horizontalSizeClass == .regular {
+                    HStack {
+                        padScopeSegmentedBar
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 8)
+                } else {
+                    smartPillStrip
+                        .padding(.vertical, 4)
+                }
             }
 
             Group {
@@ -124,8 +133,8 @@ struct MobileLibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(ShioriTheme.canvas)
-        .navigationTitle(showsHeroInline && horizontalSizeClass == .compact ? "" : scopeTitle)
-        .navigationBarTitleDisplayMode(showsHeroInline && horizontalSizeClass == .compact ? .inline : .large)
+        .navigationTitle(showsHeroInline ? "" : scopeTitle)
+        .navigationBarTitleDisplayMode(showsHeroInline ? .inline : .large)
         .toolbarBackground(showsHeroInline ? .hidden : .automatic, for: .navigationBar)
         .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
         .toolbar {
@@ -279,6 +288,81 @@ struct MobileLibraryView: View {
         }
     }
 
+    private var padScopeSegmentedBar: some View {
+        let isDark = colorScheme == .dark
+        let selectedFill = isDark ? Color.white.opacity(0.92) : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let selectedFg: Color = isDark ? .black : .white
+        let items: [(title: String, scope: SmartScope, hasDot: Bool)] = {
+            var list: [(String, SmartScope, Bool)] = [
+                ("全部", .all, false),
+            ]
+            if updatedWorksCount > 0 || smartScope == .updates {
+                list.append(("有新章 \(updatedWorksCount)", .updates, true))
+            }
+            list.append(("历史", .history, false))
+            list.append(("本地", .local, false))
+            return list
+        }()
+
+        return GlassEffectContainer(spacing: 2) {
+            HStack(spacing: 2) {
+                ForEach(items, id: \.scope) { item in
+                    let isSelected = smartScope == item.scope
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { smartScope = item.scope }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if item.hasDot {
+                                Circle()
+                                    .fill(isSelected ? selectedFg : ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast))
+                                    .frame(width: 5.5, height: 5.5)
+                            }
+                            Text(item.title)
+                                .font(.footnote.weight(isSelected ? .semibold : .medium))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? selectedFg : .secondary)
+                        .padding(.horizontal, 13)
+                        .frame(height: 30)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(selectedFill)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .glassEffect(.regular, in: Capsule())
+        }
+    }
+
+    private var padSortMenuPill: some View {
+        Menu {
+            Picker("排序方式", selection: $sortOrder) {
+                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(sortOrder.title)
+                    .font(.footnote.weight(.medium))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 13)
+            .frame(height: 36)
+            .glassEffect(.regular.interactive(), in: Capsule())
+        }
+    }
+
     private var smartPillStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
@@ -353,7 +437,7 @@ struct MobileLibraryView: View {
                 let columns = isRegularList
                     ? [GridItem(.flexible())]
                     : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 12)
-                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 24 : 18
+                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 18
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -387,13 +471,23 @@ struct MobileLibraryView: View {
                                 .padding(.top, 44)
                             } else {
                                 VStack(alignment: .leading, spacing: 14) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                        Text(showsContinueStage ? "书库" : scopeTitle)
-                                            .font(.title3.weight(.bold))
-                                        Spacer()
-                                        Text("\(displayedEntries.count.formatted()) 部")
-                                            .font(.footnote.monospacedDigit())
-                                            .foregroundStyle(.secondary)
+                                    HStack(alignment: .center, spacing: 10) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                            Text(showsContinueStage ? "书库" : scopeTitle)
+                                                .font(horizontalSizeClass == .regular ? .title2.weight(.bold) : .title3.weight(.bold))
+                                            Text("\(displayedEntries.count.formatted()) 部")
+                                                .font(.footnote.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 8)
+                                        if horizontalSizeClass == .regular && initialScope == .all && showsContinueStage {
+                                            GlassEffectContainer(spacing: 8) {
+                                                HStack(spacing: 8) {
+                                                    padScopeSegmentedBar
+                                                    padSortMenuPill
+                                                }
+                                            }
+                                        }
                                     }
                                     .padding(.horizontal, sidePadding)
 

@@ -160,176 +160,442 @@ struct MobileMangaDetailView: View {
 
     // Use the destination's actual width: the sidebar, Stage Manager and Split View all change it.
     private var padDetail: some View {
-        GeometryReader { space in
-            let wide = space.size.width >= 860 && !dynamicTypeSize.isAccessibilitySize
-            HStack(alignment: .top, spacing: 36) {
-                if wide {
-                    ScrollView {
-                        padBookInfo(horizontal: false)
-                            .padding(.vertical, 12)
-                    }
-                    .frame(width: min(440, space.size.width * 0.35))
-                }
-                ScrollViewReader { proxy in
-                    padCatalogue(visibleChapters(), proxy: proxy, width: space.size.width, wide: wide)
-                }
-            }
-            .padding(.horizontal, wide ? 36 : 0)
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbar { detailToolbar }
-    }
+        let primary = primaryChapter
+        return GeometryReader { space in
+            let width = space.size.width
+            let wide = width >= 860 && !dynamicTypeSize.isAccessibilitySize
+            let rows = visibleChapters()
+            let available = wide ? max(360, width - 332 - 80) : width - 56
+            let columnCount = usesList ? 1 : max(2, Int((available - 32) / 94))
 
-    private func padBookInfo(horizontal: Bool) -> some View {
-        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 30)) : AnyLayout(VStackLayout(spacing: 20))
-        let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
-        let tags = CommunityMangaTags.displayNames(manga.tags)
-        return layout {
-            Button { showsCoverEditor = true } label: {
-                artwork(radius: 7).frame(width: horizontal ? 182 : 226)
-                    .shadow(color: .black.opacity(0.18), radius: 6, y: 4)
-            }.buttonStyle(.plain).accessibilityLabel("预览或替换封面")
-            VStack(alignment: horizontal ? .leading : .center, spacing: 10) {
-                Text(displayTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                if let first = creators.first {
-                    if creators.count == 1 {
-                        Button(first) { globalSearch.open(first) }.font(.title3.weight(.medium))
-                    } else {
-                        Menu(creators.joined(separator: " · ")) {
-                            ForEach(creators, id: \.self) { name in Button(name) { globalSearch.open(name) } }
-                        }.font(.title3.weight(.medium))
-                    }
-                }
-                HStack(spacing: 6) {
-                    Text(sourceName)
-                    if let publicationStatus { Text("· \(publicationStatus)") }
-                    if let first = tags.first {
-                        Text("·")
-                        Menu(first) {
-                            ForEach(tags, id: \.self) { tag in Button(tag) { globalSearch.open(tag) } }
-                        }
-                    }
-                }.font(.subheadline).foregroundStyle(.secondary)
-                Button { readingChapter = primaryChapter } label: {
-                    Group {
-                        if let primaryChapter {
-                            Label("\(readAction(primaryChapter)) · \(shortTitle(primaryChapter))", systemImage: "play.fill")
-                        } else {
-                            Text(isLoading ? "加载中…" : "暂无可读章节")
-                        }
-                    }
-                    .font(.headline)
-                    .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(
-                        Capsule().fill(colorScheme == .dark ? Color.white : Color(red: 0.08, green: 0.08, blue: 0.10))
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(primaryChapter == nil)
-                .opacity(primaryChapter == nil ? 0.45 : 1)
-                .padding(.vertical, 6)
-                if let description = compactedDescription {
-                    Text(description).foregroundStyle(.secondary).lineSpacing(4)
-                        .lineLimit(showsFullDescription ? nil : 4).fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                    if description.count > 44 || description.contains("\n") || dynamicTypeSize.isAccessibilitySize {
-                        Button(showsFullDescription ? "收起" : "展开简介") { showsFullDescription.toggle() }.font(.subheadline)
-                    }
-                }
-                detailNotices
-            }
-            .multilineTextAlignment(horizontal ? .leading : .center)
-            .frame(maxWidth: 420)
-            .buttonStyle(.borderless)
-        }
-        .frame(maxWidth: .infinity)
-    }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        padCinemaHero(primary: primary, width: width)
 
-    private func padCatalogue(_ rows: [Chapter], proxy: ScrollViewProxy, width: CGFloat, wide: Bool) -> some View {
-        // List can only scroll to its own rows. Group the grid into addressable rows
-        // instead of nesting a second lazy scroll layout inside a single List cell.
-        let available = wide ? width - min(440, width * 0.35) - 108 : width
-        let columnCount = usesList ? 1 : max(1, Int((available - 38) / 86))
-        return List {
-            if !wide {
-                padBookInfo(horizontal: width >= 680 && !dynamicTypeSize.isAccessibilitySize)
-                    .listRowSeparator(.hidden)
-                    .padding(.vertical, 12)
-            }
-            Section {
-                if rows.isEmpty {
-                    if isLoading { ProgressView("正在加载章节目录…") }
-                    else { Text(emptyMessage).foregroundStyle(.secondary) }
-                } else if usesList {
-                    ForEach(rows, id: \.key) { chapter in
-                        padChapter(chapter).id(chapter.key)
-                    }
-                } else {
-                    ForEach(Array(stride(from: 0, to: rows.count, by: columnCount)), id: \.self) { start in
-                        HStack(spacing: 10) {
-                            ForEach(0..<columnCount, id: \.self) { offset in
-                                if start + offset < rows.count {
-                                    padChapter(rows[start + offset])
-                                } else {
-                                    Color.clear
+                        Group {
+                            if wide {
+                                HStack(alignment: .top, spacing: 24) {
+                                    padChapterStreamCard(rows: rows, primary: primary, proxy: proxy, columnCount: columnCount)
+                                        .frame(maxWidth: .infinity)
+                                    padEditorialDossierColumn
+                                        .frame(width: 332)
+                                }
+                            } else {
+                                VStack(spacing: 16) {
+                                    padEditorialDossierColumn
+                                    padChapterStreamCard(rows: rows, primary: primary, proxy: proxy, columnCount: columnCount)
                                 }
                             }
                         }
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(.init(top: 6, leading: 20, bottom: 6, trailing: 20))
-                        .id(rows[start].key)
+                        .padding(.horizontal, 28)
+                        .padding(.top, 10)
+                        .padding(.bottom, 40)
                     }
                 }
-            } header: {
-                VStack(spacing: 12) {
-                    if isSelecting {
-                        chapterTools(rows)
-                    } else {
-                        HStack {
-                            Text("章节").font(.title2.bold()).foregroundStyle(Color.primary)
-                            if width >= 420 { Text("\(chapters.count) 话").foregroundStyle(Color.secondary).font(.body) }
-                            Spacer()
-                            if width >= 550 { locationButton(rows, primary: primaryChapter, proxy: proxy, columnCount: columnCount) }
-                            HStack(spacing: 6) {
-                                Button(sortAscending ? "切换至倒序" : "切换至正序", systemImage: "arrow.up.arrow.down") { sortAscending.toggle() }
-                                if !dynamicTypeSize.isAccessibilitySize {
-                                    Button(usesList ? "显示宫格" : "显示列表", systemImage: usesList ? "square.grid.2x2" : "list.bullet") { listLayout.toggle() }
-                                }
-                                Button("批量选择", systemImage: "checkmark.circle") { isSelecting = true }.disabled(rows.isEmpty)
-                            }.labelStyle(.iconOnly).buttonStyle(.glass).fixedSize()
+                .ignoresSafeArea(.container, edges: .top)
+                .background(ShioriTheme.canvas)
+                .onChange(of: filter) {
+                    selection.removeAll()
+                    if let key = pendingLocation {
+                        pendingLocation = nil
+                        locate(key, with: proxy, in: rows, columnCount: columnCount)
+                    }
+                }
+            }
+        }
+        .navigationTitle(collapsed ? displayTitle : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbarBackground(collapsed ? .automatic : .hidden, for: .navigationBar)
+        .toolbar { detailToolbar }
+    }
+
+    private func padCinemaHero(primary: Chapter?, width: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        let primaryFill: Color = isDark ? Color.white : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let primaryFg: Color = isDark ? .black : .white
+        let coverShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
+        let tags = CommunityMangaTags.displayNames(manga.tags)
+        let compactHero = width < 620 || dynamicTypeSize.isAccessibilitySize
+
+        return VStack(alignment: .leading, spacing: 18) {
+            let headerLayout = compactHero
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+                : AnyLayout(HStackLayout(alignment: .bottom, spacing: 26))
+
+            headerLayout {
+                Button { showsCoverEditor = true } label: {
+                    artwork(radius: 0)
+                        .frame(width: compactHero ? 124 : 152, height: compactHero ? 186 : 228)
+                        .overlay { ShioriMobileBookSpineCrease() }
+                        .clipShape(coverShape)
+                        .overlay(coverShape.strokeBorder(.white.opacity(isDark ? 0.24 : 0.55), lineWidth: 0.6))
+                        .shadow(color: .black.opacity(isDark ? 0.62 : 0.22), radius: 22, y: 12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("预览或替换封面")
+
+                VStack(alignment: .leading, spacing: 10) {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text(sourceName)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .glassEffect(.regular, in: .capsule)
+
+                            if let publicationStatus {
+                                Text(publicationStatus)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .glassEffect(.regular, in: .capsule)
+                            }
+
+                            if !chapters.isEmpty {
+                                Text("\(chapters.count) 话")
+                                    .font(.caption.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .glassEffect(.regular, in: .capsule)
+                            }
                         }
                     }
-                    HStack {
-                        chapterPicker
-                        if width < 550 { locationButton(rows, primary: primaryChapter, proxy: proxy, columnCount: columnCount) }
+
+                    Text(displayTitle)
+                        .font(.system(size: compactHero ? 26 : 34, weight: .bold))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityAddTraits(.isHeader)
+
+                    if !creators.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(Array(creators.prefix(4).enumerated()), id: \.offset) { idx, creator in
+                                if idx > 0 { Text("·").foregroundStyle(.tertiary) }
+                                Button(creator) { globalSearch.open(creator) }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+
+                    if !tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(tags.prefix(6), id: \.self) { tag in
+                                    Button(tag) { globalSearch.open(tag) }
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Color.primary.opacity(isDark ? 0.08 : 0.055), in: Capsule())
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button { readingChapter = primary } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "play.fill").font(.subheadline)
+                                    if let primary {
+                                        Text("\(readAction(primary)) · \(shortTitle(primary))")
+                                            .font(.subheadline.weight(.semibold))
+                                    } else {
+                                        Text(isLoading ? "加载中…" : "暂无可读章节")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                }
+                                .lineLimit(1)
+                                .foregroundStyle(primaryFg)
+                                .padding(.horizontal, 22)
+                                .frame(minHeight: 44)
+                                .background(Capsule().fill(primaryFill))
+                                .shadow(color: .black.opacity(isDark ? 0.48 : 0.16), radius: 14, y: 6)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(primary == nil)
+                            .opacity(primary == nil ? 0.45 : 1)
+
+                            Button { toggleLibrary() } label: {
+                                Label(isSaved ? "已在书库" : "加入书库", systemImage: isSaved ? "bookmark.fill" : "bookmark")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+
+                            Menu { downloadOptions } label: {
+                                Label("下载", systemImage: "arrow.down.to.line")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .glassEffect(.regular.interactive(), in: .capsule)
+                            }
+                            .disabled(loadedSource == nil || chapters.isEmpty)
+                        }
+                    }
+                    .padding(.top, 4)
+                    .onScrollVisibilityChange(threshold: 0.35) { visible in
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) { collapsed = !visible }
                     }
                 }
-                .textCase(nil).padding(.vertical, 6)
-                .background(ShioriTheme.canvas.padding(.horizontal, -24).padding(.vertical, -6))
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(ShioriTheme.canvas)
-        .listStyle(.plain)
-        .onChange(of: filter) {
-            selection.removeAll()
-            if let key = pendingLocation {
-                pendingLocation = nil
-                locate(key, with: proxy, in: rows, columnCount: columnCount)
-            } else {
-                if let first = rows.first { proxy.scrollTo(first.key, anchor: .top) }
-            }
+        .padding(.horizontal, 28)
+        .padding(.top, 82)
+        .padding(.bottom, 26)
+        .background { backdrop }
+    }
+
+    private var padEditorialDossierColumn: some View {
+        let tags = CommunityMangaTags.displayNames(manga.tags)
+        let creators = CommunityMangaTags.displayNames((manga.authors ?? []) + (manga.artists ?? []))
+        let offlineCount = downloads.completed(for: workID).count
+        let readCount = chapters.reduce(into: 0) { acc, ch in
+            if progress(ch).isCompleted { acc += 1 }
         }
-        .onChange(of: sortAscending) {
-            if let first = rows.first { proxy.scrollTo(first.key, anchor: .top) }
+
+        return VStack(alignment: .leading, spacing: 16) {
+            if isMissingOriginal || errorMessage != nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    detailNotices
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .shioriCardTray(cornerRadius: 20)
+            }
+
+            if hasSynopsisOrTags {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(compactedDescription == nil ? "标签" : "简介")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+
+                    if let description = compactedDescription {
+                        Text(description)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(4.5)
+                            .lineLimit(showsFullDescription ? nil : 6)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+
+                        if description.count > 90 || description.contains("\n") || dynamicTypeSize.isAccessibilitySize {
+                            Button(showsFullDescription ? "收起简介" : "展开全部") {
+                                withAnimation(reduceMotion ? nil : .snappy) { showsFullDescription.toggle() }
+                            }
+                            .font(.footnote.weight(.semibold))
+                        }
+                    }
+
+                    if !tags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(tags, id: \.self) { tag in
+                                    Button(tag) { globalSearch.open(tag) }
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(ShioriTheme.canvas, in: .capsule)
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .shioriCardTray(cornerRadius: 20)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("作品档案")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+                VStack(spacing: 10) {
+                    padDossierRow(label: "图源", value: sourceName)
+                    if let publicationStatus {
+                        padDossierRow(label: "状态", value: publicationStatus)
+                    }
+                    if !creators.isEmpty {
+                        padDossierRow(label: "作者", value: creators.joined(separator: " / "))
+                    }
+                    if !chapters.isEmpty {
+                        padDossierRow(label: "阅读进度", value: "已读 \(readCount) / \(chapters.count) 话")
+                    }
+                    padDossierRow(label: "本地离线", value: offlineCount > 0 ? "已下载 \(offlineCount) 话" : "未下载")
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .shioriCardTray(cornerRadius: 20)
         }
     }
 
+    private func padDossierRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.footnote.weight(.medium).monospacedDigit())
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+        }
+    }
+
+    private func padChapterStreamCard(
+        rows: [Chapter],
+        primary: Chapter?,
+        proxy: ScrollViewProxy,
+        columnCount: Int
+    ) -> some View {
+        let isDark = colorScheme == .dark
+        return VStack(alignment: .leading, spacing: 14) {
+            if isSelecting {
+                chapterTools(rows)
+            } else {
+                HStack(spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("章节")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.primary)
+                        Text("\(chapters.count) 话")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    padFilterSegmentedBar
+
+                    GlassEffectContainer(spacing: 6) {
+                        HStack(spacing: 6) {
+                            locationButton(rows, primary: primary, proxy: proxy, columnCount: columnCount)
+
+                            Button {
+                                sortAscending.toggle()
+                            } label: {
+                                Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(width: 34, height: 34)
+                                    .glassEffect(.regular.interactive(), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(sortAscending ? "切换至倒序" : "切换至正序")
+
+                            if !dynamicTypeSize.isAccessibilitySize {
+                                Button {
+                                    listLayout.toggle()
+                                } label: {
+                                    Image(systemName: usesList ? "square.grid.2x2" : "list.bullet")
+                                        .font(.subheadline.weight(.medium))
+                                        .frame(width: 34, height: 34)
+                                        .glassEffect(.regular.interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(usesList ? "宫格视图" : "列表视图")
+                            }
+
+                            Button {
+                                isSelecting = true
+                            } label: {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(width: 34, height: 34)
+                                    .glassEffect(.regular.interactive(), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(rows.isEmpty)
+                            .accessibilityLabel("批量选择")
+                        }
+                    }
+                }
+            }
+
+            Divider()
+                .opacity(isDark ? 0.35 : 0.45)
+
+            if rows.isEmpty {
+                Group {
+                    if isLoading {
+                        ProgressView("正在加载章节目录…")
+                    } else {
+                        Text(emptyMessage).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 120)
+            } else if usesList {
+                LazyVStack(spacing: 4) {
+                    ForEach(rows, id: \.key) { chapter in
+                        padChapter(chapter)
+                            .id(chapter.key)
+                    }
+                }
+            } else {
+                let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: columnCount)
+                LazyVGrid(columns: gridColumns, spacing: 10) {
+                    ForEach(rows, id: \.key) { chapter in
+                        padChapter(chapter)
+                            .id(chapter.key)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .shioriCardTray(cornerRadius: 20)
+    }
+
+    private var padFilterSegmentedBar: some View {
+        let isDark = colorScheme == .dark
+        let selectedFill = isDark ? Color.white.opacity(0.92) : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let selectedFg: Color = isDark ? .black : .white
+        return HStack(spacing: 2) {
+            ForEach(Filter.allCases, id: \.self) { item in
+                let isSelected = filter == item
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { filter = item }
+                } label: {
+                    Text(item.rawValue)
+                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? selectedFg : .secondary)
+                        .padding(.horizontal, 11)
+                        .frame(height: 28)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(selectedFill)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .glassEffect(.regular, in: Capsule())
+    }
+
     private func padChapter(_ chapter: Chapter) -> some View {
+        let isDark = colorScheme == .dark
         let state = progress(chapter)
         let current = chapter.key == primaryChapter?.key
         let selected = selection.contains(chapter.key)
@@ -337,57 +603,131 @@ struct MobileMangaDetailView: View {
         let scheduled = downloads.scheduledIDs.contains(.init(manga: workID, chapterKey: chapter.key))
         let highlighted = isSelecting ? selected : current
         let color: Color = highlighted ? .primary : state.isCompleted || chapter.locked ? .secondary : .primary
+        let rowShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
         return Group {
             if usesList {
                 HStack(spacing: 12) {
                     Button { activate(chapter) } label: {
                         HStack(spacing: 14) {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(highlighted ? Color.primary : Color.clear)
+                                .frame(width: 3, height: 24)
+
                             if let number = chapter.chapterNumber, number.isFinite {
-                                Text(gridLabel(chapter)).monospacedDigit().foregroundStyle(highlighted ? Color.primary : .secondary)
-                                    .frame(minWidth: 36)
+                                Text(gridLabel(chapter))
+                                    .font(.subheadline.weight(highlighted ? .bold : .medium).monospacedDigit())
+                                    .foregroundStyle(highlighted ? Color.primary : .secondary)
+                                    .frame(minWidth: 38, alignment: .leading)
                             }
-                            VStack(alignment: .leading, spacing: 4) {
+
+                            VStack(alignment: .leading, spacing: 3) {
                                 let title = chapter.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                                 Text(title.isEmpty ? chapter.communityDisplayTitle : title)
-                                    .font(highlighted ? .headline.weight(.semibold) : .headline)
+                                    .font(.subheadline.weight(highlighted ? .semibold : .medium))
                                     .foregroundStyle(color)
+                                    .lineLimit(1)
+
                                 if let page = state.displayedImagePage(), !state.isCompleted {
-                                    Text("第 \(page.number) / \(page.total) 页 · \(page.number * 100 / page.total)%")
-                                        .font(.footnote).foregroundStyle(.secondary)
+                                    Text("继续阅读 · 第 \(page.number) / \(page.total) 页（\(page.number * 100 / page.total)%）")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
                                 } else {
-                                    let metadata = [chapter.dateUploaded?.formatted(date: .abbreviated, time: .omitted),
-                                                    chapter.scanlators?.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
-                                    if !metadata.isEmpty { Text(metadata).font(.caption).foregroundStyle(.secondary) }
+                                    let metadata = [
+                                        state.isCompleted ? "已读" : nil,
+                                        chapter.dateUploaded?.formatted(date: .abbreviated, time: .omitted),
+                                        chapter.scanlators?.joined(separator: ", ")
+                                    ].compactMap { $0 }.joined(separator: " · ")
+                                    if !metadata.isEmpty {
+                                        Text(metadata)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
                                 }
                             }
-                            Spacer(minLength: 0)
-                            if chapter.locked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
-                            else if isSelecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary) }
-                            else if downloaded { Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary).accessibilityLabel("已下载") }
-                            else if scheduled { ProgressView().controlSize(.small) }
-                        }.frame(minHeight: 48).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(chapter.locked)
+
+                            Spacer(minLength: 8)
+
+                            if chapter.locked {
+                                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                            } else if isSelecting {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(.primary)
+                            } else if downloaded {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("已下载")
+                            } else if scheduled {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 52)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(chapter.locked)
+
                     if !chapter.locked && !isSelecting {
                         if !downloaded && !scheduled, let loadedSource {
-                            Button("下载", systemImage: "arrow.down.circle") { enqueueDownloads([chapter], from: loadedSource.source) }
-                                .buttonStyle(.borderless).labelStyle(.iconOnly)
+                            Button("下载", systemImage: "arrow.down.circle") {
+                                enqueueDownloads([chapter], from: loadedSource.source)
+                            }
+                            .buttonStyle(.borderless)
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
                         }
-                        Menu { chapterActions(chapter) } label: { Label("章节操作", systemImage: "ellipsis").labelStyle(.iconOnly) }
-                            .tint(.secondary)
+                        Menu { chapterActions(chapter) } label: {
+                            Label("章节操作", systemImage: "ellipsis")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 32, height: 32)
+                        }
+                        .tint(.secondary)
+                    }
+                }
+                .padding(.trailing, 8)
+                .background(
+                    highlighted
+                        ? Color.primary.opacity(isDark ? 0.10 : 0.06)
+                        : Color.clear,
+                    in: rowShape
+                )
+                .overlay {
+                    if highlighted {
+                        rowShape.strokeBorder(Color.primary.opacity(isDark ? 0.18 : 0.12), lineWidth: 0.6)
                     }
                 }
             } else {
                 Button { activate(chapter) } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         if chapter.locked { Image(systemName: "lock.fill") }
                         else if isSelecting { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }
                         else if downloaded { Image(systemName: "checkmark.circle") }
                         else if scheduled { Image(systemName: "clock") }
-                        Text(gridLabel(chapter)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.75)
-                    }.font(.subheadline.weight(highlighted ? .semibold : .regular)).frame(maxWidth: .infinity, minHeight: 34).foregroundStyle(color)
+                        Text(gridLabel(chapter))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.subheadline.weight(highlighted ? .semibold : .medium))
+                    .foregroundStyle(color)
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(
+                        highlighted
+                            ? Color.primary.opacity(isDark ? 0.14 : 0.08)
+                            : Color.primary.opacity(isDark ? 0.045 : 0.03),
+                        in: rowShape
+                    )
+                    .overlay {
+                        rowShape.strokeBorder(
+                            highlighted ? Color.primary.opacity(0.45) : Color.primary.opacity(isDark ? 0.08 : 0.06),
+                            lineWidth: highlighted ? 1 : 0.5
+                        )
+                    }
                 }
-                .disabled(chapter.locked).buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 12))
-                .tint(highlighted ? Color.primary : .secondary)
+                .buttonStyle(.plain)
+                .disabled(chapter.locked)
                 .accessibilityLabel(chapter.communityDisplayTitle)
             }
         }

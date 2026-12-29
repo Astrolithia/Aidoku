@@ -82,6 +82,8 @@ struct MobileMangaPagedReader: View {
     @Binding var singlePageOverrides: Set<Int>
     let onSaveImage: (UIImage, Int) -> Void
     let onCurrentImageChange: (UIImage?) -> Void
+    var onSpreadPagesChange: (([MobileReaderOCRPageCandidate]) -> Void)? = nil
+    var onVisibleSpreadChange: ((ClosedRange<Int>) -> Void)? = nil
     let onToggleTools: () -> Void
     let onNextChapter: () -> Void
     let onPreviousChapter: () -> Void
@@ -120,7 +122,7 @@ struct MobileMangaPagedReader: View {
             let previewKey = preview.map { LoadKey(spread: $0, retry: retryNonce, rotations: spreadRotations($0), enhancement: enhancement) }
             let canCurl = animationStyle == .pageFlip && ready && turn == nil
 
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 ForEach(ordered, id: \.self) { index in
                     singlePageSlot(index, pairPages: pairPages) { point in
                         let slot: CGFloat = index == ordered.first ? 0 : 1
@@ -134,6 +136,23 @@ struct MobileMangaPagedReader: View {
                             navigate(forward: forward, from: spread, pairPages: pairPages)
                         }
                     }
+                }
+            }
+            .overlay {
+                if ordered.count == 2 && !isZoomed && ready {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black.opacity(0.16), location: 0.40),
+                            .init(color: .black.opacity(0.32), location: 0.50),
+                            .init(color: .black.opacity(0.16), location: 0.60),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 24)
+                    .allowsHitTesting(false)
                 }
             }
             .modifier(MobilePageTransition(
@@ -188,9 +207,13 @@ struct MobileMangaPagedReader: View {
                 curl = nil
                 zoomedPages = zoomedPages.filter { nextSpread.contains($0) }
                 if turn?.to.contains(currentIndex) != true || failed { turn = nil }
+                onVisibleSpreadChange?(nextSpread)
+                publishSpreadOCRPages(for: nextSpread)
                 updatePreload(for: nextSpread)
             }
             .onAppear {
+                onVisibleSpreadChange?(spread)
+                publishSpreadOCRPages(for: spread)
                 updatePreload(for: spread)
             }
         }
@@ -313,7 +336,7 @@ struct MobileMangaPagedReader: View {
     }
 
     private func artwork(_ old: ClosedRange<Int>) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(rightToLeft ? Array(old.reversed()) : Array(old), id: \.self) { index in
                 if let image = orientedImages[index] ?? loadedImages[index] {
                     Image(uiImage: displayedImage(image, at: index)).resizable().scaledToFit()
@@ -401,12 +424,24 @@ struct MobileMangaPagedReader: View {
         if let first = spread.first {
             onCurrentImageChange(orientedImages[first] ?? loadedImages[first])
         }
+        onVisibleSpreadChange?(spread)
+        publishSpreadOCRPages(for: spread)
 
         let keep = max(0, spread.lowerBound - 2)...min(max(pageCount - 1, 0), spread.upperBound + 2)
         loadErrors = loadErrors.filter { keep.contains($0.key) }
         loadedImages = loadedImages.filter { keep.contains($0.key) }
         orientedImages = orientedImages.filter { keep.contains($0.key) }
         enhancedPages = enhancedPages.filter { keep.contains($0.key) && $0.value.recipe == enhancement }
+    }
+
+    private func publishSpreadOCRPages(for spread: ClosedRange<Int>) {
+        let candidates: [MobileReaderOCRPageCandidate] = spread.compactMap { index in
+            guard let image = orientedImages[index] ?? loadedImages[index] else { return nil }
+            return MobileReaderOCRPageCandidate(pageNumber: index + 1, image: image)
+        }
+        if !candidates.isEmpty {
+            onSpreadPagesChange?(candidates)
+        }
     }
 
     private func updatePreload(for spread: ClosedRange<Int>) {

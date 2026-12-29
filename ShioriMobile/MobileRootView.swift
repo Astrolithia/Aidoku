@@ -61,14 +61,22 @@ struct MobileRootView: View {
                         destinationView(for: destination)
                     }
                     .badge(destination == .settings && sync.preview != nil ? 1 : 0)
+
+                    if destination == .browse && horizontalSizeClass == .regular {
+                        Tab("生词", systemImage: "text.book.closed", value: RootSelection.vocabulary) {
+                            NavigationStack { CommunityVocabularyView() }
+                        }
+                    }
                 }
 
                 TabSection("快捷访问") {
                     Tab("阅读历史", systemImage: "clock", value: RootSelection.shelf(.history)) {
                         NavigationStack { MobileLibraryView(initialScope: .history) }
                     }
-                    Tab("生词与笔记", systemImage: "text.book.closed", value: RootSelection.vocabulary) {
-                        NavigationStack { CommunityVocabularyView() }
+                    if horizontalSizeClass != .regular {
+                        Tab("生词与笔记", systemImage: "text.book.closed", value: RootSelection.vocabulary) {
+                            NavigationStack { CommunityVocabularyView() }
+                        }
                     }
                     Tab("本地书架", systemImage: "folder", value: RootSelection.shelf(.local)) {
                         NavigationStack { MobileLibraryView(initialScope: .local) }
@@ -98,7 +106,7 @@ struct MobileRootView: View {
             }
             .tabViewStyle(.sidebarAdaptable)
             .tabBarMinimizeBehavior(.onScrollDown)
-            .defaultAdaptableTabBarPlacement(window.size.width >= 960 ? .sidebar : .tabBar)
+            .defaultAdaptableTabBarPlacement(.tabBar)
             .tabViewSidebarHeader {
                 Text(CommunityAppIdentity.displayName)
                     .font(.title2.bold())

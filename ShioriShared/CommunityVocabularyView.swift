@@ -54,14 +54,15 @@ struct CommunityVocabularyView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @ObservedObject private var store = CommunityVocabularyStore.shared
 
     @State private var filter: CommunityVocabularyBook.Filter = .all
     @State private var selectedWorkID: String?
     @State private var searchText = ""
-    #if os(macOS)
     @State private var selectedEntryID: UUID?
-    #endif
     @State private var editorDraft: EditorSession?
     @State private var exportRequest: ExportRequest?
     @State private var exportNotice: String?
@@ -720,8 +721,707 @@ struct CommunityVocabularyView: View {
     }
     #endif
 
+    #if !os(macOS)
+    private var selectedPadEntry: CommunityVocabularyBook.Entry? {
+        if let selectedEntryID, let match = visibleEntries.first(where: { $0.id == selectedEntryID }) {
+            return match
+        }
+        return visibleEntries.first
+    }
+
+    private var padCanvasColor: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.black
+                : UIColor(red: 0.969, green: 0.973, blue: 0.980, alpha: 1)
+        })
+    }
+
+    private var padCardColor: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.055, green: 0.055, blue: 0.063, alpha: 1)
+                : UIColor.white
+        })
+    }
+
+    private var padCardBorder: Color {
+        if colorSchemeContrast == .increased {
+            return colorScheme == .dark ? Color.white.opacity(0.30) : Color.black.opacity(0.24)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.07)
+    }
+
+    private var padCinemaContent: some View {
+        VStack(spacing: 0) {
+            padCinemaHeader
+
+            if let error = store.error {
+                noticeBanner(error, isError: true)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            } else if let exportNotice {
+                noticeBanner(exportNotice, isError: exportFailed)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            }
+
+            if store.book.entries.isEmpty {
+                padEmptyState(
+                    icon: "text.book.closed",
+                    title: "还没有生词或阅读笔记",
+                    description: "在漫画阅读器中划选 OCR 识别词句即可存入生词本，也可随手记录阅读想法，并随时导出为 Anki TSV 或 Markdown。"
+                ) {
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            padProminentButton(title: "新建一条记录", systemImage: "plus") {
+                                openNewDraft(kind: .vocabulary)
+                            }
+                            Button {
+                                showingDictionary = true
+                            } label: {
+                                Text("离线词典")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 40)
+                                    .glassEffect(.regular.interactive(), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else if visibleEntries.isEmpty {
+                padEmptyState(
+                    icon: "magnifyingglass",
+                    title: "没有匹配的记录",
+                    description: "可以切换筛选条件，或新建一条生词/笔记记录。"
+                ) {
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            if selectedWorkID != nil || filter != .all || !searchText.isEmpty {
+                                Button {
+                                    filter = .all
+                                    selectedWorkID = nil
+                                    searchText = ""
+                                } label: {
+                                    Text("重置筛选")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 40)
+                                        .glassEffect(.regular.interactive(), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            padProminentButton(title: "新建记录", systemImage: "plus") {
+                                openNewDraft(kind: filter == .note ? .note : .vocabulary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                GeometryReader { proxy in
+                    if proxy.size.width >= 720 {
+                        HStack(spacing: 18) {
+                            padEntryListPane
+                                .frame(width: min(368, max(300, proxy.size.width * 0.34)))
+
+                            if let active = selectedPadEntry {
+                                padEntryReviewPane(active)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 24)
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(visibleEntries) { entry in
+                                    padEntryListRow(entry, isSelected: selectedPadEntry?.id == entry.id, opensEditorOnTap: true)
+                                }
+                            }
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 28)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(padCanvasColor)
+        .onChange(of: visibleEntries.map(\.id)) { _, ids in
+            if let selectedEntryID, !ids.contains(selectedEntryID) {
+                self.selectedEntryID = ids.first
+            }
+        }
+    }
+
+    private var padCinemaHeader: some View {
+        let isDark = colorScheme == .dark
+        let selectedFill = isDark ? Color.white.opacity(0.92) : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let selectedFg: Color = isDark ? .black : .white
+        let targetEntries = visibleEntries.isEmpty ? store.book.entries : visibleEntries
+
+        return HStack(spacing: 12) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(store.book.entries.isEmpty
+                        ? "0 条记录"
+                        : "共 \(visibleEntries.count) 条 · \(store.book.vocabularyCount) 生词 · \(store.book.noteCount) 笔记")
+                        .font(.footnote.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 13)
+                        .frame(height: 36)
+                        .glassEffect(.regular, in: Capsule())
+
+                    if !workOptions.isEmpty || scopedWorkID != nil {
+                        Menu {
+                            Button {
+                                selectedWorkID = nil
+                            } label: {
+                                if selectedWorkID == nil {
+                                    Label("全部作品", systemImage: "checkmark")
+                                } else {
+                                    Text("全部作品")
+                                }
+                            }
+                            if let scopedWorkID, let title = scopedSource?.workTitle, !title.isEmpty,
+                               !workOptions.contains(where: { $0.id == scopedWorkID }) {
+                                Button {
+                                    selectedWorkID = scopedWorkID
+                                } label: {
+                                    if selectedWorkID == scopedWorkID {
+                                        Label("当前作品：\(title)", systemImage: "checkmark")
+                                    } else {
+                                        Text("当前作品：\(title)")
+                                    }
+                                }
+                            }
+                            if !workOptions.isEmpty {
+                                Divider()
+                                ForEach(workOptions) { option in
+                                    Button {
+                                        selectedWorkID = option.id
+                                    } label: {
+                                        let label = "\(option.title)（\(option.count)）"
+                                        if selectedWorkID == option.id {
+                                            Label(label, systemImage: "checkmark")
+                                        } else {
+                                            Text(label)
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "books.vertical")
+                                    .font(.caption.weight(.medium))
+                                Text(selectedWorkTitle)
+                                    .font(.footnote.weight(.medium))
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 13)
+                            .frame(height: 36)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 2) {
+                        ForEach(CommunityVocabularyBook.Filter.allCases, id: \.self) { item in
+                            let selected = filter == item
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) { filter = item }
+                            } label: {
+                                Text(item.title)
+                                    .font(.footnote.weight(selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? selectedFg : .secondary)
+                                    .padding(.horizontal, 13)
+                                    .frame(height: 30)
+                                    .background {
+                                        if selected {
+                                            Capsule().fill(selectedFill)
+                                        }
+                                    }
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .glassEffect(.regular, in: Capsule())
+
+                    if !targetEntries.isEmpty {
+                        Button {
+                            prepareExport(entries: targetEntries, format: .tsv)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.caption.weight(.semibold))
+                                Text("导出 Anki TSV")
+                                    .font(.footnote.weight(.semibold))
+                            }
+                            .foregroundStyle(selectedFg)
+                            .padding(.horizontal, 14)
+                            .frame(height: 36)
+                            .glassEffect(.regular.tint(selectedFill).interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+    }
+
+    private var padEntryListPane: some View {
+        let paneShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack {
+                Text("最近收录")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(visibleEntries.count) 条")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+
+            Divider()
+                .opacity(colorScheme == .dark ? 0.38 : 0.45)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(visibleEntries) { entry in
+                        padEntryListRow(
+                            entry,
+                            isSelected: selectedPadEntry?.id == entry.id,
+                            opensEditorOnTap: false
+                        )
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .background(padCardColor, in: paneShape)
+        .clipShape(paneShape)
+        .overlay {
+            paneShape.strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.6)
+        }
+    }
+
+    private func padEntryListRow(
+        _ entry: CommunityVocabularyBook.Entry,
+        isSelected: Bool,
+        opensEditorOnTap: Bool
+    ) -> some View {
+        let isDark = colorScheme == .dark
+        let rowShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let selectedBg = Color.primary.opacity(isDark ? 0.10 : 0.065)
+
+        return Button {
+            selectedEntryID = entry.id
+            if opensEditorOnTap {
+                editorDraft = EditorSession(
+                    draft: CommunityVocabularyBook.Draft(entry: entry),
+                    isPrivateOrigin: false
+                )
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(entry.term)
+                        .font(.system(size: 16, weight: .semibold, design: .serif))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !entry.reading.isEmpty {
+                        Text(entry.reading)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text(entry.updatedAt.formatted(date: .abbreviated, time: .omitted))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+
+                if !entry.meaning.isEmpty {
+                    Text(entry.meaning)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 6) {
+                    if let citation = entry.source?.formattedCitation, !citation.isEmpty {
+                        Text(citation)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text(entry.kind.title)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(isDark ? 0.08 : 0.055), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? selectedBg : Color.clear, in: rowShape)
+            .overlay {
+                if isSelected {
+                    rowShape.strokeBorder(padCardBorder, lineWidth: 0.6)
+                }
+            }
+            .contentShape(rowShape)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("编辑", systemImage: "pencil") {
+                editorDraft = EditorSession(
+                    draft: CommunityVocabularyBook.Draft(entry: entry),
+                    isPrivateOrigin: false
+                )
+            }
+            if entry.kind == .vocabulary {
+                Button("系统查词", systemImage: "book.closed") {
+                    lookupTerm = LookupSession(value: entry.term)
+                }
+            }
+            Button("复制词条", systemImage: "doc.on.doc") {
+                copyText(entry.term, notice: "已复制词条")
+            }
+            Button("复制为 Markdown", systemImage: "doc.plaintext") {
+                let md = CommunityVocabularyBook.export([entry], format: .markdown)
+                copyText(md, notice: "已复制 Markdown")
+            }
+            Divider()
+            Button("删除", systemImage: "trash", role: .destructive) {
+                store.remove(id: entry.id)
+            }
+        }
+    }
+
+    private func padEntryReviewPane(_ entry: CommunityVocabularyBook.Entry) -> some View {
+        let isDark = colorScheme == .dark
+        let paneShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let blockShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let insetSurface = Color.primary.opacity(isDark ? 0.045 : 0.03)
+        let currentIdx = visibleEntries.firstIndex(where: { $0.id == entry.id })
+        let prevEntry = currentIdx.flatMap { $0 > 0 ? visibleEntries[$0 - 1] : nil }
+        let nextEntry = currentIdx.flatMap { $0 + 1 < visibleEntries.count ? visibleEntries[$0 + 1] : nil }
+
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(entry.term)
+                                .font(.system(size: 40, weight: .bold, design: .serif))
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+
+                            if !entry.reading.isEmpty {
+                                Text(entry.reading)
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+
+                            GlassEffectContainer(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    padMetaTag(entry.kind.title)
+                                    if !entry.language.isEmpty {
+                                        padMetaTag(entry.language)
+                                    }
+                                    if let workTitle = entry.source?.workTitle, !workTitle.isEmpty {
+                                        padMetaTag(workTitle, systemImage: "book.closed")
+                                    }
+                                }
+                            }
+                            .padding(.top, 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        GlassEffectContainer(spacing: 8) {
+                            HStack(spacing: 8) {
+                                padProminentButton(title: "编辑", systemImage: "pencil") {
+                                    editorDraft = EditorSession(
+                                        draft: CommunityVocabularyBook.Draft(entry: entry),
+                                        isPrivateOrigin: false
+                                    )
+                                }
+
+                                if entry.kind == .vocabulary {
+                                    Button {
+                                        lookupTerm = LookupSession(value: entry.term)
+                                    } label: {
+                                        Text("系统查词")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 14)
+                                            .frame(height: 38)
+                                            .glassEffect(.regular.interactive(), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                Button {
+                                    copyText(entry.term, notice: "已复制词条")
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 38, height: 38)
+                                        .glassEffect(.regular.interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("复制词条")
+
+                                Button(role: .destructive) {
+                                    store.remove(id: entry.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 38, height: 38)
+                                        .glassEffect(.regular.interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("删除此记录")
+                            }
+                        }
+                    }
+
+                    Divider()
+                        .opacity(isDark ? 0.40 : 0.45)
+
+                    if !entry.meaning.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("释义与笔记")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+
+                            Text(entry.meaning)
+                                .font(.body)
+                                .lineSpacing(6)
+                                .foregroundStyle(.primary.opacity(0.92))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(18)
+                                .background(insetSurface, in: blockShape)
+                                .overlay {
+                                    blockShape.strokeBorder(padCardBorder, lineWidth: 0.5)
+                                }
+                        }
+                    }
+
+                    if !entry.context.isEmpty || (entry.source?.formattedCitation.isEmpty == false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("原书出处语境")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+
+                            VStack(alignment: .leading, spacing: 14) {
+                                if !entry.context.isEmpty {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .fill(Color.primary.opacity(0.55))
+                                            .frame(width: 3)
+                                        Text(entry.context)
+                                            .font(.system(size: 16.5, weight: .medium, design: .serif))
+                                            .lineSpacing(5)
+                                            .foregroundStyle(.primary)
+                                            .textSelection(.enabled)
+                                    }
+                                    .fixedSize(horizontal: false, vertical: true)
+                                }
+
+                                HStack(spacing: 10) {
+                                    if let citation = entry.source?.formattedCitation, !citation.isEmpty {
+                                        Label(citation, systemImage: "book.closed")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button {
+                                        let md = CommunityVocabularyBook.export([entry], format: .markdown)
+                                        copyText(md, notice: "已复制 Markdown")
+                                    } label: {
+                                        Text("复制 Markdown")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 30)
+                                            .glassEffect(.regular.interactive(), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(18)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(insetSurface, in: blockShape)
+                            .overlay {
+                                blockShape.strokeBorder(padCardBorder, lineWidth: 0.5)
+                            }
+                        }
+                    }
+                }
+                .padding(28)
+            }
+
+            Divider()
+                .opacity(isDark ? 0.35 : 0.45)
+
+            HStack(spacing: 12) {
+                Text("更新于 \(entry.updatedAt.formatted(date: .abbreviated, time: .shortened)) · 仅保存于本机")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            if let prevEntry { selectedEntryID = prevEntry.id }
+                        } label: {
+                            Label("上一条", systemImage: "chevron.left")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(prevEntry == nil ? .tertiary : .primary)
+                                .padding(.horizontal, 13)
+                                .frame(height: 34)
+                                .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(prevEntry == nil)
+
+                        Button {
+                            if let nextEntry { selectedEntryID = nextEntry.id }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("下一条")
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(nextEntry == nil ? .tertiary : .primary)
+                            .padding(.horizontal, 13)
+                            .frame(height: 34)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(nextEntry == nil)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+        }
+        .background(padCardColor, in: paneShape)
+        .clipShape(paneShape)
+        .overlay {
+            paneShape.strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.6)
+        }
+    }
+
+    private func padMetaTag(_ text: String, systemImage: String? = nil) -> some View {
+        HStack(spacing: 5) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2)
+            }
+            Text(text)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 11)
+        .frame(height: 28)
+        .glassEffect(.regular, in: Capsule())
+    }
+
+    private func padProminentButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        let isDark = colorScheme == .dark
+        let fill = isDark ? Color.white.opacity(0.94) : Color(red: 0.08, green: 0.08, blue: 0.10)
+        let fg: Color = isDark ? .black : .white
+        return Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(fg)
+                .padding(.horizontal, 16)
+                .frame(height: 38)
+                .glassEffect(.regular.tint(fill).interactive(), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func padEmptyState<Actions: View>(
+        icon: String,
+        title: String,
+        description: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 68, height: 68)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.primary)
+
+            Text(description)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+
+            actions()
+                .padding(.top, 4)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    #endif
+
     @ViewBuilder
     private var iosContent: some View {
+        #if !os(macOS)
+        if horizontalSizeClass == .regular && !presentedAsSheet {
+            padCinemaContent
+        } else {
+            iosCompactListContent
+        }
+        #else
+        iosCompactListContent
+        #endif
+    }
+
+    @ViewBuilder
+    private var iosCompactListContent: some View {
         VStack(spacing: 0) {
             filterHeader
             if let error = store.error {
