@@ -8,9 +8,33 @@ struct CommunitySourceActions: View {
 
     var body: some View {
         let pinned = policy.pinned.contains(source.id)
+        let activeRating = policy.effectiveRating(for: source.id, defaultRating: source.defaultAdultRating)
+        let hasOverride = policy.overrideRating(for: source.id) != nil
+
         Button(pinned ? "取消置顶" : "置顶图源", systemImage: pinned ? "pin.slash" : "pin") {
             CommunitySourcePolicy.apply(.pin(!pinned), to: source.id)
         }
+
+        Menu("成人内容标记（\(activeRating.shortTitle)）", systemImage: activeRating.systemImage) {
+            ForEach(CommunitySourceAdultRating.allCases) { rating in
+                Button {
+                    CommunitySourcePolicy.apply(.contentRating(rating), to: source.id)
+                } label: {
+                    if activeRating == rating {
+                        Label(rating.title, systemImage: "checkmark")
+                    } else {
+                        Text(rating.title)
+                    }
+                }
+            }
+            if hasOverride {
+                Divider()
+                Button("恢复图源默认（\(source.defaultAdultRating.title)）") {
+                    CommunitySourcePolicy.apply(.contentRating(nil), to: source.id)
+                }
+            }
+        }
+
         if policy.disabled.contains(source.id) {
             Button("启用图源", systemImage: "play.circle") {
                 CommunitySourcePolicy.apply(.disable(false), to: source.id)

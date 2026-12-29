@@ -395,6 +395,46 @@ private struct ShioriMacGlassCircleModifier: ViewModifier {
     }
 }
 
+private struct ShioriMacGlassPanelModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let tint: Color?
+    let fallbackBorder: Color?
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        fallbackBorder ?? ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            let effect: Glass = if let tint {
+                .regular.tint(tint)
+            } else {
+                .regular
+            }
+            content
+                .glassEffect(effect, in: shape)
+                .overlay {
+                    if colorSchemeContrast == .increased || fallbackBorder != nil {
+                        shape.strokeBorder(
+                            fallbackBorder ?? ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased),
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.75
+                        )
+                    }
+                }
+        }
+    }
+}
+
 extension View {
     func shioriMacGlassPill(
         _ tone: ShioriMacGlassPillTone = .regular,
@@ -409,6 +449,14 @@ extension View {
         tone: ShioriMacGlassPillTone = .regular
     ) -> some View {
         modifier(ShioriMacGlassCircleModifier(size: size, tone: tone))
+    }
+
+    func shioriMacGlassPanel(
+        cornerRadius: CGFloat = 16,
+        tint: Color? = nil,
+        fallbackBorder: Color? = nil
+    ) -> some View {
+        modifier(ShioriMacGlassPanelModifier(cornerRadius: cornerRadius, tint: tint, fallbackBorder: fallbackBorder))
     }
 }
 

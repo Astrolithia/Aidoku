@@ -622,7 +622,7 @@ struct CommunityPageView: View {
                             onToggleOCRInspector()
                         } label: {
                             Text("页面查词")
-                                .shioriMacGlassPill(showsOCRInspector ? .prominent : .prominent, horizontalPadding: 14)
+                                .shioriMacGlassPill(showsOCRInspector ? .prominent : .regular, horizontalPadding: 14)
                         }
                         .buttonStyle(.plain)
                         .help("打开或收起右侧页面识别与查词检查器（⌘F）")

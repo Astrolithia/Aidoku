@@ -13,8 +13,15 @@ nonisolated struct InstalledCommunitySource: Identifiable, Sendable {
     let version: Int
     let languages: [String]
     let iconURL: URL
+    var defaultAdultRating: CommunitySourceAdultRating = .safe
     var allowsCommunityUpdates = true
     var customReceipt: CommunityCustomIndex.Receipt? = nil
+}
+
+extension CommunitySourceCatalog.Entry {
+    nonisolated var defaultAdultRating: CommunitySourceAdultRating {
+        CommunitySourceAdultRating(rawCode: rawContentRating)
+    }
 }
 
 enum CommunitySourceLoader {
@@ -119,11 +126,21 @@ enum CommunitySourceLoader {
                 version: source.info.version,
                 languages: source.info.languages,
                 iconURL: folder.appendingPathComponent("icon.png"),
+                defaultAdultRating: Self.adultRating(from: source.info.contentRating),
                 allowsCommunityUpdates: !custom,
                 customReceipt: custom ? receipt(in: folder, manifest: source) : nil
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    nonisolated static func adultRating(from rating: AidokuMacRunner.SourceContentRating?) -> CommunitySourceAdultRating {
+        switch rating {
+        case .primarilyNsfw: .adultOnly
+        case .containsNsfw: .partial
+        case .safe, .none: .safe
+        @unknown default: .safe
+        }
     }
 
     /// Physical installation remains visible to backups, WebDAV and the management UI.

@@ -54,6 +54,8 @@ struct CommunityVocabularyView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -287,32 +289,56 @@ struct CommunityVocabularyView: View {
     private var macFilterHeader: some View {
         let isDark = colorScheme == .dark
         let selectedTint = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.11)
-        return HStack(spacing: 12) {
-            GlassEffectContainer(spacing: 2) {
-                HStack(spacing: 2) {
-                    ForEach(CommunityVocabularyBook.Filter.allCases, id: \.self) { item in
-                        let selected = filter == item
-                        Button {
-                            filter = item
-                        } label: {
-                            Text(item.title)
-                                .font(ShioriMacGlass.controlFont(weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                                .padding(.horizontal, 14)
-                                .frame(height: ShioriMacGlass.controlHeight - 4)
-                                .contentShape(Capsule())
-                                .glassEffect(
-                                    selected ? .regular.tint(selectedTint).interactive() : .identity,
-                                    in: Capsule()
-                                )
+        let segmentedRow = HStack(spacing: 2) {
+            ForEach(CommunityVocabularyBook.Filter.allCases, id: \.self) { item in
+                let selected = filter == item
+                Button {
+                    filter = item
+                } label: {
+                    let pillLabel = Text(item.title)
+                        .font(ShioriMacGlass.controlFont(weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: ShioriMacGlass.controlHeight - 4)
+                        .contentShape(Capsule())
+                    if reduceTransparency {
+                        pillLabel.background {
+                            if selected { Capsule().fill(selectedTint) }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    } else {
+                        pillLabel.glassEffect(
+                            selected ? .regular.tint(selectedTint).interactive() : .identity,
+                            in: Capsule()
+                        )
                     }
                 }
-                .padding(2)
-                .frame(height: ShioriMacGlass.controlHeight)
-                .glassEffect(.regular, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .frame(height: ShioriMacGlass.controlHeight)
+
+        return HStack(spacing: 12) {
+            GlassEffectContainer(spacing: 2) {
+                if reduceTransparency {
+                    segmentedRow
+                        .background(ShioriMacPalette.cardSurface(for: colorScheme), in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(
+                                ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                            )
+                        }
+                } else {
+                    segmentedRow
+                        .glassEffect(.regular, in: Capsule())
+                        .overlay {
+                            if colorSchemeContrast == .increased {
+                                Capsule().strokeBorder(ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased), lineWidth: 1)
+                            }
+                        }
+                }
             }
 
             Spacer(minLength: 8)
@@ -696,12 +722,19 @@ struct CommunityVocabularyView: View {
         description: String,
         @ViewBuilder actions: () -> Actions
     ) -> some View {
-        VStack(spacing: 14) {
+        let iconShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 28, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: 68, height: 68)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(ShioriMacPalette.cardSurface(for: colorScheme), in: iconShape)
+                .overlay {
+                    iconShape.strokeBorder(
+                        ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.75
+                    )
+                }
 
             Text(title)
                 .font(.title3.weight(.bold))
@@ -784,8 +817,9 @@ struct CommunityVocabularyView: View {
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .padding(.horizontal, 16)
-                                    .frame(height: 40)
-                                    .glassEffect(.regular.interactive(), in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .shioriMobileGlassCapsule(interactive: true)
+                                    .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -809,8 +843,9 @@ struct CommunityVocabularyView: View {
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary)
                                         .padding(.horizontal, 16)
-                                        .frame(height: 40)
-                                        .glassEffect(.regular.interactive(), in: Capsule())
+                                        .frame(minHeight: 44)
+                                        .shioriMobileGlassCapsule(interactive: true)
+                                        .contentShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -872,8 +907,8 @@ struct CommunityVocabularyView: View {
                         .font(.footnote.weight(.medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 13)
-                        .frame(height: 36)
-                        .glassEffect(.regular, in: Capsule())
+                        .frame(minHeight: 38)
+                        .shioriMobileGlassCapsule()
 
                     if !workOptions.isEmpty || scopedWorkID != nil {
                         Menu {
@@ -926,8 +961,9 @@ struct CommunityVocabularyView: View {
                             }
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 13)
-                            .frame(height: 36)
-                            .glassEffect(.regular.interactive(), in: Capsule())
+                            .frame(minHeight: 44)
+                            .shioriMobileGlassCapsule(interactive: true)
+                            .contentShape(Capsule())
                         }
                     }
                 }
@@ -941,25 +977,27 @@ struct CommunityVocabularyView: View {
                         ForEach(CommunityVocabularyBook.Filter.allCases, id: \.self) { item in
                             let selected = filter == item
                             Button {
-                                withAnimation(.snappy(duration: 0.2)) { filter = item }
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { filter = item }
                             } label: {
                                 Text(item.title)
                                     .font(.footnote.weight(selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? selectedFg : .secondary)
                                     .padding(.horizontal, 13)
-                                    .frame(height: 30)
+                                    .frame(minHeight: 34)
                                     .background {
                                         if selected {
                                             Capsule().fill(selectedFill)
                                         }
                                     }
+                                    .frame(minHeight: 44)
                                     .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .padding(3)
-                    .glassEffect(.regular, in: Capsule())
+                    .padding(.horizontal, 4)
+                    .shioriMobileGlassCapsule()
 
                     if !targetEntries.isEmpty {
                         Button {
@@ -973,8 +1011,9 @@ struct CommunityVocabularyView: View {
                             }
                             .foregroundStyle(selectedFg)
                             .padding(.horizontal, 14)
-                            .frame(height: 36)
-                            .glassEffect(.regular.tint(selectedFill).interactive(), in: Capsule())
+                            .frame(minHeight: 44)
+                            .shioriMobileGlassCapsule(tint: selectedFill, interactive: true, prominent: true)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -1046,7 +1085,7 @@ struct CommunityVocabularyView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(entry.term)
-                        .font(.system(size: 16, weight: .semibold, design: .serif))
+                        .font(.system(.body, design: .serif, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if !entry.reading.isEmpty {
@@ -1137,7 +1176,7 @@ struct CommunityVocabularyView: View {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(entry.term)
-                                .font(.system(size: 40, weight: .bold, design: .serif))
+                                .font(.system(.largeTitle, design: .serif, weight: .bold))
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
 
@@ -1148,67 +1187,39 @@ struct CommunityVocabularyView: View {
                                     .textSelection(.enabled)
                             }
 
-                            GlassEffectContainer(spacing: 8) {
-                                HStack(spacing: 8) {
-                                    padMetaTag(entry.kind.title)
-                                    if !entry.language.isEmpty {
-                                        padMetaTag(entry.language)
-                                    }
-                                    if let workTitle = entry.source?.workTitle, !workTitle.isEmpty {
-                                        padMetaTag(workTitle, systemImage: "book.closed")
-                                    }
+                            HStack(spacing: 8) {
+                                padMetaTag(entry.kind.title)
+                                if !entry.language.isEmpty {
+                                    padMetaTag(entry.language)
+                                }
+                                if let workTitle = entry.source?.workTitle, !workTitle.isEmpty {
+                                    padMetaTag(workTitle, systemImage: "book.closed")
                                 }
                             }
                             .padding(.top, 4)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        GlassEffectContainer(spacing: 8) {
-                            HStack(spacing: 8) {
-                                padProminentButton(title: "编辑", systemImage: "pencil") {
-                                    editorDraft = EditorSession(
-                                        draft: CommunityVocabularyBook.Draft(entry: entry),
-                                        isPrivateOrigin: false
-                                    )
-                                }
+                        HStack(spacing: 8) {
+                            padCardActionButton(title: "编辑", systemImage: "pencil", prominent: true) {
+                                editorDraft = EditorSession(
+                                    draft: CommunityVocabularyBook.Draft(entry: entry),
+                                    isPrivateOrigin: false
+                                )
+                            }
 
-                                if entry.kind == .vocabulary {
-                                    Button {
-                                        lookupTerm = LookupSession(value: entry.term)
-                                    } label: {
-                                        Text("系统查词")
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                            .padding(.horizontal, 14)
-                                            .frame(height: 38)
-                                            .glassEffect(.regular.interactive(), in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
+                            if entry.kind == .vocabulary {
+                                padCardActionButton(title: "系统查词") {
+                                    lookupTerm = LookupSession(value: entry.term)
                                 }
+                            }
 
-                                Button {
-                                    copyText(entry.term, notice: "已复制词条")
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: 38, height: 38)
-                                        .glassEffect(.regular.interactive(), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("复制词条")
+                            padCardCircleButton(systemImage: "doc.on.doc", label: "复制词条") {
+                                copyText(entry.term, notice: "已复制词条")
+                            }
 
-                                Button(role: .destructive) {
-                                    store.remove(id: entry.id)
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: 38, height: 38)
-                                        .glassEffect(.regular.interactive(), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("删除此记录")
+                            padCardCircleButton(systemImage: "trash", label: "删除此记录", role: .destructive) {
+                                store.remove(id: entry.id)
                             }
                         }
                     }
@@ -1249,7 +1260,7 @@ struct CommunityVocabularyView: View {
                                             .fill(Color.primary.opacity(0.55))
                                             .frame(width: 3)
                                         Text(entry.context)
-                                            .font(.system(size: 16.5, weight: .medium, design: .serif))
+                                            .font(.system(.body, design: .serif, weight: .medium))
                                             .lineSpacing(5)
                                             .foregroundStyle(.primary)
                                             .textSelection(.enabled)
@@ -1273,8 +1284,13 @@ struct CommunityVocabularyView: View {
                                             .font(.caption.weight(.medium))
                                             .foregroundStyle(.primary)
                                             .padding(.horizontal, 12)
-                                            .frame(height: 30)
-                                            .glassEffect(.regular.interactive(), in: Capsule())
+                                            .frame(minHeight: 32)
+                                            .background(padCanvasColor, in: Capsule())
+                                            .overlay {
+                                                Capsule().strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
+                                            }
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -1302,51 +1318,60 @@ struct CommunityVocabularyView: View {
 
                 Spacer(minLength: 8)
 
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            if let prevEntry { selectedEntryID = prevEntry.id }
-                        } label: {
-                            Label("上一条", systemImage: "chevron.left")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(prevEntry == nil ? .tertiary : .primary)
-                                .padding(.horizontal, 13)
-                                .frame(height: 34)
-                                .glassEffect(.regular.interactive(), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(prevEntry == nil)
-
-                        Button {
-                            if let nextEntry { selectedEntryID = nextEntry.id }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("下一条")
-                                Image(systemName: "chevron.right")
-                            }
+                HStack(spacing: 8) {
+                    Button {
+                        if let prevEntry { selectedEntryID = prevEntry.id }
+                    } label: {
+                        Label("上一条", systemImage: "chevron.left")
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(nextEntry == nil ? .tertiary : .primary)
+                            .foregroundStyle(prevEntry == nil ? .tertiary : .primary)
                             .padding(.horizontal, 13)
-                            .frame(height: 34)
-                            .glassEffect(.regular.interactive(), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(nextEntry == nil)
+                            .frame(minHeight: 36)
+                            .background(insetSurface, in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .disabled(prevEntry == nil)
+
+                    Button {
+                        if let nextEntry { selectedEntryID = nextEntry.id }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("下一条")
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(nextEntry == nil ? .tertiary : .primary)
+                        .padding(.horizontal, 13)
+                        .frame(minHeight: 36)
+                        .background(insetSurface, in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(nextEntry == nil)
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+            .padding(.vertical, 10)
         }
         .background(padCardColor, in: paneShape)
         .clipShape(paneShape)
         .overlay {
-            paneShape.strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.6)
+            paneShape.strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
         }
     }
 
     private func padMetaTag(_ text: String, systemImage: String? = nil) -> some View {
-        HStack(spacing: 5) {
+        let isDark = colorScheme == .dark
+        return HStack(spacing: 5) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .font(.caption2)
@@ -1357,8 +1382,69 @@ struct CommunityVocabularyView: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 11)
-        .frame(height: 28)
-        .glassEffect(.regular, in: Capsule())
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(isDark ? 0.07 : 0.045), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+        }
+    }
+
+    private func padCardActionButton(
+        title: String,
+        systemImage: String? = nil,
+        prominent: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isDark = colorScheme == .dark
+        let fill = prominent
+            ? (isDark ? Color.white.opacity(0.94) : Color(red: 0.08, green: 0.08, blue: 0.10))
+            : Color.primary.opacity(isDark ? 0.08 : 0.05)
+        let fg: Color = prominent ? (isDark ? .black : .white) : .primary
+        return Button(action: action) {
+            Group {
+                if let systemImage {
+                    Label(title, systemImage: systemImage)
+                } else {
+                    Text(title)
+                }
+            }
+            .font(.subheadline.weight(prominent ? .semibold : .medium))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 38)
+            .background(fill, in: Capsule())
+            .overlay {
+                if !prominent {
+                    Capsule().strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func padCardCircleButton(
+        systemImage: String,
+        label: String,
+        role: ButtonRole? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isDark = colorScheme == .dark
+        return Button(role: role, action: action) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(width: 38, height: 38)
+                .background(Color.primary.opacity(isDark ? 0.08 : 0.05), in: Circle())
+                .overlay {
+                    Circle().strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func padProminentButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
@@ -1370,8 +1456,9 @@ struct CommunityVocabularyView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(fg)
                 .padding(.horizontal, 16)
-                .frame(height: 38)
-                .glassEffect(.regular.tint(fill).interactive(), in: Capsule())
+                .frame(minHeight: 44)
+                .shioriMobileGlassCapsule(tint: fill, interactive: true, prominent: true)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -1382,12 +1469,16 @@ struct CommunityVocabularyView: View {
         description: String,
         @ViewBuilder actions: () -> Actions
     ) -> some View {
-        VStack(spacing: 14) {
+        let iconShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 28, weight: .medium))
+                .font(.title.weight(.medium))
                 .foregroundStyle(.primary)
                 .frame(width: 68, height: 68)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(padCardColor, in: iconShape)
+                .overlay {
+                    iconShape.strokeBorder(padCardBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.6)
+                }
 
             Text(title)
                 .font(.title3.weight(.bold))
@@ -1575,16 +1666,20 @@ struct CommunityVocabularyView: View {
                     Image(systemName: "xmark")
                         .font(.caption2.bold())
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("关闭提示")
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         #if os(macOS)
-        .glassEffect(
-            isError ? .regular.tint(.red.opacity(0.16)) : .regular,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .shioriMacGlassPanel(
+            cornerRadius: 12,
+            tint: isError ? .red.opacity(0.16) : nil,
+            fallbackBorder: isError ? .red.opacity(0.45) : nil
         )
         #else
         .background(isError ? Color.red.opacity(0.08) : Color.secondary.opacity(0.08))

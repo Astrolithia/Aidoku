@@ -55,6 +55,7 @@ struct MobileReaderOCRInspector: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ScaledMetric(relativeTo: .body) private var basePanelWidth: CGFloat = 308
     @ObservedObject private var vocabularyStore = CommunityVocabularyStore.shared
 
     @State private var selectedPageNumber: Int?
@@ -107,7 +108,6 @@ struct MobileReaderOCRInspector: View {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
         let panel = VStack(alignment: .leading, spacing: 13) {
             inspectorHeader
@@ -127,33 +127,17 @@ struct MobileReaderOCRInspector: View {
             .scrollIndicators(.hidden)
         }
         .padding(16)
-        .frame(width: isEmbeddedInSheet ? nil : 304)
+        .frame(width: isEmbeddedInSheet ? nil : min(max(basePanelWidth, 304), 384))
         .frame(maxWidth: isEmbeddedInSheet ? .infinity : nil, maxHeight: .infinity, alignment: .topLeading)
 
         Group {
             if isEmbeddedInSheet {
                 panel
                     .background(ShioriTheme.canvas)
-            } else if reduceTransparency {
-                panel
-                    .background(ShioriTheme.card, in: shape)
-                    .overlay {
-                        shape.strokeBorder(
-                            Color.primary.opacity(colorSchemeContrast == .increased ? 0.34 : 0.14),
-                            lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
-                        )
-                    }
-                    .shadow(color: .black.opacity(isDark ? 0.65 : 0.16), radius: 28, y: 12)
             } else {
                 panel
-                    .glassEffect(.regular, in: shape)
-                    .overlay {
-                        shape.strokeBorder(
-                            Color.primary.opacity(colorSchemeContrast == .increased ? 0.32 : 0.14),
-                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
-                        )
-                    }
-                    .shadow(color: .black.opacity(isDark ? 0.58 : 0.14), radius: 28, y: 12)
+                    .shioriMobileGlassPanel(cornerRadius: 22)
+                    .shadow(color: .black.opacity(isDark ? (reduceTransparency ? 0.65 : 0.58) : 0.15), radius: 28, y: 12)
             }
         }
         .onChange(of: pages, initial: true) { _, newPages in
@@ -182,41 +166,57 @@ struct MobileReaderOCRInspector: View {
         }
     }
 
+    private var inspectorControlFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.065)
+    }
+
+    private var inspectorControlBorder: Color {
+        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
+    }
+
     private var inspectorHeader: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                Text("页面识别与查词")
-                    .font(.system(size: 15.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+        HStack(spacing: 8) {
+            Text("页面识别与查词")
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
 
-                Spacer(minLength: 4)
+            Spacer(minLength: 4)
 
-                Menu {
-                    Picker("识别语言", selection: $language) {
-                        ForEach(CommunityPageOCR.Language.allCases, id: \.self) { option in
-                            Text(option.rawValue).tag(option)
-                        }
+            Menu {
+                Picker("识别语言", selection: $language) {
+                    ForEach(CommunityPageOCR.Language.allCases, id: \.self) { option in
+                        Text(option.rawValue).tag(option)
                     }
-                } label: {
-                    Text(shortLanguageTitle)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 11)
-                        .frame(height: 30)
-                        .glassEffect(.regular.interactive(), in: Capsule())
                 }
-
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
-                        .glassEffect(.regular.interactive(), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("收起页面查词")
+            } label: {
+                Text(shortLanguageTitle)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .background(inspectorControlFill, in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(inspectorControlBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 34, height: 34)
+                    .background(inspectorControlFill, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(inspectorControlBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("收起页面查词")
         }
     }
 
@@ -241,23 +241,27 @@ struct MobileReaderOCRInspector: View {
                     savedBanner = nil
                 } label: {
                     Text("第 \(page.pageNumber) 页")
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(.footnote.weight(isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? .primary : .secondary)
-                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                         .background {
                             if isSelected {
                                 Capsule()
                                     .fill(isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.10))
                             }
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(3)
-        .frame(height: 34)
-        .glassEffect(.regular, in: Capsule())
+        .padding(.horizontal, 4)
+        .background(inspectorControlFill, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(inspectorControlBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+        }
     }
 
     private var ocrTextSection: some View {
@@ -265,9 +269,9 @@ struct MobileReaderOCRInspector: View {
         let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
         return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text(activePage.map { "第 \($0.pageNumber) 页识别文本" } ?? "页面识别文本")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 if !recognizedText.isEmpty {
@@ -277,8 +281,11 @@ struct MobileReaderOCRInspector: View {
                         copied = true
                     } label: {
                         Text(copied ? "已复制" : "复制")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -286,8 +293,10 @@ struct MobileReaderOCRInspector: View {
                     retryCount &+= 1
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("重新识别")
@@ -327,10 +336,11 @@ struct MobileReaderOCRInspector: View {
 
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 TextField("划选上方文字或输入查词…", text: $queryText)
-                    .font(.system(size: 13.5))
+                    .font(.subheadline)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !queryText.isEmpty {
@@ -339,15 +349,22 @@ struct MobileReaderOCRInspector: View {
                         selectedText = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("清空查词")
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .padding(.leading, 12)
+            .padding(.trailing, queryText.isEmpty ? 12 : 2)
+            .frame(minHeight: 44)
+            .background(inspectorControlFill, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(inspectorControlBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+            }
             .onChange(of: selectedText) { _, newValue in
                 copied = false
                 savedBanner = nil
@@ -380,32 +397,22 @@ struct MobileReaderOCRInspector: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(displayTerm)
-                    .font(.system(size: activeTerm.isEmpty ? 16 : 24, weight: .bold, design: .serif))
+                    .font(.system(activeTerm.isEmpty ? .body : .title2, design: .serif, weight: .bold))
                     .foregroundStyle(activeTerm.isEmpty ? .secondary : .primary)
                     .lineLimit(2)
 
                 if let reading = primaryMatch?.reading, !reading.isEmpty {
                     Text(reading)
-                        .font(.system(size: 13))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
 
             if let primaryMatch {
                 HStack(spacing: 6) {
-                    Text(primaryMatch.dictionary)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .glassEffect(.regular, in: Capsule())
+                    ShioriTagPill(text: primaryMatch.dictionary, tone: .slate)
                     if language != .automatic {
-                        Text(language.rawValue)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 26)
-                            .glassEffect(.regular, in: Capsule())
+                        ShioriTagPill(text: language.rawValue, tone: .slate)
                     }
                 }
             }
@@ -417,36 +424,43 @@ struct MobileReaderOCRInspector: View {
                 }
             } else if let primaryMatch {
                 Text(primaryMatch.meaning)
-                    .font(.system(size: 13.5))
+                    .font(.subheadline)
                     .foregroundStyle(.primary.opacity(0.88))
                     .lineSpacing(3)
                     .lineLimit(5)
             } else if !activeTerm.isEmpty {
                 HStack(spacing: 8) {
                     Text("离线词典未命中，可用系统词典查词或直接记录。")
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button("系统词典") {
+                    Button {
                         systemDictionaryItem = SystemDictionaryItem(term: activeTerm)
+                    } label: {
+                        Text("系统词典")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(inspectorControlFill, in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(inspectorControlBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .glassEffect(.regular.interactive(), in: Capsule())
                     .buttonStyle(.plain)
                 }
             } else {
                 Text("在上方识别文本中划选词句，即可在此展示读音、释义与漫画上下文。")
-                    .font(.system(size: 12.5))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)
             }
 
             if let contextExcerpt, !contextExcerpt.isEmpty {
                 Text("「\(contextExcerpt)」")
-                    .font(.system(size: 13, design: .serif))
+                    .font(.system(.footnote, design: .serif))
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .padding(.horizontal, 11)
@@ -458,34 +472,37 @@ struct MobileReaderOCRInspector: View {
                     )
             }
 
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        vocabularyDraft = makeDraft(kind: .vocabulary, match: primaryMatch)
-                    } label: {
-                        Text("存入生词本")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(prominentFg)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .glassEffect(.regular.tint(prominentFill).interactive(), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(activeTerm.isEmpty && recognizedText.isEmpty)
-                    .opacity((activeTerm.isEmpty && recognizedText.isEmpty) ? 0.42 : 1)
-
-                    Button {
-                        vocabularyDraft = makeDraft(kind: .note, match: primaryMatch)
-                    } label: {
-                        Text("记笔记")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .glassEffect(.regular.interactive(), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(activeTerm.isEmpty && recognizedText.isEmpty)
-                    .opacity((activeTerm.isEmpty && recognizedText.isEmpty) ? 0.42 : 1)
+            HStack(spacing: 8) {
+                Button {
+                    vocabularyDraft = makeDraft(kind: .vocabulary, match: primaryMatch)
+                } label: {
+                    Text("存入生词本")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(prominentFg)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(prominentFill, in: Capsule())
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .disabled(activeTerm.isEmpty && recognizedText.isEmpty)
+                .opacity((activeTerm.isEmpty && recognizedText.isEmpty) ? 0.42 : 1)
+
+                Button {
+                    vocabularyDraft = makeDraft(kind: .note, match: primaryMatch)
+                } label: {
+                    Text("记笔记")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(inspectorControlFill, in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(inspectorControlBorder, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(activeTerm.isEmpty && recognizedText.isEmpty)
+                .opacity((activeTerm.isEmpty && recognizedText.isEmpty) ? 0.42 : 1)
             }
         }
         .padding(14)
@@ -504,18 +521,22 @@ struct MobileReaderOCRInspector: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(hasSameChapterEntries ? "本话已存生词" : "本作已存生词")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("生词本 ›", action: onOpenVocabulary)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(.plain)
+                Button(action: onOpenVocabulary) {
+                    Text("生词本 ›")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
 
             if entries.isEmpty {
                 Text("当前作品还没有保存的生词或笔记。")
-                    .font(.system(size: 12.5))
+                    .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 4)
             } else {
@@ -531,17 +552,18 @@ struct MobileReaderOCRInspector: View {
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(entry.term.isEmpty ? "阅读笔记" : entry.term)
-                                    .font(.system(size: 14, weight: .semibold, design: .serif))
+                                    .font(.system(.subheadline, design: .serif, weight: .semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Spacer(minLength: 6)
                                 Text(entrySummary(entry))
-                                    .font(.system(size: 13))
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 44)
                             .background(isDark ? Color.white.opacity(0.045) : Color.black.opacity(0.03), in: rowShape)
                             .overlay {
                                 rowShape.strokeBorder(Color.primary.opacity(isDark ? 0.08 : 0.06), lineWidth: 0.5)

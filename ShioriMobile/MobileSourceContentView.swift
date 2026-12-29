@@ -158,12 +158,12 @@ struct MobileSourceContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
+                Button(
+                    "图源配置与登录",
+                    systemImage: session.isSignedIn ? "person.crop.circle.badge.checkmark" : "gearshape"
+                ) {
                     showsSettings = true
-                } label: {
-                    Image(systemName: session.isSignedIn ? "person.crop.circle.badge.checkmark" : "gearshape")
                 }
-                .accessibilityLabel("图源配置与登录")
             }
         }
         .sheet(isPresented: $showsSettings) {
@@ -417,7 +417,7 @@ struct MobileSourceContentView: View {
                             HStack(spacing: 3) {
                                 Text("查看全部")
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                             }
                             .font(.caption.weight(.bold))
                             .foregroundStyle(Color.accentColor)
@@ -427,6 +427,8 @@ struct MobileSourceContentView: View {
                                 Capsule()
                                     .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
                             )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -911,7 +913,7 @@ private struct MobileHomeBannerCarousel: View {
                     Spacer(minLength: 4)
                     if link.value != nil {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
@@ -1026,7 +1028,7 @@ private struct MobileHomeFeaturedCarousel: View {
 
             if entries.count > 1 {
                 MobileCarouselPageDots(count: entries.count, activeIndex: activeIndex) { index in
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                         currentPage = index
                     }
                 }
@@ -1124,7 +1126,7 @@ private struct MobileHomeFeaturedCarousel: View {
                                 .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
                                 .frame(width: 24, height: 24)
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
@@ -1144,7 +1146,7 @@ private struct MobileCarouselPageDots: View {
     let onSelect: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
             ForEach(0..<min(count, 10), id: \.self) { index in
                 Button {
                     onSelect(index)
@@ -1152,9 +1154,13 @@ private struct MobileCarouselPageDots: View {
                     Capsule()
                         .fill(index == activeIndex ? Color.accentColor : Color.secondary.opacity(0.28))
                         .frame(width: index == activeIndex ? 16 : 6, height: 6)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 28, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("第 \(index + 1) 项")
+                .accessibilityAddTraits(index == activeIndex ? .isSelected : [])
             }
             if count > 10 {
                 Text("\(activeIndex + 1)/\(count)")

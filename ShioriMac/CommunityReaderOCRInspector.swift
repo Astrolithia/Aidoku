@@ -128,11 +128,11 @@ struct CommunityReaderOCRInspector: View {
                     .shadow(color: .black.opacity(isDark ? 0.65 : 0.16), radius: 28, y: 12)
             } else {
                 panel
-                    .glassEffect(.regular, in: shape)
+                    .background(.regularMaterial, in: shape)
                     .overlay {
                         shape.strokeBorder(
                             ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
-                            lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.5
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
                         )
                     }
                     .shadow(color: .black.opacity(isDark ? 0.58 : 0.14), radius: 28, y: 12)
@@ -252,6 +252,9 @@ struct CommunityReaderOCRInspector: View {
                         Text(copied ? "已复制" : "复制")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -259,12 +262,16 @@ struct CommunityReaderOCRInspector: View {
                 Button {
                     retryCount &+= 1
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("重新识别本页文字", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("重新识别本页文字")
+                .accessibilityLabel("重新识别本页文字")
             }
 
             Group {
@@ -474,6 +481,8 @@ struct CommunityReaderOCRInspector: View {
                     Text("生词本 ›")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 28, minHeight: 28, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

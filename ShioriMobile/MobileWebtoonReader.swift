@@ -141,7 +141,7 @@ struct MobileWebtoonReader: View {
                         Image(systemName: isAutoScrolling ? "pause.fill" : "play.fill")
                             .font(.headline)
                             .frame(width: 44, height: 44)
-                            .glassEffect(.regular.interactive(), in: Circle())
+                            .shioriMobileGlassCircle()
                     }
                     .padding(20)
                     .accessibilityLabel(isAutoScrolling ? "暂停自动滚动" : "开始自动滚动")

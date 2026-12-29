@@ -77,7 +77,7 @@ struct OPDSView: View {
             if let page = session.route.last {
                 if session.canSearchLibrary {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("书库更新", systemImage: "clock.arrow.circlepath") {
+                        Button("书库更新…", systemImage: "clock.arrow.circlepath") {
                             showsLibraryUpdates = true
                         }
                         .disabled(session.isWorking)
@@ -86,9 +86,8 @@ struct OPDSView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button("刷新目录", systemImage: "arrow.clockwise", action: session.refresh)
-                        .keyboardShortcut("r", modifiers: .command)
                         .disabled(session.isWorking)
-                        .help("刷新当前页（⌘R）")
+                        .help("刷新当前目录")
                 }
                 if isVolumeDetail(page) {
                     ToolbarItem(placement: .primaryAction) { ComicVolumeLayoutPicker(layout: $volumeLayout) }
@@ -117,7 +116,6 @@ struct OPDSView: View {
                             Label("入库 CBZ…", systemImage: "doc.badge.plus")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .keyboardShortcut("i", modifiers: [.command, .shift])
                         .disabled(session.isWorking)
                         .help("检查本地 CBZ 并通过 Shiori Server 核验发布（⇧⌘I）")
                     }
@@ -127,6 +125,13 @@ struct OPDSView: View {
                 }
             }
         }
+        .focusedSceneValue(\.shioriOPDSMenuActions, session.route.last == nil ? nil : ShioriOPDSMenuActions(
+            isWorking: session.isWorking,
+            refresh: session.refresh,
+            showLibraryUpdates: session.canSearchLibrary ? { showsLibraryUpdates = true } : nil,
+            showIngest: session.client?.library != nil ? { showsIngestSheet = true } : nil,
+            disconnect: { session.disconnect(using: servers) }
+        ))
         .alert("按 OPDS 目录归组？", isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }), presenting: grouping) { directory in
             Button("归为一组") { session.group(directory, into: shelf) }
             Button("取消", role: .cancel) { }
@@ -379,7 +384,7 @@ struct OPDSView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shioriMacGlassPanel(cornerRadius: 16)
     }
 
     private func catalogueGrid(_ feed: OPDSCatalogue, client: OPDSClient) -> some View {

@@ -177,7 +177,7 @@ struct CommunityGlobalSearchView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shioriMacGlassPanel(cornerRadius: 16)
     }
 
     private var resultsPage: some View {

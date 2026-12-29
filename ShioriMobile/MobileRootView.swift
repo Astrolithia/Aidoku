@@ -122,8 +122,8 @@ struct MobileRootView: View {
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
+            .tabViewSearchActivation(.searchTabSelection)
             .tabBarMinimizeBehavior(.onScrollDown)
-            .defaultAdaptableTabBarPlacement(.tabBar)
             .tabViewSidebarHeader {
                 Text(CommunityAppIdentity.displayName)
                     .font(.title2.bold())

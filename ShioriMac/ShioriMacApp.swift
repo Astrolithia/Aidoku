@@ -45,7 +45,7 @@ struct ShioriMacApp: App {
         WindowGroup { CommunityPrivacyGate { windowContent } }
             .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
             .commands {
-                ShioriMacMenuCommands(library: library, updates: libraryUpdates)
+                ShioriMacMenuCommands(library: library, updates: libraryUpdates, downloads: downloads)
                 CommunityReaderCommands()
 #if DEBUG
                 if CommunityShelfFixture.isActive { CommunityShelfAcceptanceCommands() }

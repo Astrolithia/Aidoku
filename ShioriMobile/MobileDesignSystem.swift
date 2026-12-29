@@ -549,6 +549,151 @@ extension View {
     func shioriCardTray(cornerRadius: CGFloat = 18) -> some View {
         modifier(ShioriCardSurfaceModifier(cornerRadius: cornerRadius))
     }
+
+    func shioriMobileGlassCapsule(
+        tint: Color? = nil,
+        interactive: Bool = false,
+        prominent: Bool = false
+    ) -> some View {
+        modifier(ShioriMobileGlassCapsuleModifier(tint: tint, interactive: interactive, prominent: prominent))
+    }
+
+    func shioriMobileGlassCircle(
+        tint: Color? = nil,
+        interactive: Bool = true
+    ) -> some View {
+        modifier(ShioriMobileGlassCircleModifier(tint: tint, interactive: interactive))
+    }
+
+    func shioriMobileGlassPanel(cornerRadius: CGFloat = 22) -> some View {
+        modifier(ShioriMobileGlassPanelModifier(cornerRadius: cornerRadius))
+    }
+}
+
+private struct ShioriMobileGlassCapsuleModifier: ViewModifier {
+    let tint: Color?
+    let interactive: Bool
+    let prominent: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let isDark = colorScheme == .dark
+        let resolvedFill: Color = if prominent {
+            tint ?? ShioriTheme.activePillFill(for: colorScheme)
+        } else {
+            tint ?? ShioriTheme.card
+        }
+
+        if reduceTransparency {
+            let strokeColor: Color = if prominent {
+                isDark
+                    ? Color.black.opacity(colorSchemeContrast == .increased ? 0.35 : 0.14)
+                    : Color.white.opacity(colorSchemeContrast == .increased ? 0.45 : 0.18)
+            } else {
+                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
+            }
+            content
+                .background(Capsule().fill(resolvedFill))
+                .overlay {
+                    Capsule().strokeBorder(
+                        strokeColor,
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            let glass: Glass = if prominent {
+                interactive ? .regular.tint(resolvedFill).interactive() : .regular.tint(resolvedFill)
+            } else if let tint {
+                interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
+            } else {
+                interactive ? .regular.interactive() : .regular
+            }
+            content
+                .glassEffect(glass, in: Capsule())
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        Capsule().strokeBorder(
+                            prominent
+                                ? (isDark ? Color.white.opacity(0.6) : Color.black.opacity(0.28))
+                                : ShioriTheme.cardBorder(for: colorScheme, contrast: .increased),
+                            lineWidth: 1
+                        )
+                    }
+                }
+        }
+    }
+}
+
+private struct ShioriMobileGlassCircleModifier: ViewModifier {
+    let tint: Color?
+    let interactive: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(Circle().fill(tint ?? ShioriTheme.card))
+                .overlay {
+                    Circle().strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            let glass: Glass = if let tint {
+                interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
+            } else {
+                interactive ? .regular.interactive() : .regular
+            }
+            content
+                .glassEffect(glass, in: Circle())
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        Circle().strokeBorder(
+                            ShioriTheme.cardBorder(for: colorScheme, contrast: .increased),
+                            lineWidth: 1
+                        )
+                    }
+                }
+        }
+    }
+}
+
+private struct ShioriMobileGlassPanelModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(shape.fill(ShioriTheme.card))
+                .overlay {
+                    shape.strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            content
+                .glassEffect(.regular, in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                    )
+                }
+        }
+    }
 }
 
 struct ShioriQuickPlayButton: View {

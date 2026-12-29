@@ -25,16 +25,36 @@ struct MobileGlobalSearchView: View {
         }
     }
 
+    private enum AdultFilter: String, CaseIterable, Hashable {
+        case all = "全部分级"
+        case safe = "无成人内容"
+        case partial = "部分含成人内容"
+        case adultOnly = "全是成人"
+        case hideAdultOnly = "隐藏全成人"
+
+        func matches(_ rating: CommunitySourceAdultRating) -> Bool {
+            switch self {
+            case .all: true
+            case .safe: rating == .safe
+            case .partial: rating == .partial
+            case .adultOnly: rating == .adultOnly
+            case .hideAdultOnly: rating != .adultOnly
+            }
+        }
+    }
+
     private struct UnifiedHit: Identifiable {
         let id: String
         let sourceID: String
         let sourceName: String
+        let adultRating: CommunitySourceAdultRating
         let loaded: LoadedCommunitySource
         let manga: AidokuMacRunner.Manga
     }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(CommunityGlobalSearchNavigation.self) private var navigation
     @Environment(MobileTabCoordinator.self) private var tabCoordinator
     @EnvironmentObject private var library: CommunityLibrary
@@ -42,6 +62,8 @@ struct MobileGlobalSearchView: View {
     @AppStorage("shiori.mobile.recentSearches") private var recentSearchesRaw = ""
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
+    @State private var policy = CommunitySourcePolicy()
+    @State private var adultFilter: AdultFilter = .all
     @State private var selectedSourceFilterID: String?
     @State private var activeRequest: CommunityGlobalSearchRequest?
     @State private var groups: [SourceGroup] = []
@@ -67,17 +89,31 @@ struct MobileGlobalSearchView: View {
         .searchFocused($isSearchFocused)
         .onSubmit(of: .search) { submitCurrentQuery() }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("成人内容筛选", selection: $adultFilter) {
+                        ForEach(AdultFilter.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                } label: {
+                    Label(
+                        adultFilter == .all ? "内容分级" : adultFilter.rawValue,
+                        systemImage: adultFilter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+                    )
+                }
                 statusPill
             }
         }
         .onAppear {
+            policy = CommunitySourcePolicy()
             refreshInstalledCount()
         }
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
             refreshInstalledCount()
         }
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
+            policy = CommunitySourcePolicy()
             refreshInstalledCount()
         }
         .onChange(of: navigation.pending, initial: true) { _, pending in
@@ -119,8 +155,17 @@ struct MobileGlobalSearchView: View {
         .foregroundStyle(.secondary)
     }
 
+    private func effectiveRating(for source: InstalledCommunitySource) -> CommunitySourceAdultRating {
+        policy.effectiveRating(for: source.id, defaultRating: source.defaultAdultRating)
+    }
+
+    private var filteredGroups: [SourceGroup] {
+        groups.filter { adultFilter.matches(effectiveRating(for: $0.source)) }
+    }
+
     private var sourceFilterPillStrip: some View {
-        let totalHits = groups.reduce(0) { $0 + ($1.hitCount ?? 0) }
+        let matchingGroups = filteredGroups
+        let totalHits = matchingGroups.reduce(0) { $0 + ($1.hitCount ?? 0) }
 
         return ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
@@ -135,14 +180,22 @@ struct MobileGlobalSearchView: View {
                         }
                     }
 
-                    ForEach(groups) { group in
+                    ForEach(matchingGroups) { group in
                         let countLabel = group.hitCount.map(String.init) ?? "…"
-                        let tone: ShioriPastelTone = (group.hitCount == 0)
-                            ? .slate
-                            : .forSource(id: group.source.id, name: group.source.name)
+                        let rating = effectiveRating(for: group.source)
+                        let ratingSuffix = rating == .safe ? "" : " · \(rating.shortTitle)"
+                        let tone: ShioriPastelTone = if group.hitCount == 0 {
+                            .slate
+                        } else if rating == .adultOnly {
+                            .crimson
+                        } else if rating == .partial {
+                            .amber
+                        } else {
+                            .forSource(id: group.source.id, name: group.source.name)
+                        }
 
                         ShioriSmartPill(
-                            title: "\(group.source.name) \(countLabel)",
+                            title: "\(group.source.name)\(ratingSuffix) \(countLabel)",
                             isSelected: selectedSourceFilterID == group.id,
                             style: .pastel(tone)
                         ) {
@@ -154,6 +207,12 @@ struct MobileGlobalSearchView: View {
                     }
                 }
                 .padding(.horizontal, 16)
+            }
+        }
+        .onChange(of: adultFilter) { _, _ in
+            if let selectedSourceFilterID,
+               !filteredGroups.contains(where: { $0.id == selectedSourceFilterID }) {
+                self.selectedSourceFilterID = nil
             }
         }
     }
@@ -237,9 +296,11 @@ struct MobileGlobalSearchView: View {
                                                     .lineLimit(1)
                                             }
                                             .foregroundStyle(.primary)
-                                            .padding(.horizontal, 12)
-                                            .frame(height: 34)
-                                            .glassEffect(.regular.interactive(), in: Capsule())
+                                            .padding(.horizontal, 13)
+                                            .frame(minHeight: 36)
+                                            .shioriMobileGlassCapsule(interactive: true)
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -267,15 +328,34 @@ struct MobileGlobalSearchView: View {
 
     private var resultsGridBody: some View {
         let hits = displayedHits()
-        let isAnyPending = groups.contains {
+        let isAnyPending = filteredGroups.contains {
             if case .pending = $0.phase { return true }
             return false
         }
-        let selectedGroup = selectedSourceFilterID.flatMap { id in groups.first { $0.id == id } }
+        let selectedGroup = selectedSourceFilterID.flatMap { id in filteredGroups.first { $0.id == id } }
+        let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 18
+        let gridSpacing: CGFloat = horizontalSizeClass == .regular ? 18 : 12
 
         return GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if adultFilter != .all {
+                        HStack(spacing: 8) {
+                            Label("书源分级：\(adultFilter.rawValue)", systemImage: "line.3.horizontal.decrease.circle.fill")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("重置") {
+                                MobileHaptics.light()
+                                adultFilter = .all
+                            }
+                            .font(.footnote.weight(.semibold))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .shioriCardTray(cornerRadius: 14)
+                    }
+
                     if let selectedGroup {
                         selectedSourceBanner(selectedGroup)
                     }
@@ -295,12 +375,15 @@ struct MobileGlobalSearchView: View {
                             ContentUnavailableView(
                                 "未找到匹配作品",
                                 systemImage: "magnifyingglass",
-                                description: Text("尝试更换关键词，或切换顶部图源胶囊查看其他图源状态。")
+                                description: Text("尝试更换关键词，或切换内容分级与顶部图源胶囊。")
                             )
                             .padding(.top, 36)
                         }
                     } else {
-                        LazyVGrid(columns: ShioriTheme.evenShelfColumns(for: proxy.size.width), spacing: 16) {
+                        LazyVGrid(
+                            columns: ShioriTheme.evenShelfColumns(for: proxy.size.width, spacing: gridSpacing),
+                            spacing: 18
+                        ) {
                             ForEach(hits) { hit in
                                 searchHitCardTray(hit)
                             }
@@ -311,9 +394,9 @@ struct MobileGlobalSearchView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 20)
+                .padding(.horizontal, sidePadding)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
             }
         }
     }
@@ -370,7 +453,7 @@ struct MobileGlobalSearchView: View {
 
     @ViewBuilder
     private var moreResultsLinksTray: some View {
-        let expandable = groups.compactMap { group -> (InstalledCommunitySource, LoadedCommunitySource, SearchSeed)? in
+        let expandable = filteredGroups.compactMap { group -> (InstalledCommunitySource, LoadedCommunitySource, SearchSeed)? in
             guard case .results(let loaded, let seed) = group.phase, seed.canOpenFullResults else { return nil }
             return (group.source, loaded, seed)
         }
@@ -412,6 +495,9 @@ struct MobileGlobalSearchView: View {
         let workID = CommunityLibraryEntry.ID(sourceID: hit.sourceID, mangaKey: hit.manga.key)
         let isSaved = library.contains(workID)
         let cleanedTitle = CommunityMangaTitle.cleaned(hit.manga.title, sourceID: hit.sourceID)
+        let subtitle = hit.adultRating == .safe
+            ? hit.sourceName
+            : "\(hit.sourceName) · \(hit.adultRating.shortTitle)"
 
         return NavigationLink {
             MobileMangaDetailView(
@@ -421,68 +507,55 @@ struct MobileGlobalSearchView: View {
                 preloadedSource: hit.loaded
             )
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
-                    CommunityMangaCover(
-                        cover: hit.manga.cover,
-                        cornerRadius: 12,
-                        placeholderFont: .title2,
-                        workID: workID,
-                        fallbackCover: CommunityWenkuCover.canonical(
-                            sourceID: hit.sourceID,
-                            mangaKey: hit.manga.key
-                        )?.absoluteString
-                    )
-
+            ShioriMobileHardcoverTile(
+                title: cleanedTitle,
+                subtitle: subtitle
+            ) {
+                CommunityMangaCover(
+                    cover: hit.manga.cover,
+                    cornerRadius: 0,
+                    placeholderFont: .title2,
+                    workID: workID,
+                    fallbackCover: CommunityWenkuCover.canonical(
+                        sourceID: hit.sourceID,
+                        mangaKey: hit.manga.key
+                    )?.absoluteString
+                )
+            } topTrailingBadges: {
+                HStack(spacing: 4) {
                     if isSaved {
-                        ShioriCornerBadge(text: "已在书库", style: .crimson)
-                            .padding(7)
+                        ShioriCornerBadge(text: "在库", style: .crimson)
+                    }
+                    if hit.adultRating == .adultOnly {
+                        ShioriCornerBadge(text: "全成人", style: .crimson)
+                    } else if hit.adultRating == .partial {
+                        ShioriCornerBadge(text: "含成人", style: .warning)
                     }
                 }
-
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(cleanedTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    HStack(spacing: 6) {
-                        ShioriTagPill(
-                            text: hit.sourceName,
-                            tone: .forSource(id: hit.sourceID, name: hit.sourceName)
-                        )
-                        Spacer(minLength: 4)
-                        Text(mediaKindHint(sourceID: hit.sourceID, sourceName: hit.sourceName))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .padding(.horizontal, 3)
-                .padding(.bottom, 2)
             }
-            .padding(8)
-            .shioriCardTray(cornerRadius: 18)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(cleanedTitle)
+        .accessibilityValue("\(hit.sourceName)，\(hit.adultRating.title)")
     }
 
     private func displayedHits() -> [UnifiedHit] {
         let targetGroups: [SourceGroup]
         if let selectedSourceFilterID {
-            targetGroups = groups.filter { $0.id == selectedSourceFilterID }
+            targetGroups = filteredGroups.filter { $0.id == selectedSourceFilterID }
         } else {
-            targetGroups = groups
+            targetGroups = filteredGroups
         }
 
         let perSourceLists: [[UnifiedHit]] = targetGroups.compactMap { group in
             guard case .results(let loaded, let seed) = group.phase, !seed.entries.isEmpty else { return nil }
+            let rating = effectiveRating(for: group.source)
             return seed.entries.prefix(16).map { manga in
                 UnifiedHit(
                     id: "\(loaded.source.key)::\(manga.key)",
                     sourceID: loaded.source.key,
                     sourceName: loaded.source.name,
+                    adultRating: rating,
                     loaded: loaded,
                     manga: manga
                 )

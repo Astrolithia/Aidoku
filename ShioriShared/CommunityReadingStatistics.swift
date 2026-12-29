@@ -8,7 +8,7 @@ struct CommunityStatisticsButton: View {
             Label("阅读统计", systemImage: "chart.bar.fill")
         }
         .sheet(isPresented: $presented) {
-            CommunityReadingStatistics()
+            CommunityReadingStatisticsView()
                 #if os(macOS)
                 .frame(minWidth: 440, idealWidth: 520, minHeight: 520, idealHeight: 720)
                 #endif
@@ -16,7 +16,7 @@ struct CommunityStatisticsButton: View {
     }
 }
 
-private struct CommunityReadingStatistics: View {
+struct CommunityReadingStatisticsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var meter = CommunityReadingMeter.shared
     @AppStorage(CommunityReadingMeter.enabledKey) private var enabled = true

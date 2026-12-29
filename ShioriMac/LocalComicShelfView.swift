@@ -9,6 +9,7 @@ struct LocalComicShelfView: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var shelf: LocalComicShelf
     @Environment(CommunityReaderPresentation.self) private var reader
+    @Environment(ShioriMacMenuRouter.self) private var menuRouter
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
     @State private var search = ""
     @State private var errorMessage: String?
@@ -51,18 +52,25 @@ struct LocalComicShelfView: View {
                 } else {
                     ToolbarItem(placement: .primaryAction) {
                         Button("添加…", systemImage: "plus") { showsImporter = true }
-                            .keyboardShortcut("o", modifiers: .command)
                             .disabled(importing != nil || opening != nil || shelf.loadError != nil)
+                            .help("添加本地漫画或轻小说文件（⌘O）")
                     }
                 }
             }
             .fileImporter(isPresented: $showsImporter, allowedContentTypes: importTypes, allowsMultipleSelection: true, onCompletion: importFiles)
-            .overlay(alignment: .bottom) {
+            .onChange(of: menuRouter.pendingLocalImport, initial: true) { _, _ in
+                if menuRouter.consumeLocalImport(), importing == nil, opening == nil, shelf.loadError == nil {
+                    groupID = nil
+                    showsImporter = true
+                }
+            }
+            .overlay(alignment: .topTrailing) {
                 if importing != nil {
                     ProgressView("正在导入…").controlSize(.small)
                         .padding(10)
                         .background(.regularMaterial, in: Capsule())
-                        .padding(.bottom, 12)
+                        .padding(.top, 12)
+                        .padding(.trailing, 16)
                 }
             }
             .onDisappear { importing?.cancel() }

@@ -45,6 +45,7 @@ struct CommunitySourcesView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @Environment(CommunityGlobalSearchNavigation.self) private var globalSearchNavigation
+    @Environment(ShioriMacMenuRouter.self) private var menuRouter
 
     @AppStorage("browse.community.recentGlobalSearches") private var recentSearchesRaw = ""
 
@@ -132,18 +133,36 @@ struct CommunitySourcesView: View {
         .toolbar {
             if loadedSource == nil {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
+                    Button("自定义图源索引…", systemImage: "list.bullet.rectangle") { showsIndexes = true }
                         .disabled(isBusy)
                         .help("管理自定义图源索引")
-                    Button("导入 .aix", systemImage: "square.and.arrow.down") { selectingPackage = true }
+                    Button("导入 .aix…", systemImage: "square.and.arrow.down") { selectingPackage = true }
                         .disabled(isBusy)
                         .help("从本机导入 .aix 图源包")
                     Button(action: showInstaller) {
-                        Label("安装扩展", systemImage: "plus").labelStyle(.iconOnly)
+                        Label("安装扩展…", systemImage: "plus").labelStyle(.iconOnly)
                     }
                     .disabled(isBusy)
                     .help("添加扩展")
                 }
+            }
+        }
+        .onChange(of: menuRouter.pendingInstallExtension, initial: true) { _, _ in
+            if menuRouter.consumeInstallExtension(), !isBusy {
+                loadedSource = nil
+                showInstaller()
+            }
+        }
+        .onChange(of: menuRouter.pendingImportPackage, initial: true) { _, _ in
+            if menuRouter.consumeImportPackage(), !isBusy {
+                loadedSource = nil
+                selectingPackage = true
+            }
+        }
+        .onChange(of: menuRouter.pendingCustomIndexes, initial: true) { _, _ in
+            if menuRouter.consumeCustomIndexes(), !isBusy {
+                loadedSource = nil
+                showsIndexes = true
             }
         }
         .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
@@ -302,13 +321,20 @@ struct CommunitySourcesView: View {
     @ViewBuilder
     private var installedGridSection: some View {
         if installedSources.isEmpty {
-            let crimson = ShioriMacPalette.crimson(for: colorScheme)
+            let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+            let iconShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             VStack(spacing: 14) {
                 Image(systemName: "puzzlepiece.extension")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(crimson)
                     .frame(width: 68, height: 68)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(ShioriMacPalette.cardSurface(for: colorScheme), in: iconShape)
+                    .overlay {
+                        iconShape.strokeBorder(
+                            ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.75
+                        )
+                    }
 
                 Text("还没有安装扩展")
                     .font(.title3.weight(.bold))
@@ -484,7 +510,11 @@ struct CommunitySourcesView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .glassEffect(.regular.tint(.red.opacity(0.16)), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shioriMacGlassPanel(
+                    cornerRadius: 12,
+                    tint: .red.opacity(0.16),
+                    fallbackBorder: .red.opacity(0.45)
+                )
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
             }

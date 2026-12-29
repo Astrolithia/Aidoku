@@ -325,20 +325,21 @@ struct MobileLibraryView: View {
                         }
                         .foregroundStyle(isSelected ? selectedFg : .secondary)
                         .padding(.horizontal, 13)
-                        .frame(height: 30)
+                        .frame(minHeight: 36)
                         .background {
                             if isSelected {
                                 Capsule().fill(selectedFill)
                             }
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
-            .padding(3)
-            .glassEffect(.regular, in: Capsule())
+            .padding(.horizontal, 4)
+            .shioriMobileGlassCapsule()
         }
     }
 
@@ -358,9 +359,10 @@ struct MobileLibraryView: View {
                     .foregroundStyle(.secondary)
             }
             .foregroundStyle(.primary)
-            .padding(.horizontal, 13)
-            .frame(height: 36)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .shioriMobileGlassCapsule(interactive: true)
+            .contentShape(Capsule())
         }
     }
 
@@ -1078,7 +1080,7 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
             }
 
             Text(current.entry.title)
-                .font(.system(size: 28, weight: .bold))
+                .font(.title.bold())
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -1132,7 +1134,7 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                 }
 
                 Text(current.entry.title)
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.largeTitle.bold())
                     .foregroundStyle(.primary)
                     .lineLimit(2)
 

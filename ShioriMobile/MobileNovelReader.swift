@@ -290,14 +290,16 @@ struct MobileNovelReader: View {
                 if spread.pages.indices.contains(slot) {
                     VStack(spacing: 0) {
                         Text(layout.columns == 2 && slot == 0 ? bookTitle : chapter.communityDisplayTitle)
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.footnote.weight(.medium))
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .foregroundStyle(ink)
                             .frame(width: layout.columnSize.width, height: layout.header)
                         columnSlice(spread, logicalSlot: slot, in: attributed, size: layout.columnSize)
                         Text(verbatim: String(spread.firstPage + slot + 1))
-                            .font(.system(size: 14, weight: .medium).monospacedDigit())
+                            .font(.footnote.weight(.medium).monospacedDigit())
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
                             .foregroundStyle(ink)
                             .frame(width: layout.columnSize.width, height: layout.footer)
                     }

@@ -239,37 +239,23 @@ struct MobileMangaDetailView: View {
                 .accessibilityLabel("预览或替换封面")
 
                 VStack(alignment: .leading, spacing: 10) {
-                    GlassEffectContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            Text(sourceName)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5)
-                                .glassEffect(.regular, in: .capsule)
+                    HStack(spacing: 8) {
+                        ShioriTagPill(
+                            text: sourceName,
+                            tone: .forSource(id: sourceID, name: sourceName)
+                        )
 
-                            if let publicationStatus {
-                                Text(publicationStatus)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .glassEffect(.regular, in: .capsule)
-                            }
+                        if let publicationStatus {
+                            ShioriTagPill(text: publicationStatus, tone: .slate)
+                        }
 
-                            if !chapters.isEmpty {
-                                Text("\(chapters.count) 话")
-                                    .font(.caption.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .glassEffect(.regular, in: .capsule)
-                            }
+                        if !chapters.isEmpty {
+                            ShioriTagPill(text: "\(chapters.count) 话", tone: .slate)
                         }
                     }
 
                     Text(displayTitle)
-                        .font(.system(size: compactHero ? 26 : 34, weight: .bold))
+                        .font(compactHero ? .title.bold() : .largeTitle.bold())
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                         .accessibilityAddTraits(.isHeader)
@@ -333,7 +319,7 @@ struct MobileMangaDetailView: View {
                                     .foregroundStyle(.primary)
                                     .padding(.horizontal, 16)
                                     .frame(minHeight: 44)
-                                    .glassEffect(.regular.interactive(), in: .capsule)
+                                    .shioriMobileGlassCapsule(interactive: true)
                             }
                             .buttonStyle(.plain)
 
@@ -343,7 +329,7 @@ struct MobileMangaDetailView: View {
                                     .foregroundStyle(.primary)
                                     .padding(.horizontal, 16)
                                     .frame(minHeight: 44)
-                                    .glassEffect(.regular.interactive(), in: .capsule)
+                                    .shioriMobileGlassCapsule(interactive: true)
                             }
                             .disabled(loadedSource == nil || chapters.isEmpty)
                         }
@@ -488,46 +474,68 @@ struct MobileMangaDetailView: View {
 
                     padFilterSegmentedBar
 
-                    GlassEffectContainer(spacing: 6) {
-                        HStack(spacing: 6) {
-                            locationButton(rows, primary: primary, proxy: proxy, columnCount: columnCount)
+                    HStack(spacing: 6) {
+                        locationButton(rows, primary: primary, proxy: proxy, columnCount: columnCount)
 
-                            Button {
-                                sortAscending.toggle()
-                            } label: {
-                                Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
-                                    .font(.subheadline.weight(.medium))
-                                    .frame(width: 34, height: 34)
-                                    .glassEffect(.regular.interactive(), in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(sortAscending ? "切换至倒序" : "切换至正序")
-
-                            if !dynamicTypeSize.isAccessibilitySize {
-                                Button {
-                                    listLayout.toggle()
-                                } label: {
-                                    Image(systemName: usesList ? "square.grid.2x2" : "list.bullet")
-                                        .font(.subheadline.weight(.medium))
-                                        .frame(width: 34, height: 34)
-                                        .glassEffect(.regular.interactive(), in: Circle())
+                        Button {
+                            sortAscending.toggle()
+                        } label: {
+                            Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                                .font(.subheadline.weight(.medium))
+                                .frame(width: 38, height: 38)
+                                .background(ShioriTheme.canvas, in: Circle())
+                                .overlay {
+                                    Circle().strokeBorder(
+                                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.6
+                                    )
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(usesList ? "宫格视图" : "列表视图")
-                            }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(sortAscending ? "切换至倒序" : "切换至正序")
 
+                        if !dynamicTypeSize.isAccessibilitySize {
                             Button {
-                                isSelecting = true
+                                listLayout.toggle()
                             } label: {
-                                Image(systemName: "checkmark.circle")
+                                Image(systemName: usesList ? "square.grid.2x2" : "list.bullet")
                                     .font(.subheadline.weight(.medium))
-                                    .frame(width: 34, height: 34)
-                                    .glassEffect(.regular.interactive(), in: Circle())
+                                    .frame(width: 38, height: 38)
+                                    .background(ShioriTheme.canvas, in: Circle())
+                                    .overlay {
+                                        Circle().strokeBorder(
+                                            ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.6
+                                        )
+                                    }
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(rows.isEmpty)
-                            .accessibilityLabel("批量选择")
+                            .accessibilityLabel(usesList ? "宫格视图" : "列表视图")
                         }
+
+                        Button {
+                            isSelecting = true
+                        } label: {
+                            Image(systemName: "checkmark.circle")
+                                .font(.subheadline.weight(.medium))
+                                .frame(width: 38, height: 38)
+                                .background(ShioriTheme.canvas, in: Circle())
+                                .overlay {
+                                    Circle().strokeBorder(
+                                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.6
+                                    )
+                                }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(rows.isEmpty)
+                        .accessibilityLabel("批量选择")
                     }
                 }
             }
@@ -573,25 +581,33 @@ struct MobileMangaDetailView: View {
             ForEach(Filter.allCases, id: \.self) { item in
                 let isSelected = filter == item
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) { filter = item }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { filter = item }
                 } label: {
                     Text(item.rawValue)
                         .font(.caption.weight(isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? selectedFg : .secondary)
-                        .padding(.horizontal, 11)
-                        .frame(height: 28)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
                         .background {
                             if isSelected {
                                 Capsule().fill(selectedFill)
                             }
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(3)
-        .glassEffect(.regular, in: Capsule())
+        .padding(.horizontal, 4)
+        .background(ShioriTheme.canvas, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(
+                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                lineWidth: colorSchemeContrast == .increased ? 1 : 0.6
+            )
+        }
     }
 
     private func padChapter(_ chapter: Chapter) -> some View {
@@ -754,10 +770,25 @@ struct MobileMangaDetailView: View {
                 filter = .all
             }
         } label: {
-            Label("定位", systemImage: "scope").font(.subheadline.weight(.semibold))
-                .fixedSize().foregroundStyle(.primary)
+            Label("定位", systemImage: "scope")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize()
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 38)
+                .background(ShioriTheme.canvas, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.6
+                    )
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.glass).disabled(primary == nil)
+        .buttonStyle(.plain)
+        .disabled(primary == nil)
+        .opacity(primary == nil ? 0.45 : 1)
         .accessibilityLabel("定位到续读章节")
     }
 
@@ -885,11 +916,10 @@ struct MobileMangaDetailView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Text(sourceName)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .glassEffect(.regular, in: .capsule)
+                        ShioriTagPill(
+                            text: sourceName,
+                            tone: .forSource(id: sourceID, name: sourceName)
+                        )
                         if let publicationStatus {
                             Text(publicationStatus)
                                 .foregroundStyle(.secondary)
@@ -962,7 +992,7 @@ struct MobileMangaDetailView: View {
                     .labelStyle(.iconOnly)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .shioriMobileGlassCapsule(interactive: true)
                 }
             }
             .onScrollVisibilityChange(threshold: 0.5) { visible in
@@ -1082,7 +1112,7 @@ struct MobileMangaDetailView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .shioriMobileGlassCapsule(interactive: true)
         .frame(maxWidth: 530)
     }
 
@@ -1192,7 +1222,13 @@ struct MobileMangaDetailView: View {
                     }.accessibilityLabel("批量选择").disabled(displayed.isEmpty)
                 }
                 .font(.body.weight(.medium)).buttonStyle(.plain)
-                .glassEffect(.regular, in: .capsule)
+                .background(ShioriTheme.canvas, in: .capsule)
+                .overlay {
+                    Capsule().strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.6
+                    )
+                }
             }
         }
         .lineLimit(1).minimumScaleFactor(0.75)

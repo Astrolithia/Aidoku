@@ -11,6 +11,12 @@ nonisolated struct CommunitySourceCatalog: Decodable {
         let version: Int
         let iconURL: String?
         let languages: [String]?
+        let contentRating: Int?
+        let nsfw: Int?
+
+        var rawContentRating: Int {
+            contentRating ?? nsfw ?? 0
+        }
 
         func iconAddress(relativeTo indexURL: URL) -> URL? {
             guard let iconURL, !iconURL.isEmpty,

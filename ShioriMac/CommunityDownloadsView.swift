@@ -22,6 +22,7 @@ struct CommunityDownloadsView: View {
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var history: CommunityReadingHistory
     @Environment(CommunityReaderPresentation.self) private var reader
+    @Environment(ShioriMacMenuRouter.self) private var menuRouter
     @State private var searchText = ""
     @State private var filter = Filter.all
     @State private var expandedWorks: Set<CommunityLibraryEntry.ID> = []
@@ -72,6 +73,18 @@ struct CommunityDownloadsView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 storageRevision &+= 1
                 progressRevision &+= 1
+            }
+            .onChange(of: menuRouter.pendingRefreshDownloads, initial: true) { _, _ in
+                if menuRouter.consumeRefreshDownloads(), !isMeasuring {
+                    storageRevision &+= 1
+                }
+            }
+            .onChange(of: menuRouter.pendingCleanReadDownloads, initial: true) { _, _ in
+                if menuRouter.consumeCleanReadDownloads(),
+                   !downloads.entries.isEmpty,
+                   !downloads.isCleaningReadDownloads {
+                    startCleanup()
+                }
             }
             .sheet(item: $cleanupScope) { scope in
                 CommunityDownloadCleanupView(scope: scope, sizes: $sizes) {

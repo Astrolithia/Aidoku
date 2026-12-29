@@ -17,6 +17,7 @@ struct MobileSourcesView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var filter: BrowseFilter = .all
+    @State private var adultRatingFilter: CommunitySourceAdultRating? = nil
     @State private var selectingPackage = false
     @State private var showsIndexes = false
     @State private var searchText = ""
@@ -250,6 +251,11 @@ struct MobileSourcesView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
 
+            ShioriTagPill(
+                text: effectiveCatalogRating(entry).shortTitle,
+                tone: adultRatingTone(effectiveCatalogRating(entry))
+            )
+
             if activeSourceIDs.contains(entry.id) {
                 ProgressView()
                     .frame(maxWidth: .infinity)
@@ -313,8 +319,22 @@ struct MobileSourcesView: View {
                         title: "中文",
                         isSelected: filter == .chinese
                     ) {
+                        MobileHaptics.selection()
                         withAnimation(.snappy(duration: 0.2)) {
                             filter = (filter == .chinese) ? .all : .chinese
+                        }
+                    }
+
+                    ForEach(CommunitySourceAdultRating.allCases) { rating in
+                        ShioriSmartPill(
+                            title: rating.shortTitle,
+                            isSelected: adultRatingFilter == rating,
+                            style: .pastel(adultRatingTone(rating))
+                        ) {
+                            MobileHaptics.selection()
+                            withAnimation(.snappy(duration: 0.2)) {
+                                adultRatingFilter = (adultRatingFilter == rating) ? nil : rating
+                            }
                         }
                     }
 
@@ -378,7 +398,7 @@ struct MobileSourcesView: View {
                     .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
                     .frame(width: 42, height: 42)
                 Image(systemName: "puzzlepiece.extension.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(Color.accentColor)
             }
 
@@ -481,6 +501,7 @@ struct MobileSourcesView: View {
         let disabled = policy.disabled.contains(source.id)
         let hasUpdate = !disabled && (catalogMatch?.version ?? 0) > source.version
         let isBusy = activeSourceIDs.contains(source.id)
+        let adultRating = effectiveInstalledRating(source)
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
@@ -506,6 +527,8 @@ struct MobileSourcesView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(Capsule().fill(Color.accentColor))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -514,7 +537,7 @@ struct MobileSourcesView: View {
                             .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.05))
                             .frame(width: 26, height: 26)
                         Image(systemName: "arrow.up.right")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -525,11 +548,15 @@ struct MobileSourcesView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ShioriTagPill(
-                    text: sourceBadgeText(id: source.id, name: source.name, languages: source.languages),
-                    tone: .forSource(id: source.id, name: source.name)
+                    text: adultRating.shortTitle,
+                    tone: adultRatingTone(adultRating)
                 )
+                Text(languageDisplay(source.languages))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(disabled ? "已停用" : "v\(source.version)")
                     .font(.caption2)
@@ -649,9 +676,10 @@ struct MobileSourcesView: View {
                                     .lineLimit(1)
 
                                 HStack(spacing: 6) {
+                                    let entryRating = effectiveCatalogRating(entry)
                                     ShioriTagPill(
-                                        text: mediaKindLabel(id: entry.id, name: entry.name),
-                                        tone: .forSource(id: entry.id, name: entry.name)
+                                        text: entryRating.shortTitle,
+                                        tone: adultRatingTone(entryRating)
                                     )
                                     Text("v\(entry.version) · \(languageDisplay(entry.languages))")
                                         .font(.caption2)
@@ -809,10 +837,29 @@ struct MobileSourcesView: View {
         }
     }
 
+    private func effectiveInstalledRating(_ source: InstalledCommunitySource) -> CommunitySourceAdultRating {
+        policy.effectiveRating(for: source.id, defaultRating: source.defaultAdultRating)
+    }
+
+    private func effectiveCatalogRating(_ entry: CommunitySourceCatalog.Entry) -> CommunitySourceAdultRating {
+        policy.effectiveRating(for: entry.id, defaultRating: entry.defaultAdultRating)
+    }
+
+    private func adultRatingTone(_ rating: CommunitySourceAdultRating) -> ShioriPastelTone {
+        switch rating {
+        case .safe: .green
+        case .partial: .amber
+        case .adultOnly: .crimson
+        }
+    }
+
     private func filteredInstalled() -> [InstalledCommunitySource] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return installed.filter { source in
             guard matchesLanguageFilter(source.languages) else { return false }
+            if let adultRatingFilter, effectiveInstalledRating(source) != adultRatingFilter {
+                return false
+            }
             guard !keyword.isEmpty else { return true }
             return source.name.localizedCaseInsensitiveContains(keyword)
                 || source.id.localizedCaseInsensitiveContains(keyword)
@@ -827,6 +874,9 @@ struct MobileSourcesView: View {
         return catalogEntries.filter { entry in
             guard !custom.contains(entry.id) else { return false }
             guard matchesLanguageFilter(entry.languages), !policy.disabled.contains(entry.id) else { return false }
+            if let adultRatingFilter, effectiveCatalogRating(entry) != adultRatingFilter {
+                return false
+            }
             if keyword.isEmpty {
                 // In the default gallery view, installed sources already live in "我的图源" above.
                 return !installedIDs.contains(entry.id)

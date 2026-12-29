@@ -7,11 +7,118 @@ extension Notification.Name {
     static let shioriManageCategories = Notification.Name("com.astrolithia.ShioriMac.manageCategories")
 }
 
+@MainActor
+@Observable
+final class ShioriMacMenuRouter {
+    private(set) var pendingLocalImport: UUID?
+    private(set) var pendingInstallExtension: UUID?
+    private(set) var pendingImportPackage: UUID?
+    private(set) var pendingCustomIndexes: UUID?
+    private(set) var pendingRefreshDownloads: UUID?
+    private(set) var pendingCleanReadDownloads: UUID?
+
+    func requestLocalImport() { pendingLocalImport = UUID() }
+    func consumeLocalImport() -> Bool {
+        guard pendingLocalImport != nil else { return false }
+        pendingLocalImport = nil
+        return true
+    }
+
+    func requestInstallExtension() { pendingInstallExtension = UUID() }
+    func consumeInstallExtension() -> Bool {
+        guard pendingInstallExtension != nil else { return false }
+        pendingInstallExtension = nil
+        return true
+    }
+
+    func requestImportPackage() { pendingImportPackage = UUID() }
+    func consumeImportPackage() -> Bool {
+        guard pendingImportPackage != nil else { return false }
+        pendingImportPackage = nil
+        return true
+    }
+
+    func requestCustomIndexes() { pendingCustomIndexes = UUID() }
+    func consumeCustomIndexes() -> Bool {
+        guard pendingCustomIndexes != nil else { return false }
+        pendingCustomIndexes = nil
+        return true
+    }
+
+    func requestRefreshDownloads() { pendingRefreshDownloads = UUID() }
+    func consumeRefreshDownloads() -> Bool {
+        guard pendingRefreshDownloads != nil else { return false }
+        pendingRefreshDownloads = nil
+        return true
+    }
+
+    func requestCleanReadDownloads() { pendingCleanReadDownloads = UUID() }
+    func consumeCleanReadDownloads() -> Bool {
+        guard pendingCleanReadDownloads != nil else { return false }
+        pendingCleanReadDownloads = nil
+        return true
+    }
+}
+
+struct ShioriWindowMenuActions {
+    let importLocalComic: () -> Void
+    let importSourcePackage: () -> Void
+    let showReadingStatistics: () -> Void
+    let showSourceInstaller: () -> Void
+    let showCustomIndexes: () -> Void
+    let refreshDownloadsStorage: () -> Void
+    let cleanReadDownloads: () -> Void
+}
+
+struct ShioriOPDSMenuActions {
+    let isWorking: Bool
+    let refresh: () -> Void
+    let showLibraryUpdates: (() -> Void)?
+    let showIngest: (() -> Void)?
+    let disconnect: () -> Void
+}
+
+private struct ShioriWindowMenuActionsKey: FocusedValueKey {
+    typealias Value = ShioriWindowMenuActions
+}
+
+private struct ShioriOPDSMenuActionsKey: FocusedValueKey {
+    typealias Value = ShioriOPDSMenuActions
+}
+
+extension FocusedValues {
+    var shioriWindowMenuActions: ShioriWindowMenuActions? {
+        get { self[ShioriWindowMenuActionsKey.self] }
+        set { self[ShioriWindowMenuActionsKey.self] = newValue }
+    }
+
+    var shioriOPDSMenuActions: ShioriOPDSMenuActions? {
+        get { self[ShioriOPDSMenuActionsKey.self] }
+        set { self[ShioriOPDSMenuActionsKey.self] = newValue }
+    }
+}
+
 struct ShioriMacMenuCommands: Commands {
     @ObservedObject var library: CommunityLibrary
     @ObservedObject var updates: CommunityLibraryUpdates
+    @ObservedObject var downloads: CommunityDownloads
+    @FocusedValue(\.shioriWindowMenuActions) private var windowActions
+    @FocusedValue(\.shioriOPDSMenuActions) private var opdsActions
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("添加本地漫画…") {
+                windowActions?.importLocalComic()
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(windowActions == nil)
+
+            Button("导入 .aix 图源包…") {
+                windowActions?.importSourcePackage()
+            }
+            .disabled(windowActions == nil)
+        }
+
         CommandMenu("前往") {
             Button("书库") { select(.library) }
                 .keyboardShortcut("1", modifiers: .command)
@@ -43,7 +150,7 @@ struct ShioriMacMenuCommands: Commands {
             Button("检查新章") {
                 Task { await updates.refresh(library) }
             }
-            .keyboardShortcut("r", modifiers: .command)
+            .keyboardShortcut(opdsActions == nil ? KeyboardShortcut("r", modifiers: .command) : nil)
             .disabled(!updates.canRefresh || library.entries.isEmpty)
 
             Button("管理分类…") {
@@ -51,6 +158,61 @@ struct ShioriMacMenuCommands: Commands {
                 NotificationCenter.default.post(name: .shioriSelectShelfScope, object: CommunityLibraryView.ShelfScope.community)
                 NotificationCenter.default.post(name: .shioriManageCategories, object: nil)
             }
+
+            Divider()
+
+            Button("阅读统计…") {
+                windowActions?.showReadingStatistics()
+            }
+            .disabled(windowActions == nil)
+        }
+
+        CommandMenu("图源") {
+            Button("安装扩展…") {
+                windowActions?.showSourceInstaller()
+            }
+            .disabled(windowActions == nil)
+
+            Button("自定义图源索引…") {
+                windowActions?.showCustomIndexes()
+            }
+            .disabled(windowActions == nil)
+
+            Divider()
+
+            Button("刷新 OPDS 目录") {
+                opdsActions?.refresh()
+            }
+            .keyboardShortcut(opdsActions == nil ? nil : KeyboardShortcut("r", modifiers: .command))
+            .disabled(opdsActions == nil || opdsActions?.isWorking == true)
+
+            Button("OPDS 书库更新…") {
+                opdsActions?.showLibraryUpdates?()
+            }
+            .disabled(opdsActions?.showLibraryUpdates == nil || opdsActions?.isWorking == true)
+
+            Button("入库 CBZ…") {
+                opdsActions?.showIngest?()
+            }
+            .keyboardShortcut("i", modifiers: [.command, .shift])
+            .disabled(opdsActions?.showIngest == nil || opdsActions?.isWorking == true)
+
+            Button("断开 OPDS 连接") {
+                opdsActions?.disconnect()
+            }
+            .disabled(opdsActions == nil)
+        }
+
+        CommandMenu("下载") {
+            Button("刷新下载占用") {
+                windowActions?.refreshDownloadsStorage()
+            }
+            .disabled(windowActions == nil)
+
+            Button("清理已读…") {
+                windowActions?.cleanReadDownloads()
+            }
+            .disabled(windowActions == nil || downloads.entries.isEmpty || downloads.isCleaningReadDownloads)
         }
     }
 
@@ -109,7 +271,9 @@ struct ContentView: View {
     @State private var reader = CommunityReaderPresentation()
     @State private var opdsWorkspace = OPDSWorkspace()
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
+    @State private var menuRouter = ShioriMacMenuRouter()
     @State private var synopsis: CommunityReaderSynopsis?
+    @State private var showsReadingStatistics = false
 
     var body: some View {
         let isReading = reader.session != nil
@@ -135,6 +299,8 @@ struct ContentView: View {
         .toolbarVisibility(isReading ? .hidden : .automatic, for: .automatic)
         .environment(reader)
         .environment(globalSearchNavigation)
+        .environment(menuRouter)
+        .focusedSceneValue(\.shioriWindowMenuActions, windowMenuActions)
         .onChange(of: globalSearchNavigation.pending?.id) { _, id in
             if id != nil { selection = .browse }
         }
@@ -158,6 +324,49 @@ struct ContentView: View {
             opdsWorkspace.close()
         }
         .sheet(item: $synopsis) { CommunityReaderSynopsisView(synopsis: $0) }
+        .sheet(isPresented: $showsReadingStatistics) {
+            CommunityReadingStatisticsView()
+                .frame(minWidth: 440, idealWidth: 520, minHeight: 520, idealHeight: 720)
+        }
+    }
+
+    private var windowMenuActions: ShioriWindowMenuActions {
+        ShioriWindowMenuActions(
+            importLocalComic: {
+                if reader.session != nil { reader.close() }
+                selection = .library
+                shelfScope = .local
+                menuRouter.requestLocalImport()
+            },
+            importSourcePackage: {
+                if reader.session != nil { reader.close() }
+                selection = .browse
+                menuRouter.requestImportPackage()
+            },
+            showReadingStatistics: {
+                showsReadingStatistics = true
+            },
+            showSourceInstaller: {
+                if reader.session != nil { reader.close() }
+                selection = .browse
+                menuRouter.requestInstallExtension()
+            },
+            showCustomIndexes: {
+                if reader.session != nil { reader.close() }
+                selection = .browse
+                menuRouter.requestCustomIndexes()
+            },
+            refreshDownloadsStorage: {
+                if reader.session != nil { reader.close() }
+                selection = .downloads
+                menuRouter.requestRefreshDownloads()
+            },
+            cleanReadDownloads: {
+                if reader.session != nil { reader.close() }
+                selection = .downloads
+                menuRouter.requestCleanReadDownloads()
+            }
+        )
     }
 
     private var mainNavigation: some View {

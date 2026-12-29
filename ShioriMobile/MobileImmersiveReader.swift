@@ -55,6 +55,7 @@ struct MobileImmersiveReader: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var mangaPrefs = CommunityMangaPreferences()
     private var novelPrefs = MobileNovelPreferences()
@@ -322,7 +323,7 @@ struct MobileImmersiveReader: View {
                             .font(.footnote.weight(.medium))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .glassEffect(.regular, in: Capsule())
+                            .shioriMobileGlassCapsule()
                             .padding(.bottom, showsTools ? 100 : 32)
                     }
                     .padding(.trailing, showsInspectorPane ? 324 : 0)
@@ -607,13 +608,13 @@ struct MobileImmersiveReader: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "chevron.backward")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.footnote.weight(.semibold))
                                 Text("返回书库")
-                                    .font(.system(size: 13.5, weight: .medium))
+                                    .font(.footnote.weight(.medium))
                             }
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 14)
-                            .frame(height: 40)
+                            .frame(minHeight: 44)
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -628,21 +629,21 @@ struct MobileImmersiveReader: View {
                                         .font(.caption.weight(.semibold))
                                 }
                                 Text(CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID))
-                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text("·")
                                     .foregroundStyle(.tertiary)
                                 Text(activeChapter.communityDisplayTitle)
-                                    .font(.system(size: 13.5, weight: .regular))
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 14)
-                            .frame(height: 40)
+                            .frame(minHeight: 44)
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -658,27 +659,27 @@ struct MobileImmersiveReader: View {
                             ForEach(PadDisplaySegment.allCases, id: \.self) { seg in
                                 let isSelected = selectedSegment == seg
                                 Button {
-                                    withAnimation(.snappy(duration: 0.2)) {
+                                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                                         selectPadSegment(seg)
                                     }
                                 } label: {
                                     Text(seg.rawValue)
-                                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                        .font(.footnote.weight(isSelected ? .semibold : .medium))
                                         .foregroundStyle(isSelected ? .primary : .secondary)
                                         .padding(.horizontal, 11)
-                                        .frame(height: 32)
+                                        .frame(minHeight: 36)
                                         .background {
                                             if isSelected {
                                                 Capsule().fill(activeSegFill)
                                             }
                                         }
+                                        .frame(minHeight: 44)
                                         .contentShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(4)
-                        .frame(height: 40)
+                        .padding(.horizontal, 4)
                         .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
 
                         Menu {
@@ -718,9 +719,9 @@ struct MobileImmersiveReader: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "sparkles")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                 Text("画质增强")
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.footnote.weight(.medium))
                                 if enhancementActive {
                                     Circle()
                                         .fill(Color.primary)
@@ -729,35 +730,29 @@ struct MobileImmersiveReader: View {
                             }
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 13)
-                            .frame(height: 40)
+                            .frame(minHeight: 44)
                             .contentShape(Capsule())
                         }
                         .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
 
                         Button {
-                            withAnimation(.snappy(duration: 0.24)) {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
                                 showsOCRInspector.toggle()
                             }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "text.viewfinder")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.footnote.weight(.semibold))
                                 Text("页面查词")
-                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .font(.footnote.weight(.semibold))
                             }
                             .foregroundStyle(showsOCRInspector ? prominentFg : .primary)
                             .padding(.horizontal, 14)
-                            .frame(height: 40)
-                            .background {
-                                if showsOCRInspector && reduceTransparency {
-                                    Capsule().fill(prominentFill)
-                                }
-                            }
-                            .glassEffect(
-                                showsOCRInspector
-                                    ? .regular.tint(prominentFill).interactive()
-                                    : .regular.interactive(),
-                                in: Capsule()
+                            .frame(minHeight: 44)
+                            .shioriMobileGlassCapsule(
+                                tint: showsOCRInspector ? prominentFill : nil,
+                                interactive: true,
+                                prominent: showsOCRInspector
                             )
                             .contentShape(Capsule())
                         }
@@ -789,9 +784,9 @@ struct MobileImmersiveReader: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
-                                .frame(width: 40, height: 40)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Circle())
                         }
                         .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
@@ -810,7 +805,7 @@ struct MobileImmersiveReader: View {
                         switchChapter(previousChapter, emptyNotice: "已经是第一话")
                     } label: {
                         Image(systemName: "chevron.backward")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(previousChapter == nil ? .tertiary : .primary)
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
@@ -822,7 +817,7 @@ struct MobileImmersiveReader: View {
 
                     HStack(spacing: 12) {
                         Text(padPageCounterText(for: mode, totalPages: totalPages))
-                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                            .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.primary)
                             .fixedSize()
 
@@ -841,26 +836,27 @@ struct MobileImmersiveReader: View {
                         }
 
                         Button {
-                            withAnimation(.snappy(duration: 0.24)) {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
                                 showsOCRInspector.toggle()
                             }
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "text.viewfinder")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                 Text("查词")
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .font(.caption.weight(.medium))
                             }
                             .foregroundStyle(showsOCRInspector ? .primary : .secondary)
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
                             .background(
                                 showsOCRInspector
                                     ? Color.primary.opacity(isDark ? 0.16 : 0.10)
                                     : Color.clear,
                                 in: Capsule()
                             )
-                            .contentShape(Capsule())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -872,7 +868,7 @@ struct MobileImmersiveReader: View {
                         switchChapter(nextChapter, emptyNotice: "已经是最后一话")
                     } label: {
                         Image(systemName: "chevron.forward")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(nextChapter == nil ? .tertiary : .primary)
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
@@ -886,8 +882,9 @@ struct MobileImmersiveReader: View {
             .padding(.leading, 14)
             .padding(.trailing, showsInspectorPane ? 332 : 14)
             .padding(.bottom, 14)
-            .animation(.snappy(duration: 0.24), value: showsInspectorPane)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: showsInspectorPane)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func chromeOverlay(for mode: ResolvedMode) -> some View {
@@ -1070,9 +1067,20 @@ struct MobileImmersiveReader: View {
                                     .font(.footnote.weight(.semibold))
                             }
                             .foregroundStyle(.primary)
-                            .padding(.horizontal, 13)
-                            .frame(height: 34)
-                            .glassEffect(.regular.interactive(), in: Capsule())
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .background(
+                                Color.primary.opacity(effectiveColorScheme(for: mode) == .dark ? 0.14 : 0.08),
+                                in: Capsule()
+                            )
+                            .overlay {
+                                Capsule().strokeBorder(
+                                    ShioriTheme.cardBorder(for: effectiveColorScheme(for: mode), contrast: colorSchemeContrast),
+                                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
+                                )
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("页面识别与查词")
@@ -1096,6 +1104,7 @@ struct MobileImmersiveReader: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var chapterListSheet: some View {
