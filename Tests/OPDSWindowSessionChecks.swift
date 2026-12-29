@@ -10,6 +10,7 @@ final class OPDSClient {
     init?(url: URL, credentials: OPDSCredentials) { library = ShioriServerLibrary(root: url) }
     func catalogue(at url: URL) async throws -> OPDSCatalogue { try await Self.load(url) }
     static func failureMessage(for error: Error) -> String { "offline" }
+    func librarySummary() async throws -> ShioriServerLibrary.Summary { .init(series: 1, books: 2, changes: 7) }
     func disconnect() {}
 }
 
@@ -95,6 +96,28 @@ struct WindowChecks {
         precondition(session.searchText == "01" && session.route.last?.visibleFeed.entries.first?.title == "星 第01卷")
         session.goBack()
         precondition(session.route.last?.id == first.id && session.searchText.isEmpty)
+        let suite = "shiori.fixture." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bookmark = ShioriUpdateBookmark(library: library, defaults: defaults)!
+        let volume = ShioriServerLibrary.Updates.Item(id: 1, title: "星 第01卷", kind: .book(pages: 50, version: 1),
+                                                         directory: first.feed.entries[0].directory!)
+        session.openUpdatedSeries(volume)
+        await finish()
+        precondition(session.route.last?.directory == original.directory && session.recognizedSeries != nil)
+        session.goBack()
+        OPDSClient.load = { _ in throw OPDSClient.Failure.offline }
+        session.reloadLibrary(after: 0, bookmark: bookmark)
+        await finish()
+        precondition(session.failure != nil && bookmark.cursor == 0 && session.route.last?.id == first.id)
+        OPDSClient.load = { try library.parse(response, from: $0) }
+        session.reloadLibrary(after: 0, bookmark: bookmark)
+        session.cancelWork()
+        await finish()
+        precondition(bookmark.cursor == 0 && session.route.last?.id == first.id)
+        session.reloadLibrary(after: 0, bookmark: bookmark)
+        await finish()
+        precondition(bookmark.cursor == 7 && session.route.count == 1 && session.route.first?.url == root)
         session.disconnect()
         precondition(session.route.isEmpty && session.client == nil)
         print("Window search, paging, refresh failure, cancellation, grouping and navigation passed")

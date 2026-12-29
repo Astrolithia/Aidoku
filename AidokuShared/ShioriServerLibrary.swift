@@ -3,7 +3,7 @@ import Foundation
 /// An explicit Bearer endpoint, never an automatic probe of an arbitrary OPDS host.
 nonisolated struct ShioriServerLibrary: Sendable {
     let root: URL
-    private let base: URL
+    let base: URL
     private let origin: OPDSOrigin
 
     init?(root: URL) {
@@ -55,7 +55,7 @@ nonisolated struct ShioriServerLibrary: Sendable {
         let download_path: String
     }
 
-    private func validID(_ id: String) -> Bool {
+    func validID(_ id: String) -> Bool {
         !id.isEmpty && id.utf8.count <= 512 && id != "." && id != ".." && id.utf8.allSatisfy {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || "-_.:~".utf8.contains($0)
         }

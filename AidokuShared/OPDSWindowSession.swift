@@ -231,6 +231,32 @@ final class OPDSWindowSession: Identifiable {
         }
     }
 
+    func openUpdatedSeries(_ item: ShioriServerLibrary.Updates.Item) {
+        guard canSearchLibrary, let client else { return }
+        let url = item.directory
+        start("正在读取更新的系列…") { [weak self] in
+            let feed = try await client.catalogue(at: url)
+            try Task.checkCancellation()
+            guard let self else { return }
+            let directory = OPDSDirectoryIdentity(url: url, account: connectedAccount, title: feed.title,
+                                                  authentication: connectedAuthentication)
+            route.append(Page(url: url, feed: feed, directory: directory, isCatalogueRoot: false))
+        }
+    }
+
+    func reloadLibrary(after previous: Int64, bookmark: ShioriUpdateBookmark) {
+        guard canSearchLibrary, let client, let library = client.library, let root = route.first,
+              bookmark.key == ShioriUpdateBookmark(library: library)?.key, bookmark.cursor == previous else { return }
+        start("正在重新载入书库…") { [weak self] in
+            let summary = try await client.librarySummary()
+            let feed = try await client.catalogue(at: library.root)
+            try Task.checkCancellation()
+            guard let self else { return }
+            route = [Page(url: library.root, feed: feed, directory: root.directory, isCatalogueRoot: true)]
+            bookmark.reset(from: previous, to: summary)
+        }
+    }
+
     func refresh() {
         guard let client, let page = route.last else { return }
         start("正在刷新目录…") { [weak self] in

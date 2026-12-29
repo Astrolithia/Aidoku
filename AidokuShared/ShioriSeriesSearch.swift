@@ -4,6 +4,7 @@ import SwiftUI
 struct ShioriSeriesSearch: View {
     let session: OPDSWindowSession
     @State private var query = ""
+    @State private var showsUpdates = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -19,6 +20,9 @@ struct ShioriSeriesSearch: View {
 #endif
             Button("搜索", action: submit)
                 .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("书库更新", systemImage: "clock.arrow.circlepath") { showsUpdates = true }
+                .labelStyle(.iconOnly)
+                .help("查看书库更新")
             if session.route.last?.url.query != nil {
                 Button("全部系列") {
                     focused = false
@@ -28,6 +32,11 @@ struct ShioriSeriesSearch: View {
         }
         .buttonStyle(.borderless)
         .disabled(session.isWorking)
+        .sheet(isPresented: $showsUpdates) {
+            if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
+                ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+            }
+        }
         .onChange(of: session.route.last?.id, initial: true) { _, _ in
             guard let url = session.route.last?.url else { return }
             query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""

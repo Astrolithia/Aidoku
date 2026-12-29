@@ -73,6 +73,21 @@ final class OPDSClient {
         return (try OPDSCatalogue.parse(data, from: url), response.value(forHTTPHeaderField: "Cache-Control"))
     }
 
+    func librarySummary() async throws -> ShioriServerLibrary.Summary {
+        guard let library else { throw Failure.address }
+        return try await library.summary(readLibraryJSON(library.summaryURL))
+    }
+
+    func libraryUpdates(after cursor: Int64) async throws -> ShioriServerLibrary.Updates {
+        guard let library else { throw Failure.address }
+        return try await library.updates(readLibraryJSON(library.changesURL(after: cursor)), after: cursor)
+    }
+
+    private func readLibraryJSON(_ url: URL) async throws -> Data {
+        let request = try request(url, accepts: "application/json")
+        return try await Self.read(request, session: session, delegate: delegate, limit: OPDSCatalogue.maxFeedBytes).0
+    }
+
     func cachedPreview(for entry: OPDSCatalogue.Entry) -> OPDSDirectoryPreview? {
         entry.directory.flatMap { directoryPreviews.cached($0) }
     }
