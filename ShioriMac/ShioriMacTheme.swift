@@ -10,10 +10,10 @@ enum ShioriMacPosterGrid {
 
 /// Editorial hardcover shelf grid used by the main Library (both Community and Local).
 enum ShioriMacShelfGrid {
-    static let spacing: CGFloat = 22
-    static let rowSpacing: CGFloat = 28
+    static let spacing: CGFloat = 18
+    static let rowSpacing: CGFloat = 26
     static let columns = [
-        GridItem(.adaptive(minimum: 168, maximum: 214), spacing: spacing, alignment: .top)
+        GridItem(.adaptive(minimum: 156, maximum: 204), spacing: spacing, alignment: .top)
     ]
 }
 
@@ -66,21 +66,28 @@ enum ShioriMacPalette {
 
     static func canvas(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.067, green: 0.067, blue: 0.078) // #111114 deep ink canvas
-            : Color(red: 0.969, green: 0.965, blue: 0.953) // #F7F6F3 warm archival paper
+            ? Color.black // #000000 pure OLED cinema gallery canvas
+            : Color(red: 0.969, green: 0.973, blue: 0.980) // #F7F8FA adaptive cool-white gallery canvas
     }
 
     static func cardSurface(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.110, green: 0.110, blue: 0.125) // #1C1C20
+            ? Color(red: 0.055, green: 0.055, blue: 0.063) // #0E0E10 deep cinema surface
             : Color.white
     }
 
     static func cardBorder(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
         if contrast == .increased {
-            return scheme == .dark ? Color.white.opacity(0.28) : Color.black.opacity(0.24)
+            return scheme == .dark ? Color.white.opacity(0.30) : Color.black.opacity(0.24)
         }
-        return scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        return scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)
+    }
+
+    static func hoverBorder(for scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Color {
+        if contrast == .increased {
+            return scheme == .dark ? Color.white.opacity(0.65) : Color.black.opacity(0.45)
+        }
+        return scheme == .dark ? Color.white.opacity(0.32) : Color.black.opacity(0.24)
     }
 
     struct SourceTone: Equatable {
@@ -234,15 +241,15 @@ enum ShioriMacGlass {
     static let controlHeight: CGFloat = 32
     static let controlFontSize: CGFloat = 13
     static let horizontalPadding: CGFloat = 14
-    static let tagHeight: CGFloat = 26
-    static let tagFontSize: CGFloat = 12
+    static let tagHeight: CGFloat = 32
+    static let tagFontSize: CGFloat = 13
 
     static func controlFont(weight: Font.Weight = .medium) -> Font {
         .system(size: controlFontSize, weight: weight)
     }
 
     static var tagFont: Font {
-        .system(size: tagFontSize, weight: .semibold)
+        .system(size: tagFontSize, weight: .medium)
     }
 }
 
@@ -262,19 +269,23 @@ private struct ShioriMacGlassPillModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let prominentBg = ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast)
-        let tintedFg = ShioriMacPalette.tintedCrimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
+        let isDark = colorScheme == .dark
         let weight: Font.Weight = tone == .regular ? .medium : .semibold
+        let prominentFill: Color = isDark
+            ? Color.white.opacity(0.94)
+            : Color(red: 0.08, green: 0.08, blue: 0.10)
         let foreground: Color = switch tone {
         case .regular: .primary
-        case .tinted: tintedFg
-        case .prominent: .white
+        case .tinted: .primary
+        case .prominent: isDark ? .black : .white
         }
-        let tintOpacity: Double = colorScheme == .dark ? 0.22 : 0.16
+        let tintedGlassFill: Color = isDark
+            ? Color.white.opacity(0.22)
+            : Color.black.opacity(0.11)
         let effect: Glass = switch tone {
         case .regular: .regular.interactive()
-        case .tinted: .regular.tint(prominentBg.opacity(tintOpacity)).interactive()
-        case .prominent: .regular.tint(prominentBg).interactive()
+        case .tinted: .regular.tint(tintedGlassFill).interactive()
+        case .prominent: .regular.tint(prominentFill).interactive()
         }
 
         let base = content
@@ -288,13 +299,13 @@ private struct ShioriMacGlassPillModifier: ViewModifier {
         if reduceTransparency {
             let fill: Color = switch tone {
             case .regular: ShioriMacPalette.cardSurface(for: colorScheme)
-            case .tinted: ShioriMacPalette.cardSurface(for: colorScheme)
-            case .prominent: prominentBg
+            case .tinted: isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.08)
+            case .prominent: prominentFill
             }
             let border: Color = switch tone {
             case .regular: ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
-            case .tinted: tintedFg.opacity(colorSchemeContrast == .increased ? 0.75 : 0.45)
-            case .prominent: .white.opacity(colorSchemeContrast == .increased ? 0.40 : 0.15)
+            case .tinted: ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast)
+            case .prominent: isDark ? .black.opacity(0.12) : .white.opacity(0.18)
             }
             base
                 .background(fill, in: Capsule())
@@ -305,10 +316,12 @@ private struct ShioriMacGlassPillModifier: ViewModifier {
             base
                 .glassEffect(effect, in: Capsule())
                 .overlay {
-                    if colorSchemeContrast == .increased {
+                    if tone == .tinted || colorSchemeContrast == .increased {
                         Capsule().strokeBorder(
-                            tone == .prominent ? Color.white.opacity(0.45) : ShioriMacPalette.cardBorder(for: colorScheme, contrast: .increased),
-                            lineWidth: 1
+                            tone == .prominent
+                                ? (isDark ? Color.white.opacity(0.65) : Color.black.opacity(0.25))
+                                : ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast),
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.5
                         )
                     }
                 }
@@ -763,11 +776,12 @@ struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
+        let isDark = colorScheme == .dark
         let border = ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast)
-        let coverShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let hoverStroke = ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast)
+        let coverShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             artwork()
                 .frame(maxWidth: .infinity)
                 .overlay { ShioriBookSpineCrease() }
@@ -782,40 +796,37 @@ struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
                         GeometryReader { proxy in
                             ZStack(alignment: .leading) {
                                 Rectangle()
-                                    .fill(Color.black.opacity(0.38))
+                                    .fill(Color.black.opacity(0.42))
                                 Rectangle()
-                                    .fill(ShioriMacPalette.prominentCrimson(for: colorScheme, contrast: colorSchemeContrast))
+                                    .fill(Color.white.opacity(0.92))
                                     .frame(width: max(6, proxy.size.width * min(max(progressFraction, 0), 1)))
                             }
                         }
-                        .frame(height: 3.5)
+                        .frame(height: 2.5)
                         .accessibilityHidden(true)
                     }
                 }
                 .clipShape(coverShape)
                 .overlay {
                     coverShape.strokeBorder(
-                        isHovered
-                            ? crimson.opacity(colorSchemeContrast == .increased ? 0.80 : 0.45)
-                            : border,
-                        lineWidth: isHovered || colorSchemeContrast == .increased ? 1.25 : 0.75
+                        isHovered ? hoverStroke : border,
+                        lineWidth: isHovered || colorSchemeContrast == .increased ? 1.0 : 0.5
                     )
                 }
                 .shadow(
-                    color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.56 : 0.20) : (colorScheme == .dark ? 0.34 : 0.10)),
-                    radius: isHovered ? 18 : 9,
-                    y: isHovered ? 10 : 4
+                    color: .black.opacity(isHovered ? (isDark ? 0.68 : 0.22) : (isDark ? 0.45 : 0.10)),
+                    radius: isHovered ? 20 : 10,
+                    y: isHovered ? 10 : 5
                 )
                 .offset(y: isHovered && !reduceMotion ? -4 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let tagText, !tagText.isEmpty {
@@ -823,7 +834,7 @@ struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
                         .help(tagHelp ?? tagText)
                 } else if let subtitleText, !subtitleText.isEmpty {
                     Text(subtitleText)
-                        .font(.caption)
+                        .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)

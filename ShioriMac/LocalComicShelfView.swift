@@ -341,20 +341,15 @@ private struct LocalHardcoverTile: View {
 
     @State private var isHovered = false
 
-    private var tagText: String {
+    private var subtitleText: String {
         entry.managedArchive == true ? "OPDS · \(entry.managedExtension.uppercased())" : "本地漫画"
-    }
-
-    private var tagTone: ShioriMacPalette.SourceTone {
-        entry.managedArchive == true ? .indigo : .teal
     }
 
     var body: some View {
         Button(action: action) {
             ShioriMacHardcoverTile(
                 title: title,
-                tagText: tagText,
-                tagTone: tagTone,
+                subtitleText: subtitleText,
                 isHovered: isHovered
             ) {
                 LocalShelfCover(entry: entry, cornerRadius: 0)
@@ -388,14 +383,13 @@ private struct LocalGroupHardcoverTile: View {
     @State private var isHovered = false
 
     var body: some View {
-        let tone: ShioriMacPalette.SourceTone = group.opdsDirectoryKey == nil ? .teal : .indigo
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 Group {
                     if let front {
                         LocalVolumeStack(front: front, count: volumeCount)
                     } else {
-                        CommunityMangaCover(cover: nil, cornerRadius: 12)
+                        CommunityMangaCover(cover: nil, cornerRadius: 11)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
@@ -405,27 +399,26 @@ private struct LocalGroupHardcoverTile: View {
                     .padding(8)
                 }
                 .shadow(
-                    color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.56 : 0.20) : (colorScheme == .dark ? 0.34 : 0.10)),
-                    radius: isHovered ? 18 : 9,
-                    y: isHovered ? 10 : 4
+                    color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.68 : 0.22) : (colorScheme == .dark ? 0.45 : 0.10)),
+                    radius: isHovered ? 20 : 10,
+                    y: isHovered ? 10 : 5
                 )
                 .offset(y: isHovered && !reduceMotion ? -4 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
                 .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(group.title)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    ShioriMacGlassTag(
-                        text: group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS 多卷",
-                        tone: tone,
-                        size: .compact
-                    )
+                    Text(group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS 多卷")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 2)
             }

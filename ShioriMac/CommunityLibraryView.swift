@@ -316,73 +316,75 @@ struct CommunityLibraryView: View {
                     !updates.hasCatalogue(for: $0.id) || updates.unavailableWorks.contains($0.id)
                 }.count : 0
 
+                let showsHero = !continueItems.isEmpty
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        if let errorMessage {
-                            Text(errorMessage).foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if showsHero {
+                            continueReadingSection(continueItems)
                         }
 
-                        libraryFilterShelf
-
-                        updateStatus
-
-                        if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
-                        if chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
-
-                        if matches.isEmpty && chapterFilter == .latestUpdates {
-                            latestUpdateEmpty
-                                .padding(.top, 48)
-                        } else if matches.isEmpty && chapterFilter == .unread {
-                            ContentUnavailableView {
-                                Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
-                            } description: {
-                                Text(withoutCatalogue > 0
-                                     ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
-                                     : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
-                            } actions: {
-                                Button("清除搜索与筛选", action: clearFilters)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 48)
-                        } else if matches.isEmpty {
-                            let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
-                            ContentUnavailableView {
-                                Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
-                                      systemImage: isEmptyCategory ? "tag" : "magnifyingglass")
-                            } description: {
-                                Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
-                            } actions: {
-                                Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: clearFilters)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 48)
-                        } else {
-                            if !continueItems.isEmpty {
-                                continueReadingSection(continueItems)
+                        VStack(alignment: .leading, spacing: 22) {
+                            if let errorMessage {
+                                Text(errorMessage).foregroundStyle(.red)
                             }
 
-                            VStack(alignment: .leading, spacing: 16) {
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text(shelfHeadingTitle)
-                                        .font(.title2.weight(.bold))
-                                    Text("\(matches.count.formatted()) 部")
-                                        .font(.callout.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
+                            libraryFilterShelf
+
+                            updateStatus
+
+                            if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
+                            if chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
+
+                            if matches.isEmpty && chapterFilter == .latestUpdates {
+                                latestUpdateEmpty
+                                    .padding(.top, 48)
+                            } else if matches.isEmpty && chapterFilter == .unread {
+                                ContentUnavailableView {
+                                    Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
+                                } description: {
+                                    Text(withoutCatalogue > 0
+                                         ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
+                                         : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
+                                } actions: {
+                                    Button("清除搜索与筛选", action: clearFilters)
                                 }
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 48)
+                            } else if matches.isEmpty {
+                                let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
+                                ContentUnavailableView {
+                                    Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
+                                          systemImage: isEmptyCategory ? "tag" : "magnifyingglass")
+                                } description: {
+                                    Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
+                                } actions: {
+                                    Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: clearFilters)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 48)
+                            } else {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    HStack(alignment: .center, spacing: 10) {
+                                        Text(shelfHeadingTitle)
+                                            .font(.title2.weight(.bold))
+                                        Spacer()
+                                        ShioriMacGlassTag(text: "共 \(matches.count.formatted()) 部", size: .regular)
+                                    }
 
-                                LazyVGrid(columns: coverColumns, alignment: .leading, spacing: ShioriMacShelfGrid.rowSpacing) {
-                                    ForEach(matches) { entry in
-                                        coverTile(entry, lastChapterTitle: historyByWork[entry.id]?.chapterTitle)
+                                    LazyVGrid(columns: coverColumns, alignment: .leading, spacing: ShioriMacShelfGrid.rowSpacing) {
+                                        ForEach(matches) { entry in
+                                            coverTile(entry, lastChapterTitle: historyByWork[entry.id]?.chapterTitle)
+                                        }
                                     }
                                 }
                             }
                         }
+                        .padding(.horizontal, 30)
+                        .padding(.top, showsHero ? 14 : 16)
+                        .padding(.bottom, 44)
                     }
-                    .padding(.horizontal, 30)
-                    .padding(.top, 16)
-                    .padding(.bottom, 40)
                 }
+                .ignoresSafeArea(.container, edges: showsHero ? .top : [])
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .background(ShioriMacPalette.canvas(for: colorScheme))
             }
@@ -450,78 +452,32 @@ struct CommunityLibraryView: View {
     }
 
     private func continueReadingSection(_ items: [ContinueReadingItem]) -> some View {
-        let lead = items[0]
-        let queue = Array(items.dropFirst())
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("正在阅读")
-                    .font(.title2.weight(.bold))
-                Spacer()
-                Text("书签续读")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        let heroItems = items.map { item -> CinemaHeroEntry in
+            let total = updates.readableChapterKeys(for: item.entry.id).count
+            let unread = unreadCounts[item.entry.id]
+            let unavailable = updates.unavailableWorks.contains(item.entry.id)
+            return CinemaHeroEntry(
+                entry: item.entry,
+                chapterTitle: item.chapterTitle,
+                lastReadAt: item.lastReadAt,
+                totalChapters: unavailable ? 0 : total,
+                unreadCount: unavailable ? nil : unread,
+                unavailable: unavailable
+            )
+        }
+        return CinemaHeroBanner(
+            items: heroItems,
+            onOpen: { entry in
+                errorMessage = nil
+                selection = Selection(entry: entry, showsLatestUpdates: false)
+            },
+            onBangumi: { entry in
+                bangumiEntry = entry
+            },
+            contextMenu: { entry in
+                entryContextMenu(for: entry)
             }
-
-            if queue.isEmpty {
-                featuredBookmarkCard(for: lead)
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 18) {
-                        featuredBookmarkCard(for: lead)
-                            .frame(minWidth: 460, maxWidth: .infinity)
-                        VStack(spacing: 12) {
-                            ForEach(queue) { item in
-                                recentQueueCard(for: item)
-                            }
-                        }
-                        .frame(width: 316)
-                    }
-
-                    VStack(spacing: 14) {
-                        featuredBookmarkCard(for: lead)
-                        ForEach(queue) { item in
-                            recentQueueCard(for: item)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func featuredBookmarkCard(for item: ContinueReadingItem) -> some View {
-        let total = updates.readableChapterKeys(for: item.entry.id).count
-        let unread = unreadCounts[item.entry.id]
-        let unavailable = updates.unavailableWorks.contains(item.entry.id)
-        return FeaturedBookmarkCard(
-            entry: item.entry,
-            chapterTitle: item.chapterTitle,
-            lastReadAt: item.lastReadAt,
-            totalChapters: unavailable ? 0 : total,
-            unreadCount: unavailable ? nil : unread,
-            unavailable: unavailable
-        ) {
-            errorMessage = nil
-            selection = Selection(entry: item.entry, showsLatestUpdates: false)
-        }
-        .contextMenu { entryContextMenu(for: item.entry) }
-    }
-
-    private func recentQueueCard(for item: ContinueReadingItem) -> some View {
-        let total = updates.readableChapterKeys(for: item.entry.id).count
-        let unread = unreadCounts[item.entry.id]
-        let unavailable = updates.unavailableWorks.contains(item.entry.id)
-        return RecentQueueCard(
-            entry: item.entry,
-            chapterTitle: item.chapterTitle,
-            lastReadAt: item.lastReadAt,
-            totalChapters: unavailable ? 0 : total,
-            unreadCount: unavailable ? nil : unread,
-            unavailable: unavailable
-        ) {
-            errorMessage = nil
-            selection = Selection(entry: item.entry, showsLatestUpdates: false)
-        }
-        .contextMenu { entryContextMenu(for: item.entry) }
+        )
     }
 
     private func unreadFilterStatus(withoutCatalogue: Int) -> some View {
@@ -749,276 +705,273 @@ struct CommunityLibraryView: View {
     }
 }
 
-private struct FeaturedBookmarkCard: View {
+private struct CinemaHeroEntry: Identifiable {
     let entry: CommunityLibraryEntry
     let chapterTitle: String
     let lastReadAt: Date
     let totalChapters: Int
     let unreadCount: Int?
     let unavailable: Bool
-    let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
+    var id: CommunityLibraryEntry.ID { entry.id }
 
-    private var readChapters: Int {
+    var readChapters: Int {
         guard totalChapters > 0, let unreadCount else { return 0 }
         return max(0, min(totalChapters, totalChapters - unreadCount))
     }
 
-    private var progressFraction: Double {
+    var progressFraction: Double {
         guard totalChapters > 0 else { return 0 }
         return Double(readChapters) / Double(totalChapters)
     }
 
-    private var progressSummary: String {
+    var progressSummary: String {
         if unavailable { return "原版本不可用" }
         if totalChapters > 0, let unreadCount {
             if unreadCount == 0 { return "共 \(totalChapters.formatted()) 话 · 已全部读完" }
-            return "已读 \(readChapters.formatted()) / \(totalChapters.formatted()) 话 · 余 \(unreadCount.formatted()) 话"
+            let pct = Int((progressFraction * 100).rounded())
+            return "已读 \(readChapters.formatted()) / \(totalChapters.formatted()) 话 · \(pct)%"
         }
         return lastReadAt.formatted(.relative(presentation: .named))
     }
 
-    var body: some View {
-        let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
-        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
-        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let coverShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-
-        Button(action: action) {
-            HStack(spacing: 22) {
-                CommunityLibraryCover(entry: entry, cornerRadius: 11)
-                    .frame(width: 128, height: 192)
-                    .overlay { ShioriBookSpineCrease() }
-                    .clipShape(coverShape)
-                    .overlay {
-                        coverShape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.16 : 0.55), lineWidth: 0.75)
-                    }
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.52 : 0.22), radius: 14, y: 7)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        ShioriMacGlassTag(text: entry.sourceName, tone: tone, size: .compact)
-                        Text(lastReadAt.formatted(.relative(presentation: .named)))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Text(entry.title)
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .padding(.top, 2)
-
-                    Text(chapterTitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 10)
-
-                    if totalChapters > 0, unreadCount != nil {
-                        VStack(alignment: .leading, spacing: 6) {
-                            GeometryReader { proxy in
-                                ZStack(alignment: .leading) {
-                                    Capsule()
-                                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
-                                    Capsule()
-                                        .fill(crimson)
-                                        .frame(width: max(8, proxy.size.width * progressFraction))
-                                }
-                            }
-                            .frame(height: 5)
-
-                            Text(progressSummary)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    } else {
-                        Text(progressSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    HStack(spacing: 10) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("继续阅读")
-                        }
-                        .shioriMacGlassPill(.prominent, horizontalPadding: 18)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.top, 4)
-                }
-                .frame(maxWidth: .infinity, minHeight: 192, alignment: .leading)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 18)
-            .background {
-                shape.fill(
-                    LinearGradient(
-                        colors: [tone.glow(for: colorScheme), surface, surface],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .background(surface, in: shape)
-            }
-            .overlay(alignment: .topTrailing) {
-                ShioriBookmarkRibbon()
-                    .padding(.trailing, 24)
-            }
-            .overlay {
-                shape.strokeBorder(
-                    isHovered
-                        ? crimson.opacity(colorSchemeContrast == .increased ? 0.65 : 0.38)
-                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
-                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
-                )
-            }
-            .shadow(
-                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.50 : 0.14) : (colorScheme == .dark ? 0.30 : 0.07)),
-                radius: isHovered ? 18 : 10,
-                y: isHovered ? 9 : 4
-            )
-            .offset(y: isHovered && !reduceMotion ? -3 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
-            .contentShape(shape)
+    var statusPillText: String {
+        if unavailable { return "原版本不可用" }
+        if let unreadCount {
+            return unreadCount > 0 ? "余 \(unreadCount.formatted()) 话" : "已全部读完"
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help("继续阅读《\(entry.title)》· \(chapterTitle)")
+        return lastReadAt.formatted(.relative(presentation: .named))
     }
 }
 
-private struct RecentQueueCard: View {
-    let entry: CommunityLibraryEntry
-    let chapterTitle: String
-    let lastReadAt: Date
-    let totalChapters: Int
-    let unreadCount: Int?
-    let unavailable: Bool
-    let action: () -> Void
+private struct CinemaHeroBanner<MenuContent: View>: View {
+    let items: [CinemaHeroEntry]
+    let onOpen: (CommunityLibraryEntry) -> Void
+    let onBangumi: (CommunityLibraryEntry) -> Void
+    @ViewBuilder let contextMenu: (CommunityLibraryEntry) -> MenuContent
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
+    @State private var selectedIndex = 0
+    @State private var isPosterHovered = false
 
-    private var readChapters: Int {
-        guard totalChapters > 0, let unreadCount else { return 0 }
-        return max(0, min(totalChapters, totalChapters - unreadCount))
+    private var activeIndex: Int {
+        min(max(selectedIndex, 0), max(0, items.count - 1))
     }
 
-    private var progressFraction: Double {
-        guard totalChapters > 0 else { return 0 }
-        return Double(readChapters) / Double(totalChapters)
-    }
-
-    private var statusText: String {
-        if unavailable { return "原版本不可用" }
-        if let unreadCount {
-            return unreadCount > 0 ? "余 \(unreadCount.formatted()) 话" : "已读完"
-        }
-        return lastReadAt.formatted(.relative(presentation: .named))
+    private var current: CinemaHeroEntry {
+        items[activeIndex]
     }
 
     var body: some View {
-        let crimson = ShioriMacPalette.crimson(for: colorScheme, contrast: colorSchemeContrast)
-        let surface = ShioriMacPalette.cardSurface(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let coverShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let isDark = colorScheme == .dark
+        let canvasColor = ShioriMacPalette.canvas(for: colorScheme)
+        let coverShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
-        Button(action: action) {
-            HStack(spacing: 14) {
-                CommunityLibraryCover(entry: entry, cornerRadius: 7)
-                    .frame(width: 54, height: 81)
-                    .overlay { ShioriBookSpineCrease() }
-                    .clipShape(coverShape)
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.15), radius: 5, y: 2)
-                    .accessibilityHidden(true)
+        ZStack(alignment: .bottomLeading) {
+            // Full-bleed atmospheric cover backdrop extending beneath macOS 26 Sidebar & Toolbar
+            GeometryReader { proxy in
+                let fillWidth = max(proxy.size.width, proxy.size.height * (2.0 / 3.0))
+                let fillHeight = fillWidth * 1.5
+                CommunityLibraryCover(entry: current.entry, cornerRadius: 0)
+                    .id(current.id)
+                    .frame(width: fillWidth, height: fillHeight)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                    .clipped()
+                    .scaleEffect(1.12)
+                    .blur(radius: 44, opaque: true)
+                    .saturation(isDark ? 1.32 : 1.08)
+                    .brightness(isDark ? -0.22 : 0.14)
+                    .opacity(isDark ? 0.80 : 0.36)
+                    .backgroundExtensionEffect()
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(entry.title)
-                        .font(.callout.weight(.semibold))
+            // Smooth Cinema Scrims fading seamlessly into pure OLED black / cool-white gallery canvas
+            LinearGradient(
+                colors: isDark
+                    ? [Color.black.opacity(0.45), Color.clear]
+                    : [canvasColor.opacity(0.55), Color.clear],
+                startPoint: .top,
+                endPoint: .center
+            )
+            .allowsHitTesting(false)
+
+            LinearGradient(
+                colors: isDark
+                    ? [Color.black.opacity(0.84), Color.black.opacity(0.56), Color.black.opacity(0.18)]
+                    : [canvasColor.opacity(0.92), canvasColor.opacity(0.72), canvasColor.opacity(0.28)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .allowsHitTesting(false)
+
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.25),
+                    .init(color: canvasColor.opacity(0.82), location: 0.76),
+                    .init(color: canvasColor, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
+            // Foreground Cinema Editorial Stage
+            HStack(alignment: .bottom, spacing: 32) {
+                VStack(alignment: .leading, spacing: 12) {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ShioriMacGlassTag(text: "继续阅读", size: .regular)
+                            ShioriMacGlassTag(text: current.entry.sourceName, size: .regular)
+                            ShioriMacGlassTag(text: current.statusPillText, size: .regular)
+                        }
+                    }
+
+                    Text(current.entry.title)
+                        .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
 
-                    Text(chapterTitle)
-                        .font(.caption)
+                    Text(current.chapterTitle)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    Spacer(minLength: 4)
+                    if current.totalChapters > 0, current.unreadCount != nil {
+                        HStack(spacing: 12) {
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(isDark ? 0.22 : 0.12))
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.92))
+                                        .frame(width: max(8, proxy.size.width * current.progressFraction))
+                                }
+                            }
+                            .frame(maxWidth: 340, minHeight: 3, maxHeight: 3)
 
-                    if totalChapters > 0, unreadCount != nil {
-                        GeometryReader { proxy in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
-                                Capsule()
-                                    .fill(crimson)
-                                    .frame(width: max(5, proxy.size.width * progressFraction))
+                            Text(current.progressSummary)
+                                .font(.system(size: 13, weight: .regular).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.top, 2)
+                    } else {
+                        Text(current.progressSummary)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                onOpen(current.entry)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                    Text("继续阅读")
+                                }
+                                .shioriMacGlassPill(.prominent, horizontalPadding: 18)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                onOpen(current.entry)
+                            } label: {
+                                Text("作品详情")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                onBangumi(current.entry)
+                            } label: {
+                                Text("Bangumi 追踪")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // Right-side Sharp Printed Cover Anchor + Recent Queue Switcher
+                HStack(alignment: .bottom, spacing: 14) {
+                    if items.count > 1 {
+                        VStack(spacing: 8) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                let isSelected = index == activeIndex
+                                Button {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                        selectedIndex = index
+                                    }
+                                } label: {
+                                    CommunityLibraryCover(entry: item.entry, cornerRadius: 6)
+                                        .frame(width: 44, height: 66)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(
+                                                    isSelected
+                                                        ? Color.primary.opacity(0.92)
+                                                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                                    lineWidth: isSelected ? 1.5 : 0.5
+                                                )
+                                        }
+                                        .opacity(isSelected ? 1 : 0.58)
+                                }
+                                .buttonStyle(.plain)
+                                .help("切换预览《\(item.entry.title)》")
                             }
                         }
-                        .frame(height: 3.5)
                     }
 
-                    HStack(spacing: 6) {
-                        Text(entry.sourceName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Text("·")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        Text(statusText)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    Button {
+                        onOpen(current.entry)
+                    } label: {
+                        CommunityLibraryCover(entry: current.entry, cornerRadius: 14)
+                            .id(current.id)
+                            .frame(width: 176, height: 264)
+                            .overlay { ShioriBookSpineCrease() }
+                            .clipShape(coverShape)
+                            .overlay {
+                                coverShape.strokeBorder(
+                                    isPosterHovered
+                                        ? ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast)
+                                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                    lineWidth: isPosterHovered ? 1.0 : 0.5
+                                )
+                            }
+                            .shadow(
+                                color: .black.opacity(isDark ? 0.68 : 0.22),
+                                radius: isPosterHovered ? 28 : 20,
+                                y: isPosterHovered ? 14 : 10
+                            )
+                            .offset(y: isPosterHovered && !reduceMotion ? -4 : 0)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isPosterHovered)
                     }
+                    .buttonStyle(.plain)
+                    .onHover { isPosterHovered = $0 }
+                    .contextMenu { contextMenu(current.entry) }
+                    .help("继续阅读《\(current.entry.title)》· \(current.chapterTitle)")
                 }
-                .frame(maxWidth: .infinity, minHeight: 81, alignment: .leading)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isHovered ? crimson : .secondary)
-                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-            .background(surface, in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    isHovered
-                        ? crimson.opacity(colorSchemeContrast == .increased ? 0.65 : 0.34)
-                        : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
-                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
-                )
-            }
-            .shadow(
-                color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.42 : 0.10) : (colorScheme == .dark ? 0.22 : 0.05)),
-                radius: isHovered ? 12 : 6,
-                y: isHovered ? 6 : 2
-            )
-            .offset(y: isHovered && !reduceMotion ? -2 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isHovered)
-            .contentShape(shape)
+            .padding(.horizontal, 30)
+            .padding(.top, 78)
+            .padding(.bottom, 26)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help("继续阅读《\(entry.title)》· \(chapterTitle)")
+        .frame(maxWidth: .infinity, minHeight: 386, alignment: .bottomLeading)
+        .onChange(of: items.map(\.id)) { _, _ in
+            if selectedIndex >= items.count { selectedIndex = 0 }
+        }
     }
 }
 
@@ -1034,14 +987,19 @@ private struct LibraryCoverTile: View {
 
     @State private var isHovered = false
 
+    private var subtitleSummary: String {
+        if unavailable { return "\(entry.sourceName) · 不可用" }
+        if let lastChapterTitle, !lastChapterTitle.isEmpty {
+            return "\(lastChapterTitle) · \(entry.sourceName)"
+        }
+        return entry.sourceName
+    }
+
     var body: some View {
-        let tone = ShioriMacPalette.SourceTone.forSource(id: entry.sourceID, name: entry.sourceName)
         Button(action: action) {
             ShioriMacHardcoverTile(
                 title: entry.title,
-                tagText: unavailable ? "\(entry.sourceName) · 不可用" : entry.sourceName,
-                tagTone: unavailable ? nil : tone,
-                tagHelp: unavailable ? "原作品已不可用，可打开详情查找当前版本。" : entry.sourceName,
+                subtitleText: subtitleSummary,
                 progressFraction: progressFraction,
                 isHovered: isHovered
             ) {

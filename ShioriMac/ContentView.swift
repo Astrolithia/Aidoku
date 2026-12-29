@@ -100,6 +100,7 @@ struct ContentView: View {
         }
     }
 
+    @EnvironmentObject private var library: CommunityLibrary
     @ObservedObject private var sync = WebDAVSync.shared
     @Environment(\.openSettings) private var openSettings
     @State private var selection: Destination? = .library
@@ -162,7 +163,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section("资料库") {
-                    sidebarRow(.library)
+                    sidebarRow(.library, badge: library.entries.count)
                     sidebarRow(.history)
                     sidebarRow(.vocabulary)
                     sidebarRow(.downloads)
@@ -177,7 +178,7 @@ struct ContentView: View {
             }
             .listStyle(.sidebar)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 250)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 214, max: 260)
             .toolbar {
                 if sync.preview != nil {
                     ToolbarItem(placement: .automatic) {
