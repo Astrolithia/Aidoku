@@ -222,7 +222,7 @@ private struct ShioriProgressView: View {
                         .disabled(isUpdatingBookmark)
 
                         Button(role: .destructive) {
-                            Task { await removeRemoteBookmark(id: bm.id, bookID: local.edition.id) }
+                            Task { await removeRemoteBookmark(id: bm.id, local: local) }
                         } label: {
                             Image(systemName: "trash")
                         }
@@ -284,21 +284,36 @@ private struct ShioriProgressView: View {
         return local.page == remote.page
     }
 
+    private func checkBookmarkTarget(_ local: Reading) throws {
+        try Task.checkCancellation()
+        guard try localProgress() == local else { throw Reading.Failure.changed }
+    }
+
+    private func loadBookmarks(for local: Reading) async throws -> [ShioriRemoteBookmarks.RemoteItem] {
+        try checkBookmarkTarget(local)
+        let bookmarks = try await client.listBookmarks(bookID: local.edition.id)
+        try checkBookmarkTarget(local)
+        return bookmarks.filter { $0.isValid(for: local.edition) }
+    }
+
     private func jumpToBookmark(_ bm: ShioriRemoteBookmarks.RemoteItem, local: Reading) {
-        let key = "reader.localShelf.page.\(local.shelfID.uuidString)"
-        if local.isNovel {
-            UserDefaults.standard.set(bm.resolvedTextOffset, forKey: key + ".textOffset")
-        } else {
-            UserDefaults.standard.set(bm.page, forKey: key)
+        do {
+            try checkBookmarkTarget(local)
+            try local.jump(to: bm)
+        } catch {
+            bookmarkNotice = OPDSClient.failureMessage(for: error)
+            return
         }
         if !localBookKey.isEmpty {
             _ = bookmarkStore.importRemoteBookmarks([bm], bookKey: localBookKey, edition: local.edition, isPrivate: isPrivate)
         }
-        bookmarkNotice = "已将本机打开位置定位到 \(bm.displayLocator)，下次打开生效。"
+        state = .finished("已将本机打开位置定位到 \(bm.displayLocator)，下次打开生效。")
     }
 
     private func importRemoteIntoReader(local: Reading) {
         guard !localBookKey.isEmpty else { return }
+        do { try checkBookmarkTarget(local) }
+        catch { bookmarkNotice = OPDSClient.failureMessage(for: error); return }
         let added = bookmarkStore.importRemoteBookmarks(remoteBookmarks, bookKey: localBookKey, edition: local.edition, isPrivate: isPrivate)
         bookmarkNotice = added > 0 ? "已导入 \(added) 条服务端书签到本机阅读器。" : "所有服务端书签均已在本机阅读器中。"
     }
@@ -313,15 +328,18 @@ private struct ShioriProgressView: View {
         var uploaded = 0
         do {
             for item in batch {
+                try checkBookmarkTarget(local)
                 let created = try await client.createBookmark(bookID: local.edition.id, payload: item.payload)
+                try checkBookmarkTarget(local)
+                guard created.isValid(for: local.edition) else { throw ShioriRemoteBookmarks.Failure.invalidResponse }
                 bookmarkStore.markSynced(id: item.localID, remoteID: created.id, editionVersion: created.asset_version)
                 uploaded += 1
             }
-            remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
+            remoteBookmarks = (try? await loadBookmarks(for: local)) ?? remoteBookmarks
             bookmarkNotice = "已同步 \(uploaded) 条本机阅读器书签到服务器。"
         } catch {
             if uploaded > 0 {
-                remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
+                remoteBookmarks = (try? await loadBookmarks(for: local)) ?? remoteBookmarks
             }
             bookmarkNotice = OPDSClient.failureMessage(for: error)
         }
@@ -338,23 +356,27 @@ private struct ShioriProgressView: View {
             label: cleanLabel
         )
         do {
+            try checkBookmarkTarget(local)
             let created = try await client.createBookmark(bookID: local.edition.id, payload: payload)
+            try checkBookmarkTarget(local)
+            guard created.isValid(for: local.edition) else { throw ShioriRemoteBookmarks.Failure.invalidResponse }
             if !localBookKey.isEmpty {
                 _ = bookmarkStore.importRemoteBookmarks([created], bookKey: localBookKey, edition: local.edition, isPrivate: isPrivate)
             }
             newBookmarkLabel = ""
-            remoteBookmarks = (try? await client.listBookmarks(bookID: local.edition.id)) ?? remoteBookmarks
+            remoteBookmarks = (try? await loadBookmarks(for: local)) ?? remoteBookmarks
             bookmarkNotice = "已保存书签到服务器并同步至本机阅读器。"
         } catch {
             bookmarkNotice = OPDSClient.failureMessage(for: error)
         }
     }
 
-    private func removeRemoteBookmark(id: String, bookID: String) async {
+    private func removeRemoteBookmark(id: String, local: Reading) async {
         isUpdatingBookmark = true
         defer { isUpdatingBookmark = false }
         do {
-            try await client.deleteBookmark(bookID: bookID, bookmarkID: id)
+            try checkBookmarkTarget(local)
+            try await client.deleteBookmark(bookID: local.edition.id, bookmarkID: id)
             remoteBookmarks.removeAll { $0.id == id }
             bookmarkNotice = "已删除书签。"
         } catch {
@@ -388,7 +410,7 @@ private struct ShioriProgressView: View {
                     return resolved.url.standardizedFileURL.path
                 }()
                 let remote = try await client.readingProgress(local)
-                let bms = (try? await client.listBookmarks(bookID: local.edition.id)) ?? []
+                let bms = (try? await loadBookmarks(for: local)) ?? []
                 try Task.checkCancellation()
                 guard try localProgress() == local else { throw Reading.Failure.changed }
                 localBookKey = resolvedKey

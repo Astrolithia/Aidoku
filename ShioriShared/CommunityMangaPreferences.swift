@@ -74,11 +74,22 @@ struct CommunityMangaOverrides: DynamicProperty {
     @AppStorage var firstPageAlone: Bool?
     @AppStorage var enhancement: CommunityImageEnhancement?
 
-    init(sourceID: String, mangaKey: String) {
+    private static func storagePrefix(sourceID: String, mangaKey: String) -> String {
         // Applied to this title across chapters and across online/offline entry points.
         let identity = [sourceID, mangaKey].map { Data($0.utf8).base64EncodedString() }
             .joined(separator: ".")
-        let prefix = "reader.community.manga.\(identity)"
+        return "reader.community.manga.\(identity)"
+    }
+
+    static func removeSettings(sourceID: String, mangaKey: String, in defaults: UserDefaults = .standard) {
+        let prefix = storagePrefix(sourceID: sourceID, mangaKey: mangaKey)
+        for field in ["mode", "layout", "firstPageAlone", "enhancement"] {
+            defaults.removeObject(forKey: "\(prefix).\(field)")
+        }
+    }
+
+    init(sourceID: String, mangaKey: String) {
+        let prefix = Self.storagePrefix(sourceID: sourceID, mangaKey: mangaKey)
         _mode = AppStorage("\(prefix).mode")
         _layout = AppStorage("\(prefix).layout")
         _firstPageAlone = AppStorage("\(prefix).firstPageAlone")

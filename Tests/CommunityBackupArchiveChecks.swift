@@ -204,6 +204,16 @@ struct CommunityBackupArchiveChecks {
         let suite = "backup-type-change-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        for chapter in ["local-pages", "local-\(UUID().uuidString)"] {
+            let local = CommunityChapterProgress(sourceID: "aidoku.mac.local", mangaKey: "/test/volume.cbz", chapterKey: chapter)
+            defaults.set([1], forKey: local.pageKey + ".singlePages")
+            defaults.set(["1": 90], forKey: local.pageKey + ".rotations")
+            local.recordDisplayedPage(1, pageCount: 3, isImageChapter: true, in: defaults)
+            local.removeLocalReaderSettings(in: defaults)
+            precondition(defaults.object(forKey: local.pageKey + ".singlePages") == nil)
+            precondition(defaults.object(forKey: local.pageKey + ".rotations") == nil)
+            precondition(!local.hasSavedProgress(in: defaults))
+        }
         let work = Backup.Work(sourceID: "zh.test", mangaKey: "changing")
         let book = Backup.Book(id: work, title: "样例", sourceName: "测试", viewer: 1)
         let state = CommunityChapterProgress(sourceID: work.sourceID, mangaKey: work.mangaKey, chapterKey: "a")

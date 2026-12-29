@@ -79,7 +79,15 @@ struct CommunityImmersiveReader: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var downloads: CommunityDownloads
+    @EnvironmentObject private var localShelf: LocalComicShelf
     @State private var route: ChapterRoute
+
+    private var managedCopyRemoved: Bool {
+        guard case .local(let playback) = route.origin, playback.document.managed,
+              let id = playback.shelfID else { return false }
+        return !localShelf.contains(id)
+    }
+
     @State private var showsTools = true
     @State private var showsOCRInspector = false
 
@@ -136,6 +144,9 @@ struct CommunityImmersiveReader: View {
             }
         }
         .modifier(DAVReaderTrigger(policy: session.policy))
+        .onChange(of: managedCopyRemoved, initial: true) { _, removed in
+            if removed { onClose() }
+        }
         .onChange(of: currentCopyID, initial: true) { _, id in downloads.trackReader(session.id, folderID: id) }
         .onDisappear { downloads.trackReader(session.id, folderID: nil) }
     }

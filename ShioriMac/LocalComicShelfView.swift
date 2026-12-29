@@ -16,6 +16,7 @@ struct LocalComicShelfView: View {
     @State private var opening: LocalComicShelf.Entry?
     @State private var groupID: LocalComicShelfIndex.Group.ID?
     @State private var assigning: LocalComicShelf.Entry?
+    @State private var pendingRemoval: LocalComicShelf.Entry?
     @State private var dissolving: LocalComicShelfIndex.Group?
     @State private var showsImporter = false
     @State private var importing: Task<Void, Never>?
@@ -36,6 +37,7 @@ struct LocalComicShelfView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear { shelf.reload() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in shelf.reload() }
+            .localShelfRemoval($pendingRemoval, errorMessage: $errorMessage)
             .sheet(item: $assigning) { LocalComicGroupingSheet(anchor: $0) }
             .confirmationDialog("解散多卷作品？", isPresented: Binding(get: { dissolving != nil }, set: { if !$0 { dissolving = nil } }), presenting: dissolving) { group in
                 Button("解散归组", role: .destructive) { update { try shelf.dissolveGroup(group.id) } }
@@ -150,10 +152,9 @@ struct LocalComicShelfView: View {
         }
         Divider()
         Button(entry.managedArchive == true ? "移除下载" : "移出书库", systemImage: "bookmark.slash", role: .destructive) {
-            do { try shelf.remove(entry.id) }
-            catch { errorMessage = "未能移出书库：\(error.localizedDescription)" }
+            pendingRemoval = entry
         }
-        .help(entry.managedArchive == true ? "从书库移除并删除 App 内的下载副本" : "只会移除书库条目，不会删除本地文件")
+        .help(entry.managedArchive == true ? "删除 App 内的副本、阅读进度和本地书签" : "只会移除书库条目，不会删除本地文件")
     }
 
     private func groupTile(_ group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) -> some View {

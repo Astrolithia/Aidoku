@@ -268,8 +268,8 @@ nonisolated enum LocalComicReadingPosition {
         defaults.object(forKey: shelfKey(id) + ".textOffset") as? Int
     }
 
-    static func adoptTextOffset(_ offset: Int, for id: UUID, replacing expected: Int?, defaults: UserDefaults = .standard) -> Bool {
-        guard offset > (expected ?? -1), shelfTextOffset(id, defaults: defaults) == expected else { return false }
+    static func adoptTextOffset(_ offset: Int, for id: UUID, replacing expected: Int?, allowBackward: Bool = false, defaults: UserDefaults = .standard) -> Bool {
+        guard offset >= 0, allowBackward || offset > (expected ?? -1), shelfTextOffset(id, defaults: defaults) == expected else { return false }
         defaults.removeObject(forKey: shelfKey(id) + ".edition")
         defaults.set(offset, forKey: shelfKey(id) + ".textOffset")
         return true
@@ -319,8 +319,8 @@ nonisolated enum LocalComicReadingPosition {
     }
 
     /// Adopting a remote bookmark is not evidence that a page was displayed here.
-    static func adopt(_ page: Int, for id: UUID, replacing expected: Int?, defaults: UserDefaults = .standard) -> Bool {
-        guard page > (expected ?? -1), shelfPage(id, defaults: defaults) == expected else { return false }
+    static func adopt(_ page: Int, for id: UUID, replacing expected: Int?, allowBackward: Bool = false, defaults: UserDefaults = .standard) -> Bool {
+        guard page >= 0, allowBackward || page > (expected ?? -1), shelfPage(id, defaults: defaults) == expected else { return false }
         defaults.removeObject(forKey: shelfKey(id) + ".edition")
         defaults.set(page, forKey: shelfKey(id))
         return true
@@ -355,7 +355,12 @@ nonisolated enum LocalComicReadingPosition {
         }
     }
 
-    static func forgetShelfPosition(_ id: UUID, defaults: UserDefaults = .standard) {
+    static func forgetShelfPosition(_ id: UUID, managedArchive: URL? = nil, defaults: UserDefaults = .standard) {
+        // Only app-owned paths disappear with their entry. External files can still be reopened.
+        if let managedArchive {
+            defaults.removeObject(forKey: pathKey(managedArchive))
+            defaults.removeObject(forKey: textKey(managedArchive, shelfID: nil))
+        }
         defaults.removeObject(forKey: shelfKey(id))
         defaults.removeObject(forKey: lastReadKey(id))
         defaults.removeObject(forKey: shelfKey(id) + ".edition")

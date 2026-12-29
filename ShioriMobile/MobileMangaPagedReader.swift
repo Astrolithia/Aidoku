@@ -49,9 +49,10 @@ enum MobileReaderPageSource {
         }
     }
 
-    func recordDisplayedPage(_ pageIndex: Int, mangaKey: String, chapter: AidokuMacRunner.Chapter, policy: CommunityReadingPolicy) {
+    func recordDisplayedPage(_ pageIndex: Int, mangaKey: String, chapter: AidokuMacRunner.Chapter, policy: CommunityReadingPolicy, localShelf: LocalComicShelf) {
         switch self {
         case .local(let document, let shelfID, let groupID):
+            guard !document.managed || shelfID.map(localShelf.contains) == true else { return }
             LocalComicReadingPosition.record(pageIndex, url: document.url, shelfID: shelfID, groupID: groupID,
                                              edition: document.shioriEdition)
         case .online, .downloaded:
@@ -66,6 +67,7 @@ enum MobileReaderPageSource {
 
 struct MobileMangaPagedReader: View {
     let policy: CommunityReadingPolicy
+    @EnvironmentObject private var localShelf: LocalComicShelf
     let pageSource: MobileReaderPageSource
     let manga: AidokuMacRunner.Manga
     let chapter: AidokuMacRunner.Chapter
@@ -461,7 +463,7 @@ struct MobileMangaPagedReader: View {
 
     private func recordProgress(for spread: ClosedRange<Int>) {
         guard pageCount > 0 else { return }
-        policy.record { pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapter: chapter, policy: policy) }
+        policy.record { pageSource.recordDisplayedPage(spread.upperBound, mangaKey: manga.key, chapter: chapter, policy: policy, localShelf: localShelf) }
     }
 
     private struct Presentation {

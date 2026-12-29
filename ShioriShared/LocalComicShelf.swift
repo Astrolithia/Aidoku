@@ -189,15 +189,32 @@ final class LocalComicShelf: ObservableObject {
     }
 
     func remove(_ id: Entry.ID) throws {
-        let removed: Entry? = try updateIndex { next in
+        let removed: (id: Entry.ID, archive: URL?)? = try updateIndex { next in
             guard let entry = next.entries.first(where: { $0.id == id }) else { return nil }
+            let archive = entry.managedArchive == true ? try Self.managedURL(for: entry) : nil
             next.remove(id)
-            return entry
+            return (entry.id, archive)
         }
-        guard let removed else { return }
-        LocalComicReadingPosition.forgetShelfPosition(id)
+        guard let (id, archive) = removed else { return }
+        LocalComicReadingPosition.forgetShelfPosition(id, managedArchive: archive)
         coverRevisions.removeValue(forKey: id)
-        if removed.managedArchive == true, let file = try? Self.managedURL(for: removed) { try? FileManager.default.removeItem(at: file) }
+        if let archive {
+            let key = archive.standardizedFileURL.path
+            let source = LocalComicDocument.sourceID
+            ShioriBookmarkStore.shared.removeLocalBookmarks(for: archive)
+            CommunityMangaOverrides.removeSettings(sourceID: source, mangaKey: key)
+            for chapter in ["local-pages", "local-\(id.uuidString)"] {
+                CommunityChapterProgress(sourceID: source, mangaKey: key, chapterKey: chapter).removeLocalReaderSettings()
+            }
+            do { try FileManager.default.removeItem(at: archive) }
+            catch CocoaError.fileNoSuchFile { /* The download was already missing. */ }
+            catch { throw RemovalError.archive }
+        }
+    }
+
+    enum RemovalError: LocalizedError {
+        case archive
+        var errorDescription: String? { "已移出书库，但未能删除磁盘上的副本。" }
     }
 
 #if os(iOS)

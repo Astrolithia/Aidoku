@@ -161,6 +161,26 @@ enum OPDSM5Checks {
         precondition(roSummary.isReadOnlyToken && !roSummary.isWriteToken)
 
         let localBookPath = "/synthetic/shelf/nov1.epub"
+        let jumpTarget = try ShioriReadingProgress(entry: boundNovelEntry, edition: novelEdition, isPrivate: false, defaults: defaults)
+        let invalid = try ShioriRemoteBookmarks.decodeList(Data(#"{"items":[{"id":"old","book_id":"nov_1","asset_version":1,"format":"epub","page":0,"text_offset":77,"created_at":100},{"id":"overflow","book_id":"nov_1","asset_version":2,"format":"epub","page":0,"text_offset":120001,"created_at":100},{"id":"wrong","book_id":"nov_1","asset_version":2,"format":"cbz","page":1,"created_at":100}]}"#.utf8), expectedBookID: "nov_1")
+        precondition(bmStore.importRemoteBookmarks(invalid, bookKey: localBookPath, edition: novelEdition) == 0)
+        for bookmark in invalid {
+            do {
+                try jumpTarget.jump(to: bookmark, defaults: defaults)
+                preconditionFailure("A stale or out-of-bounds bookmark must not be applied")
+            } catch ShioriRemoteBookmarks.Failure.invalidResponse {}
+        }
+        precondition(LocalComicReadingPosition.shelfTextOffset(boundNovelEntry.id, defaults: defaults) == 42_000)
+        try jumpTarget.jump(to: decodedRemote[0], defaults: defaults)
+        precondition(LocalComicReadingPosition.shelfTextOffset(boundNovelEntry.id, defaults: defaults) == 18_500)
+        precondition(LocalComicReadingPosition.displayedEdition(boundNovelEntry.id, defaults: defaults) == nil)
+        LocalComicReadingPosition.forgetShelfPosition(boundNovelEntry.id, defaults: defaults)
+        do {
+            try jumpTarget.jump(to: decodedRemote[0], defaults: defaults)
+            preconditionFailure("A stale jump must not recreate a removed shelf position")
+        } catch ShioriReadingProgress.Failure.changed {}
+        precondition(LocalComicReadingPosition.shelfTextOffset(boundNovelEntry.id, defaults: defaults) == nil)
+
         let importedCount = bmStore.importRemoteBookmarks(decodedRemote, bookKey: localBookPath, chapterKey: "local-pages", edition: novelEdition, isPrivate: false)
         precondition(importedCount == 1)
         // Re-importing the exact same remote bookmark is idempotent (0 duplicates) and visible across iOS/macOS chapter keys.
@@ -189,6 +209,42 @@ enum OPDSM5Checks {
         )
         precondition(bmStore.unsyncedPayloads(bookKey: localBookPath, edition: novelEdition, existingRemote: afterSyncRemote).isEmpty)
 
-        print("Shiori M5 novel EPUB separation, categories, missing-volume analysis, character-offset progress and bookmarks passed")
+        // Removing a managed copy clears both reader formats and synced mirrors, not other works.
+        let archive = URL(fileURLWithPath: "/synthetic/shelf/subfolder/../nov1.epub")
+        let localSource = ShioriBookmarkStore.localSourceID
+        let otherPath = localBookPath + ".copy"
+        _ = bmStore.add(sourceID: localSource, bookKey: localBookPath, chapterKey: "local-ios-uuid", format: .cbz, page: 7)
+        _ = bmStore.add(sourceID: localSource, bookKey: otherPath, chapterKey: "local-pages", format: .cbz, page: 7)
+        _ = bmStore.add(sourceID: "community", bookKey: localBookPath, chapterKey: "1", format: .cbz, page: 7)
+        let remaining = bmStore.items.filter { $0.sourceID != localSource || $0.bookKey != localBookPath }
+        precondition(bmStore.items.count == remaining.count + 3)
+        bmStore.removeLocalBookmarks(for: archive)
+        precondition(bmStore.items == remaining)
+        bmStore.removeLocalBookmarks(for: archive)
+        precondition(ShioriBookmarkStore(defaults: defaults).items == remaining)
+
+        let external = URL(fileURLWithPath: otherPath)
+        let externalID = UUID()
+        LocalComicReadingPosition.record(3, url: external, shelfID: externalID, defaults: defaults)
+        LocalComicReadingPosition.recordText(123, url: external, shelfID: externalID, groupID: nil, defaults: defaults)
+        LocalComicReadingPosition.forgetShelfPosition(externalID, defaults: defaults)
+        precondition(LocalComicReadingPosition.shelfPage(externalID, defaults: defaults) == nil)
+        precondition(LocalComicReadingPosition.shelfTextOffset(externalID, defaults: defaults) == nil)
+        precondition(LocalComicReadingPosition.resume(url: external, shelfID: nil, pageCount: 5, defaults: defaults) == 3)
+        precondition(LocalComicReadingPosition.textOffset(url: external, shelfID: nil, defaults: defaults) == 123)
+        precondition(bmStore.bookmarks(sourceID: localSource, bookKey: otherPath).count == 1)
+
+        let removedID = UUID()
+        LocalComicReadingPosition.record(4, url: archive, shelfID: removedID, defaults: defaults)
+        LocalComicReadingPosition.recordText(321, url: archive, shelfID: removedID, groupID: nil, defaults: defaults)
+        precondition(LocalComicReadingPosition.resume(url: archive, shelfID: nil, pageCount: 9, defaults: defaults) == 4)
+        precondition(LocalComicReadingPosition.textOffset(url: archive, shelfID: nil, defaults: defaults) == 321)
+        LocalComicReadingPosition.forgetShelfPosition(removedID, managedArchive: archive, defaults: defaults)
+        precondition(LocalComicReadingPosition.shelfPage(removedID, defaults: defaults) == nil)
+        precondition(LocalComicReadingPosition.shelfTextOffset(removedID, defaults: defaults) == nil)
+        precondition(LocalComicReadingPosition.resume(url: archive, shelfID: nil, pageCount: 9, defaults: defaults) == 0)
+        precondition(LocalComicReadingPosition.textOffset(url: archive, shelfID: nil, defaults: defaults) == 0)
+
+        print("Shiori M5 novel EPUB separation, categories, missing-volume analysis, character-offset progress, bookmarks and managed removal passed")
     }
 }

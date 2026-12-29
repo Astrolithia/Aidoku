@@ -221,6 +221,12 @@ nonisolated struct CommunityChapterProgress {
     }
 
     @MainActor
+    func removeLocalReaderSettings(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: singlePagesKey)
+        defaults.removeObject(forKey: rotationsKey)
+        markUnread(in: defaults)
+    }
+
     func markUnread(in defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: pageKey)
         defaults.removeObject(forKey: completedKey)

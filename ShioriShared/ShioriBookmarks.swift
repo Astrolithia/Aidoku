@@ -93,6 +93,16 @@ nonisolated enum ShioriRemoteBookmarks {
 
         var resolvedTextOffset: Int { text_offset ?? 0 }
 
+        func isValid(for edition: ShioriBookEdition) -> Bool {
+            guard book_id == edition.id, asset_version == edition.version else { return false }
+            switch format {
+            case .cbz:
+                return edition.format == .cbz && page >= 0 && page < edition.pages
+            case .epub:
+                return edition.format == .epub && page == 0 && resolvedTextOffset >= 0 && resolvedTextOffset <= edition.characters
+            }
+        }
+
         var displayLocator: String {
             switch format {
             case .cbz: "第 \(page + 1) 页"
@@ -149,6 +159,17 @@ nonisolated enum ShioriRemoteBookmarks {
             throw Failure.invalidResponse
         }
         return item
+    }
+}
+
+extension ShioriReadingProgress {
+    /// A deliberate bookmark jump can move backwards, but must not count as reading the page.
+    nonisolated func jump(to bookmark: ShioriRemoteBookmarks.RemoteItem, defaults: UserDefaults = .standard) throws {
+        guard bookmark.isValid(for: edition) else { throw ShioriRemoteBookmarks.Failure.invalidResponse }
+        let changed = isNovel
+            ? LocalComicReadingPosition.adoptTextOffset(bookmark.resolvedTextOffset, for: shelfID, replacing: textOffset, allowBackward: true, defaults: defaults)
+            : LocalComicReadingPosition.adopt(bookmark.page, for: shelfID, replacing: page, allowBackward: true, defaults: defaults)
+        guard changed else { throw Failure.changed }
     }
 }
 
@@ -248,6 +269,13 @@ final class ShioriBookmarkStore: ObservableObject {
         persist()
     }
 
+    func removeLocalBookmarks(for archive: URL) {
+        let key = archive.standardizedFileURL.path
+        guard items.contains(where: { $0.sourceID == Self.localSourceID && $0.bookKey == key }) else { return }
+        items.removeAll { $0.sourceID == Self.localSourceID && $0.bookKey == key }
+        persist()
+    }
+
     func updateLabel(id: UUID, label: String) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].label = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
@@ -273,7 +301,7 @@ final class ShioriBookmarkStore: ObservableObject {
         guard !isPrivate, !bookKey.isEmpty else { return 0 }
         let expectedFormat: OPDSAcquisition.Format = edition.format == .epub ? .epub : .cbz
         var imported = 0
-        for remote in remoteItems where remote.asset_version == edition.version && remote.format == expectedFormat {
+        for remote in remoteItems where remote.isValid(for: edition) {
             let existing: ShioriBookmarkItem? = switch expectedFormat {
             case .cbz:
                 hasPageBookmark(sourceID: Self.localSourceID, bookKey: bookKey, chapterKey: chapterKey, page: remote.page)
@@ -319,12 +347,12 @@ final class ShioriBookmarkStore: ObservableObject {
         let candidates = bookmarks(sourceID: Self.localSourceID, bookKey: bookKey)
             .filter { $0.format == expectedFormat && ($0.editionVersion == nil || $0.editionVersion == edition.version) }
 
+        let compatible = existingRemote.filter { $0.isValid(for: edition) }
         return candidates.compactMap { local in
-            if let rid = local.remoteID, existingRemote.contains(where: { $0.id == rid }) {
+            if let rid = local.remoteID, compatible.contains(where: { $0.id == rid }) {
                 return nil
             }
-            let matchesExisting = existingRemote.contains { remote in
-                guard remote.asset_version == edition.version, remote.format == expectedFormat else { return false }
+            let matchesExisting = compatible.contains { remote in
                 switch expectedFormat {
                 case .cbz:
                     return remote.page == local.page

@@ -67,7 +67,13 @@ struct MobileImmersiveReader: View {
 
     @State private var policy = CommunityReadingPolicy()
     @State private var sessionID = UUID()
+    @EnvironmentObject private var localShelf: LocalComicShelf
     @State private var activeOrigin: MobileReaderOrigin
+
+    private var managedCopyRemoved: Bool {
+        guard case .local(let document, let id?, _) = activeOrigin, document.managed else { return false }
+        return !localShelf.contains(id)
+    }
     @State private var activeChapter: AidokuMacRunner.Chapter
     @State private var preloader: CommunityReaderPreloader
     @State private var pageSource: MobileReaderPageSource?
@@ -371,6 +377,9 @@ struct MobileImmersiveReader: View {
             UIApplication.shared.isIdleTimerDisabled = false
             downloads.trackReader(sessionID, folderID: nil)
             preloader.close()
+        }
+        .onChange(of: managedCopyRemoved, initial: true) { _, removed in
+            if removed { dismiss() }
         }
         .onChange(of: mobileCacheLimit) { _, limit in
             preloader.setByteLimit(limit.bytes)
@@ -1518,6 +1527,7 @@ struct MobileImmersiveReader: View {
     private var localOffsetWriter: ((Int) -> Void)? {
         guard case .local(let document, let shelfID, let groupID) = activeOrigin else { return nil }
         return { offset in
+            guard !managedCopyRemoved else { return }
             LocalComicReadingPosition.recordText(
                 offset,
                 url: document.url,

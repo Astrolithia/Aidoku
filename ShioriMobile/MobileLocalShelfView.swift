@@ -20,6 +20,7 @@ struct MobileLocalShelfView: View {
     @State private var showsGroupingSheet = false
     @State private var isImporting = false
     @State private var feedback: String?
+    @State private var pendingRemoval: LocalComicShelf.Entry?
     @State private var openingLaunch: LocalReaderLaunch?
 
     private let gridColumns = [
@@ -139,6 +140,7 @@ struct MobileLocalShelfView: View {
                 chapters: [AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title)]
             )
         }
+        .localShelfRemoval($pendingRemoval, errorMessage: $feedback)
         .alert("本地书架提示", isPresented: Binding(
             get: { feedback != nil },
             set: { if !$0 { feedback = nil } }
@@ -170,7 +172,7 @@ struct MobileLocalShelfView: View {
             .buttonStyle(.plain)
             .contextMenu {
                 Button("移除", systemImage: "trash", role: .destructive) {
-                    try? localShelf.remove(entry.id)
+                    pendingRemoval = entry
                 }
             }
 
@@ -288,6 +290,7 @@ private struct MobileLocalGroupDetailView: View {
     @EnvironmentObject private var localShelf: LocalComicShelf
     @Environment(\.dismiss) private var dismiss
 
+    @State private var pendingRemoval: LocalComicShelf.Entry?
     @State private var openingLaunch: VolumeLaunch?
     @State private var errorMessage: String?
 
@@ -342,7 +345,7 @@ private struct MobileLocalGroupDetailView: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("移除", role: .destructive) {
-                            try? localShelf.remove(volume.id)
+                            pendingRemoval = volume
                         }
                         Button("移出分组") {
                             try? localShelf.separateVolume(volume.id)
@@ -376,7 +379,8 @@ private struct MobileLocalGroupDetailView: View {
                 chapters: [AidokuMacRunner.Chapter(key: "local-\(launch.entry.id.uuidString)", title: launch.entry.title)]
             )
         }
-        .alert("打开失败", isPresented: Binding(
+        .localShelfRemoval($pendingRemoval, errorMessage: $errorMessage)
+        .alert("本地书架提示", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
