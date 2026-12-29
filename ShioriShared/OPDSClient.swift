@@ -105,6 +105,84 @@ final class OPDSClient {
         }
     }
 
+    func createIngestJob(_ payload: ShioriIngest.Request, idempotencyKey: String) async throws -> ShioriIngest.Job {
+        guard let library else { throw Failure.address }
+        try payload.validate()
+        let key = idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, key.utf8.count <= 200 else {
+            throw ShioriIngest.Failure.invalidRequest("幂等键无效。")
+        }
+        var req = try request(ShioriIngest.importsURL(in: library), accepts: "application/json")
+        req.httpMethod = "POST"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 256 * 1024)
+        switch http.statusCode {
+        case 200, 202:
+            return try ShioriIngest.decodeJob(data)
+        case 400:
+            throw ShioriIngest.Failure.invalidRequest("服务端拒绝了入库请求，请检查元数据、封面或目标相对路径。")
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriIngest.Failure.permission
+        case 409:
+            throw ShioriIngest.failureForConflict(data)
+        case 501, 502, 503:
+            throw ShioriIngest.Failure.storageUnavailable
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
+    func ingestJob(id: String) async throws -> ShioriIngest.Job {
+        guard let library else { throw Failure.address }
+        let url = try ShioriIngest.importURL(id: id, in: library)
+        var req = try request(url, accepts: "application/json")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 256 * 1024)
+        switch http.statusCode {
+        case 200:
+            return try ShioriIngest.decodeJob(data)
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriIngest.Failure.permission
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
+    func completeIngestJob(id: String) async throws -> (job: ShioriIngest.Job, awaitingObject: Bool) {
+        guard let library else { throw Failure.address }
+        let url = try ShioriIngest.completeImportURL(id: id, in: library)
+        var req = try request(url, accepts: "application/json")
+        req.httpMethod = "POST"
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 256 * 1024)
+        switch http.statusCode {
+        case 200:
+            return (try ShioriIngest.decodeJob(data), false)
+        case 202:
+            return (try ShioriIngest.decodeJob(data), true)
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriIngest.Failure.permission
+        case 409:
+            throw ShioriIngest.failureForConflict(data)
+        case 501, 502, 503:
+            throw ShioriIngest.Failure.storageUnavailable
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
     private func readLibraryJSON(_ url: URL) async throws -> Data {
         let request = try request(url, accepts: "application/json")
         return try await Self.read(request, session: session, delegate: delegate, limit: OPDSCatalogue.maxFeedBytes).0
@@ -170,6 +248,24 @@ final class OPDSClient {
 
     @concurrent private static func decodeCover(_ data: Data) async -> CGImage? {
         CommunityCoverImages.thumbnail(from: data)
+    }
+
+    @concurrent private static func readRaw(
+        _ request: URLRequest, session: URLSession, delegate: OPDSRequestDelegate, limit: Int
+    ) async throws -> (Data, HTTPURLResponse) {
+        let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse, let url = http.url, OPDSOrigin(url) == delegate.origin else {
+            throw Failure.address
+        }
+        guard response.expectedContentLength <= Int64(limit) else { throw OPDSCatalogue.Failure.tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw OPDSCatalogue.Failure.tooLarge }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        return (data, http)
     }
 
     @concurrent private static func read(
@@ -254,6 +350,7 @@ final class OPDSClient {
         // Foundation transport errors may embed a signed download URL.
         if let error = error as? Failure { return error.localizedDescription }
         if let error = error as? ShioriReadingProgress.Failure { return error.localizedDescription }
+        if let error = error as? ShioriIngest.Failure { return error.localizedDescription }
         if let error = error as? ShioriServerLibrary.InvalidPage { return error.localizedDescription }
         if let error = error as? OPDSCatalogue.Failure { return error.localizedDescription }
         if let error = error as? OPDSDownloadRoute.Failure { return error.localizedDescription }

@@ -77,6 +77,16 @@ nonisolated struct ShioriServerLibrary: Sendable {
         }
     }
 
+    func seriesID(from directoryURL: URL) -> String? {
+        guard OPDSOrigin(directoryURL) == origin else { return nil }
+        let prefix = root.path(percentEncoded: true) + "/"
+        let suffix = "/books"
+        let path = directoryURL.path(percentEncoded: true)
+        guard path.hasPrefix(prefix), path.hasSuffix(suffix) else { return nil }
+        let id = String(path.dropFirst(prefix.count).dropLast(suffix.count))
+        return validID(id) ? id : nil
+    }
+
     private func artwork(coverPath: String?, expectedBookID: String? = nil, legacyID: String?) throws -> OPDSArtwork {
         var art = OPDSArtwork()
         if let coverPath, !coverPath.isEmpty {

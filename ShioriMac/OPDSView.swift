@@ -14,6 +14,7 @@ struct OPDSView: View {
     @State private var grouping: OPDSDirectoryIdentity?
     @State private var dissolving: LocalComicShelfIndex.Group?
     @State private var removingServer: OPDSSavedServer?
+    @State private var showsIngestSheet = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -75,6 +76,13 @@ struct OPDSView: View {
                         }
                     }
                 }
+                if session.client?.library != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("入库 CBZ…", systemImage: "square.and.arrow.up") { showsIngestSheet = true }
+                            .disabled(session.isWorking)
+                            .help("检查本地 CBZ 并通过 Shiori Server 核验发布")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("断开连接") { session.disconnect(using: servers) }
                 }
@@ -99,6 +107,11 @@ struct OPDSView: View {
             Button("取消", role: .cancel) { }
         } message: { server in
             Text("「\(server.name)」和保存的凭据会被移除，已下载漫画和阅读进度不变。")
+        }
+        .sheet(isPresented: $showsIngestSheet) {
+            if let client = session.client, let library = client.library, let store = ShioriIngestStore(library: library) {
+                ShioriIngestSheet(session: session, client: client, store: store)
+            }
         }
     }
 
