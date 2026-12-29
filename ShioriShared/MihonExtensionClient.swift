@@ -2,7 +2,14 @@ import Foundation
 
 nonisolated enum MihonRuntimeConfig {
     static let sourcePrefix = "mihon."
-    static let keiyoushiRepoURL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json"
+    static let keiyoushiRepoURL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb"
+    static let keiyoushiAliasURLs: Set<String> = [
+        "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb",
+        "https://github.com/keiyoushi/extensions/raw/repo/index.pb",
+        "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json",
+        "https://github.com/keiyoushi/extensions/raw/repo/index.min.json",
+        "https://raw.githubusercontent.com/keiyoushi/extensions/repo/repo.json"
+    ]
     static let officialReleaseTag = "v2.4.2373"
     static let officialJarURL = URL(
         string: "https://github.com/Suwayomi/Suwayomi-Server/releases/download/v2.4.2373/Suwayomi-Server-v2.4.2373.jar"
@@ -335,18 +342,44 @@ nonisolated struct MihonExtensionClient: Sendable {
         }
     }
 
+    static func isKeiyoushiRepository(_ urlString: String) -> Bool {
+        let lower = urlString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return MihonRuntimeConfig.keiyoushiAliasURLs.contains(lower)
+            || lower.contains("keiyoushi/extensions/repo/index.")
+            || lower.contains("keiyoushi/extensions/raw/repo/index.")
+    }
+
     static func validateRepositoryURL(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf8.count <= 1024,
-              let comps = URLComponents(string: trimmed),
+              var comps = URLComponents(string: trimmed),
               comps.scheme?.lowercased() == "https",
-              let host = comps.host, !host.isEmpty,
+              let host = comps.host?.lowercased(), !host.isEmpty,
               comps.user == nil, comps.password == nil,
-              comps.fragment == nil,
-              let normalized = comps.url?.absoluteString else {
+              comps.fragment == nil else {
             throw Failure.invalidRepositoryURL
         }
-        return normalized
+        // Normalize Tachimanga-style github.com/<owner>/<repo>/raw/<branch>/<path> links and retired Keiyoushi JSON links.
+        if host == "github.com" {
+            let parts = comps.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            if parts.count >= 5, parts[2] == "raw" {
+                let owner = parts[0]
+                let repo = parts[1]
+                let rest = parts.dropFirst(3).joined(separator: "/")
+                comps.host = "raw.githubusercontent.com"
+                comps.path = "/\(owner)/\(repo)/\(rest)"
+            }
+        }
+        if let candidate = comps.url?.absoluteString {
+            let lower = candidate.lowercased()
+            if lower == "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json"
+                || lower == "https://raw.githubusercontent.com/keiyoushi/extensions/repo/repo.json"
+                || lower == "https://raw.githubusercontent.com/keiyoushi/extensions/repo" {
+                return MihonRuntimeConfig.keiyoushiRepoURL
+            }
+            return candidate
+        }
+        throw Failure.invalidRepositoryURL
     }
 
     static func isValidRawSourceID(_ raw: String) -> Bool {

@@ -189,6 +189,7 @@ struct MihonExtensionsView: View {
     @State private var busyPkgNames: Set<String> = []
     @State private var isUpdatingAll = false
     @State private var isImportingAPK = false
+    @State private var showsBackupImportSheet = false
     @State private var errorMessage: String?
     @State private var noticeMessage: String?
     @State private var preferencesTarget: MihonSourcePreferencesSheet?
@@ -211,8 +212,7 @@ struct MihonExtensionsView: View {
     }
 
     private var hasKeiyoushiRepo: Bool {
-        let preset = MihonRuntimeConfig.keiyoushiRepoURL.lowercased()
-        return repositories.contains { $0.indexUrl.lowercased() == preset }
+        repositories.contains { MihonExtensionClient.isKeiyoushiRepository($0.indexUrl) }
     }
 
     private var filteredExtensions: [MihonExtensionClient.ExtensionItem] {
@@ -276,6 +276,12 @@ struct MihonExtensionsView: View {
         }
         .sheet(item: $preferencesTarget) { sheet in
             sheet
+        }
+        .sheet(isPresented: $showsBackupImportSheet) {
+            MihonBackupRestoreSheet { syncedRepos in
+                repositories = syncedRepos
+                Task { await refreshRuntimeData(syncToBrowse: false) }
+            }
         }
         .task {
             await initializeAndLoad()
@@ -1068,7 +1074,7 @@ struct MihonExtensionsView: View {
                 // 3. Extension Repositories Management Card
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("Mihon 扩展仓库（index.min.json / repo.json）", systemImage: "shippingbox")
+                        Label("扩展仓库（Tachimanga / Mihon index.pb & index.min.json）", systemImage: "shippingbox")
                             .font(.callout.weight(.semibold))
                         Spacer()
                         if !hasKeiyoushiRepo && aboutServer != nil {
@@ -1086,7 +1092,7 @@ struct MihonExtensionsView: View {
                     }
 
                     HStack(spacing: 8) {
-                        TextField("https://example.org/index.min.json", text: $repoInput)
+                        TextField("https://.../index.pb 或 index.min.json", text: $repoInput)
                             .textFieldStyle(.plain)
                             .font(ShioriMacGlass.controlFont(weight: .regular))
                             .padding(.horizontal, 12)
@@ -1161,6 +1167,14 @@ struct MihonExtensionsView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(aboutServer == nil || isRefreshing)
+
+                    Button {
+                        showsBackupImportSheet = true
+                    } label: {
+                        Label("导入 Tachimanga / Mihon 备份…", systemImage: "arrow.down.doc")
+                            .shioriMacGlassPill(.regular)
+                    }
+                    .buttonStyle(.plain)
 
                     if !updatableExtensions.isEmpty {
                         Button {
@@ -1289,6 +1303,9 @@ struct MihonExtensionsView: View {
         )
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("导入备份", systemImage: "arrow.down.doc") {
+                    showsBackupImportSheet = true
+                }
                 if aboutServer != nil {
                     Button("导入 .apk", systemImage: "square.and.arrow.down") {
                         isImportingAPK = true
@@ -1621,7 +1638,7 @@ struct MihonExtensionsView: View {
                     .disabled(isAddingRepo)
                 }
 
-                TextField("https://example.org/index.min.json", text: $repoInput)
+                TextField("https://.../index.pb 或 index.min.json", text: $repoInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -1651,7 +1668,17 @@ struct MihonExtensionsView: View {
                     }
                 }
             } header: {
-                Text("Mihon 扩展仓库")
+                Text("Tachimanga / Mihon 扩展仓库")
+            }
+
+            Section {
+                Button {
+                    showsBackupImportSheet = true
+                } label: {
+                    Label("导入 Tachimanga (.tmb) / Mihon (.tachibk) 备份…", systemImage: "arrow.down.doc")
+                }
+            } header: {
+                Text("书库与历史迁移")
             }
         }
     }

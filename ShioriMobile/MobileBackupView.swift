@@ -52,6 +52,7 @@ struct MobileBackupView: View {
 
     @State private var showsImporter = false
     @State private var restoreStage: RestoreStage = .idle
+    @State private var detectedExternalFormat: String?
     @State private var isApplyingRestore = false
     @State private var upstreamAppliedSections: Set<CommunityBackupImport.Kind> = []
     @State private var reading = false
@@ -75,7 +76,7 @@ struct MobileBackupView: View {
                 Button {
                     showsImporter = true
                 } label: {
-                    Label("选择 .aib 备份预览并无损合并…", systemImage: "arrow.counterclockwise")
+                    Label("选择 .aib / Tachimanga (.tmb) / Mihon 备份无损合并…", systemImage: "arrow.counterclockwise")
                 }
                 .disabled(isExporting || isApplyingRestore)
 
@@ -128,7 +129,7 @@ struct MobileBackupView: View {
         }
         .mobileDocumentCopyImporter(
             isPresented: $showsImporter,
-            allowedContentTypes: [.mobileAidokuBackup, .mobileAidokuMacBackup],
+            allowedContentTypes: MihonBackupImporter.supportedContentTypes(including: [.mobileAidokuBackup, .mobileAidokuMacBackup]),
             allowsMultipleSelection: false
         ) { urls in
             guard let url = urls.first else { return }
@@ -156,7 +157,7 @@ struct MobileBackupView: View {
                     .foregroundStyle(.red)
             }
         case .unifiedPreview(let plan):
-            Section("无损合并预览（Shiori 统一备份）") {
+            Section("无损合并预览（\(detectedExternalFormat ?? "Shiori 统一备份")）") {
                 LabeledContent("备份时间", value: plan.createdAt.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("将新增作品", value: "\(plan.books.count)")
                 LabeledContent("将新增分类", value: "\(plan.categories.filter(\.canCreate).count)")
@@ -307,6 +308,7 @@ struct MobileBackupView: View {
         reading = true
         defer { reading = false }
         restoreStage = .reading
+        detectedExternalFormat = nil
         upstreamAppliedSections.removeAll()
         upstreamFeedback = nil
         let accessed = url.startAccessingSecurityScopedResource()
@@ -314,7 +316,11 @@ struct MobileBackupView: View {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         do {
-            if let unified = try await CommunityMacBackup.openIfSupported(url) {
+            if let mihonParsed = try await MihonBackupImporter.openIfSupported(url) {
+                detectedExternalFormat = mihonParsed.format.rawValue
+                let plan = try CommunityMacBackupRestore(mihonParsed.snapshot, library: library, history: history, covers: covers)
+                restoreStage = .unifiedPreview(plan)
+            } else if let unified = try await CommunityMacBackup.openIfSupported(url) {
                 let plan = try CommunityMacBackupRestore(unified, library: library, history: history, covers: covers)
                 restoreStage = .unifiedPreview(plan)
             } else {

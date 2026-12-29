@@ -128,6 +128,7 @@ private struct CommunityMacBackupRestoreView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var request: Request?
     @State private var stage: Stage = .empty
+    @State private var detectedExternalFormat: String?
     @State private var showsImporter = false
     @State private var isRestoring = false
 
@@ -153,8 +154,8 @@ private struct CommunityMacBackupRestoreView: View {
             case .upstream:
                 EmptyView()
             case .empty:
-                ContentUnavailableView("选择 .aib 备份", systemImage: "doc",
-                                       description: Text("先预览可补回的资料，再决定是否恢复。"))
+                ContentUnavailableView("选择备份文件", systemImage: "doc",
+                                       description: Text("支持 Shiori / Aidoku (.aib)、Tachimanga (.tmb) 与 Mihon (.tachibk / .proto.gz)。"))
             case .reading:
                 ProgressView("正在读取并验证备份…").frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let error):
@@ -199,7 +200,10 @@ private struct CommunityMacBackupRestoreView: View {
         .padding(16)
         .frame(minWidth: 510, minHeight: 475)
         .interactiveDismissDisabled(isRestoring)
-        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.aidokuBackup, .aidokuMacBackup]) { result in
+        .fileImporter(
+            isPresented: $showsImporter,
+            allowedContentTypes: MihonBackupImporter.supportedContentTypes(including: [.aidokuBackup, .aidokuMacBackup])
+        ) { result in
             switch result {
             case .success(let url): select(url)
             case .failure: stage = .failed("无法打开所选文件。")
@@ -212,6 +216,9 @@ private struct CommunityMacBackupRestoreView: View {
     private func summary(_ plan: CommunityMacBackupRestore) -> some View {
         Form {
             Section("恢复预览") {
+                if let detectedExternalFormat {
+                    LabeledContent("识别格式", value: detectedExternalFormat)
+                }
                 LabeledContent("备份时间", value: plan.createdAt.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("将新增作品", value: plan.books.count.formatted())
                 LabeledContent("将新增分类", value: plan.categories.filter(\.canCreate).count.formatted())
@@ -248,7 +255,14 @@ private struct CommunityMacBackupRestoreView: View {
     }
 
     private func inspect(_ url: URL) async {
+        detectedExternalFormat = nil
         do {
+            if let mihonBackup = try await MihonBackupImporter.openIfSupported(url) {
+                guard !Task.isCancelled else { return }
+                detectedExternalFormat = mihonBackup.format.rawValue
+                stage = .preview(try CommunityMacBackupRestore(mihonBackup.snapshot, library: library, history: history, covers: covers))
+                return
+            }
             let backup = try await CommunityMacBackup.openIfSupported(url)
             guard !Task.isCancelled else { return }
             if let backup {

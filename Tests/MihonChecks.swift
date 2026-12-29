@@ -1,5 +1,8 @@
 import AidokuMacRunner
 import Foundation
+import SQLite3
+import ZIPFoundation
+import zlib
 
 // Disposable storage & lightweight session stubs for standalone Mihon integration verification.
 nonisolated enum CommunityMacStorage {
@@ -69,6 +72,16 @@ struct MihonChecks {
         precondition(MihonSourceStore.isMihonSourceID("mihon.2499283573021220255"))
         precondition(!MihonSourceStore.isMihonSourceID("mihon.0"))
         precondition(!MihonSourceStore.isMihonSourceID("multi.copymanga"))
+
+        // Verify Tachimanga / Keiyoushi index.pb normalization & legacy JSON upgrade
+        precondition(MihonRuntimeConfig.keiyoushiRepoURL == "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb")
+        let normalizedTachimangaPB = try MihonExtensionClient.validateRepositoryURL("https://github.com/keiyoushi/extensions/raw/repo/index.pb")
+        let upgradedLegacyJSON = try MihonExtensionClient.validateRepositoryURL("https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json")
+        let normalizedThirdParty = try MihonExtensionClient.validateRepositoryURL("https://github.com/dddinmx/MangaDock-extensions/raw/main/index.min.json")
+        precondition(normalizedTachimangaPB == MihonRuntimeConfig.keiyoushiRepoURL)
+        precondition(upgradedLegacyJSON == MihonRuntimeConfig.keiyoushiRepoURL)
+        precondition(normalizedThirdParty == "https://raw.githubusercontent.com/dddinmx/MangaDock-extensions/main/index.min.json")
+        precondition(MihonExtensionClient.isKeiyoushiRepository("https://github.com/keiyoushi/extensions/raw/repo/index.pb"))
 
         let conf = MihonManagedRuntime.renderServerConf(port: 4589, username: "shiori", password: "secret\"quote")
         precondition(conf.contains("server.ip = \"127.0.0.1\""))
@@ -268,5 +281,154 @@ struct MihonChecks {
         precondition(stats.prefs["tags"]?.arrayValue == ["slice"])
         precondition(stats.prefs["ua"]?.stringValue == "ShioriCustomUA/2.5")
         print("PASS: MihonSourceRunner listings, 7 filter types, cross-instance GraphQL manga resolution, newest-first chapters, incognito page loading, and all 4 preference categories")
+
+        // 6. Tachimanga (.tmb) & Mihon (.tachibk / .proto.gz) backup parsing + .aib round-trip
+        try verifyTachimangaTMBBackupImport()
+        try verifyMihonProtoBackupImport()
+        print("PASS: Tachimanga (.tmb SQLite) & Mihon (.tachibk Gzipped Protobuf) backup import, 64-bit source ID preservation, repo extraction, and .aib round-trip")
+    }
+
+    private static func verifyTachimangaTMBBackupImport() throws {
+        let dbFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fixture-tachimanga-\(UUID().uuidString).db")
+        defer { try? FileManager.default.removeItem(at: dbFile) }
+
+        var db: OpaquePointer?
+        precondition(sqlite3_open(dbFile.path, &db) == SQLITE_OK)
+        let statements = [
+            #"CREATE TABLE Category (id INTEGER PRIMARY KEY, "name" TEXT NOT NULL, "order" INT DEFAULT 0 NOT NULL, is_default INT DEFAULT 0 NOT NULL);"#,
+            #"INSERT INTO Category VALUES (1, 'Default', 0, 1), (2, '追更漫画', 1, 0);"#,
+            #"CREATE TABLE "Source" (id BIGINT NOT NULL, "name" TEXT NOT NULL);"#,
+            #"INSERT INTO "Source" VALUES (2499283573021220255, '栞漫画站');"#,
+            #"CREATE TABLE Repo (id INTEGER PRIMARY KEY, meta_url TEXT NOT NULL, base_url TEXT NOT NULL, deleted INT DEFAULT 0 NOT NULL);"#,
+            #"INSERT INTO Repo VALUES (1, 'https://github.com/keiyoushi/extensions/raw/repo/index.pb', 'https://raw.githubusercontent.com/keiyoushi/extensions/repo', 0);"#,
+            #"CREATE TABLE Manga (id INTEGER PRIMARY KEY, url TEXT NOT NULL, real_url TEXT, title TEXT NOT NULL, in_library INT NOT NULL, "source" BIGINT NOT NULL);"#,
+            #"INSERT INTO Manga VALUES (10, '/manga/shiori-tmb', 'https://example.org/manga/shiori-tmb', 'Tachimanga 迁移作品', 1, 2499283573021220255);"#,
+            #"INSERT INTO Manga VALUES (11, '/manga/not-fav', NULL, '未收藏浏览记录', 0, 2499283573021220255);"#,
+            #"INSERT INTO Manga VALUES (12, '/local/book', NULL, '本地源跳过', 1, 0);"#,
+            #"CREATE TABLE Chapter (id INTEGER PRIMARY KEY, url TEXT NOT NULL, real_url TEXT, "name" TEXT NOT NULL, "read" INT NOT NULL, last_page_read INT NOT NULL, page_count INT NOT NULL, last_read_at BIGINT NOT NULL, fetched_at BIGINT NOT NULL, date_upload BIGINT NOT NULL, manga INT NOT NULL);"#,
+            #"INSERT INTO Chapter VALUES (101, '/manga/shiori-tmb/ch-1', NULL, '第1话', 1, 18, 18, 1765000000, 1765000000, 1764000000, 10);"#,
+            #"INSERT INTO Chapter VALUES (102, '/manga/shiori-tmb/ch-2', NULL, '第2话', 0, 5, 24, 1766000000, 1766000000, 1765500000, 10);"#,
+            #"CREATE TABLE CategoryManga (id INTEGER PRIMARY KEY, category INT NOT NULL, manga INT NOT NULL);"#,
+            #"INSERT INTO CategoryManga VALUES (1, 2, 10);"#,
+            #"CREATE TABLE History (id INTEGER PRIMARY KEY, manga_id INT NOT NULL, last_chapter_id INT NOT NULL, last_read_at BIGINT NOT NULL, is_delete INT DEFAULT 0 NOT NULL);"#,
+            #"INSERT INTO History VALUES (1, 10, 102, 1766000000, 0);"#
+        ]
+        for sql in statements {
+            precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        sqlite3_close(db)
+        let dbBytes = try Data(contentsOf: dbFile)
+
+        let innerZip = try Archive(accessMode: .create, pathEncoding: nil)
+        try innerZip.addEntry(with: "tachimanga.db", type: .file, uncompressedSize: Int64(dbBytes.count), provider: { pos, size in
+            dbBytes.subdata(in: Int(pos)..<(Int(pos) + size))
+        })
+        guard let innerData = innerZip.data else { fatalError("missing inner zip data") }
+
+        let metaData = Data(#"{"name":"Tachimanga Backup","createAt":1766000000,"version":1}"#.utf8)
+        let outerZip = try Archive(accessMode: .create, pathEncoding: nil)
+        try outerZip.addEntry(with: "meta.json", type: .file, uncompressedSize: Int64(metaData.count), provider: { pos, size in
+            metaData.subdata(in: Int(pos)..<(Int(pos) + size))
+        })
+        try outerZip.addEntry(with: "contents.zip", type: .file, uncompressedSize: Int64(innerData.count), provider: { pos, size in
+            innerData.subdata(in: Int(pos)..<(Int(pos) + size))
+        })
+        guard let tmbBytes = outerZip.data else { fatalError("missing outer tmb data") }
+
+        guard let parsed = try MihonBackupImporter.parseIfSupported(tmbBytes) else {
+            fatalError("Failed to recognize Tachimanga .tmb backup")
+        }
+        precondition(parsed.format == .tachimangaTMB)
+        precondition(parsed.repositoryURLs == [MihonRuntimeConfig.keiyoushiRepoURL])
+        precondition(parsed.snapshot.books.count == 1)
+        let book = parsed.snapshot.books[0]
+        precondition(book.id.sourceID == "mihon.2499283573021220255" && book.id.mangaKey == "/manga/shiori-tmb" && book.sourceName == "栞漫画站")
+        precondition(parsed.snapshot.categories.count == 1 && parsed.snapshot.categories[0].name == "追更漫画" && parsed.snapshot.categories[0].members == [book.id])
+        precondition(parsed.snapshot.progress.count == 2)
+        precondition(parsed.snapshot.recent?.count == 1 && parsed.snapshot.recent?[0].chapterKey == "/manga/shiori-tmb/ch-2")
+
+        // Confirm lossless Shiori .aib export/decode compatibility
+        let aibBytes = try parsed.snapshot.encodeAIB(appVersion: "2.6.0")
+        let decodedAIB = try CommunityMacBackup.decodeIfSupported(aibBytes)
+        precondition(decodedAIB?.books == parsed.snapshot.books && decodedAIB?.progress.count == 2)
+    }
+
+    private static func verifyMihonProtoBackupImport() throws {
+        func pbVarint(_ value: UInt64) -> Data {
+            var v = value
+            var out = Data()
+            while v >= 0x80 {
+                out.append(UInt8((v & 0x7F) | 0x80))
+                v >>= 7
+            }
+            out.append(UInt8(v))
+            return out
+        }
+        func pbTag(_ field: Int, _ wire: Int) -> Data { pbVarint(UInt64((field << 3) | wire)) }
+        func pbBytes(_ field: Int, _ payload: Data) -> Data { pbTag(field, 2) + pbVarint(UInt64(payload.count)) + payload }
+        func pbString(_ field: Int, _ str: String) -> Data { pbBytes(field, Data(str.utf8)) }
+        func pbInt(_ field: Int, _ val: UInt64) -> Data { pbTag(field, 0) + pbVarint(val) }
+
+        let ch1 = pbString(1, "/manga/proto-work/ch-1") + pbString(2, "第1话") + pbInt(4, 1) + pbInt(6, 12) + pbInt(11, 1766000000000)
+        let ch2 = pbString(1, "/manga/proto-work/ch-2") + pbString(2, "第2话") + pbInt(4, 0) + pbInt(6, 7) + pbInt(11, 1766100000000)
+        let hist = pbString(1, "/manga/proto-work/ch-2") + pbInt(2, 1766100000000)
+        let manga = pbInt(1, 2499283573021220255)
+            + pbString(2, "/manga/proto-work")
+            + pbString(3, "Mihon Protobuf 作品")
+            + pbBytes(16, ch1)
+            + pbBytes(16, ch2)
+            + pbBytes(17, pbVarint(0)) // packed category index 0
+            + pbInt(100, 1)
+            + pbInt(103, 5) // Webtoon viewer_flags -> Shiori viewer 4
+            + pbBytes(104, hist)
+        let cat = pbString(1, "条漫精选") + pbInt(2, 0)
+        let src = pbString(1, "栞漫画站") + pbInt(2, 2499283573021220255)
+        let repo = pbString(1, "https://raw.githubusercontent.com/keiyoushi/extensions/repo") + pbString(2, "Keiyoushi")
+
+        let rootProto = pbBytes(1, manga) + pbBytes(2, cat) + pbBytes(101, src) + pbBytes(106, repo)
+        let gzBytes = try gzipCompress(rootProto)
+
+        guard let parsed = try MihonBackupImporter.parseIfSupported(gzBytes) else {
+            fatalError("Failed to recognize Mihon .tachibk backup")
+        }
+        precondition(parsed.format == .mihonProto)
+        precondition(parsed.repositoryURLs == [MihonRuntimeConfig.keiyoushiRepoURL])
+        precondition(parsed.snapshot.books.count == 1)
+        let book = parsed.snapshot.books[0]
+        precondition(book.id.sourceID == "mihon.2499283573021220255" && book.viewer == 4 && book.title == "Mihon Protobuf 作品")
+        precondition(parsed.snapshot.categories.map(\.name) == ["条漫精选"])
+        precondition(parsed.snapshot.progress.count == 2 && parsed.snapshot.recent?.count == 1)
+
+        let aibBytes = try parsed.snapshot.encodeAIB(appVersion: "2.6.0")
+        let decodedAIB = try CommunityMacBackup.decodeIfSupported(aibBytes)
+        precondition(decodedAIB?.books == parsed.snapshot.books && decodedAIB?.progress.count == 2)
+    }
+
+    private static func gzipCompress(_ input: Data) throws -> Data {
+        var stream = z_stream()
+        guard deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            fatalError("deflateInit2 failed")
+        }
+        defer { deflateEnd(&stream) }
+        var out = Data()
+        let chunkSize = 16 * 1024
+        var buf = [UInt8](repeating: 0, count: chunkSize)
+        input.withUnsafeBytes { rawIn in
+            stream.next_in = UnsafeMutablePointer(mutating: rawIn.bindMemory(to: Bytef.self).baseAddress!)
+            stream.avail_in = uInt(input.count)
+            while true {
+                let rc: Int32 = buf.withUnsafeMutableBufferPointer { bp in
+                    stream.next_out = bp.baseAddress
+                    stream.avail_out = uInt(chunkSize)
+                    return deflate(&stream, Z_FINISH)
+                }
+                let have = chunkSize - Int(stream.avail_out)
+                if have > 0 { out.append(buf, count: have) }
+                if rc == Z_STREAM_END { break }
+                precondition(rc == Z_OK)
+            }
+        }
+        return out
     }
 }
