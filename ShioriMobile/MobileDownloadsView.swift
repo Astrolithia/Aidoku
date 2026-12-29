@@ -16,9 +16,7 @@ struct MobileDownloadsView: View {
     @EnvironmentObject private var history: CommunityReadingHistory
 
     @State private var filter: SmartFilter = .all
-    @State private var showsSearchField = false
     @State private var query = ""
-    @FocusState private var isSearchFocused: Bool
     private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     @State private var sizes: [UUID: CommunityDownloadStorage.Size] = [:]
@@ -47,93 +45,14 @@ struct MobileDownloadsView: View {
         let cleanableSize = CommunityDownloadStorage.estimate(for: cleanableCopies.map(\.folderID), in: sizes)
         let unreadCount = downloads.entries.filter { !$0.isRead }.count
 
-        Group {
-            if ShioriTheme.isPad {
-                padDownloads(works, readDates: readDates, totalSize: totalSize,
-                             cleanableCount: cleanableCount, cleanableSize: cleanableSize)
-            } else {
-                ZStack {
-                    ShioriTheme.canvas.ignoresSafeArea()
-
-                    VStack(spacing: 0) {
-                        if !isPushedFromSettings {
-                            headerBar(cleanableCount: cleanableCount)
-                        }
-
-                        if showsSearchField {
-                            ShioriInlineSearchField(
-                                text: $query,
-                                placeholder: "搜索已下载的作品",
-                                isFocused: $isSearchFocused
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 6)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-
-                        smartPillStrip(
-                            unreadCount: unreadCount,
-                            cleanableCount: cleanableCount
-                        )
-                        .padding(.vertical, 8)
-
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                errorBanners
-
-                                bentoDashboardRow(
-                                    totalSize: totalSize,
-                                    cleanableCount: cleanableCount,
-                                    cleanableSize: cleanableSize
-                                )
-
-                                if filter == .queue || !downloads.pending.isEmpty || !downloads.failures.isEmpty || downloads.showsResume {
-                                    queueDetailTray
-                                }
-
-                                if filter != .queue {
-                                    if works.isEmpty {
-                                        emptyStateCard
-                                    } else {
-                                        LazyVStack(spacing: 12) {
-                                            ForEach(works) { work in
-                                                workTrayCard(work, readDates: readDates[work.id] ?? [:])
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 24)
-                        }
-                        .overlay {
-                            if isSearchFocused {
-                                Color.black.opacity(0.001)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        isSearchFocused = false
-                                        MobileKeyboard.dismiss()
-                                    }
-                            }
-                        }
-                    }
-                }
-                .navigationTitle(isPushedFromSettings ? "离线与清理" : "")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(isPushedFromSettings ? .visible : .hidden, for: .navigationBar)
-                .toolbar {
-                    if isPushedFromSettings && cleanableCount > 0 {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("清理已读") {
-                                showsCleanupSheet = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        downloadsList(
+            works,
+            readDates: readDates,
+            totalSize: totalSize,
+            cleanableCount: cleanableCount,
+            cleanableSize: cleanableSize,
+            unreadCount: unreadCount
+        )
         .onChange(of: hasQueueActivity) { _, active in
             if !active, filter == .queue {
                 filter = .all
@@ -193,71 +112,111 @@ struct MobileDownloadsView: View {
         }
     }
 
-    private func padDownloads(
-        _ works: [CommunityDownloadWork], readDates: [CommunityLibraryEntry.ID: [String: Date]],
-        totalSize: CommunityDownloadStorage.Size, cleanableCount: Int, cleanableSize: CommunityDownloadStorage.Size
+    private func downloadsList(
+        _ works: [CommunityDownloadWork],
+        readDates: [CommunityLibraryEntry.ID: [String: Date]],
+        totalSize: CommunityDownloadStorage.Size,
+        cleanableCount: Int,
+        cleanableSize: CommunityDownloadStorage.Size,
+        unreadCount: Int
     ) -> some View {
-        List {
-            errorBanners
-            if hasQueueActivity { padQueue }
-            if filter != .queue {
-                Section {
-                    if works.isEmpty {
-                        ContentUnavailableView(downloads.entries.isEmpty ? "暂无离线章节" : "未找到匹配的下载",
-                                               systemImage: "arrow.down.circle")
-                    } else {
-                        ForEach(works) { work in
-                            padWorkRow(work, readDates: readDates[work.id] ?? [:])
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ShioriSmartPill(title: "全部 \(downloads.entries.count)", isSelected: filter == .all) {
+                            withAnimation(.snappy(duration: 0.2)) { filter = .all }
+                        }
+                        if hasQueueActivity {
+                            ShioriSmartPill(title: "传输队列 \(queueItemCount)", isSelected: filter == .queue, style: .alertDot) {
+                                withAnimation(.snappy(duration: 0.2)) { filter = .queue }
+                            }
+                        }
+                        if unreadCount > 0 || filter == .unread {
+                            ShioriSmartPill(title: "未读 \(unreadCount)", isSelected: filter == .unread) {
+                                withAnimation(.snappy(duration: 0.2)) { filter = .unread }
+                            }
+                        }
+                        if cleanableCount > 0 || filter == .cleanable {
+                            ShioriSmartPill(title: "可清理 \(cleanableCount)", isSelected: filter == .cleanable) {
+                                withAnimation(.snappy(duration: 0.2)) { filter = .cleanable }
+                            }
                         }
                     }
-                } header: {
-                    HStack {
-                        Text(filter == .unread ? "未读" : filter == .cleanable ? "可清理" : "已下载")
-                        Spacer()
-                        Text("共 \(downloads.entries.count) 话 · \(compactSizeLabel(totalSize))")
-                    }
-                } footer: {
-                    if cleanableCount > 0 { Text("已读可清理 \(cleanableCount) 话 · \(compactSizeLabel(cleanableSize))") }
+                    .padding(.horizontal, 16)
                 }
             }
+            .padding(.vertical, 4)
+
+            List {
+                errorBanners
+                if hasQueueActivity { queueSection }
+                if filter != .queue {
+                    Section {
+                        if works.isEmpty {
+                            ContentUnavailableView(
+                                downloads.entries.isEmpty ? "暂无离线章节" : "未找到匹配的下载",
+                                systemImage: "arrow.down.circle",
+                                description: Text(downloads.entries.isEmpty ? "在漫画详情页下载章节后，即可在这里离线阅读。" : "试试其他关键词或切换上方筛选。")
+                            )
+                        } else {
+                            ForEach(works) { work in
+                                workRow(work, readDates: readDates[work.id] ?? [:])
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text(filter == .unread ? "未读章节" : filter == .cleanable ? "可清理已读" : "已下载")
+                            Spacer()
+                            Text("共 \(downloads.entries.count) 话 · \(compactSizeLabel(totalSize))")
+                                .monospacedDigit()
+                        }
+                    } footer: {
+                        if cleanableCount > 0 {
+                            Text("已读可清理 \(cleanableCount) 话 · 约 \(compactSizeLabel(cleanableSize))")
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
-        .listStyle(.insetGrouped)
+        .background(ShioriTheme.canvas)
         .navigationTitle(isPushedFromSettings ? "离线与清理" : "下载")
         .navigationBarTitleDisplayMode(isPushedFromSettings ? .inline : .large)
-        .toolbar(.visible, for: .navigationBar)
         .searchable(text: $query, prompt: "搜索已下载的作品")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("清理已读") { showsCleanupSheet = true }.disabled(cleanableCount == 0)
-                Menu {
-                    Picker("筛选", selection: $filter) {
-                        Text("全部下载").tag(SmartFilter.all)
-                        if hasQueueActivity { Text("传输队列").tag(SmartFilter.queue) }
-                        Text("未读").tag(SmartFilter.unread)
-                        Text("可清理").tag(SmartFilter.cleanable)
-                    }
-                } label: { Label("筛选", systemImage: "line.3.horizontal.decrease") }
+                Button("清理已读", systemImage: "trash") { showsCleanupSheet = true }
+                    .disabled(cleanableCount == 0)
             }
         }
     }
 
-    private var padQueue: some View {
+    private var queueSection: some View {
         Section("传输队列") {
             if let active = downloads.active {
                 HStack(spacing: 14) {
-                    CommunityMangaCover(cover: active.item.cover, cornerRadius: 4, placeholderFont: .headline,
-                                        workID: active.item.id.manga).frame(width: 50)
+                    CommunityMangaCover(cover: active.item.cover, cornerRadius: 6, placeholderFont: .headline,
+                                        workID: active.item.id.manga)
+                        .frame(width: 48)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(active.item.mangaTitle).font(.headline)
-                        Text(active.item.chapterTitle).foregroundStyle(.secondary)
+                        Text(active.item.mangaTitle).font(.headline).lineLimit(2)
+                        Text(active.item.chapterTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         if let total = active.totalPages, total > 0 {
                             ProgressView(value: Double(min(active.savedPages, total)), total: Double(total))
-                            Text("\(active.savedPages) / \(total) 页").font(.caption).foregroundStyle(.secondary)
-                        } else { ProgressView() }
+                            Text("\(active.savedPages) / \(total) 页")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ProgressView()
+                        }
                     }
                     Spacer()
                     Button("取消下载", systemImage: "xmark.circle") { downloads.cancel(active.item.id) }
-                        .labelStyle(.iconOnly).disabled(active.isCancelling)
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .disabled(active.isCancelling)
                 }
             } else if downloads.showsResume {
                 Button(downloads.pauseReason ?? "继续未完成的下载", systemImage: "play.circle") { downloads.resume() }
@@ -265,136 +224,68 @@ struct MobileDownloadsView: View {
             ForEach(downloads.pending) { item in
                 HStack {
                     Text("\(item.mangaTitle) · \(item.chapterTitle)")
+                        .lineLimit(2)
                     Spacer()
-                    Button("取消下载", systemImage: "xmark.circle") { downloads.cancel(item.id) }.labelStyle(.iconOnly)
+                    Button("取消下载", systemImage: "xmark.circle") { downloads.cancel(item.id) }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
             }
             ForEach(downloads.failures) { failure in
                 HStack {
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("\(failure.item.mangaTitle) · \(failure.item.chapterTitle)")
-                        Text(failure.reason).font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Text(failure.reason)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("重试") { downloads.retry(failure.id) }
+                        .frame(minHeight: 44)
                 }
             }
-        }.buttonStyle(.borderless)
+        }
+        .buttonStyle(.borderless)
     }
 
-    private func padWorkRow(_ work: CommunityDownloadWork, readDates: [String: Date]) -> some View {
+    private func workRow(_ work: CommunityDownloadWork, readDates: [String: Date]) -> some View {
         let fullWork = CommunityDownloadWork(id: work.id, copies: downloads.completed(for: work.id))
         let continuation = CommunityDownloadContinuation.make(
             work: fullWork, dates: readDates, history: history.entries, historyReadable: history.storageError == nil
         )
         let size = CommunityDownloadStorage.estimate(for: work.copies.map(\.folderID), in: sizes)
-        return HStack(spacing: 14) {
+        return HStack(spacing: 12) {
             Button { expandedWork = fullWork } label: {
-                HStack(spacing: 14) {
-                    CommunityLibraryCover(entry: work.entry, cornerRadius: 4, placeholderFont: .headline).frame(width: 48)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(work.entry.title).font(.headline).lineLimit(2)
+                HStack(spacing: 12) {
+                    CommunityLibraryCover(entry: work.entry, cornerRadius: 6, placeholderFont: .headline)
+                        .frame(width: 48)
+                        .overlay { ShioriMobileBookSpineCrease() }
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(work.entry.title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
                         Text("\(work.entry.sourceName) · \(work.copies.count) 话 · \(compactSizeLabel(size))")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
             if let target = resumeTarget(for: continuation, in: work) {
-                Button(target.caption, systemImage: "play.circle.fill") { openOffline(target.copy, allCopies: fullWork.copies) }
-                    .labelStyle(.iconOnly).font(.title2).buttonStyle(.borderless)
-            }
-            Button("章节管理", systemImage: "ellipsis") { expandedWork = fullWork }
-                .labelStyle(.iconOnly).buttonStyle(.borderless)
-        }
-    }
-
-    private func headerBar(cleanableCount: Int) -> some View {
-        ShioriPageHeader(title: "下载") {
-            ShioriCircleIconButton(
-                systemImage: "magnifyingglass",
-                isActive: showsSearchField || !query.isEmpty,
-                accessibilityLabel: "搜索已下载作品"
-            ) {
-                withAnimation(.snappy(duration: 0.22)) {
-                    if showsSearchField {
-                        isSearchFocused = false
-                        MobileKeyboard.dismiss()
-                        query = ""
-                        showsSearchField = false
-                    } else {
-                        showsSearchField = true
-                        isSearchFocused = true
-                    }
+                ShioriQuickPlayButton(
+                    size: 34,
+                    accessibilityLabel: "离线\(target.caption)\(work.entry.title)"
+                ) {
+                    openOffline(target.copy, allCopies: fullWork.copies)
                 }
             }
-
-            ShioriCircleIconButton(
-                systemImage: "sparkles",
-                isActive: false,
-                accessibilityLabel: "清理已读下载"
-            ) {
-                showsCleanupSheet = true
-            }
-            .disabled(cleanableCount == 0)
-            .opacity(cleanableCount == 0 ? 0.45 : 1)
-
-            if downloads.showsResume {
-                ShioriCircleIconButton(
-                    systemImage: "play.fill",
-                    isActive: true,
-                    accessibilityLabel: "继续下载队列"
-                ) {
-                    downloads.resume()
-                }
-            } else if let active = downloads.active {
-                ShioriCircleIconButton(
-                    systemImage: "pause.fill",
-                    isActive: false,
-                    accessibilityLabel: "取消当前下载"
-                ) {
-                    downloads.cancel(active.item.id)
-                }
-                .disabled(active.isCancelling)
-            }
-        }
-    }
-
-    private func smartPillStrip(unreadCount: Int, cleanableCount: Int) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ShioriSmartPill(
-                    title: "全部离线 \(downloads.entries.count)",
-                    isSelected: filter == .all
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { filter = .all }
-                }
-
-                if hasQueueActivity || filter == .queue {
-                    ShioriSmartPill(
-                        title: queueItemCount > 0 ? "下载中 \(queueItemCount)" : "下载队列 \(downloads.failures.count)",
-                        isSelected: filter == .queue,
-                        style: .alertDot
-                    ) {
-                        withAnimation(.snappy(duration: 0.2)) { filter = .queue }
-                    }
-                }
-
-                ShioriSmartPill(
-                    title: "未读 \(unreadCount)",
-                    isSelected: filter == .unread
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { filter = .unread }
-                }
-
-                ShioriSmartPill(
-                    title: "已读可清 \(cleanableCount)",
-                    isSelected: filter == .cleanable
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { filter = .cleanable }
-                }
-            }
-            .padding(.horizontal, 16)
         }
     }
 
@@ -415,463 +306,6 @@ struct MobileDownloadsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .shioriCardTray(cornerRadius: 14)
-        }
-    }
-
-    private func bentoDashboardRow(
-        totalSize: CommunityDownloadStorage.Size,
-        cleanableCount: Int,
-        cleanableSize: CommunityDownloadStorage.Size
-    ) -> some View {
-        let totalBytes = max(Double(totalSize.bytes), 1)
-        let cleanableBytes = min(max(Double(cleanableSize.bytes), 0), totalBytes)
-        let unreadRatio = downloads.entries.isEmpty ? 0.0 : max(0.08, min(1.0, (totalBytes - cleanableBytes) / totalBytes))
-
-        return HStack(spacing: 12) {
-            // Left Bento Card: Storage & Read Cleanup
-            VStack(alignment: .leading, spacing: 10) {
-                Text("本地占用")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                Text(compactSizeLabel(totalSize))
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.secondary.opacity(0.16))
-                        if !downloads.entries.isEmpty {
-                            Capsule()
-                                .fill(Color.accentColor)
-                                .frame(width: max(8, proxy.size.width * unreadRatio))
-                        }
-                    }
-                }
-                .frame(height: 6)
-
-                Spacer(minLength: 2)
-
-                if cleanableCount > 0 {
-                    Button {
-                        showsCleanupSheet = true
-                    } label: {
-                        ShioriTagPill(
-                            text: "清理已读 \(compactSizeLabel(cleanableSize)) ›",
-                            tone: .amber
-                        )
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    ShioriTagPill(
-                        text: downloads.entries.isEmpty ? "尚无离线缓存" : "无可清理已读",
-                        tone: .slate
-                    )
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 138, alignment: .topLeading)
-            .shioriCardTray(cornerRadius: 18)
-
-            // Right Bento Card: Active Transfer / Queue Health
-            rightTransferBentoCard
-                .frame(maxWidth: .infinity, minHeight: 138, alignment: .topLeading)
-                .shioriCardTray(cornerRadius: 18)
-        }
-    }
-
-    @ViewBuilder
-    private var rightTransferBentoCard: some View {
-        if let active = downloads.active {
-            let total = active.totalPages ?? 0
-            let progress = total > 0 ? min(max(Double(active.savedPages) / Double(total), 0), 1) : nil
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
-                    CommunityMangaCover(
-                        cover: active.item.cover,
-                        cornerRadius: 7,
-                        placeholderFont: .caption,
-                        workID: active.item.id.manga
-                    )
-                    .frame(width: 36, height: 52)
-
-                    Spacer(minLength: 6)
-
-                    circularProgressRing(progress: progress)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(active.item.mangaTitle)
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
-                    Text(total > 0 ? "\(active.item.chapterTitle) (\(active.savedPages)/\(total)页)" : active.item.chapterTitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-
-                ShioriTagPill(
-                    text: "队列剩 \(queueItemCount) 话",
-                    tone: .crimson
-                )
-            }
-            .padding(14)
-        } else if downloads.showsResume {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    ZStack {
-                        Circle()
-                            .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: "pause.circle.fill")
-                            .font(.system(size: 18))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    Spacer()
-                }
-
-                Text("下载已暂停")
-                    .font(.subheadline.weight(.bold))
-                Text(downloads.pauseReason ?? "点击下方按钮继续未完成的下载。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    downloads.resume()
-                } label: {
-                    ShioriTagPill(text: "▶ 继续下载队列", tone: .crimson)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(14)
-        } else if !downloads.failures.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(Color.orange.opacity(0.15))
-                        .frame(width: 36, height: 36)
-                    Image(systemName: "exclamationmark.arrow.trianglehead.counterclockwise.rotate.90")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.orange)
-                }
-
-                Text("\(downloads.failures.count) 话下载失败")
-                    .font(.subheadline.weight(.bold))
-                Text("可重试失败章节")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    for failure in downloads.failures {
-                        downloads.retry(failure.id)
-                    }
-                } label: {
-                    ShioriTagPill(text: "全部重试 ›", tone: .crimson)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(14)
-        } else {
-            let workCount = CommunityDownloadWork.grouped(downloads.entries).count
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(ShioriPastelTone.teal.fill(for: colorScheme))
-                        .frame(width: 36, height: 36)
-                    Image(systemName: "checkmark.icloud")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ShioriPastelTone.teal.foreground(for: colorScheme))
-                }
-
-                Text("队列空闲")
-                    .font(.subheadline.weight(.bold))
-                Text(workCount == 0 ? "在作品详情页可批量缓存" : "已缓存 \(workCount) 部作品")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-
-                ShioriTagPill(
-                    text: downloads.entries.isEmpty ? "离线随时畅读" : "离线副本就绪",
-                    tone: .teal,
-                    showDot: !downloads.entries.isEmpty
-                )
-            }
-            .padding(14)
-        }
-    }
-
-    private func circularProgressRing(progress: Double?) -> some View {
-        ZStack {
-            Circle()
-                .stroke(Color.accentColor.opacity(0.16), lineWidth: 3.5)
-            if let progress {
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("\(Int((progress * 100).rounded()))%")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.accentColor)
-            } else {
-                ProgressView()
-                    .controlSize(.mini)
-            }
-        }
-        .frame(width: 40, height: 40)
-    }
-
-    @ViewBuilder
-    private var queueDetailTray: some View {
-        if hasQueueActivity {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("传输队列明细")
-                        .font(.subheadline.weight(.bold))
-                    Spacer()
-                    if let active = downloads.active {
-                        Button("取消当前", role: .destructive) {
-                            downloads.cancel(active.item.id)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .disabled(active.isCancelling)
-                    }
-                }
-
-                ForEach(downloads.pending) { item in
-                    Divider()
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.mangaTitle)
-                                .font(.footnote.weight(.semibold))
-                                .lineLimit(1)
-                            Text(item.chapterTitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Text("等待中")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Button {
-                            downloads.cancel(item.id)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("取消\(item.mangaTitle) \(item.chapterTitle)")
-                    }
-                }
-
-                ForEach(downloads.failures) { failure in
-                    Divider()
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(failure.item.mangaTitle) · \(failure.item.chapterTitle)")
-                                .font(.footnote.weight(.semibold))
-                                .lineLimit(1)
-                            Text(failure.reason)
-                                .font(.caption2)
-                                .foregroundStyle(.red)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        Button("重试") {
-                            downloads.retry(failure.id)
-                        }
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(ShioriTheme.softCrimsonFill(for: colorScheme)))
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(14)
-            .shioriCardTray(cornerRadius: 18)
-        }
-    }
-
-    private var emptyStateCard: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "arrow.down.circle")
-                .font(.system(size: 32))
-                .foregroundStyle(.secondary)
-            Text(downloads.entries.isEmpty ? "暂无离线章节" : (searchTerm.isEmpty ? "当前筛选下无离线章节" : "未找到匹配的下载"))
-                .font(.subheadline.weight(.semibold))
-            Text(downloads.entries.isEmpty ? "在作品详情页可下载单话或批量缓存全部未读章节。" : "切换顶部筛选胶囊或清除搜索关键词查看其他章节。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
-        .padding(.horizontal, 20)
-        .shioriCardTray(cornerRadius: 18)
-    }
-
-    private func workTrayCard(_ work: CommunityDownloadWork, readDates: [String: Date]) -> some View {
-        let fullWork = CommunityDownloadWork(id: work.id, copies: downloads.completed(for: work.id))
-        let continuation = CommunityDownloadContinuation.make(
-            work: fullWork,
-            dates: readDates,
-            history: history.entries,
-            historyReadable: history.storageError == nil
-        )
-        let workSize = CommunityDownloadStorage.estimate(for: work.copies.map(\.folderID), in: sizes)
-        let primaryTarget = resumeTarget(for: continuation, in: work)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                CommunityMangaCover(
-                    cover: work.entry.cover,
-                    cornerRadius: 10,
-                    placeholderFont: .callout,
-                    workID: work.id
-                )
-                .frame(width: 60, height: 90)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(work.entry.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-
-                    HStack(spacing: 6) {
-                        ShioriTagPill(
-                            text: work.entry.sourceName,
-                            tone: .forSource(id: work.entry.sourceID, name: work.entry.sourceName)
-                        )
-                        Text("\(work.copies.count) 话 · \(compactSizeLabel(workSize))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-
-                    if let note = continuationNotice(continuation) {
-                        Text(note)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let target = primaryTarget {
-                    VStack(spacing: 4) {
-                        ShioriQuickPlayButton(
-                            size: 36,
-                            accessibilityLabel: "离线续读\(work.entry.title)"
-                        ) {
-                            openOffline(target.copy, allCopies: fullWork.copies)
-                        }
-                        Text(target.caption)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .lineLimit(1)
-                    }
-                }
-            }
-
-            // Compact Horizontal Chapter Pill Strip (Concept C signature)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(work.copies.prefix(6), id: \.folderID) { copy in
-                        chapterPill(copy, allCopies: fullWork.copies)
-                    }
-
-                    Button {
-                        expandedWork = fullWork
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("全部 \(fullWork.copies.count) 话")
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .bold))
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 11)
-                        .frame(height: 30)
-                        .background(
-                            Capsule()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.05))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(14)
-        .shioriCardTray(cornerRadius: 18)
-    }
-
-    private func chapterPill(
-        _ copy: CommunityChapterDownload,
-        allCopies: [CommunityChapterDownload]
-    ) -> some View {
-        let isUnread = !copy.isRead
-        return Button {
-            openOffline(copy, allCopies: allCopies)
-        } label: {
-            HStack(spacing: 5) {
-                if isUnread {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
-                }
-                Text(shortChapterTitle(copy.chapter.communityDisplayTitle))
-                    .font(.caption.weight(isUnread ? .semibold : .regular))
-                    .foregroundStyle(isUnread ? .primary : .secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .background(
-                Capsule()
-                    .fill(
-                        isUnread
-                            ? (colorScheme == .dark ? Color.white.opacity(0.12) : Color.white)
-                            : Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045)
-                    )
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isUnread ? ShioriTheme.cardBorder(for: colorScheme).opacity(1.6) : Color.clear,
-                        lineWidth: 0.6
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("离线阅读", systemImage: "play.fill") {
-                openOffline(copy, allCopies: allCopies)
-            }
-            if let size = sizes[copy.folderID] {
-                Text("占用 \(size.label)")
-            }
-            Button("删除离线副本", systemImage: "trash", role: .destructive) {
-                deleteCopy(copy)
-            }
         }
     }
 

@@ -33,15 +33,13 @@ struct MobileGlobalSearchView: View {
         let manga: AidokuMacRunner.Manga
     }
 
-    @Binding var keyboardTrigger: Int
-
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(CommunityGlobalSearchNavigation.self) private var navigation
     @EnvironmentObject private var library: CommunityLibrary
 
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
-    @State private var lastHandledKeyboardTrigger = 0
     @State private var selectedSourceFilterID: String?
     @State private var activeRequest: CommunityGlobalSearchRequest?
     @State private var groups: [SourceGroup] = []
@@ -49,75 +47,26 @@ struct MobileGlobalSearchView: View {
     @State private var hasNoSources = false
     @State private var loadError: String?
 
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
-
-    init(keyboardTrigger: Binding<Int> = .constant(0)) {
-        _keyboardTrigger = keyboardTrigger
-    }
+    init() {}
 
     var body: some View {
-        Group {
-            if ShioriTheme.isPad {
-                VStack(spacing: 0) {
-                    if activeRequest != nil && !groups.isEmpty { sourceFilterPillStrip.padding(.vertical, 8) }
-                    contentBody.frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .navigationTitle("搜索")
-                .navigationBarTitleDisplayMode(.large)
-                .searchable(text: $searchText, prompt: "搜索漫画、小说或作者")
-                .searchFocused($isSearchFocused)
-                .onSubmit(of: .search) { submitCurrentQuery() }
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { statusPill } }
-            } else {
-                ZStack {
-                    ShioriTheme.canvas.ignoresSafeArea()
-
-                    VStack(spacing: 0) {
-                        headerBar
-
-                        if activeRequest != nil && !groups.isEmpty {
-                            sourceFilterPillStrip
-                                .padding(.vertical, 8)
-                        }
-
-                        contentBody
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) {
-                                isSearchFocused = true
-                            }
-                            .overlay {
-                                // Single-tap anywhere on screen dismisses the keyboard when active
-                                if isSearchFocused {
-                                    Color.black.opacity(0.001)
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            dismissKeyboard()
-                                        }
-                                }
-                            }
-                    }
-                }
-                .toolbar(.hidden, for: .navigationBar)
-                .safeAreaInset(edge: .bottom) {
-                    ShioriFloatingSearchCapsule(
-                        text: $searchText,
-                        placeholder: "搜索漫画、小说或作者",
-                        isFocused: $isSearchFocused,
-                        onDoubleTap: {
-                            isSearchFocused = true
-                        },
-                        onSubmit: {
-                            submitCurrentQuery()
-                        }
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-                }
+        VStack(spacing: 0) {
+            if activeRequest != nil && !groups.isEmpty {
+                sourceFilterPillStrip
+                    .padding(.vertical, 4)
+            }
+            contentBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(ShioriTheme.canvas)
+        .navigationTitle("搜索")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, prompt: "搜索漫画、小说或作者")
+        .searchFocused($isSearchFocused)
+        .onSubmit(of: .search) { submitCurrentQuery() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                statusPill
             }
         }
         .onAppear {
@@ -128,16 +77,6 @@ struct MobileGlobalSearchView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
             refreshInstalledCount()
-        }
-        .onChange(of: keyboardTrigger, initial: true) { _, trigger in
-            guard trigger > lastHandledKeyboardTrigger else { return }
-            lastHandledKeyboardTrigger = trigger
-            // Double-tapping the Search tab button summons the keyboard immediately,
-            // even when transitioning from another tab on first mount.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(65))
-                isSearchFocused = true
-            }
         }
         .onChange(of: navigation.pending, initial: true) { _, pending in
             guard let pending, navigation.take(pending) else { return }
@@ -152,21 +91,6 @@ struct MobileGlobalSearchView: View {
         }
     }
 
-    private var headerBar: some View {
-        ShioriPageHeader(title: "搜索") {
-            statusPill
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if isSearchFocused {
-                dismissKeyboard()
-            }
-        }
-        .onTapGesture(count: 2) {
-            isSearchFocused = true
-        }
-    }
-
     private var statusPill: some View {
         let pendingCount = groups.filter {
             if case .pending = $0.phase { return true }
@@ -176,7 +100,7 @@ struct MobileGlobalSearchView: View {
         return HStack(spacing: 6) {
             if activeRequest != nil && pendingCount > 0 {
                 ProgressView()
-                    .controlSize(.mini)
+                    .controlSize(.small)
                 Text("检索中 \(groups.count - pendingCount)/\(groups.count)")
             } else if activeRequest != nil && !groups.isEmpty {
                 Text("已检索 \(groups.count) 个图源")
@@ -187,43 +111,42 @@ struct MobileGlobalSearchView: View {
         .font(.caption.weight(.semibold))
         .monospacedDigit()
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .shioriCardTray(cornerRadius: 17)
     }
 
     private var sourceFilterPillStrip: some View {
         let totalHits = groups.reduce(0) { $0 + ($1.hitCount ?? 0) }
 
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ShioriSmartPill(
-                    title: "全部结果 \(totalHits)",
-                    isSelected: selectedSourceFilterID == nil
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        selectedSourceFilterID = nil
-                    }
-                }
-
-                ForEach(groups) { group in
-                    let countLabel = group.hitCount.map(String.init) ?? "…"
-                    let tone: ShioriPastelTone = (group.hitCount == 0)
-                        ? .slate
-                        : .forSource(id: group.source.id, name: group.source.name)
-
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     ShioriSmartPill(
-                        title: "\(group.source.name) \(countLabel)",
-                        isSelected: selectedSourceFilterID == group.id,
-                        style: .pastel(tone)
+                        title: "全部结果 \(totalHits)",
+                        isSelected: selectedSourceFilterID == nil
                     ) {
                         withAnimation(.snappy(duration: 0.2)) {
-                            selectedSourceFilterID = (selectedSourceFilterID == group.id) ? nil : group.id
+                            selectedSourceFilterID = nil
+                        }
+                    }
+
+                    ForEach(groups) { group in
+                        let countLabel = group.hitCount.map(String.init) ?? "…"
+                        let tone: ShioriPastelTone = (group.hitCount == 0)
+                            ? .slate
+                            : .forSource(id: group.source.id, name: group.source.name)
+
+                        ShioriSmartPill(
+                            title: "\(group.source.name) \(countLabel)",
+                            isSelected: selectedSourceFilterID == group.id,
+                            style: .pastel(tone)
+                        ) {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                selectedSourceFilterID = (selectedSourceFilterID == group.id) ? nil : group.id
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
         }
     }
 
@@ -249,26 +172,11 @@ struct MobileGlobalSearchView: View {
     }
 
     private var idlePromptView: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            ZStack {
-                Circle()
-                    .fill(ShioriTheme.softCrimsonFill(for: colorScheme))
-                    .frame(width: 60, height: 60)
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 25, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-            Text("跨图源并发搜索")
-                .font(.headline)
-            Text("双击底部搜索键或搜索栏可直接唤起键盘\n轻点屏幕空白处或按回车收起键盘")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-            Spacer()
-        }
-        .padding(.horizontal, 28)
+        ContentUnavailableView(
+            "跨图源并发搜索",
+            systemImage: "magnifyingglass",
+            description: Text("输入作品名、作者或标签，并发检索所有已启用图源。")
+        )
     }
 
     private var resultsGridBody: some View {
@@ -279,46 +187,48 @@ struct MobileGlobalSearchView: View {
         }
         let selectedGroup = selectedSourceFilterID.flatMap { id in groups.first { $0.id == id } }
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let selectedGroup {
-                    selectedSourceBanner(selectedGroup)
-                }
+        return GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let selectedGroup {
+                        selectedSourceBanner(selectedGroup)
+                    }
 
-                if hits.isEmpty {
-                    if isAnyPending {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("正在并发检索已启用图源…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Spacer()
+                    if hits.isEmpty {
+                        if isAnyPending {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("正在并发检索已启用图源…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(18)
+                            .shioriCardTray(cornerRadius: 18)
+                        } else {
+                            ContentUnavailableView(
+                                "未找到匹配作品",
+                                systemImage: "magnifyingglass",
+                                description: Text("尝试更换关键词，或切换顶部图源胶囊查看其他图源状态。")
+                            )
+                            .padding(.top, 36)
                         }
-                        .padding(18)
-                        .shioriCardTray(cornerRadius: 18)
                     } else {
-                        ContentUnavailableView(
-                            "未找到匹配作品",
-                            systemImage: "magnifyingglass",
-                            description: Text("尝试更换关键词，或切换顶部图源胶囊查看其他图源状态。")
-                        )
-                        .padding(.top, 36)
-                    }
-                } else {
-                    LazyVGrid(columns: ShioriTheme.isPad ? ShioriTheme.padBookColumns : gridColumns, spacing: 14) {
-                        ForEach(hits) { hit in
-                            searchHitCardTray(hit)
+                        LazyVGrid(columns: ShioriTheme.evenShelfColumns(for: proxy.size.width), spacing: 16) {
+                            ForEach(hits) { hit in
+                                searchHitCardTray(hit)
+                            }
+                        }
+
+                        if selectedGroup == nil {
+                            moreResultsLinksTray
                         }
                     }
-
-                    if selectedGroup == nil {
-                        moreResultsLinksTray
-                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 20)
         }
     }
 

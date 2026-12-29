@@ -60,7 +60,8 @@ struct MobileCoverEditorSheet: View {
                             Label("从相册替换", systemImage: "photo.on.rectangle")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.large)
 
                         Button {
                             showsFileImporter = true
@@ -68,7 +69,8 @@ struct MobileCoverEditorSheet: View {
                             Label("从文件替换", systemImage: "folder")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.glass)
+                        .controlSize(.large)
                     }
 
                     HStack(spacing: 10) {
@@ -80,7 +82,8 @@ struct MobileCoverEditorSheet: View {
                                 Label("保存 / 分享封面", systemImage: "square.and.arrow.up")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
                         }
 
                         if hasCustomCover {
@@ -90,7 +93,8 @@ struct MobileCoverEditorSheet: View {
                                 Label("恢复原封面", systemImage: "arrow.uturn.backward")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
                         }
                     }
                 }
@@ -98,6 +102,7 @@ struct MobileCoverEditorSheet: View {
             }
             .navigationTitle("封面预览与替换")
             .navigationBarTitleDisplayMode(.inline)
+            .presentationDragIndicator(.visible)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }

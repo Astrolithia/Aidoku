@@ -12,14 +12,13 @@ struct MobileSourcesView: View {
 
     @State private var readingServer: ReadingServer?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var filter: BrowseFilter = .all
-    @State private var showsSearchField = false
     @State private var selectingPackage = false
     @State private var showsIndexes = false
     @State private var searchText = ""
-    @FocusState private var isSearchFocused: Bool
 
     @State private var installed: [InstalledCommunitySource] = []
     @State private var removing: InstalledCommunitySource?
@@ -51,57 +50,59 @@ struct MobileSourcesView: View {
     }
 
     var body: some View {
-        Group {
-            if ShioriTheme.isPad {
-                padBrowse
-            } else {
-                ZStack {
-                    ShioriTheme.canvas.ignoresSafeArea()
+        VStack(spacing: 0) {
+            smartPillStrip
+                .padding(.vertical, 4)
 
-                    VStack(spacing: 0) {
-                        headerBar
-
-                        if showsSearchField && filter != .opds {
-                            ShioriInlineSearchField(
-                                text: $searchText,
-                                placeholder: "搜索图源名称或语言",
-                                isFocused: $isSearchFocused
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 6)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-
-                        smartPillStrip
-                            .padding(.vertical, 8)
-
-                        Group {
-                            if filter == .opds {
-                                MobileOPDSView()
-                                    .scrollContentBackground(.hidden)
-                                    .background(ShioriTheme.canvas)
-                            } else {
-                                sourcesGalleryContent
-                            }
-                        }
-                        .overlay {
-                            if isSearchFocused {
-                                Color.black.opacity(0.001)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        isSearchFocused = false
-                                        MobileKeyboard.dismiss()
-                                    }
-                            }
-                        }
-                    }
+            Group {
+                if filter == .opds {
+                    MobileOPDSView()
+                        .scrollContentBackground(.hidden)
+                        .background(ShioriTheme.canvas)
+                } else if horizontalSizeClass == .regular {
+                    padGallery
+                        .refreshable { await refreshAll() }
+                } else {
+                    sourcesGalleryContent
                 }
-                .toolbar(.hidden, for: .navigationBar)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(ShioriTheme.canvas)
+        .navigationTitle(filter == .opds ? "OPDS 书库" : "浏览")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, prompt: "查找图源名称或语言")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if filter != .opds {
+                    Button("刷新", systemImage: "arrow.clockwise") {
+                        Task { await refreshAll() }
+                    }
+                    .disabled(isLoadingCatalog || isUpdatingAll)
+                }
+                Menu {
+                    Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
+                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
+                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
+                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
+                    Divider()
+                    Button("Komga", systemImage: "server.rack") { readingServer = .komga }
+                    Button("Kavita", systemImage: "books.vertical.fill") { readingServer = .kavita }
+                    Button("Suwayomi", systemImage: "book.pages") { readingServer = .suwayomi }
+                    if !updatableEntries.isEmpty {
+                        Divider()
+                        Button("全部更新 (\(updatableEntries.count))", systemImage: "arrow.down.circle") {
+                            Task { await updateAllSources() }
+                        }
+                        .disabled(isUpdatingAll)
+                    }
+                } label: {
+                    Label("图源与服务器", systemImage: "ellipsis.circle")
+                }
             }
         }
         .navigationDestination(item: $readingServer) { service in
-            ReadingServerView(service: service).id(service).toolbar(.visible, for: .navigationBar)
+            ReadingServerView(service: service).id(service)
         }
         .navigationDestination(item: Binding(
             get: { openingSource.map(MobileOpenedSourceRoute.init) },
@@ -145,48 +146,6 @@ struct MobileSourcesView: View {
             Button("好", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
-        }
-    }
-
-    private var padBrowse: some View {
-        Group {
-            if filter == .opds {
-                MobileOPDSView()
-            } else {
-                padGallery
-                    .searchable(text: $searchText, prompt: "查找图源名称或语言")
-                    .refreshable { await refreshAll() }
-            }
-        }
-        .navigationTitle(filter == .opds ? "OPDS 书库" : "浏览")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if filter != .opds {
-                    Button("刷新", systemImage: "arrow.clockwise") { triggerCatalogFetch(force: true) }
-                        .disabled(isLoadingCatalog || isUpdatingAll)
-                }
-                Menu {
-                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
-                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
-                    Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
-                        .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
-                    Button("Komga", systemImage: "server.rack") { readingServer = .komga }
-                    Button("Kavita", systemImage: "books.vertical.fill") { readingServer = .kavita }
-                    Button("Suwayomi", systemImage: "book.pages") { readingServer = .suwayomi }
-                    Picker("筛选", selection: $filter) {
-                        Text("全部图源").tag(BrowseFilter.all)
-                        Text("可更新 (\(updatableEntries.count))").tag(BrowseFilter.updates)
-                        Text("中文").tag(BrowseFilter.chinese)
-                        Text("多语言").tag(BrowseFilter.multilingual)
-                        Text("OPDS 书库").tag(BrowseFilter.opds)
-                    }
-                    if !updatableEntries.isEmpty {
-                        Button("全部更新", systemImage: "arrow.down.circle") { Task { await updateAllSources() } }
-                            .disabled(isUpdatingAll)
-                    }
-                } label: { Label("图源与筛选", systemImage: "line.3.horizontal.decrease") }
-            }
         }
     }
 
@@ -315,104 +274,60 @@ struct MobileSourcesView: View {
         .buttonBorderShape(.capsule)
     }
 
-    private var headerBar: some View {
-        ShioriPageHeader(title: "浏览") {
-            if filter != .opds {
-                Menu {
-                    Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
-                    Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
-                } label: {
-                    Image(systemName: "square.and.arrow.down").frame(width: 36, height: 36)
-                        .background(.regularMaterial, in: Circle()).accessibilityLabel("添加图源")
-                }
-                .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
+    private var smartPillStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ShioriSmartPill(
+                        title: "全部图源",
+                        isSelected: filter == .all
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) { filter = .all }
+                    }
 
-                ShioriCircleIconButton(
-                    systemImage: "magnifyingglass",
-                    isActive: showsSearchField || !searchText.isEmpty,
-                    accessibilityLabel: "搜索图源"
-                ) {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        if showsSearchField {
-                            isSearchFocused = false
-                            MobileKeyboard.dismiss()
-                            searchText = ""
-                            showsSearchField = false
-                        } else {
-                            showsSearchField = true
-                            isSearchFocused = true
+                    if !updatableEntries.isEmpty || filter == .updates {
+                        ShioriSmartPill(
+                            title: "待更新 \(updatableEntries.count)",
+                            isSelected: filter == .updates,
+                            style: .alertDot
+                        ) {
+                            withAnimation(.snappy(duration: 0.2)) { filter = .updates }
+                        }
+                    }
+
+                    ForEach([ReadingServer.komga, .kavita, .suwayomi], id: \.self) { service in
+                        ShioriSmartPill(title: service.rawValue, isSelected: false) {
+                            readingServer = service
+                        }
+                    }
+
+                    ShioriSmartPill(
+                        title: "OPDS 书库",
+                        isSelected: filter == .opds
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) { filter = .opds }
+                    }
+
+                    ShioriSmartPill(
+                        title: "中文",
+                        isSelected: filter == .chinese
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            filter = (filter == .chinese) ? .all : .chinese
+                        }
+                    }
+
+                    ShioriSmartPill(
+                        title: "多语言",
+                        isSelected: filter == .multilingual
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            filter = (filter == .multilingual) ? .all : .multilingual
                         }
                     }
                 }
-
-                ShioriCircleIconButton(
-                    systemImage: "arrow.clockwise",
-                    isLoading: isLoadingCatalog || isUpdatingAll,
-                    accessibilityLabel: "刷新图源目录"
-                ) {
-                    Task { await refreshAll() }
-                }
-                .disabled(isLoadingCatalog || isUpdatingAll)
+                .padding(.horizontal, 16)
             }
-        }
-    }
-
-    private var smartPillStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ShioriSmartPill(
-                    title: "全部图源",
-                    isSelected: filter == .all
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { filter = .all }
-                }
-
-                if !updatableEntries.isEmpty || filter == .updates {
-                    ShioriSmartPill(
-                        title: "待更新 \(updatableEntries.count)",
-                        isSelected: filter == .updates,
-                        style: .alertDot
-                    ) {
-                        withAnimation(.snappy(duration: 0.2)) { filter = .updates }
-                    }
-                }
-
-                ForEach([ReadingServer.komga, .kavita, .suwayomi], id: \.self) { service in
-                    ShioriSmartPill(title: service.rawValue, isSelected: false) {
-                        isSearchFocused = false
-                        MobileKeyboard.dismiss()
-                        readingServer = service
-                    }
-                }
-
-                ShioriSmartPill(
-                    title: "OPDS 书库",
-                    isSelected: filter == .opds
-                ) {
-                    isSearchFocused = false
-                    MobileKeyboard.dismiss()
-                    withAnimation(.snappy(duration: 0.2)) { filter = .opds }
-                }
-
-                ShioriSmartPill(
-                    title: "中文",
-                    isSelected: filter == .chinese
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        filter = (filter == .chinese) ? .all : .chinese
-                    }
-                }
-
-                ShioriSmartPill(
-                    title: "多语言",
-                    isSelected: filter == .multilingual
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        filter = (filter == .multilingual) ? .all : .multilingual
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
         }
     }
 

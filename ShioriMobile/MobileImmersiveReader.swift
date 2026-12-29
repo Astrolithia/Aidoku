@@ -52,6 +52,8 @@ struct MobileImmersiveReader: View {
     @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var mangaPrefs = CommunityMangaPreferences()
     private var novelPrefs = MobileNovelPreferences()
@@ -181,10 +183,12 @@ struct MobileImmersiveReader: View {
                 scope: .manga(sourceID: activeOrigin.sourceID, mangaKey: manga.key, isNovel: novelText != nil)
             )
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showsChapterList) {
             chapterListSheet
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showsVocabulary) {
             NavigationStack {
@@ -200,6 +204,7 @@ struct MobileImmersiveReader: View {
                 )
             }
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -224,7 +229,7 @@ struct MobileImmersiveReader: View {
                 Button("重试") {
                     Task { await loadActiveChapter() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 Button("关闭阅读器") { dismiss() }
             }
         } else {
@@ -299,94 +304,99 @@ struct MobileImmersiveReader: View {
     private func chromeOverlay(for mode: ResolvedMode) -> some View {
         let totalPages = pageSource?.count ?? 0
         return VStack {
-            HStack(spacing: 10) {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.headline)
-                        .frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("返回")
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        if policy.isPrivate {
-                            Label("无痕", systemImage: "eye.slash").font(.caption2.bold()).fixedSize()
-                        }
-                        Text(CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID))
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        if activeOrigin.downloadFolderID != nil {
-                            Text("离线")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.2)))
-                        } else if activeOrigin.isLocal {
-                            Text("本地")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.secondary.opacity(0.22)))
-                        }
-                    }
-                    Text(activeChapter.communityDisplayTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                if case .paged = mode {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     Button {
-                        rotateCurrentPage()
+                        dismiss()
                     } label: {
-                        Image(systemName: "rotate.right")
-                            .frame(width: 34, height: 34)
+                        Image(systemName: "chevron.backward")
+                            .font(.headline)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
-                    .accessibilityLabel("旋转当前页")
-                }
+                    .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .accessibilityLabel("返回")
 
-                if let image = currentPageImage, novelText == nil {
-                    ShareLink(
-                        item: Image(uiImage: image),
-                        preview: SharePreview(activeChapter.communityDisplayTitle, image: Image(uiImage: image))
-                    ) {
-                        Image(systemName: "square.and.arrow.up")
-                            .frame(width: 34, height: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            if policy.isPrivate {
+                                Label("无痕", systemImage: "eye.slash").font(.caption2.bold()).fixedSize()
+                            }
+                            Text(CommunityMangaTitle.cleaned(manga.title, sourceID: activeOrigin.sourceID))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            if activeOrigin.downloadFolderID != nil {
+                                Text("离线")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                            } else if activeOrigin.isLocal {
+                                Text("本地")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.secondary.opacity(0.22)))
+                            }
+                        }
+                        Text(activeChapter.communityDisplayTitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .accessibilityLabel("保存或分享当前页")
-                }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .modifier(ReaderGlassCapsuleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
 
-                Button {
-                    showsVocabulary = true
-                } label: {
-                    Image(systemName: "text.book.closed")
-                        .frame(width: 34, height: 34)
-                }
-                .accessibilityLabel("生词与笔记")
+                    Button {
+                        showsChapterList = true
+                    } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.body.weight(.medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .accessibilityLabel("章节目录")
 
-                Button {
-                    showsChapterList = true
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .frame(width: 34, height: 34)
-                }
-                .accessibilityLabel("章节目录")
+                    Button {
+                        showsSettings = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.body.weight(.medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .accessibilityLabel("阅读设置")
 
-                Button {
-                    showsSettings = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .frame(width: 34, height: 34)
+                    Menu {
+                        if case .paged = mode {
+                            Button("旋转当前页", systemImage: "rotate.right") {
+                                rotateCurrentPage()
+                            }
+                        }
+                        if let image = currentPageImage, novelText == nil {
+                            ShareLink(
+                                item: Image(uiImage: image),
+                                preview: SharePreview(activeChapter.communityDisplayTitle, image: Image(uiImage: image))
+                            ) {
+                                Label("保存或分享当前页", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                        Button("生词与笔记", systemImage: "text.book.closed") {
+                            showsVocabulary = true
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .modifier(ReaderGlassCircleModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
+                    .accessibilityLabel("更多阅读操作")
                 }
-                .accessibilityLabel("阅读设置")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .padding(.horizontal, 12)
             .padding(.top, 8)
 
@@ -419,7 +429,8 @@ struct MobileImmersiveReader: View {
                         switchChapter(previousChapter, emptyNotice: "已经是第一话")
                     } label: {
                         Label("上一话", systemImage: "backward.end")
-                            .font(.subheadline)
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
                     }
                     .disabled(previousChapter == nil)
 
@@ -429,14 +440,15 @@ struct MobileImmersiveReader: View {
                         switchChapter(nextChapter, emptyNotice: "已经是最后一话")
                     } label: {
                         Label("下一话", systemImage: "forward.end")
-                            .font(.subheadline)
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
                     }
                     .disabled(nextChapter == nil)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.vertical, 10)
+            .modifier(ReaderGlassBarModifier(reduceTransparency: reduceTransparency, contrast: colorSchemeContrast))
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
         }
@@ -749,6 +761,70 @@ struct MobileImmersiveReader: View {
                 loadError = error.localizedDescription
                 isLoadingChapter = false
             }
+        }
+    }
+}
+
+private struct ReaderGlassCircleModifier: ViewModifier {
+    let reduceTransparency: Bool
+    let contrast: ColorSchemeContrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(ShioriTheme.card, in: Circle())
+                .overlay {
+                    Circle().strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: contrast),
+                        lineWidth: contrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        }
+    }
+}
+
+private struct ReaderGlassCapsuleModifier: ViewModifier {
+    let reduceTransparency: Bool
+    let contrast: ColorSchemeContrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(ShioriTheme.card, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: contrast),
+                        lineWidth: contrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            content.glassEffect(.regular, in: Capsule())
+        }
+    }
+}
+
+private struct ReaderGlassBarModifier: ViewModifier {
+    let reduceTransparency: Bool
+    let contrast: ColorSchemeContrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(ShioriTheme.card, in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        ShioriTheme.cardBorder(for: colorScheme, contrast: contrast),
+                        lineWidth: contrast == .increased ? 1.25 : 0.75
+                    )
+                }
+        } else {
+            content.glassEffect(.regular, in: shape)
         }
     }
 }

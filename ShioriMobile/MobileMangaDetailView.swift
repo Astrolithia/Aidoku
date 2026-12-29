@@ -23,6 +23,7 @@ struct MobileMangaDetailView: View {
     private typealias Chapter = AidokuMacRunner.Chapter
     private enum Filter: String, CaseIterable { case all = "全部", unread = "未读", offline = "已下载" }
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -70,7 +71,7 @@ struct MobileMangaDetailView: View {
     var body: some View {
         let primary = primaryChapter
         Group {
-            if ShioriTheme.isPad {
+            if horizontalSizeClass == .regular {
                 padDetail
             } else {
                 ScrollViewReader { proxy in
@@ -436,7 +437,7 @@ struct MobileMangaDetailView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if ShioriTheme.isPad {
+            if horizontalSizeClass == .regular {
                 bookmarkButton
                 Menu { downloadOptions } label: { Label("批量下载", systemImage: "arrow.down.to.line") }
                     .disabled(loadedSource == nil || chapters.isEmpty)

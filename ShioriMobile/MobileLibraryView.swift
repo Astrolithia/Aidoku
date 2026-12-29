@@ -10,22 +10,6 @@ struct MobileLibraryView: View {
         case category(UUID)
     }
 
-    private enum PadFilter: String, CaseIterable {
-        case all = "全部作品"
-        case reading = "阅读中"
-        case unread = "有未读章节"
-        case downloaded = "已下载"
-        case updates = "本次有新章"
-
-        var chapterFilter: CommunityLibraryQuery.ChapterFilter {
-            switch self {
-            case .unread: .unread
-            case .updates: .latestUpdates
-            default: .all
-            }
-        }
-    }
-
     private struct QuickReadLaunch: Identifiable {
         let id = UUID()
         let entry: CommunityLibraryEntry
@@ -34,6 +18,15 @@ struct MobileLibraryView: View {
         let chapters: [AidokuMacRunner.Chapter]
     }
 
+    private struct ContinueReadingItem: Identifiable {
+        let entry: CommunityLibraryEntry
+        let history: CommunityHistoryEntry
+        var id: CommunityLibraryEntry.ID { entry.id }
+    }
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
@@ -41,20 +34,18 @@ struct MobileLibraryView: View {
     @EnvironmentObject private var localShelf: LocalComicShelf
 
     @State private var smartScope: SmartScope
-    @AppStorage("shiori.pad.library.list") private var padList = false
+    @AppStorage("shiori.pad.library.list") private var usesListLayout = false
     private let initialScope: SmartScope
 
     init(initialScope: SmartScope = .all) {
         self.initialScope = initialScope
         _smartScope = State(initialValue: initialScope)
     }
-    @State private var showsSearchField = false
+
     @State private var searchText = ""
-    @FocusState private var isSearchFocused: Bool
     @State private var selectedSourceID: String?
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.recentRead
     @State private var downloadScope: CommunityLatestDownloadSelectionView.Scope?
-    @State private var padFilter = PadFilter.all
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
     @State private var showsCategoryManager = false
     @State private var showsVocabulary = false
@@ -66,17 +57,38 @@ struct MobileLibraryView: View {
     @State private var progressRevision = 0
     @State private var feedback: String?
 
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
-
     private var updatedWorksCount: Int {
         library.entries.reduce(into: 0) { acc, entry in
             if libraryUpdates.newChapterCount(for: entry.id) > 0 {
                 acc += 1
             }
         }
+    }
+
+    private var scopeTitle: String {
+        switch smartScope {
+        case .all: "书库"
+        case .updates: "有新章"
+        case .history: "阅读历史"
+        case .local: "本地书架"
+        case .category(let id): library.categoryIndex.categories.first { $0.id == id }?.name ?? "书库"
+        }
+    }
+
+    private var continueReadingItems: [ContinueReadingItem] {
+        let booksByID = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return history.latestWorks.compactMap { item in
+            guard let entry = booksByID[item.manga.id] else { return nil }
+            return ContinueReadingItem(entry: entry, history: item)
+        }.prefix(3).map { $0 }
+    }
+
+    private var showsContinueStage: Bool {
+        smartScope == .all
+            && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && selectedSourceID == nil
+            && chapterFilter == .all
+            && !continueReadingItems.isEmpty
     }
 
     var body: some View {
@@ -88,58 +100,48 @@ struct MobileLibraryView: View {
             uniquingKeysWith: { first, _ in first }
         )
 
-        Group {
-            if ShioriTheme.isPad {
-                padShelf(displayedEntries, counts: unreadCounts, historyByWork: latestHistoryByWork)
-            } else {
-                ZStack {
-                    ShioriTheme.canvas.ignoresSafeArea()
+        VStack(spacing: 0) {
+            if initialScope == .all && horizontalSizeClass == .compact {
+                smartPillStrip
+                    .padding(.vertical, 4)
+            }
 
-                    VStack(spacing: 0) {
-                        headerBar
+            Group {
+                switch smartScope {
+                case .local:
+                    MobileLocalShelfView(searchText: $searchText)
+                case .history:
+                    MobileHistoryView(embedded: horizontalSizeClass == .compact, filterText: searchText)
+                case .all, .updates, .category:
+                    communityShelfContent(
+                        displayedEntries: displayedEntries,
+                        unreadCounts: unreadCounts,
+                        latestHistoryByWork: latestHistoryByWork
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(ShioriTheme.canvas)
+        .navigationTitle(scopeTitle)
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if smartScope != .local && smartScope != .history {
+                    Button("检查更新", systemImage: "arrow.clockwise") {
+                        guard libraryUpdates.canRefresh, !library.entries.isEmpty else { return }
+                        Task { await libraryUpdates.refresh(library) }
+                    }
+                    .disabled(!libraryUpdates.canRefresh || library.entries.isEmpty)
 
-                        if showsSearchField {
-                            ShioriInlineSearchField(
-                                text: $searchText,
-                                placeholder: smartScope == .local ? "搜索本地漫画或 EPUB" : "筛选书库作品",
-                                isFocused: $isSearchFocused
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 6)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-
-                        smartPillStrip
-                            .padding(.vertical, 8)
-
-                        Group {
-                            switch smartScope {
-                            case .local:
-                                MobileLocalShelfView(searchText: $searchText)
-                            case .history:
-                                MobileHistoryView(embedded: true, filterText: searchText)
-                            case .all, .updates, .category:
-                                communityShelfContent(
-                                    displayedEntries: displayedEntries,
-                                    unreadCounts: unreadCounts,
-                                    latestHistoryByWork: latestHistoryByWork
-                                )
-                            }
-                        }
-                        .overlay {
-                            if isSearchFocused {
-                                Color.black.opacity(0.001)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        isSearchFocused = false
-                                        MobileKeyboard.dismiss()
-                                    }
-                            }
+                    if horizontalSizeClass == .regular {
+                        Button(usesListLayout ? "宫格视图" : "列表视图", systemImage: usesListLayout ? "square.grid.2x2" : "list.bullet") {
+                            usesListLayout.toggle()
                         }
                     }
                 }
-                .toolbar(.hidden, for: .navigationBar)
+                filterAndMoreMenu
             }
         }
         .onChange(of: updatedWorksCount) { _, count in
@@ -203,141 +205,9 @@ struct MobileLibraryView: View {
         }
     }
 
-    private var scopeTitle: String {
-        switch smartScope {
-        case .all: "书库"
-        case .updates: "有新章"
-        case .history: "阅读历史"
-        case .local: "本地书架"
-        case .category(let id): library.categoryIndex.categories.first { $0.id == id }?.name ?? "书库"
-        }
-    }
-
-    private func padShelf(
-        _ entries: [CommunityLibraryEntry], counts: [CommunityLibraryEntry.ID: Int],
-        historyByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry]
-    ) -> some View {
-        Group {
-            switch smartScope {
-            case .history: MobileHistoryView(embedded: false, filterText: searchText)
-            case .local: MobileLocalShelfView(searchText: $searchText)
-            default:
-                communityShelfContent(displayedEntries: entries, unreadCounts: counts, latestHistoryByWork: historyByWork)
-            }
-        }
-        .navigationTitle(scopeTitle)
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar(.visible, for: .navigationBar)
-        .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if smartScope != .local && smartScope != .history {
-                    Button("检查更新", systemImage: "arrow.clockwise") {
-                        Task { await libraryUpdates.refresh(library) }
-                    }.disabled(!libraryUpdates.canRefresh || library.entries.isEmpty)
-                    Button(padList ? "宫格视图" : "列表视图", systemImage: padList ? "square.grid.2x2" : "list.bullet") {
-                        padList.toggle()
-                    }
-                }
-                filterAndMoreMenu
-            }
-        }
-    }
-
-    private var padShelfControls: some View {
-        HStack {
-            Picker(selection: $padFilter) {
-                ForEach(PadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            } label: { Text("章节筛选") }
-            .pickerStyle(.menu).buttonStyle(.glass)
-            Spacer()
-            Menu {
-                Picker("排序方式", selection: $sortOrder) {
-                    ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-            } label: {
-                Label(sortOrder.title, systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium))
-            }
-        }.padding(.horizontal, 24).padding(.vertical, 6)
-    }
-
-    private func padBook(
-        _ entry: CommunityLibraryEntry, unreadCount: Int?, newCount: Int,
-        isUnavailable: Bool, latestHistory: CommunityHistoryEntry?
-    ) -> some View {
-        let progress = latestHistory?.chapterTitle ?? progressLabel(
-            unreadCount: unreadCount, newCount: newCount, latestHistory: latestHistory
-        )
-        let subtitle = isUnavailable ? "原作品失效" : newCount > 0 ? "新增 \(newCount) 话" : progress
-        let layout = padList ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-        return layout {
-            NavigationLink {
-                MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
-            } label: {
-                CommunityLibraryCover(entry: entry, cornerRadius: 6, placeholderFont: .title2)
-                    .frame(width: padList ? 52 : nil)
-                    .shadow(color: .black.opacity(0.14), radius: 4, y: 3)
-            }.buttonStyle(.plain).accessibilityLabel(entry.title)
-            HStack(alignment: .top, spacing: 4) {
-                NavigationLink {
-                    MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.title).font(padList ? .headline : .subheadline.weight(.semibold)).lineLimit(padList ? 2 : 1)
-                        Text("\(entry.sourceName) · \(subtitle)")
-                            .font(padList ? .subheadline : .caption).foregroundStyle(.secondary).lineLimit(1)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain)
-                if resumingWorkID == entry.id {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Menu { bookActions(entry, latestHistory: latestHistory) } label: {
-                        Label("作品操作", systemImage: "ellipsis").labelStyle(.iconOnly).fontWeight(.bold)
-                    }.tint(.secondary)
-                }
-            }
-        }.contextMenu { bookActions(entry, latestHistory: latestHistory) }
-    }
-
-    private var headerBar: some View {
-        ShioriPageHeader(title: "书库") {
-            ShioriCircleIconButton(
-                systemImage: "magnifyingglass",
-                isActive: showsSearchField || !searchText.isEmpty,
-                accessibilityLabel: "筛选书库"
-            ) {
-                withAnimation(.snappy(duration: 0.22)) {
-                    if showsSearchField {
-                        isSearchFocused = false
-                        MobileKeyboard.dismiss()
-                        searchText = ""
-                        showsSearchField = false
-                    } else {
-                        showsSearchField = true
-                        isSearchFocused = true
-                    }
-                }
-            }
-
-            if smartScope != .local && smartScope != .history {
-                ShioriCircleIconButton(
-                    systemImage: "arrow.clockwise",
-                    isLoading: libraryUpdates.isRefreshing,
-                    accessibilityLabel: "检查更新"
-                ) {
-                    guard libraryUpdates.canRefresh, !library.entries.isEmpty else { return }
-                    Task { await libraryUpdates.refresh(library) }
-                }
-                .disabled(!libraryUpdates.canRefresh || library.entries.isEmpty)
-            }
-
-            filterAndMoreMenu
-        }
-    }
-
     private var filterAndMoreMenu: some View {
         Menu {
-            if ShioriTheme.isPad && initialScope == .all {
+            if initialScope == .all && horizontalSizeClass == .regular {
                 Picker("书架", selection: $smartScope) {
                     Text("全部作品").tag(SmartScope.all)
                     Text("阅读历史").tag(SmartScope.history)
@@ -348,17 +218,16 @@ struct MobileLibraryView: View {
                     }
                 }
             }
-            if !ShioriTheme.isPad {
-                Picker("排序方式", selection: $sortOrder) {
-                    ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
 
-                Picker("章节筛选", selection: $chapterFilter) {
-                    ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
-                        Text(filter.title).tag(filter)
-                    }
+            Picker("排序方式", selection: $sortOrder) {
+                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+
+            Picker("章节筛选", selection: $chapterFilter) {
+                ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
+                    Text(filter.title).tag(filter)
                 }
             }
 
@@ -402,59 +271,58 @@ struct MobileLibraryView: View {
                 }
             }
         } label: {
-            if ShioriTheme.isPad {
-                Label("更多", systemImage: "ellipsis")
-            } else {
-                ShioriCircleMenuLabel(systemImage: "line.3.horizontal.decrease")
-            }
+            Label("筛选与管理", systemImage: chapterFilter != .all || selectedSourceID != nil
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease.circle")
         }
-        .accessibilityLabel("书库筛选与分类管理")
     }
 
     private var smartPillStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ShioriSmartPill(
-                    title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)",
-                    isSelected: smartScope == .all
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { smartScope = .all }
-                }
-
-                if updatedWorksCount > 0 || smartScope == .updates {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     ShioriSmartPill(
-                        title: "有新章 \(updatedWorksCount)",
-                        isSelected: smartScope == .updates,
-                        style: .alertDot
+                        title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)",
+                        isSelected: smartScope == .all
                     ) {
-                        withAnimation(.snappy(duration: 0.2)) { smartScope = .updates }
+                        withAnimation(.snappy(duration: 0.2)) { smartScope = .all }
+                    }
+
+                    if updatedWorksCount > 0 || smartScope == .updates {
+                        ShioriSmartPill(
+                            title: "有新章 \(updatedWorksCount)",
+                            isSelected: smartScope == .updates,
+                            style: .alertDot
+                        ) {
+                            withAnimation(.snappy(duration: 0.2)) { smartScope = .updates }
+                        }
+                    }
+
+                    ShioriSmartPill(
+                        title: localShelf.entries.isEmpty ? "本地书架" : "本地 \(localShelf.entries.count)",
+                        isSelected: smartScope == .local
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) { smartScope = .local }
+                    }
+
+                    ShioriSmartPill(
+                        title: "历史",
+                        isSelected: smartScope == .history
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) { smartScope = .history }
+                    }
+
+                    ForEach(library.categoryIndex.categories) { category in
+                        ShioriSmartPill(
+                            title: category.name,
+                            isSelected: smartScope == .category(category.id)
+                        ) {
+                            withAnimation(.snappy(duration: 0.2)) { smartScope = .category(category.id) }
+                        }
                     }
                 }
-
-                ShioriSmartPill(
-                    title: localShelf.entries.isEmpty ? "本地书架" : "本地书架 \(localShelf.entries.count)",
-                    isSelected: smartScope == .local
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { smartScope = .local }
-                }
-
-                ShioriSmartPill(
-                    title: "阅读历史",
-                    isSelected: smartScope == .history
-                ) {
-                    withAnimation(.snappy(duration: 0.2)) { smartScope = .history }
-                }
-
-                ForEach(library.categoryIndex.categories) { category in
-                    ShioriSmartPill(
-                        title: category.name,
-                        isSelected: smartScope == .category(category.id)
-                    ) {
-                        withAnimation(.snappy(duration: 0.2)) { smartScope = .category(category.id) }
-                    }
-                }
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
         }
     }
 
@@ -477,57 +345,245 @@ struct MobileLibraryView: View {
                 description: Text("前往「浏览」安装图源并收藏作品，或从设置中导入 Shiori 或原版 Aidoku 的 .aib 备份。")
             )
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if ShioriTheme.isPad { padShelfControls }
-                    statusBanner
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let isRegularList = horizontalSizeClass == .regular && usesListLayout
+                let columns = isRegularList
+                    ? [GridItem(.flexible())]
+                    : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 14)
+                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 24 : 16
 
-                    if activeFilterSummary != nil {
-                        activeFilterChipRow
-                    }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        statusBanner
 
-                    if displayedEntries.isEmpty {
-                        ContentUnavailableView(
-                            "没有符合条件的作品",
-                            systemImage: "line.3.horizontal.decrease.circle",
-                            description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
-                        )
-                        .padding(.top, 44)
-                    } else {
-                        if ShioriTheme.isPad {
-                            let grid = padList ? [GridItem(.flexible())] : ShioriTheme.padBookColumns
-                            LazyVGrid(columns: grid, spacing: padList ? 18 : 28) {
-                                ForEach(displayedEntries) { entry in
-                                    padBook(entry, unreadCount: unreadCounts[entry.id],
-                                            newCount: libraryUpdates.newChapterCount(for: entry.id),
-                                            isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
-                                            latestHistory: latestHistoryByWork[entry.id])
-                                }
-                            }.padding(.horizontal, 24)
+                        if activeFilterSummary != nil {
+                            activeFilterChipRow
+                                .padding(.horizontal, sidePadding)
+                        }
+
+                        if showsContinueStage {
+                            continueReadingStage(
+                                items: continueReadingItems,
+                                unreadCounts: unreadCounts,
+                                containerWidth: width,
+                                sidePadding: sidePadding
+                            )
+                        }
+
+                        if displayedEntries.isEmpty {
+                            ContentUnavailableView(
+                                "没有符合条件的作品",
+                                systemImage: "line.3.horizontal.decrease.circle",
+                                description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
+                            )
+                            .padding(.top, 44)
                         } else {
-                            LazyVGrid(columns: gridColumns, spacing: 14) {
-                                ForEach(displayedEntries) { entry in
-                                    libraryCardTray(
-                                        entry,
-                                        unreadCount: unreadCounts[entry.id],
-                                        newCount: libraryUpdates.newChapterCount(for: entry.id),
-                                        isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
-                                        latestHistory: latestHistoryByWork[entry.id]
-                                    )
+                            VStack(alignment: .leading, spacing: 14) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(showsContinueStage ? "全部书架" : scopeTitle)
+                                        .font(.title3.weight(.bold))
+                                    Text("\(displayedEntries.count.formatted()) 部")
+                                        .font(.subheadline.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
                                 }
+                                .padding(.horizontal, sidePadding)
+
+                                LazyVGrid(columns: columns, spacing: isRegularList ? 16 : 22) {
+                                    ForEach(displayedEntries) { entry in
+                                        let unread = unreadCounts[entry.id]
+                                        let newCount = libraryUpdates.newChapterCount(for: entry.id)
+                                        let isUnavailable = libraryUpdates.unavailableWorks.contains(entry.id)
+                                        let latest = latestHistoryByWork[entry.id]
+                                        if isRegularList {
+                                            regularListRow(
+                                                entry,
+                                                unreadCount: unread,
+                                                newCount: newCount,
+                                                isUnavailable: isUnavailable,
+                                                latestHistory: latest
+                                            )
+                                        } else {
+                                            hardcoverBookTile(
+                                                entry,
+                                                unreadCount: unread,
+                                                newCount: newCount,
+                                                isUnavailable: isUnavailable,
+                                                latestHistory: latest
+                                            )
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, sidePadding)
                             }
-                            .padding(.horizontal, 16)
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.bottom, 28)
+                }
+                .refreshable {
+                    guard libraryUpdates.canRefresh else { return }
+                    await libraryUpdates.refresh(library)
+                }
+            }
+        }
+    }
+
+    private func continueReadingStage(
+        items: [ContinueReadingItem],
+        unreadCounts: [CommunityLibraryEntry.ID: Int],
+        containerWidth: CGFloat,
+        sidePadding: CGFloat
+    ) -> some View {
+        let cardWidth = items.count == 1
+            ? max(280, containerWidth - sidePadding * 2)
+            : min(max(300, containerWidth - sidePadding * 2 - 24), 440)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("正在阅读")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                if items.count > 1 {
+                    Text("左右滑动切换")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, sidePadding)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        let total = libraryUpdates.readableChapterKeys(for: item.entry.id).count
+                        let unread = unreadCounts[item.entry.id]
+                        let isUnavailable = libraryUpdates.unavailableWorks.contains(item.entry.id)
+                        MobileBookmarkHeroCard(
+                            entry: item.entry,
+                            chapterTitle: item.history.chapterTitle,
+                            lastReadAt: item.history.lastReadAt,
+                            totalChapters: isUnavailable ? 0 : total,
+                            unreadCount: isUnavailable ? nil : unread,
+                            isUnavailable: isUnavailable,
+                            showsRibbon: index == 0,
+                            isProminent: index == 0,
+                            isResuming: resumingWorkID == item.entry.id,
+                            onResume: {
+                                guard resumingWorkID == nil else { return }
+                                Task { await quickRead(item.entry, latestHistory: item.history) }
+                            }
+                        )
+                        .frame(width: cardWidth)
+                        .contextMenu { bookActions(item.entry, latestHistory: item.history) }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, sidePadding)
+                .padding(.vertical, 2)
+            }
+            .scrollTargetBehavior(.viewAligned)
+        }
+    }
+
+    private func hardcoverBookTile(
+        _ entry: CommunityLibraryEntry,
+        unreadCount: Int?,
+        newCount: Int,
+        isUnavailable: Bool,
+        latestHistory: CommunityHistoryEntry?
+    ) -> some View {
+        let totalChapters = libraryUpdates.readableChapterKeys(for: entry.id).count
+        let progressFraction: Double? = if !isUnavailable, totalChapters > 0, let unreadCount {
+            Double(max(0, min(totalChapters, totalChapters - unreadCount))) / Double(totalChapters)
+        } else {
+            nil
+        }
+        let subtitle = progressLabel(unreadCount: unreadCount, newCount: newCount, latestHistory: latestHistory)
+        return NavigationLink {
+            MobileMangaDetailView(
+                sourceID: entry.sourceID,
+                sourceName: entry.sourceName,
+                manga: entry.manga
+            )
+        } label: {
+            ShioriMobileHardcoverTile(
+                title: entry.title,
+                tagText: entry.sourceName,
+                tagTone: .forSource(id: entry.sourceID, name: entry.sourceName),
+                subtitle: subtitle,
+                progressFraction: progressFraction
+            ) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 0, placeholderFont: .title2)
+            } topTrailingBadges: {
+                if isUnavailable {
+                    ShioriCornerBadge(text: "失效", style: .warning)
+                } else {
+                    HStack(spacing: 4) {
+                        if newCount > 0 {
+                            ShioriCornerBadge(text: "+\(newCount)", style: .crimson)
+                        }
+                        if let unreadCount, unreadCount > 0 {
+                            ShioriCornerBadge(text: "\(unreadCount)", style: .darkGlass)
                         }
                     }
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 24)
-            }
-            .refreshable {
-                guard libraryUpdates.canRefresh else { return }
-                await libraryUpdates.refresh(library)
             }
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.title)
+        .accessibilityValue(isUnavailable ? "原作品失效" : subtitle)
+        .contextMenu { bookActions(entry, latestHistory: latestHistory) }
+    }
+
+    private func regularListRow(
+        _ entry: CommunityLibraryEntry,
+        unreadCount: Int?,
+        newCount: Int,
+        isUnavailable: Bool,
+        latestHistory: CommunityHistoryEntry?
+    ) -> some View {
+        let progress = latestHistory?.chapterTitle ?? progressLabel(
+            unreadCount: unreadCount, newCount: newCount, latestHistory: latestHistory
+        )
+        let subtitle = isUnavailable ? "原作品失效" : newCount > 0 ? "新增 \(newCount) 话" : progress
+        return HStack(spacing: 14) {
+            NavigationLink {
+                MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
+            } label: {
+                HStack(spacing: 14) {
+                    CommunityLibraryCover(entry: entry, cornerRadius: 6, placeholderFont: .headline)
+                        .frame(width: 52)
+                        .overlay { ShioriMobileBookSpineCrease() }
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                        Text("\(entry.sourceName) · \(subtitle)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            ShioriQuickPlayButton(
+                size: 34,
+                isLoading: resumingWorkID == entry.id,
+                accessibilityLabel: "快速续读\(entry.title)"
+            ) {
+                guard resumingWorkID == nil else { return }
+                Task { await quickRead(entry, latestHistory: latestHistory) }
+            }
+        }
+        .padding(12)
+        .shioriCardTray(cornerRadius: 16)
+        .contextMenu { bookActions(entry, latestHistory: latestHistory) }
     }
 
     private var activeFilterSummary: String? {
@@ -546,7 +602,7 @@ struct MobileLibraryView: View {
         HStack(spacing: 8) {
             if let summary = activeFilterSummary {
                 Label("已筛选：\(summary)", systemImage: "line.3.horizontal.decrease.circle.fill")
-                    .font(.caption.weight(.medium))
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -554,23 +610,20 @@ struct MobileLibraryView: View {
                 chapterFilter = .all
                 selectedSourceID = nil
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.accentColor)
+            .font(.footnote.weight(.semibold))
+            .frame(minHeight: 44)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
         .shioriCardTray(cornerRadius: 14)
-        .padding(.horizontal, 16)
     }
 
     @ViewBuilder
     private var statusBanner: some View {
-        if let activity = libraryUpdates.activityTitle {
-            HStack(spacing: 8) {
+        if let activityTitle = libraryUpdates.activityTitle {
+            HStack(spacing: 10) {
                 ProgressView()
-                    .controlSize(.small)
-                Text(activity)
-                    .font(.caption.weight(.medium))
+                Text(activityTitle)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
             }
@@ -578,103 +631,25 @@ struct MobileLibraryView: View {
             .padding(.vertical, 10)
             .shioriCardTray(cornerRadius: 14)
             .padding(.horizontal, 16)
-        } else if let summary = libraryUpdates.summary, !libraryUpdates.chapterCheckFailures.isEmpty {
-            HStack(spacing: 8) {
+        } else if let summary = libraryUpdates.summary {
+            HStack(spacing: 10) {
                 Text(summary)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 Spacer()
-                Button("重试") {
-                    Task { await libraryUpdates.retryFailedChapterChecks(in: library) }
+                if !libraryUpdates.chapterCheckFailures.isEmpty {
+                    Button("重试失败项") {
+                        Task { await libraryUpdates.retryFailedChapterChecks(in: library) }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .shioriCardTray(cornerRadius: 14)
             .padding(.horizontal, 16)
         }
-    }
-
-    private func libraryCardTray(
-        _ entry: CommunityLibraryEntry,
-        unreadCount: Int?,
-        newCount: Int,
-        isUnavailable: Bool,
-        latestHistory: CommunityHistoryEntry?
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            NavigationLink {
-                MobileMangaDetailView(
-                    sourceID: entry.sourceID,
-                    sourceName: entry.sourceName,
-                    manga: entry.manga
-                )
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    CommunityLibraryCover(entry: entry, cornerRadius: 12, placeholderFont: .title2)
-
-                    if isUnavailable {
-                        ShioriCornerBadge(text: "失效", style: .warning)
-                            .padding(7)
-                    } else if newCount > 0 {
-                        ShioriCornerBadge(text: "+\(newCount)", style: .crimson)
-                            .padding(7)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center, spacing: 6) {
-                    NavigationLink {
-                        MobileMangaDetailView(
-                            sourceID: entry.sourceID,
-                            sourceName: entry.sourceName,
-                            manga: entry.manga
-                        )
-                    } label: {
-                        Text(entry.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-
-                    ShioriQuickPlayButton(
-                        size: 27,
-                        isLoading: resumingWorkID == entry.id,
-                        accessibilityLabel: "快速续读\(entry.title)"
-                    ) {
-                        guard resumingWorkID == nil else { return }
-                        Task { await quickRead(entry, latestHistory: latestHistory) }
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    ShioriTagPill(
-                        text: entry.sourceName,
-                        tone: .forSource(id: entry.sourceID, name: entry.sourceName)
-                    )
-
-                    Spacer(minLength: 4)
-
-                    Text(progressLabel(unreadCount: unreadCount, newCount: newCount, latestHistory: latestHistory))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 3)
-            .padding(.bottom, 2)
-        }
-        .padding(8)
-        .shioriCardTray(cornerRadius: 18)
-        .contextMenu { bookActions(entry, latestHistory: latestHistory) }
     }
 
     @ViewBuilder private func bookActions(_ entry: CommunityLibraryEntry, latestHistory: CommunityHistoryEntry?) -> some View {
@@ -734,7 +709,7 @@ struct MobileLibraryView: View {
             sourceID: selectedSourceID,
             order: sortOrder,
             categoryID: activeCategoryID,
-            chapterFilter: ShioriTheme.isPad ? padFilter.chapterFilter : chapterFilter
+            chapterFilter: chapterFilter
         )
         let indices = query.matchingIndices(in: items) { index in
             let id = library.entries[index].id
@@ -742,12 +717,6 @@ struct MobileLibraryView: View {
             return count > 0 ? .hasUnread : .noUnread
         }
         var results = indices.map { library.entries[$0] }
-        if padFilter == .downloaded {
-            let offline = Set(downloads.entries.map { $0.manga.id })
-            results.removeAll { !offline.contains($0.id) }
-        } else if padFilter == .reading {
-            results.removeAll { latestReadByWork[$0.id] == nil || unreadCounts[$0.id] == 0 }
-        }
         if smartScope == .updates {
             results = results.filter { libraryUpdates.newChapterCount(for: $0.id) > 0 }
         }
@@ -758,7 +727,6 @@ struct MobileLibraryView: View {
         resumingWorkID = entry.id
         defer { resumingWorkID = nil }
 
-        // 1. Offline continuation first when a matching downloaded copy exists
         if let latestHistory,
            CommunityDownloadContinuation.canResume(latestHistory, in: history),
            let copy = downloads.completed(for: entry.id, chapterKey: latestHistory.chapterKey),
@@ -773,7 +741,6 @@ struct MobileLibraryView: View {
             return
         }
 
-        // 2. Online source fetch for exact history chapter or first unread chapter in reading order
         if CommunitySourceLoader.isInstalled(entry.sourceID) {
             do {
                 let loaded = try await CommunitySourceLoader.openInstalled(entry.sourceID)
@@ -812,7 +779,6 @@ struct MobileLibraryView: View {
                 }
             } catch {
                 guard !MobileCancellation.isCancelled(error) else { return }
-                // Fall back to local offline copies if available
                 let offlineCopies = downloads.completed(for: entry.id)
                 if let fallback = offlineCopies.first(where: { !$0.isRead }) ?? offlineCopies.first,
                    let verified = try? downloads.readableCopy(folderID: fallback.folderID) {
@@ -829,7 +795,6 @@ struct MobileLibraryView: View {
             }
         }
 
-        // 3. Offline-only fallback when source plugin is uninstalled
         let offlineCopies = downloads.completed(for: entry.id)
         if let fallback = offlineCopies.first(where: { !$0.isRead }) ?? offlineCopies.first,
            let verified = try? downloads.readableCopy(folderID: fallback.folderID) {
@@ -866,7 +831,6 @@ struct MobileLibraryView: View {
             }
         }
 
-        // Aidoku sources return chapters newest-first; reading order is reversed (oldest-first).
         let readingOrder = Array(unlocked.reversed())
         if let firstUnread = readingOrder.first(where: { chapter in
             !CommunityChapterProgress(
@@ -885,6 +849,167 @@ struct MobileLibraryView: View {
             try library.remove(entry.id)
         } catch {
             feedback = error.localizedDescription
+        }
+    }
+}
+
+private struct MobileBookmarkHeroCard: View {
+    let entry: CommunityLibraryEntry
+    let chapterTitle: String
+    let lastReadAt: Date
+    let totalChapters: Int
+    let unreadCount: Int?
+    let isUnavailable: Bool
+    let showsRibbon: Bool
+    let isProminent: Bool
+    let isResuming: Bool
+    let onResume: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var readChapters: Int {
+        guard totalChapters > 0, let unreadCount else { return 0 }
+        return max(0, min(totalChapters, totalChapters - unreadCount))
+    }
+
+    private var progressFraction: Double {
+        guard totalChapters > 0 else { return 0 }
+        return Double(readChapters) / Double(totalChapters)
+    }
+
+    private var progressSummary: String {
+        if isUnavailable { return "原版本不可用" }
+        if totalChapters > 0, let unreadCount {
+            if unreadCount == 0 { return "共 \(totalChapters.formatted()) 话 · 已读完" }
+            return "已读 \(readChapters.formatted())/\(totalChapters.formatted()) 话 · 余 \(unreadCount.formatted()) 话"
+        }
+        return lastReadAt.formatted(.relative(presentation: .named))
+    }
+
+    var body: some View {
+        let tone = ShioriPastelTone.forSource(id: entry.sourceID, name: entry.sourceName)
+        let crimson = ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let coverShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        HStack(spacing: 14) {
+            NavigationLink {
+                MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
+            } label: {
+                CommunityLibraryCover(entry: entry, cornerRadius: 10, placeholderFont: .title2)
+                    .frame(width: 82, height: 123)
+                    .overlay { ShioriMobileBookSpineCrease() }
+                    .clipShape(coverShape)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 8, y: 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开《\(entry.title)》详情")
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    ShioriTagPill(text: entry.sourceName, tone: tone)
+                    Text(lastReadAt.formatted(.relative(presentation: .named)))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                NavigationLink {
+                    MobileMangaDetailView(sourceID: entry.sourceID, sourceName: entry.sourceName, manga: entry.manga)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title)
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(chapterTitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+
+                if totalChapters > 0, unreadCount != nil {
+                    VStack(alignment: .leading, spacing: 4) {
+                        GeometryReader { proxy in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                                Capsule()
+                                    .fill(crimson)
+                                    .frame(width: max(6, proxy.size.width * progressFraction))
+                            }
+                        }
+                        .frame(height: 4)
+
+                        Text(progressSummary)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Button(action: onResume) {
+                    Group {
+                        if isResuming {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label("继续阅读", systemImage: "play.fill")
+                                .font(.footnote.weight(.semibold))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .modifier(HeroResumeButtonStyle(isProminent: isProminent, scheme: colorScheme, contrast: colorSchemeContrast))
+                .disabled(isResuming)
+                .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background {
+            shape.fill(
+                LinearGradient(
+                    colors: [tone.glow(for: colorScheme), ShioriTheme.card, ShioriTheme.card],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .background(ShioriTheme.card, in: shape)
+        }
+        .overlay(alignment: .topTrailing) {
+            if showsRibbon {
+                ShioriMobileBookmarkRibbon()
+                    .padding(.trailing, 18)
+            }
+        }
+        .overlay {
+            shape.strokeBorder(
+                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.6
+            )
+        }
+        .shadow(color: ShioriTheme.cardShadow(for: colorScheme), radius: 12, y: 5)
+    }
+}
+
+private struct HeroResumeButtonStyle: ViewModifier {
+    let isProminent: Bool
+    let scheme: ColorScheme
+    let contrast: ColorSchemeContrast
+
+    func body(content: Content) -> some View {
+        if isProminent {
+            content
+                .buttonStyle(.glassProminent)
+                .tint(ShioriTheme.prominentCrimson(for: scheme, contrast: contrast))
+        } else {
+            content
+                .buttonStyle(.glass)
         }
     }
 }
