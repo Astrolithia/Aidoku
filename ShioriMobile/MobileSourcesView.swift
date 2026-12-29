@@ -34,6 +34,7 @@ struct MobileSourcesView: View {
     @State private var activeSourceIDs: Set<String> = []
     @State private var errorMessage: String?
     @State private var openingSource: LoadedCommunitySource?
+    @State private var migrationScope: CommunityMigrationScope?
 
     private let bentoColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -83,6 +84,8 @@ struct MobileSourcesView: View {
                     .disabled(isLoadingCatalog || isUpdatingAll)
                 }
                 Menu {
+                    CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
+                    Divider()
                     Button("导入 .aix 图源包", systemImage: "square.and.arrow.down") { selectingPackage = true }
                         .disabled(!activeSourceIDs.isEmpty || isUpdatingAll)
                     Button("自定义图源索引", systemImage: "list.bullet.rectangle") { showsIndexes = true }
@@ -119,6 +122,9 @@ struct MobileSourcesView: View {
             }
         }
         .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
+        .sheet(item: $migrationScope) { scope in
+            CommunityMigrationView(scope: scope)
+        }
         .modifier(CommunitySourceImporter(selecting: $selectingPackage))
         .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
@@ -220,6 +226,12 @@ struct MobileSourcesView: View {
             } else {
                 Menu {
                     CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
+                    let sourceBooks = library.entries.filter { $0.sourceID == source.id }
+                    if !sourceBooks.isEmpty {
+                        Button("迁移此图源的漫画（\(sourceBooks.count) 部）…", systemImage: "arrow.triangle.2.circlepath") {
+                            migrationScope = .init(books: sourceBooks)
+                        }
+                    }
                     if !disabled, let entry, entry.version > source.version {
                         Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") { Task { await updateSource(entry) } }
                     }
@@ -579,6 +591,13 @@ struct MobileSourcesView: View {
             }
             CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
                 .disabled(isBusy)
+            let sourceBooks = library.entries.filter { $0.sourceID == source.id }
+            if !sourceBooks.isEmpty {
+                Button("迁移此图源的漫画（\(sourceBooks.count) 部）…", systemImage: "arrow.triangle.2.circlepath") {
+                    migrationScope = .init(books: sourceBooks)
+                }
+                .disabled(isBusy)
+            }
             if hasUpdate, let entry = catalogMatch {
                 Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") {
                     guard !isBusy else { return }

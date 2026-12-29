@@ -56,6 +56,7 @@ struct CommunityChaptersView: View {
     @State private var showsDownloadSelection = false
     @State private var showsCategoryAssignment = false
     @State private var showsCover = false
+    @State private var migrationScope: CommunityMigrationScope?
     @State private var detailsSearch: CommunityMangaDetailsSearch<FilterValue>?
     @State private var chapterFilter: ChapterFilter = .all
     @AppStorage("shiori.mac.detail.chapterSortAscending") private var sortAscending = false
@@ -109,7 +110,7 @@ struct CommunityChaptersView: View {
 
     private var backShortcut: KeyboardShortcut? {
         // Only the frontmost detail can go back; a sheet, reader or nested result owns Esc instead.
-        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment, !showsCover,
+        guard detailsSearch == nil, !showsDownloadSelection, !showsCategoryAssignment, !showsCover, migrationScope == nil,
               !showsVersionSearch, reader.session == nil else { return nil }
         return .cancelAction
     }
@@ -212,6 +213,9 @@ struct CommunityChaptersView: View {
                 title: libraryEntry.title,
                 sourceCover: CommunityImageURL.coverAddress(details?.cover) ?? CommunityImageURL.coverAddress(manga.cover)
             )
+        }
+        .sheet(item: $migrationScope) { scope in
+            CommunityMigrationView(scope: scope)
         }
     }
 
@@ -571,6 +575,18 @@ struct CommunityChaptersView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("归类到书库分类")
                     .help("归类到书库分类")
+
+                    if let savedEntry = library.entries.first(where: { $0.id == libraryEntry.id }) {
+                        Button {
+                            migrationScope = .init(books: [savedEntry])
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .shioriMacGlassCircle()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("迁移到其他图源")
+                        .help("迁移到其他图源")
+                    }
                 }
 
                 Button(action: toggleFavorite) {

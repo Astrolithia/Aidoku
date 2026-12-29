@@ -40,6 +40,7 @@ struct MobileMangaDetailView: View {
     @State private var selection = Set<String>()
     @State private var showsCategorySheet = false
     @State private var showsCoverEditor = false
+    @State private var migrationScope: CommunityMigrationScope?
     @State private var progressRevision = 0
     @State private var readingChapter: AidokuMacRunner.Chapter?
     @State private var downloadNotice: String?
@@ -141,6 +142,9 @@ struct MobileMangaDetailView: View {
                 remoteCoverURL: manga.cover,
                 fallbackCoverURL: CommunityWenkuCover.canonical(sourceID: sourceID, mangaKey: manga.key)?.absoluteString
             )
+        }
+        .sheet(item: $migrationScope) { scope in
+            CommunityMigrationView(scope: scope)
         }
         .fullScreenCover(item: Binding(
             get: { readingChapter.map(MobileChapterPreviewItem.init) },
@@ -835,6 +839,11 @@ struct MobileMangaDetailView: View {
                 Button("预览或替换封面", systemImage: "photo") { showsCoverEditor = true }
                 if isSaved {
                     Button("分类管理", systemImage: "folder") { showsCategorySheet = true }
+                    if let savedEntry = library.entries.first(where: { $0.id == workID }) {
+                        Button("迁移到其他图源…", systemImage: "arrow.triangle.2.circlepath") {
+                            migrationScope = .init(books: [savedEntry])
+                        }
+                    }
                 }
                 if collapsed {
                     bookmarkButton

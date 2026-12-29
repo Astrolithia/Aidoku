@@ -62,6 +62,7 @@ struct CommunitySourcesView: View {
     @State private var loadedSource: LoadedCommunitySource?
     @State private var uninstallCandidate: InstalledCommunitySource?
     @State private var disableCandidate: InstalledCommunitySource?
+    @State private var migrationScope: CommunityMigrationScope?
     @State private var policy = CommunitySourcePolicy()
     @State private var showsInstaller = false
     @State private var selectingPackage = false
@@ -166,6 +167,9 @@ struct CommunitySourcesView: View {
             }
         }
         .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
+        .sheet(item: $migrationScope) { scope in
+            CommunityMigrationView(scope: scope)
+        }
         .modifier(CommunitySourceImporter(selecting: $selectingPackage))
         .modifier(CommunityDisableSourceConfirmation(candidate: $disableCandidate))
         .sheet(isPresented: $showsInstaller) {
@@ -412,6 +416,13 @@ struct CommunitySourcesView: View {
                         .contextMenu {
                             CommunitySourceActions(source: source, policy: policy) { disableCandidate = source }
                                 .disabled(isBusy)
+                            let sourceBooks = library.entries.filter { $0.sourceID == source.id }
+                            if !sourceBooks.isEmpty {
+                                Button("迁移此图源的漫画（\(sourceBooks.count) 部）…", systemImage: "arrow.triangle.2.circlepath") {
+                                    migrationScope = .init(books: sourceBooks)
+                                }
+                                .disabled(isBusy)
+                            }
                             Divider()
                             if let candidate {
                                 Button("更新到 v\(candidate.version)", systemImage: "arrow.clockwise") {
