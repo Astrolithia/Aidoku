@@ -8,11 +8,23 @@ nonisolated struct ShioriServerLibrary: Sendable {
 
     init?(root: URL) {
         guard let origin = OPDSOrigin(root), root.query == nil,
-              let components = URLComponents(url: root, resolvingAgainstBaseURL: false),
-              components.percentEncodedPath.hasSuffix("/api/v1/series") else { return nil }
-        self.root = root
+              var components = URLComponents(url: root, resolvingAgainstBaseURL: false) else { return nil }
+        let path = components.percentEncodedPath
+        if path.hasSuffix("/api/v1/series") {
+            self.root = root
+        } else if path.hasSuffix("/api/v1") {
+            components.percentEncodedPath = path + "/series"
+            guard let normalized = components.url, OPDSOrigin(normalized) == origin else { return nil }
+            self.root = normalized
+        } else if path.hasSuffix("/api/v1/") {
+            components.percentEncodedPath = path + "series"
+            guard let normalized = components.url, OPDSOrigin(normalized) == origin else { return nil }
+            self.root = normalized
+        } else {
+            return nil
+        }
         self.origin = origin
-        base = root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        base = self.root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
     struct InvalidPage: LocalizedError {
@@ -45,6 +57,7 @@ nonisolated struct ShioriServerLibrary: Sendable {
         let id: String
         let title: String
         let cover_book_id: String?
+        let cover_path: String?
     }
 
     private struct Book: Decodable {
@@ -52,6 +65,7 @@ nonisolated struct ShioriServerLibrary: Sendable {
         let legacy_id: String
         let series_id: String
         let title: String
+        let cover_path: String?
         let download_path: String
         let pages: Int?
         let asset_version: Int?
@@ -63,11 +77,21 @@ nonisolated struct ShioriServerLibrary: Sendable {
         }
     }
 
-    private func artwork(_ id: String?) throws -> OPDSArtwork {
+    private func artwork(coverPath: String?, expectedBookID: String? = nil, legacyID: String?) throws -> OPDSArtwork {
         var art = OPDSArtwork()
-        if let id, !id.isEmpty {
-            guard validID(id) else { throw InvalidPage() }
-            let cover = base.appendingPathComponent("opds/covers/\(id).jpg")
+        if let coverPath, !coverPath.isEmpty {
+            let prefix = "/api/v1/books/"
+            let suffix = "/cover"
+            guard coverPath.hasPrefix(prefix), coverPath.hasSuffix(suffix) else { throw InvalidPage() }
+            let bookID = String(coverPath.dropFirst(prefix.count).dropLast(suffix.count))
+            guard validID(bookID), expectedBookID == nil || bookID == expectedBookID else { throw InvalidPage() }
+            let cover = base.appendingPathComponent("api/v1/books/\(bookID)/cover")
+            art.add(cover, relation: "http://opds-spec.org/image", mime: "image/jpeg")
+            return art
+        }
+        if let legacyID, !legacyID.isEmpty {
+            guard validID(legacyID) else { throw InvalidPage() }
+            let cover = base.appendingPathComponent("opds/covers/\(legacyID).jpg")
             art.add(cover, relation: "http://opds-spec.org/image", mime: "image/jpeg")
         }
         return art
@@ -90,7 +114,8 @@ nonisolated struct ShioriServerLibrary: Sendable {
             entries = try page.items.map { series in
                 guard validID(series.id), !series.title.isEmpty else { throw InvalidPage() }
                 return .init(title: series.title, directory: root.appendingPathComponent("\(series.id)/books"),
-                             acquisitions: [], publication: nil, artwork: try artwork(series.cover_book_id))
+                             acquisitions: [], publication: nil,
+                             artwork: try artwork(coverPath: series.cover_path, legacyID: series.cover_book_id))
             }
         } else {
             guard let page = try? decoder.decode(Page<Book>.self, from: data), page.items.count <= 100,
@@ -109,7 +134,7 @@ nonisolated struct ShioriServerLibrary: Sendable {
                 }
                 let acquisition = OPDSAcquisition(url: download, format: .cbz, identityURL: legacy, edition: edition)
                 return .init(title: book.title, directory: nil, acquisitions: [acquisition], publication: download,
-                             artwork: try artwork(book.legacy_id))
+                             artwork: try artwork(coverPath: book.cover_path, expectedBookID: book.id, legacyID: book.legacy_id))
             }
         }
         var next: URL?

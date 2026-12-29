@@ -50,13 +50,13 @@ struct WindowChecks {
         let volumes = Data(#"{"series":{"id":"s","title":"星"},"items":[{"id":"1","series_id":"s","legacy_id":"a","title":"星 第01卷","download_path":"/api/v1/books/1/download"},{"id":"2","series_id":"s","legacy_id":"b","title":"星 第02卷","download_path":"/api/v1/books/2/download"}]}"#.utf8)
         func finish() async { while session.isWorking { await Task.yield() } }
         OPDSClient.load = { try library.parse(response, from: $0) }
-        session.address = root.absoluteString
+        session.address = "https://host.example/api/v1"
         session.authentication = .bearer
         session.password = "fixture"
         session.savesServer = false
         session.connect(using: OPDSServerStore())
         await finish()
-        precondition(session.canSearchLibrary && session.password.isEmpty)
+        precondition(session.canSearchLibrary && session.password.isEmpty && session.route.first?.url == root)
         session.searchLibrary("星")
         await finish()
         let first = session.route[0]

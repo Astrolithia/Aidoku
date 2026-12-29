@@ -109,13 +109,13 @@ final class OPDSWindowSession: Identifiable {
     }
 
     func canUsePassword(from server: OPDSSavedServer) -> Bool {
-        guard server.id == selectedServerID, server.remembersPassword, let url = inputURL else { return false }
+        guard server.id == selectedServerID, server.remembersPassword, let url = resolvedInputURL else { return false }
         return server.matches(url, username: username, authentication: authentication)
     }
 
     func connect(using store: OPDSServerStore, restoring: Bool = false) {
         guard work == nil, client == nil else { return }
-        guard let url = inputURL, OPDSOrigin(url) != nil else {
+        guard let url = resolvedInputURL, OPDSOrigin(url) != nil else {
             failure = OPDSClient.Failure.address.localizedDescription
             return
         }
@@ -186,11 +186,19 @@ final class OPDSWindowSession: Identifiable {
     }
 
     var canSaveInputAddress: Bool {
-        guard let url = inputURL, OPDSOrigin(url) != nil else { return true }
+        guard let url = resolvedInputURL, OPDSOrigin(url) != nil else { return true }
         return OPDSSavedServer.persistableAddress(url) != nil
     }
 
     private var inputURL: URL? { URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
+    private var resolvedInputURL: URL? {
+        guard let url = inputURL else { return nil }
+        if authentication == .bearer, let library = ShioriServerLibrary(root: url) {
+            return library.root
+        }
+        return url
+    }
 
     private func clearForm() {
         selectedServerID = nil
