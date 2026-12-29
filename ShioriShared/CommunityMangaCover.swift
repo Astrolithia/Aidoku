@@ -49,12 +49,14 @@ struct CommunityLibraryCover: View {
     var body: some View {
         let saved = isHistory ? library.entries.first { $0.id == entry.id } : entry
         let cover = saved?.cover
+        let wenkuFallback = CommunityWenkuCover.canonical(sourceID: entry.sourceID, mangaKey: entry.mangaKey)?.absoluteString
+        let fallbackCover = (isHistory ? entry.cover : nil) ?? wenkuFallback
         let missing = phase == .active && saved != nil && CommunityImageURL.coverAddress(cover) == nil
             && CommunityImageURL.coverAddress(entry.cover) == nil && overrides.customURL(for: entry.id) == nil
         let revision = library.coverRefreshRevision
         let request = missing ? Request(id: entry.id, revision: revision) : nil
         CommunityMangaCover(cover: cover, cornerRadius: cornerRadius, placeholderFont: placeholderFont,
-                            workID: entry.id, fallbackCover: isHistory ? entry.cover : nil, retryRevision: revision)
+                            workID: entry.id, fallbackCover: fallbackCover, retryRevision: revision)
             .task(id: request) {
                 library.coverRepairs.withdraw(row)
                 guard let request else { return }

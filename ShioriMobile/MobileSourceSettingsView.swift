@@ -282,6 +282,7 @@ struct MobileSourceSettingsView: View {
             session.copyMirrorDidChange()
             onSessionChange()
         }
+        CommunitySourceSession.notifySessionChanged(for: source.key)
         guard (control.notification != nil && source.features.handlesNotifications) || control.refreshesSettings else { return }
 
         isApplyingPreference = true

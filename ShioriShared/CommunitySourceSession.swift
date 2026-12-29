@@ -233,6 +233,7 @@ final class CommunitySourceSession: ObservableObject {
             signedInSettingKey = setting.key
             if copyDefaults != nil { copySessionVersion &+= 1 }
             await persistToken(.init(token: token, username: username, mirror: mirror), remember: rememberSession)
+            Self.notifySessionChanged(for: source.key)
             return
         } else {
             let received = cookies?.cookies ?? []
@@ -245,6 +246,7 @@ final class CommunitySourceSession: ObservableObject {
                 generation &+= 1
                 signedInSettingKey = setting.key
                 if rememberSession, setting.key == CommunityZeroLogin.settingKey { await saveZeroSession(scoped) }
+                Self.notifySessionChanged(for: source.key)
                 return
             }
             let acceptedCookies = usesWenkuSession ? received.filter(CommunityWenkuLogin.isWebsiteCookie) : received
@@ -254,6 +256,13 @@ final class CommunitySourceSession: ObservableObject {
         }
         generation &+= 1
         signedInSettingKey = setting.key
+        Self.notifySessionChanged(for: source.key)
+    }
+
+    static let sessionChanged = Notification.Name("CommunitySourceSession.sessionChanged")
+
+    static func notifySessionChanged(for sourceID: String) {
+        NotificationCenter.default.post(name: sessionChanged, object: sourceID)
     }
 
     func prepareTokenSession(for source: AidokuMacRunner.Source) async {

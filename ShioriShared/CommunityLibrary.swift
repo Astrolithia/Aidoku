@@ -73,9 +73,18 @@ final class CommunityLibrary: ObservableObject {
 
     /// A completed sync can leave both the work ID and the URL unchanged. Wake
     /// existing shelf/history cells too, including a previously failed image load.
-    func refreshMissingCovers(overrides: CommunityCoverOverrides, installedSource: String? = nil) {
+    func refreshMissingCovers(
+        overrides: CommunityCoverOverrides,
+        installedSource: String? = nil,
+        clearFailures: Bool = false
+    ) {
         guard loadError == nil else { return }
-        coverRepairs.prepareShelf(library: self, overrides: overrides, installedSource: installedSource)
+        coverRepairs.prepareShelf(
+            library: self,
+            overrides: overrides,
+            installedSource: installedSource,
+            clearFailures: clearFailures
+        )
         coverRefreshRevision &+= 1
     }
 

@@ -20,10 +20,23 @@ struct DAVTriggers: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: CommunityChapterProgress.marksChanged)) { _ in schedule() }
             .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { note in
                 let fromSync = note.userInfo?[CommunitySourceLoader.fromSyncUserInfoKey] as? Bool ?? false
-                guard !fromSync else { return }
                 let sourceID = note.userInfo?[CommunitySourceLoader.sourceIDUserInfoKey] as? String
+                if !fromSync, let sourceID, CommunitySourceLoader.isAvailable(sourceID) {
+                    library.refreshMissingCovers(overrides: covers, installedSource: sourceID)
+                }
+                guard !fromSync else { return }
                 WebDAVSync.shared.handleLocalSourceChange(sourceID: sourceID)
                 schedule()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { note in
+                if let sourceID = note.object as? String, CommunitySourceLoader.isAvailable(sourceID) {
+                    library.refreshMissingCovers(overrides: covers, installedSource: sourceID)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: CommunitySourceSession.sessionChanged)) { note in
+                if let sourceID = note.object as? String, CommunitySourceLoader.isAvailable(sourceID) {
+                    library.refreshMissingCovers(overrides: covers, installedSource: sourceID)
+                }
             }
             .onChange(of: library.categoryIndex) { _, _ in schedule() }
             .onChange(of: history.entries.map(\.id)) { _, _ in schedule() }

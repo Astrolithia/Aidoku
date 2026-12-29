@@ -49,8 +49,12 @@ struct LoadedCommunitySource {
             await Task.yield()
             try CommunitySourceLoader.duringLookup?(manga.key)
             if manga.key == "offline" { throw URLError(.notConnectedToInternet) }
-            let returned = manga.key == "wrong" ? "other" : manga.key
-            let cover = manga.key == "fallback" ? nil : "https://example.invalid/\(returned).jpg"
+            let returned: String = switch manga.key {
+            case "wrong": "other"
+            case "partial": ""
+            default: manga.key
+            }
+            let cover = manga.key == "fallback" ? nil : "https://example.invalid/\(manga.key).jpg"
             return Manga(sourceKey: key, key: returned, title: "not the saved title", cover: cover)
         }
     }
@@ -82,7 +86,7 @@ struct CommunityCoverRepairChecks {
         defer { try? FileManager.default.removeItem(at: CommunityMacStorage.folder) }
         typealias Work = CommunityLibraryEntry.ID
         func work(_ key: String) -> Work { Work(sourceID: key == "absent" ? "uninstalled" : "test", mangaKey: key) }
-        let keys = ["book", "fallback", "custom", "wrong", "offline", "removed", "absent", "changed", "hidden", "later"]
+        let keys = ["book", "fallback", "partial", "custom", "wrong", "offline", "removed", "absent", "changed", "hidden", "later"]
         let shelf = DAVShelf(books: keys.map { .init(id: work($0), title: $0, sourceName: "Test", viewer: 1) })
         let library = CommunityLibrary()
         try library.installSyncedShelf(shelf)
@@ -109,12 +113,13 @@ struct CommunityCoverRepairChecks {
             library.coverRepairs.request(work(key), row: UUID(), library: library, overrides: overrides)
         }
         await library.coverRepairs.worker?.value
-        precondition(CommunitySourceLoader.calls.sorted() == ["book", "changed", "fallback", "later", "offline", "removed", "wrong"])
+        precondition(CommunitySourceLoader.calls.sorted() == ["book", "changed", "fallback", "later", "offline", "partial", "removed", "wrong"])
         let reopened = CommunityLibrary()
         precondition(reopened.entries.map(\.title) == keys.filter { $0 != "removed" })
         precondition(reopened.entries.compactMap(\.cover) == [
             "https://example.invalid/book.jpg",
             "https://example.invalid/recovered-fallback.jpg",
+            "https://example.invalid/partial.jpg",
             "https://example.invalid/prior.jpg"
         ])
         print("PASS: WebDAV shelf → details only → persistent covers; deduplication, custom artwork, identity, offline, scroll and removal races")
@@ -157,6 +162,25 @@ struct CommunityCoverRepairChecks {
         precondition(CommunitySourceLoader.calls == ["volume-60"] + Array(large.prefix(24)))
         precondition(CommunityLibrary().entries.compactMap(\.cover).count == 25)
         print("PASS: visible rows take priority, duplicate refreshes coalesce, no unbounded prefetch")
+
+        // Multi-source sync: a newly installed source must not be starved by 24 queued works from another source,
+        // and default shelf prefetch distributes round-robin across available sources.
+        CommunitySourceLoader.installed.insert("second")
+        let multiBooks: [CommunityMacBackup.Book] =
+            (1...30).map { .init(id: Work(sourceID: "test", mangaKey: "a-\($0)"), title: "a-\($0)", sourceName: "A", viewer: 1) }
+            + (1...6).map { .init(id: Work(sourceID: "second", mangaKey: "b-\($0)"), title: "b-\($0)", sourceName: "B", viewer: 1) }
+        try library.installSyncedShelf(DAVShelf(books: multiBooks))
+        CommunitySourceLoader.calls.removeAll()
+        CommunitySourceLoader.installed.remove("second")
+        library.refreshMissingCovers(overrides: overrides)
+        CommunitySourceLoader.installed.insert("second")
+        library.refreshMissingCovers(overrides: overrides, installedSource: "second")
+        await library.coverRepairs.worker?.value
+        precondition((1...6).allSatisfy { CommunitySourceLoader.calls.contains("b-\($0)") })
+        print("PASS: late-installed source is not starved by another source's 24-work prefetch")
+
+        // Restore single-source large shelf for migration check below.
+        try library.installSyncedShelf(DAVShelf(books: large.map { .init(id: work($0), title: $0, sourceName: "Test", viewer: 1) }))
 
         // Migration uses the same on-disk shelf writer as WebDAV. Keep the destination's metadata.
         let old = work("volume-60")

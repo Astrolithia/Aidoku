@@ -33,6 +33,7 @@ struct MobileLibraryView: View {
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var localShelf: LocalComicShelf
+    @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     @State private var smartScope: SmartScope
     @AppStorage("shiori.pad.library.list") private var usesListLayout = false
@@ -142,6 +143,7 @@ struct MobileLibraryView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if smartScope != .local && smartScope != .history {
                     Button("检查更新", systemImage: "arrow.clockwise") {
+                        library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
                         guard libraryUpdates.canRefresh, !library.entries.isEmpty else { return }
                         Task { await libraryUpdates.refresh(library) }
                     }
@@ -539,8 +541,16 @@ struct MobileLibraryView: View {
                 }
                     .ignoresSafeArea(.container, edges: showsContinueStage ? .top : [])
                     .refreshable {
+                        library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
                         guard libraryUpdates.canRefresh else { return }
                         await libraryUpdates.refresh(library)
+                    }
+                    .onAppear {
+                        if library.entries.contains(where: {
+                            CommunityImageURL.coverAddress($0.cover) == nil && coverOverrides.customURL(for: $0.id) == nil
+                        }) {
+                            library.refreshMissingCovers(overrides: coverOverrides)
+                        }
                     }
                     .onChange(of: tabCoordinator.scrollToTopRevision[.library]) { _, _ in
                         withAnimation(.easeOut(duration: 0.25)) {
