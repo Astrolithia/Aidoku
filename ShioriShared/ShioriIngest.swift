@@ -20,12 +20,46 @@ nonisolated enum ShioriIngest {
         }
     }
 
+    enum SerialCooldown: Int, CaseIterable, Identifiable, Codable, Sendable {
+        case none = 0
+        case short = 2
+        case medium = 5
+        case long = 10
+
+        static let defaultsKey = "Shiori.Ingest.serialCooldownSeconds.v1"
+        static let rateLimitBackoffSeconds = 15
+
+        var id: Int { rawValue }
+
+        var label: String {
+            switch self {
+            case .none: "无间隔"
+            case .short: "2 秒"
+            case .medium: "5 秒"
+            case .long: "10 秒"
+            }
+        }
+
+        static func load(defaults: UserDefaults = .standard) -> Self {
+            guard defaults.object(forKey: defaultsKey) != nil,
+                  let saved = Self(rawValue: defaults.integer(forKey: defaultsKey)) else {
+                return .short
+            }
+            return saved
+        }
+
+        func save(defaults: UserDefaults = .standard) {
+            defaults.set(rawValue, forKey: Self.defaultsKey)
+        }
+    }
+
     enum Failure: LocalizedError, Equatable {
         case invalidRequest(String)
         case permission
         case conflict
         case verificationFailed
         case storageUnavailable
+        case rateLimited
         case invalidResponse
 
         var errorDescription: String? {
@@ -40,6 +74,8 @@ nonisolated enum ShioriIngest {
                 return "远端对象核验失败：文件大小或 SHA-256 摘要与本地文件不一致，未发布。"
             case .storageUnavailable:
                 return "服务端存储适配器当前不可用或不支持对象核验，请稍后重试。"
+            case .rateLimited:
+                return "上传触发 OpenList / 115 限流或并发保护（429）。已暂停后续队列，请适当增大串行间隔后重试剩余卷。"
             case .invalidResponse:
                 return "服务端返回的入库任务响应无效，请检查服务端版本。"
             }
@@ -354,7 +390,8 @@ nonisolated enum ShioriIngest {
     }
 
     enum BatchPlan {
-        /// Applies unified series metadata across a batch while never auto-filling missing volume numbers.
+        /// Applies unified series metadata across either the entire batch or only items matching `matchingSeries`,
+        /// while never auto-filling missing volume numbers.
         static func applyOverrides(
             to items: [BatchDraft],
             seriesTitle: String? = nil,
@@ -363,14 +400,20 @@ nonisolated enum ShioriIngest {
             backend: String? = nil,
             regeneratePaths: Bool = true,
             namingFormat: ShioriIngestNaming.Format = .default,
-            regenerateTitles: Bool = false
+            regenerateTitles: Bool = false,
+            matchingSeries: String? = nil
         ) -> [BatchDraft] {
             let cleanSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanWriter = writer?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanCategory = category?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanBackend = backend?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let scopeFilter = matchingSeries?.trimmingCharacters(in: .whitespacesAndNewlines)
 
             return items.enumerated().map { index, item in
+                if let scopeFilter, !scopeFilter.isEmpty,
+                   item.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines) != scopeFilter {
+                    return item
+                }
                 var next = item
                 if let cleanSeries, !cleanSeries.isEmpty {
                     next.seriesTitle = cleanSeries

@@ -51,11 +51,25 @@ struct ShioriIngestSheet: View {
     @State private var activeUpload: UUID?
     @State private var transferProgress: Double?
     @State private var transferLabel = ""
+    private struct SerialBatchProgress {
+        let total: Int
+        var current: Int
+        var activeItemID: UUID?
+        var published = 0
+        var waiting = 0
+        var failed = 0
+        var rateLimited = false
+
+        var completed: Int { published + waiting + failed }
+    }
+
     @State private var editingUpload = false
     @State private var directEnabled = false
     @State private var transferStart: ContinuousClock.Instant?
     @State private var namingFormat = ShioriIngestNaming.Format.load()
     @State private var editingNaming = false
+    @State private var serialCooldown = ShioriIngest.SerialCooldown.load()
+    @State private var batchProgress: SerialBatchProgress?
 
     private var uploadSettings: OpenListUploadSettings? {
         client.uploadProfileScope.map { OpenListUploadSettings(scope: $0) }
@@ -148,12 +162,42 @@ struct ShioriIngestSheet: View {
         queue.filter { $0.inspection.kind.stagedCBZURL != nil }.count
     }
 
+    private var actionableQueueIDs: [UUID] {
+        queue.filter { $0.job == nil || $0.job?.status == .pending }.map(\.id)
+    }
+
+    private var publishedCountInQueue: Int {
+        queue.filter { $0.job?.status == .published }.count
+    }
+
+    private var distinctSeriesCount: Int {
+        Set(queue.map { $0.draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }).count
+    }
+
+    private var selectedSeriesTitle: String {
+        guard let index = selectedQueueIndex else { return "" }
+        return queue[index].draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var selectedSeriesCountInQueue: Int {
+        let target = selectedSeriesTitle
+        guard !target.isEmpty else { return 0 }
+        return queue.filter { $0.draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines) == target }.count
+    }
+
     private var pendingJobCountInQueue: Int {
         queue.filter { $0.job?.status == .pending }.count
     }
 
     private var unregisteredCountInQueue: Int {
         queue.filter { $0.job == nil }.count
+    }
+
+    private var primaryUploadButtonTitle: String {
+        let count = actionableQueueIDs.count
+        if queue.count <= 1 { return "上传并入库" }
+        if publishedCountInQueue > 0 && count > 0 { return "继续串行发布（\(count) 册）" }
+        return "串行发布全部（\(count) 册）"
     }
 
     var body: some View {
@@ -186,12 +230,13 @@ struct ShioriIngestSheet: View {
                     }
 
                     if !queue.isEmpty {
-                        Button(queue.count > 1 ? "全部上传并入库" : "上传并入库", systemImage: "icloud.and.arrow.up") {
-                            startTask { await uploadQueue(ids: queue.map(\.id)) }
+                        Button(primaryUploadButtonTitle, systemImage: "icloud.and.arrow.up") {
+                            let ids = actionableQueueIDs
+                            startTask { await uploadQueue(ids: ids) }
                         }
                         .buttonStyle(.glassProminent)
                         .font(.callout)
-                        .disabled(!client.access.canWrite || isWorking || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty || unregisteredCountInQueue + pendingJobCountInQueue == 0)
+                        .disabled(!client.access.canWrite || isWorking || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty || actionableQueueIDs.isEmpty)
                     }
                     if !queue.isEmpty || records.contains(where: { $0.status == .pending }) {
                         Menu("手动入库", systemImage: "ellipsis.circle") {
@@ -230,6 +275,15 @@ struct ShioriIngestSheet: View {
             records = store.records
             directEnabled = uploadSettings?.enabled == true
             namingFormat = ShioriIngestNaming.Format.load()
+            serialCooldown = ShioriIngest.SerialCooldown.load()
+        }
+        .onChange(of: selectedID) { _, _ in
+            guard let index = selectedQueueIndex else { return }
+            let draft = queue[index].draft
+            batchSeriesTitle = draft.seriesTitle
+            batchWriter = draft.writer
+            batchCategory = draft.seriesCategory
+            batchBackend = draft.backend
         }
         .sheet(isPresented: $editingUpload) {
             if let uploadSettings {
@@ -265,16 +319,39 @@ struct ShioriIngestSheet: View {
                         .font(.callout.weight(.semibold))
                     Spacer()
                     if !queue.isEmpty {
-                        Button("清空") {
-                            queue.removeAll()
-                            selectedID = nil
-                            noticeMessage = nil
-                            errorMessage = nil
+                        GlassEffectContainer(spacing: 6) {
+                            HStack(spacing: 6) {
+                                if publishedCountInQueue > 0 {
+                                    Button("清除已发布") {
+                                        queue.removeAll { $0.job?.status == .published }
+                                        if let sel = selectedID, !queue.contains(where: { $0.id == sel }) {
+                                            selectedID = queue.first?.id
+                                        }
+                                    }
+                                    .buttonStyle(.glass)
+                                    .font(.callout)
+                                    .frame(height: 32)
+                                    .disabled(isWorking)
+                                }
+                                Button("清空") {
+                                    queue.removeAll()
+                                    selectedID = nil
+                                    noticeMessage = nil
+                                    errorMessage = nil
+                                }
+                                .buttonStyle(.glass)
+                                .font(.callout)
+                                .frame(height: 32)
+                                .disabled(isWorking)
+                            }
                         }
-                        .buttonStyle(.glass)
-                        .font(.callout)
-                        .disabled(isWorking)
                     }
+                }
+                if queue.count > 1 {
+                    Text("共 \(queue.count) 册 · \(max(1, distinctSeriesCount)) 个系列 · 待发布 \(actionableQueueIDs.count) · 已发布 \(publishedCountInQueue)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
 
                 GlassEffectContainer(spacing: 8) {
@@ -418,6 +495,15 @@ struct ShioriIngestSheet: View {
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                 HStack(spacing: 6) {
+                    if distinctSeriesCount > 1, !item.draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(item.draft.seriesTitle)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text("·")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     Text(item.inspection.kind.badgeTitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -432,7 +518,16 @@ struct ShioriIngestSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if let job = item.job {
+                if batchProgress?.activeItemID == item.id {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .scaleEffect(0.6)
+                            .frame(width: 12, height: 12)
+                        Text("串行发布中…")
+                            .font(.callout)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                } else if let job = item.job {
                     Text(item.itemError != nil ? "操作失败，点选查看" : item.awaitingRemoteObject ? "待远端文件可见" : statusLabel(job.status))
                         .font(.callout)
                         .foregroundStyle(item.itemError == nil ? statusColor(job.status) : .red)
@@ -445,6 +540,10 @@ struct ShioriIngestSheet: View {
                         .font(.callout)
                         .foregroundStyle(.red)
                         .lineLimit(1)
+                } else {
+                    Text("待发布")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 4)
@@ -481,7 +580,20 @@ struct ShioriIngestSheet: View {
         .formStyle(.grouped)
         .safeAreaInset(edge: .top, spacing: 0) {
             if isWorking {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let bp = batchProgress, bp.total > 1 {
+                        HStack {
+                            Text("串行发布队列：第 \(bp.current) / \(bp.total) 册")
+                                .font(.callout.weight(.semibold))
+                                .monospacedDigit()
+                            Spacer()
+                            Text("已发布 \(bp.published)" + (bp.waiting > 0 ? " · 待核验 \(bp.waiting)" : "") + (bp.failed > 0 ? " · 失败 \(bp.failed)" : ""))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        ProgressView(value: Double(bp.completed), total: Double(bp.total))
+                    }
                     statusBannerSection
                     if let transferProgress {
                         ProgressView(value: transferProgress)
@@ -531,31 +643,80 @@ struct ShioriIngestSheet: View {
 
     private var batchOverrideSection: some View {
         Section {
-            TextField("统一系列名称", text: $batchSeriesTitle)
-            TextField("统一作者（可选）", text: $batchWriter)
-            TextField("系列分类（可选，如 奇幻 / 科幻 / 轻小说）", text: $batchCategory)
-            TextField("统一存储后端", text: $batchBackend)
-            GlassEffectContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    Button("应用到全部队列（\(queue.count) 册）") {
-                        applyBatchOverrides()
-                    }
-                    .buttonStyle(.glassProminent)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("串行间隔（防 115 限速风控）")
                     .font(.callout)
-                    .disabled(isWorking)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    GlassEffectContainer(spacing: 6) {
+                        HStack(spacing: 6) {
+                            ForEach(ShioriIngest.SerialCooldown.allCases) { option in
+                                if serialCooldown == option {
+                                    Button(option.label) {
+                                        serialCooldown = option
+                                        option.save()
+                                    }
+                                    .buttonStyle(.glassProminent)
+                                    .font(.callout)
+                                    .frame(height: 32)
+                                } else {
+                                    Button(option.label) {
+                                        serialCooldown = option
+                                        option.save()
+                                    }
+                                    .buttonStyle(.glass)
+                                    .font(.callout)
+                                    .frame(height: 32)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            TextField("系列名称", text: $batchSeriesTitle)
+            TextField("作者（可选）", text: $batchWriter)
+            TextField("系列分类（可选，如 奇幻 / 科幻 / 轻小说）", text: $batchCategory)
+            TextField("存储后端", text: $batchBackend)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    if distinctSeriesCount > 1, !selectedSeriesTitle.isEmpty {
+                        Button("仅应用到当前系列（\(selectedSeriesCountInQueue) 册）") {
+                            applyBatchOverrides(matchingSeries: selectedSeriesTitle)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking)
+
+                        Button("应用到全部队列（\(queue.count) 册）") {
+                            applyBatchOverrides(matchingSeries: nil)
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking)
+                    } else {
+                        Button("应用到全部队列（\(queue.count) 册）") {
+                            applyBatchOverrides(matchingSeries: nil)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking)
+                    }
 
                     if convertedItemsCount > 0 {
                         Button("导出全部转换后的 CBZ…", action: exportConvertedArchives)
                             .buttonStyle(.glass)
                             .font(.callout)
+                            .frame(height: 32)
                             .disabled(isWorking)
                     }
                 }
             }
         } header: {
-            Text("批量系列设置")
+            Text("批量编辑与串行发布设置")
         } footer: {
-            Text("批量应用会同步重算规范相对路径，但严格保留缺失卷号为空（绝不自动补写卷号）。")
+            Text("多本漫画可先逐本或按系列改好名称，再点右上角「\(primaryUploadButtonTitle)」按顺序逐册上传至 OpenList 并核验发布；若遇到 429 限流会自动等待 \(ShioriIngest.SerialCooldown.rateLimitBackoffSeconds) 秒重试一次，仍限流时暂停剩余队列。批量应用绝不自动补写缺失卷号。")
         }
     }
 
@@ -986,7 +1147,7 @@ struct ShioriIngestSheet: View {
         }
     }
 
-    private func applyBatchOverrides() {
+    private func applyBatchOverrides(matchingSeries: String? = nil) {
         let drafts = ShioriIngest.BatchPlan.applyOverrides(
             to: queue.map(\.draft),
             seriesTitle: batchSeriesTitle,
@@ -995,16 +1156,27 @@ struct ShioriIngestSheet: View {
             backend: batchBackend,
             regeneratePaths: true,
             namingFormat: namingFormat,
-            regenerateTitles: true
+            regenerateTitles: true,
+            matchingSeries: matchingSeries
         )
+        var updatedCount = 0
         for idx in queue.indices where idx < drafts.count && queue[idx].job == nil {
+            if let matchingSeries,
+               queue[idx].draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines) != matchingSeries {
+                continue
+            }
             let manualTitleValue = queue[idx].manualTitle ? queue[idx].draft.title : nil
             let manualPathValue = queue[idx].manualPath ? queue[idx].draft.relativePath : nil
             queue[idx].draft = drafts[idx]
             if let manualTitleValue { queue[idx].draft.title = manualTitleValue }
             if let manualPathValue { queue[idx].draft.relativePath = manualPathValue }
+            updatedCount += 1
         }
-        noticeMessage = "已更新未登记的卷（含单卷标题与目录相对路径），已登记任务保持不变。"
+        if let matchingSeries {
+            noticeMessage = "已更新「\(matchingSeries)」系列下 \(updatedCount) 册未登记卷（含单卷标题与目录相对路径）。"
+        } else {
+            noticeMessage = "已更新全部队列中 \(updatedCount) 册未登记卷（含单卷标题与目录相对路径），已登记任务保持不变。"
+        }
     }
 
     private func removeQueueItem(_ id: UUID) {
@@ -1117,44 +1289,130 @@ struct ShioriIngestSheet: View {
 
     private func uploadQueue(ids: [UUID]) async {
         guard client.access.canWrite, session.client === client else { return }
+        let targetIDs = ids.filter { id in
+            guard let item = queue.first(where: { $0.id == id }) else { return false }
+            return item.job == nil || item.job?.status == .pending
+        }
+        guard !targetIDs.isEmpty else { return }
         isWorking = true
         noticeMessage = nil
         errorMessage = nil
-        defer { isWorking = false; statusMessage = nil }
+        batchProgress = SerialBatchProgress(total: targetIDs.count, current: 0, activeItemID: nil)
+        defer {
+            isWorking = false
+            statusMessage = nil
+            batchProgress = nil
+        }
         var seriesCache: [String: String] = [:]
+        for item in queue {
+            if let sid = item.job?.series_id, !sid.isEmpty {
+                let key = "\(item.draft.format.rawValue):\(item.draft.backend.trimmingCharacters(in: .whitespacesAndNewlines)):\(item.draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines))"
+                seriesCache[key] = sid
+            }
+        }
         var published = 0, waiting = 0, failed = 0
-        for (offset, id) in ids.enumerated() {
+        var stoppedByRateLimit = false
+
+        for (offset, id) in targetIDs.enumerated() {
             guard !Task.isCancelled, session.client === client, client.access.canWrite else { break }
             guard let idx = queue.firstIndex(where: { $0.id == id }) else { continue }
             if let job = queue[idx].job, job.status != .pending { continue }
+
+            // Inter-volume cooldown in multi-volume serial batches to reduce 115 risk-control / rate limits.
+            if offset > 0, serialCooldown.rawValue > 0 {
+                batchProgress?.current = offset + 1
+                batchProgress?.activeItemID = id
+                for remaining in stride(from: serialCooldown.rawValue, through: 1, by: -1) {
+                    if Task.isCancelled { break }
+                    statusMessage = "防 115 风控间隔：\(remaining) 秒后开始第 \(offset + 1)/\(targetIDs.count) 册「\(queue[idx].draft.title)」…"
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                if Task.isCancelled { break }
+            }
+
+            batchProgress?.current = offset + 1
+            batchProgress?.activeItemID = id
+            selectedID = id
             queue[idx].itemError = nil
             queue[idx].awaitingRemoteObject = false
-            statusMessage = "正在登记（\(offset + 1)/\(ids.count)）：\(queue[idx].draft.title)…"
+            let batchTag = targetIDs.count > 1 ? "（\(offset + 1)/\(targetIDs.count)）" : ""
+            statusMessage = "正在登记\(batchTag)：\(queue[idx].draft.title)…"
             if queue[idx].job == nil {
-                guard await registerQueueIndex(idx, seriesCache: &seriesCache) else { failed += 1; continue }
+                guard await registerQueueIndex(idx, seriesCache: &seriesCache) else {
+                    failed += 1
+                    batchProgress?.failed = failed
+                    continue
+                }
             }
-            guard let job = queue[idx].job else { failed += 1; continue }
-            if job.status == .published { published += 1; continue }
+            guard let job = queue[idx].job else {
+                failed += 1
+                batchProgress?.failed = failed
+                continue
+            }
+            if job.status == .published {
+                published += 1
+                batchProgress?.published = published
+                continue
+            }
             guard job.status == .pending else {
                 queue[idx].itemError = "该任务已失败或冲突，请修改后重新登记。"
                 failed += 1
+                batchProgress?.failed = failed
                 continue
             }
-            let outcome = await transferAndPublish(queue[idx].inspection, jobID: job.id)
-            switch outcome {
-            case .published: published += 1
-            case .waiting: waiting += 1
-            case .failed: failed += 1
+
+            var outcome = await transferAndPublish(queue[idx].inspection, jobID: job.id, batchTag: batchTag)
+            if outcome == .rateLimited && !Task.isCancelled {
+                // Back off once on HTTP 429 before giving up and pausing the rest of the batch.
+                let backoff = ShioriIngest.SerialCooldown.rateLimitBackoffSeconds
+                for remaining in stride(from: backoff, through: 1, by: -1) {
+                    if Task.isCancelled { break }
+                    statusMessage = "触发 OpenList / 115 限流（429），\(remaining) 秒后自动重试\(batchTag)…"
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                if !Task.isCancelled {
+                    queue[idx].itemError = nil
+                    outcome = await transferAndPublish(queue[idx].inspection, jobID: job.id, batchTag: batchTag)
+                }
             }
+
+            switch outcome {
+            case .published:
+                published += 1
+                batchProgress?.published = published
+                if let sid = queue[idx].job?.series_id, !sid.isEmpty {
+                    let key = "\(queue[idx].draft.format.rawValue):\(queue[idx].draft.backend.trimmingCharacters(in: .whitespacesAndNewlines)):\(queue[idx].draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines))"
+                    seriesCache[key] = sid
+                }
+            case .waiting:
+                waiting += 1
+                batchProgress?.waiting = waiting
+            case .failed:
+                failed += 1
+                batchProgress?.failed = failed
+            case .rateLimited:
+                failed += 1
+                batchProgress?.failed = failed
+                batchProgress?.rateLimited = true
+                stoppedByRateLimit = true
+            }
+            if stoppedByRateLimit { break }
+        }
+
+        if published > 0 {
+            session.refresh()
         }
         if Task.isCancelled {
-            noticeMessage = "已取消。已登记任务可继续补传或核验。"
-        } else if ids.count > 1 || published > 0 {
-            noticeMessage = "已发布 \(published) 册" + (waiting > 0 ? "，待核验 \(waiting) 册" : "") + (failed > 0 ? "，失败 \(failed) 册，可单独重试。" : "。")
+            noticeMessage = "已取消。已发布 \(published) 册，剩余已登记任务可继续补传或核验。"
+        } else if stoppedByRateLimit {
+            let remaining = max(0, targetIDs.count - published - waiting - failed)
+            noticeMessage = "已发布 \(published) 册，因触发 429 限流已暂停剩余 \(remaining) 册。建议将串行间隔调大至 5–10 秒后点击「继续串行发布」。"
+        } else if targetIDs.count > 1 || published > 0 {
+            noticeMessage = "串行发布完成：已发布 \(published) 册" + (waiting > 0 ? "，待核验 \(waiting) 册" : "") + (failed > 0 ? "，失败 \(failed) 册（可修改后继续重试）。" : "，书库已自动刷新。")
         }
     }
 
-    private func transferAndPublish(_ file: ShioriCBZInspection, jobID: String) async -> CompleteOutcome {
+    private func transferAndPublish(_ file: ShioriCBZInspection, jobID: String, batchTag: String = "") async -> CompleteOutcome {
         defer { withExtendedLifetime(file) {} }
         let token = UUID()
         activeUpload = token
@@ -1162,7 +1420,7 @@ struct ShioriIngestSheet: View {
         do {
             try Task.checkCancellation()
             guard session.client === client else { throw CancellationError() }
-            statusMessage = "正在检查远端：\(file.filename)…"
+            statusMessage = "正在检查远端\(batchTag)：\(file.filename)…"
             guard let record = records.first(where: { $0.id == jobID }), record.expectedSize == file.fileSize,
                   record.idempotencyKey == ShioriIngest.idempotencyKey(sha256: file.sha256, relativePath: record.relativePath, format: file.format),
                   let uploadSettings, directEnabled == uploadSettings.enabled else {
@@ -1189,8 +1447,8 @@ struct ShioriIngestSheet: View {
                     let elapsed = (transferStart ?? now).duration(to: now).components
                     let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
                     let speed = Int64(Double(sent) / max(0.001, seconds))
-                    statusMessage = fraction < 1 ? "正在上传至 \(destination)：\(file.filename)" :
-                        (direct == nil ? "服务端正在转存至 OpenList…" : "本机已发完，等待 OpenList 确认写入…")
+                    statusMessage = fraction < 1 ? "正在上传至 \(destination)\(batchTag)：\(file.filename)" :
+                        (direct == nil ? "服务端正在转存至 OpenList\(batchTag)…" : "本机已发完，等待 OpenList 确认写入\(batchTag)…")
                     let rate = ByteCountFormatter.string(fromByteCount: speed, countStyle: .file)
                     transferLabel = "\(Int(fraction * 100))% · \(rate)/秒（本机 → \(destination)）"
                 }
@@ -1199,17 +1457,22 @@ struct ShioriIngestSheet: View {
             transferProgress = nil
             for delay in [0, 2, 5, 10] {
                 if delay > 0 {
-                    statusMessage = "等待 OpenList 文件可见，\(delay) 秒后重新核验…"
+                    statusMessage = "等待 OpenList 文件可见\(batchTag)，\(delay) 秒后重新核验…"
                     try await Task.sleep(for: .seconds(delay))
                 }
                 try Task.checkCancellation()
                 guard session.client === client else { throw CancellationError() }
-                statusMessage = "正在核验远端内容并发布：\(file.filename)…"
+                statusMessage = "正在核验远端内容并发布\(batchTag)：\(file.filename)…"
                 let outcome = await performComplete(jobID: jobID)
                 if outcome != .waiting { return outcome }
             }
             noticeMessage = "远端文件暂不可见，任务已保留。请稍后点击「核验并发布」，无需重复上传。"
             return .waiting
+        } catch ShioriIngest.Failure.rateLimited {
+            let message = ShioriIngest.Failure.rateLimited.localizedDescription
+            errorMessage = message
+            if let index = queue.firstIndex(where: { $0.job?.id == jobID }) { queue[index].itemError = message }
+            return .rateLimited
         } catch {
             let message = Task.isCancelled ? "上传已取消，任务已保留。请先核验再决定是否补传。" : OPDSClient.failureMessage(for: error)
             errorMessage = message
@@ -1387,15 +1650,18 @@ struct ShioriIngestSheet: View {
             switch outcome {
             case .published: published += 1
             case .waiting: waiting += 1
-            case .failed: failed += 1
+            case .failed, .rateLimited: failed += 1
             }
+        }
+        if published > 0 {
+            session.refresh()
         }
         noticeMessage = "批量核验结束：已发布 \(published) 册"
             + (waiting > 0 ? "，待远端可见 \(waiting) 册" : "")
             + (failed > 0 ? "，核验失败 \(failed) 册" : "") + "。"
     }
 
-    private enum CompleteOutcome { case published, waiting, failed }
+    private enum CompleteOutcome { case published, waiting, failed, rateLimited }
 
     private func performComplete(jobID: String) async -> CompleteOutcome {
         do {

@@ -47,6 +47,7 @@ nonisolated struct OpenListUpload: Codable, Sendable {
         case 200: return
         case 401, 403: throw ShioriIngest.Failure.invalidRequest("OpenList 拒绝直传。请检查专用令牌和目录写入权限。")
         case 409: throw ShioriIngest.Failure.invalidRequest("OpenList 目标已存在。请先核验，未覆盖文件。")
+        case 429: throw ShioriIngest.Failure.rateLimited
         default: throw ShioriIngest.Failure.invalidRequest("OpenList 未确认直传成功。请检查站点、目录和空间，先核验再决定是否补传。")
         }
     }

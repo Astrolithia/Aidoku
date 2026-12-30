@@ -29,6 +29,15 @@ enum OPDSIngestChecks {
         for (status, body) in [(302, ok), (401, ok), (500, ok), (200, Data()), (200, Data(#"{"code":403,"message":"file exists"}"#.utf8))] {
             precondition((try? OpenListUpload.validate(status: status, data: body)) == nil)
         }
+        for (status, body) in [(429, Data()), (200, Data(#"{"code":429,"message":"rate limited"}"#.utf8))] {
+            var gotRateLimit = false
+            do {
+                try OpenListUpload.validate(status: status, data: body)
+            } catch ShioriIngest.Failure.rateLimited {
+                gotRateLimit = true
+            }
+            precondition(gotRateLimit, "Expected .rateLimited for 429")
+        }
 
         // Endpoints and ID safety.
         precondition(ShioriIngest.importsURL(in: library).absoluteString == "https://host.example/reader/api/v1/imports")
@@ -145,6 +154,34 @@ enum OPDSIngestChecks {
         precondition(updatedBatch[1].volume == "", "Missing volume must remain empty")
         precondition(updatedBatch[1].relativePath == "星海旅记/特典.cbz" && updatedBatch[1].seriesCategory == "奇幻")
         precondition(ShioriIngest.BatchPlan.detectConflicts(in: updatedBatch).isEmpty)
+
+        // Multi-series queue: scoped series override updates only the matching series, leaving other mangas untouched.
+        let multiSeriesInput = [
+            ShioriIngest.BatchDraft(originalFilename: "【Kmoe】幼女战记[卷一].cbz", format: .cbz, sha256: sha, seriesTitle: "幼女战记", title: "幼女战记 - 卷一", volume: "1", rawVolumeLabel: "卷一", bookPosition: 1),
+            ShioriIngest.BatchDraft(originalFilename: "[Kmoe][黑猫和魔女的课堂]卷01.cbz", format: .cbz, sha256: shaOther, seriesTitle: "黑猫和魔女的课堂", title: "黑猫和魔女的课堂 - 卷01", volume: "1", rawVolumeLabel: "卷01", bookPosition: 1)
+        ]
+        let scopedUpdated = ShioriIngest.BatchPlan.applyOverrides(
+            to: multiSeriesInput,
+            seriesTitle: "谭雅战记",
+            writer: "东条千佳",
+            category: "奇幻",
+            regeneratePaths: true,
+            namingFormat: .default,
+            regenerateTitles: true,
+            matchingSeries: "幼女战记"
+        )
+        precondition(scopedUpdated[0].seriesTitle == "谭雅战记" && scopedUpdated[0].title == "谭雅战记 - 卷一" && scopedUpdated[0].relativePath == "谭雅战记/谭雅战记 - 卷一.cbz" && scopedUpdated[0].writer == "东条千佳")
+        precondition(scopedUpdated[1].seriesTitle == "黑猫和魔女的课堂" && scopedUpdated[1].title == "黑猫和魔女的课堂 - 卷01" && scopedUpdated[1].relativePath == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 卷01.cbz" && scopedUpdated[1].writer == "")
+
+        // Serial batch cooldown persistence (default 2s, round-trips cleanly).
+        let cooldownSuite = "Shiori.Cooldown.Tests.\(UUID().uuidString)"
+        let cooldownDefaults = UserDefaults(suiteName: cooldownSuite)!
+        defer { cooldownDefaults.removePersistentDomain(forName: cooldownSuite) }
+        precondition(ShioriIngest.SerialCooldown.load(defaults: cooldownDefaults) == .short)
+        ShioriIngest.SerialCooldown.medium.save(defaults: cooldownDefaults)
+        precondition(ShioriIngest.SerialCooldown.load(defaults: cooldownDefaults) == .medium)
+        ShioriIngest.SerialCooldown.none.save(defaults: cooldownDefaults)
+        precondition(ShioriIngest.SerialCooldown.load(defaults: cooldownDefaults) == .none)
 
         // Batch conflict detection: same path different SHA-256 & duplicate volume numbers.
         let conflictingBatch = [
