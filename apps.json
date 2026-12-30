@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.14.0",
-      "versionDate": "2026-12-30T08:38:50Z",
-      "versionDescription": "更新内容\n\n漫画阅读器：左右间距（全局设置 + 单本局部覆盖）\n- 全局设置：macOS（`⌘,` → 漫画）与 iOS / iPadOS（应用设置 → 阅读设置 → 漫画阅读）新增「左右间距」配置（`0–64 pt`，步进 `8 pt`，默认 `无`），所有未单独覆盖的漫画自动继承并即时生效。\n- 单本局部设置：点开单本漫画后，在右上角阅读设置菜单（macOS）或「当前作品独立设置」（iOS / iPadOS）中可独立配置该作品的左右间距，支持「跟随全局（当前全局值）」及一键恢复为全局设置，不影响其他漫画和全局默认值。\n- 双页书脊与白边间距：开启左右间距后，页面左右两侧及双页中缝保留对称白色/纸张底色留白，使漫画画面与中缝书脊阴影保持清晰间隔；同步适配缩放、点击热区与翻页/卷页动画。\n\n协作与架构规范\n- 新增根目录 `AGENTS.md` 与 `CLAUDE.md`，明确记录 Shiori 全局设置（`⌘,` / 全局阅读设置）与单本局部设置（作品阅读器右上角设置）的存储模型、作用域边界与双端同步约定。\n\n---\n\n- 提交号：`35d73827`\n- 构建号：`2.14.0 (95)`\n- 签名状态：\n  - `Shiori-2.14.0-macOS.dmg`：Apple Silicon（arm64）、macOS 27+、Ad Hoc 签名、未公证\n  - `Shiori-2.14.0-iOS.ipa`：arm64、iOS 26+、未签名（需自行签名侧载）",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.14.0/Shiori-2.14.0-iOS.ipa",
-      "size": 15041938,
+      "version": "2.15.0",
+      "versionDate": "2026-12-30T09:03:38Z",
+      "versionDescription": "Shiori v2.15.0\n\n提交号：`31101e5f`\n\n更新内容\n- 多本漫画批量串行发布：支持一次拖入/选择多本不同漫画进队列，逐本或按系列改好名称后点击「串行发布全部（N 册）」按顺序逐册直传 OpenList 并由 Shiori Server 核验发布；顶部液态玻璃进度条同时显示总批次进度与单卷上传速度，侧栏高亮当前发布中的卷并提供「清除已发布」快捷操作，完成后自动刷新书库。\n- 按系列作用域批量修改：多系列队列中支持「仅应用到当前系列（N 册）」与「应用到全部队列（M 册）」，修改某一部漫画的系列名/作者/分类不会误改队列中的其他作品。\n- 115 防风控串行间隔与 429 退避保护：新增可持久化「串行间隔」设置（无间隔 / 2 秒 / 5 秒 / 10 秒，默认 2 秒），并在遇到 OpenList / 115 限流（HTTP 429）时自动等待 15 秒重试一次；若仍限流则安全暂停剩余队列，避免持续触发风控，后续可随时点击「继续串行发布」。\n\n安装包与签名状态\n- macOS (`Shiori-2.15.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.15.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.15.0/Shiori-2.15.0-iOS.ipa",
+      "size": 15043973,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.15.0",
+          "buildVersion": "96",
+          "date": "2026-12-30T09:03:38Z",
+          "localizedDescription": "Shiori v2.15.0\n\n提交号：`31101e5f`\n\n更新内容\n- 多本漫画批量串行发布：支持一次拖入/选择多本不同漫画进队列，逐本或按系列改好名称后点击「串行发布全部（N 册）」按顺序逐册直传 OpenList 并由 Shiori Server 核验发布；顶部液态玻璃进度条同时显示总批次进度与单卷上传速度，侧栏高亮当前发布中的卷并提供「清除已发布」快捷操作，完成后自动刷新书库。\n- 按系列作用域批量修改：多系列队列中支持「仅应用到当前系列（N 册）」与「应用到全部队列（M 册）」，修改某一部漫画的系列名/作者/分类不会误改队列中的其他作品。\n- 115 防风控串行间隔与 429 退避保护：新增可持久化「串行间隔」设置（无间隔 / 2 秒 / 5 秒 / 10 秒，默认 2 秒），并在遇到 OpenList / 115 限流（HTTP 429）时自动等待 15 秒重试一次；若仍限流则安全暂停剩余队列，避免持续触发风控，后续可随时点击「继续串行发布」。\n\n安装包与签名状态\n- macOS (`Shiori-2.15.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.15.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.15.0/Shiori-2.15.0-iOS.ipa",
+          "size": 15043973,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.14.0",
           "buildVersion": "95",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori 2.2.0 带来 iOS / iPadOS 端（ShioriMobile）全面重构，统一 iPhone、iPhone Duo 与 iPad 的自适应架构，并与 macOS 端对齐「精装书房 · 栞」家族视觉与 Apple HIG 无障碍标准：\n\n- Phase 1 · 无障碍对比度、Dynamic Type 与 44 pt 热区筑底：\n  - 升级四态 `AccentColor` 与全套浅/深色配色，修复暗红白字（4.13:1 → 5.80:1）、失效警告角标（2.31:1 → 5.9:1）与浅色图源标签对比度，全面接入 `colorSchemeContrast` 与 `accessibilityReduceTransparency` 降级。\n  - 清除固定字号与 9–10 pt 超小字，全面回归语义 Dynamic Type；高频控件与快筛胶囊触控热区统一达到 ≥ 44×44 pt。\n- Phase 2 · 统一自适应导航壳与原生顶栏（兼容 iPhone Duo）：\n  - 废除粗暴的 `isPad` 二分法与 iPhone 手搓假顶栏，全端统一 `TabView` + `.tabViewStyle(.sidebarAdaptable)` + `.tabBarMinimizeBehavior(.onScrollDown)`，大屏自动展开侧边栏、iPhone Duo 自动侧边竖排、滚动自动收起浮动 TabBar。\n  - 移除脆弱的 `UITabBar` 坐标拦截 Hack，恢复原生大标题与 `.searchable`；浏览、搜索、下载与设置页全面统一为原生结构，移除每页重复的 `SHIORI · 栞` 眉标。\n- Phase 3 · 精装书库与 44 pt 沉浸阅读器 HUD 重设计：\n  - 书库新增「正在阅读」绯红燕尾「栞」丝带焦点书签卡（支持左右滑动续读最近 3 部，全屏唯一 Prominent 绯红主按钮）；书架与本地书架全面切换为封面优先精装偶数网格（2/4/6 列避开折叠中缝），带左侧书脊压痕高光、底缘 3 pt 绯红进度细线与完整 2 行书名。\n  - 阅读器顶栏重构为 `GlassEffectContainer` 分组的 44×44 pt 精简布局（返回 / 章节胶囊 / 目录 / 设置 / 更多菜单），全部半屏 Sheet 显式显示拖拽指示器。\n\n双端 Release 构建、签名/沙盒检查及核心回归检查（阅读统计/布局、OPDS/入库/进度）全部通过。\nmacOS arm64：Ad Hoc 签名，未公证。iOS / iPadOS arm64：未签名，需自行侧载。\n版本 2.2.0 (67) · 提交 b952ba68edb8be1ecc04a640e67ea51e7999c363",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.0/Shiori-2.2.0-iOS.ipa",
           "size": 12920226,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.1.3",
-          "buildVersion": "66",
-          "date": "2026-12-29T07:02:27Z",
-          "localizedDescription": "更新内容\n\n- 修复书库中包子漫画（`zh.baozimanhua`）封面无法展示的问题：上游扩展详情解析依赖 `meta[name='og:image']`，而站点已改为 `property=\"og:image\"`，导致详情与封面修复始终返回空封面。现于图源会话与封面恢复链路中自动提取详情页 `og:image` / `twitter:image`（兼容镜像跳转与规范化后缀重定向，并过滤默认占位图），书库封面修复、详情页打开与手动刷新均可自动补齐并持久化真实封面。\n- 新增包子漫画封面恢复单元测试与缺失封面修复集成检查。\n\n构建与签名信息\n\n- 提交：`c186a746`（修复提交：`d6de9ee8`）\n- macOS（`Shiori-2.1.3-macOS.dmg`）：arm64、macOS 27+、Ad Hoc 签名、未公证\n- iOS / iPadOS（`Shiori-2.1.3-iOS.ipa`）：arm64、iOS 26+、未签名（需自行签名侧载）",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.1.3/Shiori-2.1.3-iOS.ipa",
-          "size": 13220827,
           "minOSVersion": "26.0"
         }
       ]
