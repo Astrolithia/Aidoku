@@ -1,0 +1,106 @@
+name: Update AltStore Source
+
+on:
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      rebuild_all:
+        description: 'Ignore cached IPA metadata and re-inspect all releases'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-altstore-source
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out updater script from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: main
+          sparse-checkout: scripts/update-altstore-source.py
+          persist-credentials: false
+
+      - name: Check out altstore branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: altstore
+          path: altstore
+          fetch-depth: 1
+
+      - name: Update apps.json from GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REBUILD_ALL: ${{ inputs.rebuild_all == true && '1' || '0' }}
+          EXPECT_TAG: ${{ github.event_name == 'release' && github.event.action == 'published' && github.event.release.tag_name || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            --repo "$GITHUB_REPOSITORY"
+            --branch altstore
+            --output altstore/apps.json
+          )
+          if [[ "$REBUILD_ALL" != '1' && -f altstore/apps.json ]]; then
+            args+=(--existing altstore/apps.json)
+          fi
+          if [[ -n "$EXPECT_TAG" ]]; then
+            args+=(--expect-tag "$EXPECT_TAG")
+          fi
+          python3 main/scripts/update-altstore-source.py "${args[@]}"
+
+      - name: Validate apps.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("altstore/apps.json").read_text(encoding="utf-8"))
+          assert data["apps"] and data["apps"][0]["versions"], "apps.json has no versions"
+          app = data["apps"][0]
+          latest = app["versions"][0]
+          assert app["bundleIdentifier"] == "com.astrolithia.ShioriMobile"
+          assert app["version"] == latest["version"]
+          assert app["downloadURL"] == latest["downloadURL"]
+          assert app["size"] == latest["size"]
+          print(f"Validated Shiori {latest['version']} (build {latest['buildVersion']}), {len(app['versions'])} versions.")
+          PY
+
+      - name: Commit and push altstore branch
+        working-directory: altstore
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- apps.json; then
+            echo 'altstore/apps.json is already up to date.'
+            printf '### AltStore Source\n\nNo changes needed (`apps.json` is already up to date).\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          latest_version=$(python3 -c 'import json; d=json.load(open("apps.json")); print(d["apps"][0]["version"])')
+          latest_build=$(python3 -c 'import json; d=json.load(open("apps.json")); print(d["apps"][0]["versions"][0]["buildVersion"])')
+          count=$(python3 -c 'import json; d=json.load(open("apps.json")); print(len(d["apps"][0]["versions"]))')
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add apps.json
+          git commit -m "Update AltStore source for Shiori v${latest_version} (${latest_build})"
+          git push origin HEAD:altstore
+
+          {
+            printf '### Updated AltStore Source\n\n'
+            printf -- '- Latest version: `v%s` (build `%s`)\n' "$latest_version" "$latest_build"
+            printf -- '- Indexed versions: `%s`\n' "$count"
+            printf -- '- Source URL: `https://raw.githubusercontent.com/%s/altstore/apps.json`\n' "$GITHUB_REPOSITORY"
+          } >> "$GITHUB_STEP_SUMMARY"

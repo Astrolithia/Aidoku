@@ -33,6 +33,12 @@ brew tap astrolithia/tap
 brew install --cask shiori
 ```
 
+通过订阅源在 iOS / iPadOS 上安装与自动获取更新（支持 LCSign、AltStore、SideStore、Feather、LiveContainer 等）：
+
+```text
+https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/apps.json
+```
+
 ### 离线验收版（macOS）
 
 如需构建独立沙盒、带可复现样例书架的 Debug 验收版（`ShioriMacAcceptance.app`），参见 [shelf-acceptance.md](docs/shelf-acceptance.md)。
