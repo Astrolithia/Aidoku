@@ -1524,9 +1524,7 @@ struct MobileImmersiveReader: View {
             switch access {
             case .authorized, .limited:
                 do {
-                    try await PHPhotoLibrary.shared().performChanges {
-                        PHAssetChangeRequest.creationRequestForAsset(from: image)
-                    }
+                    try await MobilePagePhotoWriter.save(image)
                     MobileHaptics.success()
                     showEdgeNotice("第 \(index + 1) 页已保存到照片")
                 } catch {
