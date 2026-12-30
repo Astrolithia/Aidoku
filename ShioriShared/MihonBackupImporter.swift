@@ -273,13 +273,29 @@ nonisolated enum MihonBackupImporter {
             }
         }
 
-        // 4. Chapters (`SELECT id, url, real_url, "name", "read", last_page_read, page_count, last_read_at, fetched_at, date_upload, manga FROM Chapter`)
+        // Optional columns vary across exports. Only interpolate fixed identifiers from this file.
+        func columns(_ table: String) throws -> Set<String> {
+            var names = Set<String>()
+            try querySQLite(db, sql: "PRAGMA table_info(\(table))") { stmt in
+                names.insert(columnString(stmt, 1).lowercased())
+            }
+            return names
+        }
+        func optional(_ name: String, in names: Set<String>) -> String {
+            names.contains(name) ? name : "NULL"
+        }
+
+        // 4. A missing Chapter table is valid for a library-only export. Never discard a failed query.
+        let chapterColumns = try columns("Chapter")
         var chaptersByManga: [Int64: [RawChapter]] = [:]
         var chapterURLByID: [Int64: String] = [:]
-        try? querySQLite(
-            db,
-            sql: #"SELECT id, url, real_url, "name", "read", last_page_read, page_count, last_read_at, fetched_at, date_upload, manga FROM Chapter"#
-        ) { stmt in
+        let chapterSQL = """
+            SELECT id, url, \(optional("real_url", in: chapterColumns)), name, [read], last_page_read,
+                   \(optional("page_count", in: chapterColumns)), \(optional("last_read_at", in: chapterColumns)),
+                   \(optional("fetched_at", in: chapterColumns)), \(optional("date_upload", in: chapterColumns)), manga
+            FROM Chapter
+            """
+        try querySQLiteIfPresent(db, columns: chapterColumns, sql: chapterSQL) { stmt in
             let chID = sqlite3_column_int64(stmt, 0)
             let primaryURL = columnString(stmt, 1)
             let fallbackURL = columnString(stmt, 2)
@@ -311,7 +327,7 @@ nonisolated enum MihonBackupImporter {
 
         // 5. CategoryManga (`SELECT category, manga FROM CategoryManga`)
         var categoriesByManga: [Int64: [Int]] = [:]
-        try? querySQLite(db, sql: #"SELECT category, manga FROM CategoryManga"#) { stmt in
+        try querySQLiteIfPresent(db, columns: columns("CategoryManga"), sql: "SELECT category, manga FROM CategoryManga") { stmt in
             let catID = sqlite3_column_int64(stmt, 0)
             let mangaID = sqlite3_column_int64(stmt, 1)
             if let idx = categoryIndexByID[catID] {
@@ -321,7 +337,9 @@ nonisolated enum MihonBackupImporter {
 
         // 6. History (`SELECT manga_id, last_chapter_id, last_read_at, is_delete FROM History`)
         var historyByManga: [Int64: [RawHistory]] = [:]
-        try? querySQLite(db, sql: #"SELECT manga_id, last_chapter_id, last_read_at, is_delete FROM History"#) { stmt in
+        let historyColumns = try columns("History")
+        let historySQL = "SELECT manga_id, last_chapter_id, last_read_at, \(optional("is_delete", in: historyColumns)) FROM History"
+        try querySQLiteIfPresent(db, columns: historyColumns, sql: historySQL) { stmt in
             guard sqlite3_column_int(stmt, 3) == 0 else { return }
             let mangaID = sqlite3_column_int64(stmt, 0)
             let chapterID = sqlite3_column_int64(stmt, 1)
@@ -333,10 +351,9 @@ nonisolated enum MihonBackupImporter {
 
         // 7. Manga (`SELECT id, url, real_url, title, in_library, CAST("source" AS TEXT) FROM Manga`)
         var rawMangas: [RawManga] = []
-        try querySQLite(
-            db,
-            sql: #"SELECT id, url, real_url, title, in_library, CAST("source" AS TEXT) FROM Manga"#
-        ) { stmt in
+        let mangaColumns = try columns("Manga")
+        let mangaSQL = "SELECT id, url, \(optional("real_url", in: mangaColumns)), title, in_library, CAST(source AS TEXT) FROM Manga"
+        try querySQLite(db, sql: mangaSQL) { stmt in
             let mangaID = sqlite3_column_int64(stmt, 0)
             let primaryURL = columnString(stmt, 1)
             let fallbackURL = columnString(stmt, 2)
@@ -366,6 +383,16 @@ nonisolated enum MihonBackupImporter {
             mangas: rawMangas,
             rawRepos: repoCandidates
         )
+    }
+
+    private static func querySQLiteIfPresent(
+        _ db: OpaquePointer,
+        columns: Set<String>,
+        sql: String,
+        rowHandler: (OpaquePointer) -> Void
+    ) throws {
+        guard !columns.isEmpty else { return }
+        try querySQLite(db, sql: sql, rowHandler: rowHandler)
     }
 
     private static func querySQLite(
@@ -415,9 +442,8 @@ nonisolated enum MihonBackupImporter {
             case (2, 2): // repeated BackupCategory backupCategories = 2
                 let slice = try reader.readLengthDelimited()
                 let cat = try decodeProtoCategory(slice)
-                if !cat.name.isEmpty {
-                    categories.append(cat)
-                }
+                // Keep empty slots until positional references have been resolved.
+                categories.append(cat)
             case (101, 2): // repeated BackupSource backupSources = 101
                 let slice = try reader.readLengthDelimited()
                 let src = try decodeProtoSource(slice)
@@ -443,21 +469,25 @@ nonisolated enum MihonBackupImporter {
                 }
                 return lhs.offset < rhs.offset
             }
-        // BackupManga.categories indexes into the original or ordered category list (in Mihon, categories are sorted by order before writing or store `order` values).
-        // Map both array position AND explicit `order` integer if needed.
+        // Prefer unambiguous order values, including a single nonzero order.
+        // Some exporters use array positions instead, especially when orders repeat.
         var orderedNames: [String] = []
         var remapByOriginalIndex: [Int: Int] = [:]
         var remapByOrderValue: [Int: Int] = [:]
+        var ambiguousOrders: Set<Int> = []
         for item in orderedCategories {
             let newIdx = orderedNames.count
             orderedNames.append(item.element.name)
             remapByOriginalIndex[item.offset] = newIdx
-            remapByOrderValue[Int(clamping: item.element.order)] = newIdx
+            let order = Int(clamping: item.element.order)
+            if remapByOrderValue.updateValue(newIdx, forKey: order) != nil {
+                ambiguousOrders.insert(order)
+            }
         }
 
         let remappedMangas = mangas.map { m -> RawManga in
             let indices = m.categoryIndices.compactMap { rawIdx -> Int? in
-                if let byOrder = remapByOrderValue[rawIdx], categories.count > 1 && Set(categories.map(\.order)).count == categories.count {
+                if !ambiguousOrders.contains(rawIdx), let byOrder = remapByOrderValue[rawIdx] {
                     return byOrder
                 }
                 return remapByOriginalIndex[rawIdx]
@@ -677,13 +707,31 @@ nonisolated enum MihonBackupImporter {
         rawRepos: [String]
     ) throws -> ParsedBackup {
         var books: [CommunityMacBackup.Book] = []
-        var seenWorks: Set<CommunityMacBackup.Work> = []
+        var rowsByWork: [CommunityMacBackup.Work: [RawManga]] = [:]
+        var names: [String] = []
+        var indexByName: [String: Int] = [:]
+        var categoryRemap: [Int: Int] = [:]
+        for (idx, rawName) in categoryNames.enumerated() {
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard CommunityLibraryCategories.nameError(name) == nil else { continue }
+            let key = CommunityLibraryCategories.nameKey(name)
+            if let existing = indexByName[key] {
+                categoryRemap[idx] = existing
+            } else {
+                guard names.count < CommunityMacBackup.maxCategories else { throw CommunityMacBackup.Failure.tooLarge }
+                categoryRemap[idx] = names.count
+                indexByName[key] = names.count
+                names.append(name)
+            }
+        }
+        var totalMemberships = 0
         var categoryMembers: [Int: [CommunityMacBackup.Work]] = [:]
         var categoryMemberSets: [Int: Set<CommunityMacBackup.Work>] = [:]
         var progressByChapter: [CommunityBackupReconciliation.ChapterID: CommunityMacBackup.Progress] = [:]
         var historyCandidates: [CommunityBackupReconciliation.ChapterID: CommunityMacBackup.Recent] = [:]
 
         for m in mangas where m.favorite {
+            try Task.checkCancellation()
             guard MihonExtensionClient.isValidRawSourceID(m.rawSourceID) else {
                 // Skip built-in LocalSource ("0") or malformed source IDs
                 continue
@@ -698,7 +746,9 @@ nonisolated enum MihonBackupImporter {
             }
 
             let work = CommunityMacBackup.Work(sourceID: shioriSourceID, mangaKey: cleanKey)
-            guard seenWorks.insert(work).inserted else { continue }
+            // Keep the first book metadata, but merge all rows for its stable identity.
+            rowsByWork[work, default: []].append(m)
+            guard rowsByWork[work]?.count == 1 else { continue }
             guard books.count < CommunityMacBackup.maxBooks else {
                 throw CommunityMacBackup.Failure.tooLarge
             }
@@ -716,26 +766,30 @@ nonisolated enum MihonBackupImporter {
                     viewer: (0...4).contains(m.viewer) ? m.viewer : 0
                 )
             )
+        }
 
-            for catIdx in m.categoryIndices where categoryNames.indices.contains(catIdx) {
-                if categoryMemberSets[catIdx, default: []].insert(work).inserted {
-                    categoryMembers[catIdx, default: []].append(work)
-                }
+        for book in books {
+            try Task.checkCancellation()
+            let work = book.id
+            let rows = rowsByWork[work] ?? []
+            for idx in rows.lazy.flatMap(\.categoryIndices) {
+                guard let catIdx = categoryRemap[idx],
+                      categoryMemberSets[catIdx, default: []].insert(work).inserted else { continue }
+                guard totalMemberships < CommunityMacBackup.maxMemberships else { throw CommunityMacBackup.Failure.tooLarge }
+                totalMemberships += 1
+                categoryMembers[catIdx, default: []].append(work)
             }
 
             // Build chapter title map & progress rows
             var chapterTitleByURL: [String: String] = [:]
             var historyDateByChapterURL: [String: Date] = [:]
-            for h in m.history {
-                if let d = decodeEpochTimestamp(h.lastRead) {
-                    if let existing = historyDateByChapterURL[h.chapterURL], existing >= d {
-                        continue
-                    }
-                    historyDateByChapterURL[h.chapterURL] = d
-                }
+            for h in rows.lazy.flatMap(\.history) {
+                let key = sanitizeBoundedText(h.chapterURL, maxBytes: 4096)
+                guard !key.isEmpty, let date = decodeEpochTimestamp(h.lastRead) else { continue }
+                historyDateByChapterURL[key] = max(historyDateByChapterURL[key] ?? .distantPast, date)
             }
 
-            for ch in m.chapters {
+            for ch in rows.lazy.flatMap(\.chapters) {
                 let cleanChKey = sanitizeBoundedText(ch.url, maxBytes: 4096)
                 guard !cleanChKey.isEmpty else { continue }
                 if !ch.name.isEmpty {
@@ -743,7 +797,7 @@ nonisolated enum MihonBackupImporter {
                 }
                 guard ch.read || ch.lastPageRead > 0 else { continue }
 
-                let readDate = historyDateByChapterURL[ch.url]
+                let readDate = historyDateByChapterURL[cleanChKey]
                     ?? decodeEpochTimestamp(ch.lastReadAt)
                     ?? decodeEpochTimestamp(ch.dateFetch)
                     ?? decodeEpochTimestamp(ch.dateUpload)
@@ -778,19 +832,14 @@ nonisolated enum MihonBackupImporter {
                         || (prev.completed == record.completed && (record.pageIndex ?? 0) > (prev.pageIndex ?? 0)) {
                         progressByChapter[cid] = record
                     }
-                } else if progressByChapter.count < CommunityMacBackup.maxProgress {
+                } else {
+                    guard progressByChapter.count < CommunityMacBackup.maxProgress else { throw CommunityMacBackup.Failure.tooLarge }
                     progressByChapter[cid] = record
                 }
             }
 
-            for h in m.history {
-                let cleanChKey = sanitizeBoundedText(h.chapterURL, maxBytes: 4096)
-                guard !cleanChKey.isEmpty,
-                      let date = decodeEpochTimestamp(h.lastRead),
-                      date > .distantPast else {
-                    continue
-                }
-                let chTitle = chapterTitleByURL[cleanChKey] ?? cleanTitle
+            for (cleanChKey, date) in historyDateByChapterURL {
+                let chTitle = chapterTitleByURL[cleanChKey] ?? book.title
                 let recent = CommunityMacBackup.Recent(
                     work: work,
                     chapterKey: cleanChKey,
@@ -805,28 +854,8 @@ nonisolated enum MihonBackupImporter {
             }
         }
 
-        // Deduplicate & validate categories
-        var finalCategories: [CommunityMacBackup.Category] = []
-        var usedCategoryNames: Set<String> = []
-        var totalMemberships = 0
-        for (idx, rawName) in categoryNames.enumerated() {
-            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard CommunityLibraryCategories.nameError(trimmed) == nil,
-                  usedCategoryNames.insert(trimmed).inserted,
-                  finalCategories.count < CommunityMacBackup.maxCategories else {
-                continue
-            }
-            let members = categoryMembers[idx] ?? []
-            let allowedCount = max(0, min(members.count, CommunityMacBackup.maxMemberships - totalMemberships))
-            let slicedMembers = Array(members.prefix(allowedCount))
-            totalMemberships += slicedMembers.count
-            finalCategories.append(
-                CommunityMacBackup.Category(
-                    id: UUID(),
-                    name: trimmed,
-                    members: slicedMembers
-                )
-            )
+        let finalCategories = names.enumerated().map { idx, name in
+            CommunityMacBackup.Category(id: UUID(), name: name, members: categoryMembers[idx] ?? [])
         }
 
         guard !books.isEmpty || !finalCategories.isEmpty else {

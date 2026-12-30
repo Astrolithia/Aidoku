@@ -283,19 +283,23 @@ struct MihonChecks {
         print("PASS: MihonSourceRunner listings, 7 filter types, cross-instance GraphQL manga resolution, newest-first chapters, incognito page loading, and all 4 preference categories")
 
         // 6. Tachimanga (.tmb) & Mihon (.tachibk / .proto.gz) backup parsing + .aib round-trip
-        try verifyTachimangaTMBBackupImport()
+        for schema in TMBSchema.allCases {
+            try verifyTachimangaTMBBackupImport(schema)
+        }
         try verifyMihonProtoBackupImport()
         print("PASS: Tachimanga (.tmb SQLite) & Mihon (.tachibk Gzipped Protobuf) backup import, 64-bit source ID preservation, repo extraction, and .aib round-trip")
     }
 
-    private static func verifyTachimangaTMBBackupImport() throws {
+    private enum TMBSchema: CaseIterable { case full, compact, libraryOnly, invalidChapter }
+
+    private static func verifyTachimangaTMBBackupImport(_ schema: TMBSchema) throws {
         let dbFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("fixture-tachimanga-\(UUID().uuidString).db")
         defer { try? FileManager.default.removeItem(at: dbFile) }
 
         var db: OpaquePointer?
         precondition(sqlite3_open(dbFile.path, &db) == SQLITE_OK)
-        let statements = [
+        var statements = [
             #"CREATE TABLE Category (id INTEGER PRIMARY KEY, "name" TEXT NOT NULL, "order" INT DEFAULT 0 NOT NULL, is_default INT DEFAULT 0 NOT NULL);"#,
             #"INSERT INTO Category VALUES (1, 'Default', 0, 1), (2, '追更漫画', 1, 0);"#,
             #"CREATE TABLE "Source" (id BIGINT NOT NULL, "name" TEXT NOT NULL);"#,
@@ -314,6 +318,22 @@ struct MihonChecks {
             #"CREATE TABLE History (id INTEGER PRIMARY KEY, manga_id INT NOT NULL, last_chapter_id INT NOT NULL, last_read_at BIGINT NOT NULL, is_delete INT DEFAULT 0 NOT NULL);"#,
             #"INSERT INTO History VALUES (1, 10, 102, 1766000000, 0);"#
         ]
+        switch schema {
+        case .full:
+            statements.append("INSERT INTO History VALUES (2, 10, 101, 1766100000, 1);")
+        case .libraryOnly:
+            statements += ["DROP TABLE Chapter;", "DROP TABLE History;"]
+        case .invalidChapter:
+            statements.append("ALTER TABLE Chapter DROP COLUMN manga;")
+        case .compact:
+            statements += [
+                "ALTER TABLE Chapter DROP COLUMN page_count;",
+                "ALTER TABLE Chapter DROP COLUMN real_url;",
+                "ALTER TABLE Chapter DROP COLUMN last_read_at;",
+                "ALTER TABLE History DROP COLUMN is_delete;",
+                "ALTER TABLE Manga DROP COLUMN real_url;"
+            ]
+        }
         for sql in statements {
             precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         }
@@ -336,6 +356,12 @@ struct MihonChecks {
         })
         guard let tmbBytes = outerZip.data else { fatalError("missing outer tmb data") }
 
+        if schema == .invalidChapter {
+            do {
+                _ = try MihonBackupImporter.parseIfSupported(tmbBytes)
+                fatalError("Malformed chapter table silently discarded")
+            } catch CommunityMacBackup.Failure.invalid { return }
+        }
         guard let parsed = try MihonBackupImporter.parseIfSupported(tmbBytes) else {
             fatalError("Failed to recognize Tachimanga .tmb backup")
         }
@@ -345,7 +371,14 @@ struct MihonChecks {
         let book = parsed.snapshot.books[0]
         precondition(book.id.sourceID == "mihon.2499283573021220255" && book.id.mangaKey == "/manga/shiori-tmb" && book.sourceName == "栞漫画站")
         precondition(parsed.snapshot.categories.count == 1 && parsed.snapshot.categories[0].name == "追更漫画" && parsed.snapshot.categories[0].members == [book.id])
+        if schema == .libraryOnly {
+            precondition(parsed.snapshot.progress.isEmpty && parsed.snapshot.recent == nil)
+            return
+        }
         precondition(parsed.snapshot.progress.count == 2)
+        let resume = parsed.snapshot.progress.first { $0.chapterKey.hasSuffix("ch-2") }
+        precondition(resume?.pageIndex == 5 && resume?.pageCount == (schema == .compact ? nil : 24))
+        precondition(resume?.dateRead == Date(timeIntervalSince1970: 1766000000))
         precondition(parsed.snapshot.recent?.count == 1 && parsed.snapshot.recent?[0].chapterKey == "/manga/shiori-tmb/ch-2")
 
         // Confirm lossless Shiori .aib export/decode compatibility
@@ -403,6 +436,53 @@ struct MihonChecks {
         let aibBytes = try parsed.snapshot.encodeAIB(appVersion: "2.6.0")
         let decodedAIB = try CommunityMacBackup.decodeIfSupported(aibBytes)
         precondition(decodedAIB?.books == parsed.snapshot.books && decodedAIB?.progress.count == 2)
+
+        func snapshot(_ proto: Data) throws -> CommunityMacBackup {
+            guard let result = try MihonBackupImporter.parseIfSupported(gzipCompress(proto)) else {
+                fatalError("Expected a Mihon backup")
+            }
+            return result.snapshot
+        }
+        let identity = pbInt(1, 2499283573021220255) + pbString(2, "/manga/proto-work")
+        let sparse = pbString(1, "Reading") + pbInt(2, 7)
+        let single = try snapshot(pbBytes(1, identity + pbInt(17, 7)) + pbBytes(2, sparse))
+        precondition(single.categories.first?.members == [book.id], "Single category lost its explicit order")
+
+        let emptySlot = pbBytes(2, Data())
+        let fallback = try snapshot(pbBytes(1, identity + pbInt(17, 1)) + emptySlot + pbBytes(2, cat))
+        precondition(fallback.categories.first?.members == [book.id])
+        var oversized = Data()
+        for idx in 0...CommunityMacBackup.maxCategories {
+            oversized.append(pbBytes(2, pbString(1, "Shelf \(idx)")))
+        }
+        do {
+            _ = try snapshot(oversized)
+            fatalError("Oversized backup was silently truncated")
+        } catch CommunityMacBackup.Failure.tooLarge {}
+
+        // One work split across records: chapter details and history need not be in the same row.
+        let later = pbString(1, "/manga/proto-work/ch-2") + pbInt(2, 1766200000000)
+        let finished = pbString(1, "/manga/proto-work/ch-2") + pbInt(4, 1)
+        let split = identity + pbInt(17, 7) + pbBytes(16, finished) + pbBytes(104, later)
+        let other = pbInt(1, 2499283573021220255) + pbString(2, "/other") + pbBytes(17, pbVarint(8))
+        let alias = pbString(1, "ＲＥＡＤＩＮＧ") + pbInt(2, 8)
+        let categories = pbBytes(2, alias) + pbBytes(2, cat) + pbBytes(2, sparse)
+        let rows = pbBytes(1, split) + pbBytes(1, other) + pbBytes(1, split)
+        for payload in [pbBytes(1, manga) + rows, rows + pbBytes(1, manga)] {
+            let merged = try snapshot(payload + categories)
+            precondition(merged.books.count == 2 && merged.progress.count == 2)
+            precondition(merged.categories.map(\.name) == ["条漫精选", "Reading"])
+            precondition(merged.categories[0].members == [book.id])
+            precondition(merged.categories[1].members == merged.books.map(\.id))
+            let latest = Date(timeIntervalSince1970: 1766200000)
+            precondition(merged.recent?.count == 1 && merged.recent?.first?.date == latest)
+            precondition(merged.recent?.first?.title == "第2话")
+            let progress = merged.progress.first { $0.chapterKey.hasSuffix("ch-2") }
+            precondition(progress?.completed == true && progress?.dateRead == latest)
+            let roundTrip = try CommunityMacBackup.decodeIfSupported(merged.encodeAIB(appVersion: "2.6.1"))
+            precondition(roundTrip?.categories == merged.categories)
+        }
+        print("PASS: sparse category order, normalized memberships and split work progress/history")
     }
 
     private static func gzipCompress(_ input: Data) throws -> Data {

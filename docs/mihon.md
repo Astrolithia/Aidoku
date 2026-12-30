@@ -7,6 +7,12 @@ Shiori 2.5.0+ 支持完整的 **Mihon / Tachimanga / Tachiyomi 图源生态**，
 - **Tachimanga (`.tmb`) 与 Mihon (`.tachibk` / `.proto.gz`) 备份无损导入**：在「设置 → 备份与恢复」或「浏览 → Mihon 图源扩展 → 导入备份」中，可直接选择 Tachimanga 导出的 `.tmb`（双层 ZIP 内嵌 `tachimanga.db` SQLite 数据库）或 Mihon / Tachimanga Pro 导出的 `.tachibk` / `.proto.gz`（Gzip Protobuf），无损合并收藏作品、分类归属、已读话数、续读页码与阅读历史，并可一键将备份内的扩展仓库同步至运行时。
 - **全类型扩展偏好编辑**：在「Mihon 图源扩展 → 已装图源」或任意 Mihon 图源右上角「配置」面板中，支持实时修改 `SwitchPreferenceCompat`、`CheckBoxPreference`、`ListPreference`、`MultiSelectListPreference` 与 `EditTextPreference`（如镜像域名、画质开关、自定义 UA 等）。
 
+### 备份合并规则（2.6.1 起）
+
+- 同一图源 ID 和作品路径的多条收藏只生成一本书，保留首条书籍信息，合并所有分类、章节和阅读历史。相同章节优先保留已读状态，其次取较远的页码；历史取最近的阅读时间。
+- Mihon 分类优先匹配唯一的排序值，否则按原始位置匹配。名称只有大小写或全半角差异的分类会合并，成员不重复。分类数、成员关系数或进度数超过书库上限时，导入会报错，不会只恢复前一部分。
+- `.tmb` 缺少总页数时仍可恢复续读页码。仅含书架、不含章节表的备份也可导入；如果存在章节表但缺少作品关联等必要字段，会提示备份无效。
+
 ## 双端轻量运行架构
 
 由于图源扩展包含编译后的 JVM / Dalvik 字节码及复杂的 `OkHttp` 拦截器与拼图反混淆逻辑，Shiori 采用基于 [Suwayomi-Server v2.4.2373](https://github.com/Suwayomi/Suwayomi-Server/releases/tag/v2.4.2373) 的轻量双端架构（IPA 保持 ~14 MB，无需在手机端内嵌百兆级 OpenJDK Zero 解释器）：
