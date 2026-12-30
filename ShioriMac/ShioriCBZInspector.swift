@@ -36,6 +36,18 @@ nonisolated struct ShioriCBZInspection: Sendable {
         }
     }
 
+    // Copies of the inspection (queue, export and transfer) share one private
+    // directory. Never clean a user-supplied URL, even on cancellation.
+    private final class StagingDirectory: Sendable {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShioriIngestStaging", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+
+        deinit { try? FileManager.default.removeItem(at: url) }
+    }
+    private var staging: StagingDirectory? = nil
+    var uploadURL: URL { kind.stagedCBZURL ?? sourceURL }
+
     let sourceURL: URL
     let kind: SourceKind
     let filename: String
@@ -305,7 +317,9 @@ nonisolated struct ShioriCBZInspection: Sendable {
             volume: inferred.volume,
             writer: inferred.writer
         )
+        let staging = StagingDirectory()
         let stagedURL = try repackageImageEPUBAsCBZ(
+            stagingRoot: staging.url,
             archive: archive,
             spineImagePaths: epub.pages,
             stem: url.deletingPathExtension().lastPathComponent,
@@ -319,6 +333,7 @@ nonisolated struct ShioriCBZInspection: Sendable {
         let cbzFilename = url.deletingPathExtension().lastPathComponent + ".cbz"
 
         return Self(
+            staging: staging,
             sourceURL: url,
             kind: .convertedImageEPUB(originalFilename: url.lastPathComponent, stagedCBZURL: stagedURL),
             filename: cbzFilename,
@@ -339,14 +354,12 @@ nonisolated struct ShioriCBZInspection: Sendable {
     }
 
     private static func repackageImageEPUBAsCBZ(
+        stagingRoot: URL,
         archive: Archive,
         spineImagePaths: [String],
         stem: String,
         metadata: ShioriIngest.ComicInfoMetadata
     ) throws -> URL {
-        let stagingRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ShioriIngestStaging", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
         let safeStem = stem.isEmpty ? "converted" : stem.replacingOccurrences(of: "/", with: "_")
         let outputURL = stagingRoot.appendingPathComponent("\(safeStem).cbz", isDirectory: false)
@@ -355,6 +368,8 @@ nonisolated struct ShioriCBZInspection: Sendable {
             throw Failure.unreadableArchive
         }
 
+        // Re-selecting the original EPUB must reproduce the registered CBZ digest.
+        let entryDate = Date(timeIntervalSince1970: 946684800)
         let width = max(4, String(spineImagePaths.count).count)
         for (idx, imagePath) in spineImagePaths.enumerated() {
             try Task.checkCancellation()
@@ -375,14 +390,14 @@ nonisolated struct ShioriCBZInspection: Sendable {
             let validExt = ext.isEmpty ? "jpg" : ext
             let pageName = String(format: "%0*d.%@", width, idx + 1, validExt)
             // Store already-compressed raster images without re-encoding pixels (100% lossless).
-            try outArchive.addEntry(with: pageName, type: .file, uncompressedSize: Int64(rawBytes.count), compressionMethod: .none) { position, size in
+            try outArchive.addEntry(with: pageName, type: .file, uncompressedSize: Int64(rawBytes.count), modificationDate: entryDate, compressionMethod: .none) { position, size in
                 let start = Int(position)
                 return rawBytes.subdata(in: start..<(start + size))
             }
         }
 
         let comicInfoXML = ShioriIngest.writeComicInfoXML(metadata, pageCount: spineImagePaths.count)
-        try outArchive.addEntry(with: "ComicInfo.xml", type: .file, uncompressedSize: Int64(comicInfoXML.count), compressionMethod: .deflate) { position, size in
+        try outArchive.addEntry(with: "ComicInfo.xml", type: .file, uncompressedSize: Int64(comicInfoXML.count), modificationDate: entryDate, compressionMethod: .deflate) { position, size in
             let start = Int(position)
             return comicInfoXML.subdata(in: start..<(start + size))
         }

@@ -10,6 +10,17 @@ enum OPDSIngestChecks {
         // Endpoints and ID safety.
         precondition(ShioriIngest.importsURL(in: library).absoluteString == "https://host.example/reader/api/v1/imports")
         let jobURL = try ShioriIngest.importURL(id: "job_1", in: library)
+        let uploadURL = try ShioriIngest.uploadURL(id: "job_1", in: library)
+        precondition(uploadURL.absoluteString == "https://host.example/reader/api/v1/imports/job_1/upload")
+        precondition((try? ShioriIngest.uploadURL(id: "../other", in: library)) == nil)
+        for needed in [true, false] {
+            let data = try JSONEncoder().encode(["needed": needed])
+            let result = try ShioriIngest.uploadNeeded(status: 200, data: data)
+            precondition(result == needed)
+        }
+        for status in [200, 302, 400, 401, 403, 404, 409, 413, 422, 429, 501, 502] {
+            precondition((try? ShioriIngest.uploadNeeded(status: status, data: Data("{}".utf8))) == nil)
+        }
         let completeURL = try ShioriIngest.completeImportURL(id: "job_1", in: library)
         precondition(jobURL.absoluteString == "https://host.example/reader/api/v1/imports/job_1")
         precondition(completeURL.absoluteString == "https://host.example/reader/api/v1/imports/job_1/complete")

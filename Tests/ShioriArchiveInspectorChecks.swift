@@ -52,6 +52,10 @@ enum ShioriArchiveInspectorChecks {
         }
         precondition(origName == "星海旅记 卷01.epub")
         // Verify original EPUB file is completely untouched byte-for-byte.
+        defer { withExtendedLifetime(inspectedImageEPUB) {} }
+        precondition(inspectedImageEPUB.uploadURL == stagedCBZ && stagedCBZ != imageEPUBURL)
+        let replay = try await ShioriCBZInspection.inspect(url: imageEPUBURL)
+        precondition(replay.sha256 == inspectedImageEPUB.sha256, "Re-selecting the EPUB must reproduce its upload digest")
         let afterEPUBBytes = try Data(contentsOf: imageEPUBURL)
         precondition(afterEPUBBytes == originalEPUBBytes, "Original EPUB was modified!")
 

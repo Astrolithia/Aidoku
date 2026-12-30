@@ -8,6 +8,7 @@ final class OPDSClient {
     private let credentials: OPDSCredentials
     let library: ShioriServerLibrary?
     private let session: URLSession
+    private let transferSession = OPDSClient.makeSession(resourceTimeout: 3660)
     private let delegate: OPDSRequestDelegate
     private let anonymousDelegate: OPDSRequestDelegate
     private var anonymousSession: URLSession?
@@ -36,14 +37,14 @@ final class OPDSClient {
         }
     }
 
-    private static func makeSession() -> URLSession {
+    private static func makeSession(resourceTimeout: TimeInterval = 600) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 25
-        configuration.timeoutIntervalForResource = 600
+        configuration.timeoutIntervalForResource = resourceTimeout
         return URLSession(configuration: configuration)
     }
 
@@ -51,6 +52,7 @@ final class OPDSClient {
         access.disconnect()
         coverQueue.close()
         session.invalidateAndCancel()
+        transferSession.invalidateAndCancel()
         anonymousSession?.invalidateAndCancel()
     }
 
@@ -263,6 +265,36 @@ final class OPDSClient {
         default:
             throw Failure.status(http.statusCode)
         }
+    }
+
+    func uploadIngestFile(id: String, file: URL, size: Int64, progress: @escaping @Sendable (Int64) -> Void) async throws {
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
+        guard let library else { throw Failure.address }
+        let url = try ShioriIngest.uploadURL(id: id, in: library)
+        var req = try request(url, accepts: "application/json")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.timeoutInterval = 60
+        let (probe, response) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 65536)
+        guard try ShioriIngest.uploadNeeded(status: response.statusCode, data: probe) else { return }
+        try Task.checkCancellation()
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        guard file.isFileURL, size > 0, let localSize = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              Int64(localSize) == size else {
+            throw ShioriIngest.Failure.invalidRequest("本地文件不可用或已变更，请在已保存的任务中重新选择原文件补传。")
+        }
+        req.httpMethod = "PUT"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(String(size), forHTTPHeaderField: "Content-Length")
+        req.timeoutInterval = 3660
+        progress(0)
+        let observer = OPDSRequestDelegate(origin: origin, username: "", password: "", onUpload: progress)
+        let (data, result) = try await transferSession.upload(for: req, fromFile: file, delegate: observer)
+        try Task.checkCancellation()
+        guard let http = result as? HTTPURLResponse, http.url == url else { throw Failure.address }
+        guard try !ShioriIngest.uploadNeeded(status: http.statusCode, data: data) else { throw ShioriIngest.Failure.invalidResponse }
     }
 
     func completeIngestJob(id: String) async throws -> (job: ShioriIngest.Job, awaitingObject: Bool) {
@@ -491,8 +523,10 @@ private nonisolated final class OPDSRequestDelegate: NSObject, URLSessionDownloa
     let origin: OPDSOrigin
     private let username: String
     private let password: String
+    private let onUpload: (@Sendable (Int64) -> Void)?
 
-    init(origin: OPDSOrigin, username: String, password: String) {
+    init(origin: OPDSOrigin, username: String, password: String, onUpload: (@Sendable (Int64) -> Void)? = nil) {
+        self.onUpload = onUpload
         self.origin = origin
         self.username = username
         self.password = password
@@ -501,6 +535,11 @@ private nonisolated final class OPDSRequestDelegate: NSObject, URLSessionDownloa
 #if os(macOS) && DEBUG
     var isFixtureLogin: Bool { username == "demo" && password == "demo" }
 #endif
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        onUpload?(totalBytesSent)
+    }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {

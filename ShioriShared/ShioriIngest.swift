@@ -371,6 +371,34 @@ nonisolated enum ShioriIngest {
         return library.base.appendingPathComponent("api/v1/imports/\(id)")
     }
 
+    static func uploadURL(id: String, in library: ShioriServerLibrary) throws -> URL {
+        try importURL(id: id, in: library).appendingPathComponent("upload")
+    }
+
+    static func uploadNeeded(status: Int, data: Data) throws -> Bool {
+        struct Probe: Decodable { let needed: Bool }
+        guard data.count <= 64 * 1024 else { throw Failure.invalidResponse }
+        switch status {
+        case 200:
+            guard let result = try? JSONDecoder().decode(Probe.self, from: data) else { throw Failure.invalidResponse }
+            return result.needed
+        case 401, 403: throw Failure.permission
+        case 404, 405, 501:
+            throw Failure.invalidRequest("请确认任务存在，升级 Shiori Server 并启用 -openlist-uploads，或手动上传后核验。")
+        case 400: throw Failure.invalidRequest("请检查登记的存储后端、文件扩展名、大小和摘要。")
+        case 409: throw Failure.invalidRequest("目标文件或任务冲突，未覆盖远端文件。请核对已登记的路径。")
+        case 413: throw Failure.invalidRequest("文件超过服务端或反向代理的上传限制。")
+        case 422: throw Failure.invalidRequest("上传文件与登记时的大小或摘要不符，请重新选择原文件。")
+        case 429: throw Failure.invalidRequest("服务端正在上传其他卷，请稍后重试。")
+        case 502:
+            if (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error == "storage_write_denied" {
+                throw Failure.invalidRequest("OpenList 拒绝访问，请检查挂载的读写和目录刷新权限。")
+            }
+            fallthrough
+        default: throw Failure.invalidRequest("上传状态未确认，请稍后重试。重试前会先检查远端文件。")
+        }
+    }
+
     static func completeImportURL(id: String, in library: ShioriServerLibrary) throws -> URL {
         guard library.validID(id) else { throw Failure.invalidResponse }
         return library.base.appendingPathComponent("api/v1/imports/\(id)/complete")
