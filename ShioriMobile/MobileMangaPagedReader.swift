@@ -60,6 +60,7 @@ enum MobileReaderPageSource {
             progress.recordDisplayedPage(pageIndex, pageCount: count, marksCompletion: true, isImageChapter: true)
             if pageIndex >= 0, pageIndex == count - 1 {
                 BangumiTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
+                AniListTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
             }
         }
     }

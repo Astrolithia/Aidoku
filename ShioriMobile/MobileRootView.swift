@@ -309,6 +309,7 @@ private struct MobileSettingsView: View {
 
             Section("阅读追踪") {
                 BangumiSettingsButton()
+                AniListSettingsButton()
             }
 
             CommunityPrivacySettings()

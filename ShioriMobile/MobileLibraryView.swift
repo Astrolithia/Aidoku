@@ -45,6 +45,7 @@ struct MobileLibraryView: View {
     @State private var showsCategoryManager = false
     @State private var showsVocabulary = false
     @State private var bangumiEntry: CommunityLibraryEntry?
+    @State private var aniListEntry: CommunityLibraryEntry?
     @State private var migrationScope: CommunityMigrationScope?
     @State private var assigningEntry: CommunityLibraryEntry?
     @State private var resumingWorkID: CommunityLibraryEntry.ID?
@@ -162,6 +163,9 @@ struct MobileLibraryView: View {
         }
         .sheet(item: $bangumiEntry) { entry in
             BangumiView(entry: entry)
+        }
+        .sheet(item: $aniListEntry) { entry in
+            AniListView(entry: entry)
         }
         .sheet(item: $migrationScope) { scope in
             CommunityMigrationView(scope: scope)
@@ -739,6 +743,7 @@ struct MobileLibraryView: View {
             Task { await quickRead(entry, latestHistory: latestHistory) }
         }
         Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
+        Button("AniList 追踪…", systemImage: "chart.line.uptrend.xyaxis.circle") { aniListEntry = entry }
         Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
         Button("设置分类", systemImage: "folder") {
             assigningEntry = entry

@@ -129,7 +129,7 @@ struct CommunityMacBackupControls: View {
 #endif
 }
 
-private struct CommunityMacBackupRestoreView: View {
+struct CommunityMacBackupRestoreView: View {
     var initialURL: URL? = nil
     private struct Request: Identifiable { let id = UUID(); let url: URL }
     private enum Stage {

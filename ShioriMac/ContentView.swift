@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension Notification.Name {
     static let shioriOpenDownloads = Notification.Name("com.astrolithia.ShioriMac.openDownloads")
@@ -291,8 +292,16 @@ struct ContentView: View {
     @State private var opdsWorkspace = OPDSWorkspace()
     @State private var globalSearchNavigation = CommunityGlobalSearchNavigation()
     @State private var menuRouter = ShioriMacMenuRouter()
+    private struct IncomingURLRequest: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
     @State private var synopsis: CommunityReaderSynopsis?
     @State private var showsReadingStatistics = false
+    @State private var incomingBackup: IncomingURLRequest?
+    @State private var incomingPackage: IncomingURLRequest?
+    @State private var isDropTargeted = false
 
     var body: some View {
         let isReading = reader.session != nil
@@ -345,31 +354,106 @@ struct ContentView: View {
         .sheet(item: $synopsis) { CommunityReaderSynopsisView(synopsis: $0) }
         .sheet(isPresented: $showsReadingStatistics) {
             CommunityReadingStatisticsView()
-                .frame(minWidth: 440, idealWidth: 520, minHeight: 520, idealHeight: 720)
+                .frame(minWidth: 500, idealWidth: 580, minHeight: 560, idealHeight: 740)
+        }
+        .sheet(item: $incomingBackup) { item in
+            CommunityMacBackupRestoreView(initialURL: item.url)
+        }
+        .sheet(item: $incomingPackage) { item in
+            SourcePackagePreview(url: item.url)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleFileDrop(providers)
+        }
+        .overlay {
+            if isDropTargeted && !isReading {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
         }
         .onOpenURL { url in
-            handleIncomingFileURL(url)
+            handleIncomingURL(url)
         }
     }
 
-    private func handleIncomingFileURL(_ url: URL) {
-        guard url.isFileURL else { return }
-        if reader.session != nil { reader.close() }
-        if opdsWorkspace.writableIngestSession != nil {
-            selection = .opds
-            opdsWorkspace.enqueueIngestURLs([url])
-            return
-        }
-        selection = .library
-        shelfScope = .local
-        Task { @MainActor in
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let files = try? await ShioriCBZInspection.discoverCandidateFiles(in: [url]) else { return }
-            for file in files where localShelf.entry(for: file) == nil {
-                if let doc = try? await LocalComicDocument.open(url: file) {
-                    _ = try? localShelf.add(url: file, title: doc.title)
+    private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
+        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !matching.isEmpty else { return false }
+        for provider in matching {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let resolved: URL? = if let data = item as? Data {
+                    URL(dataRepresentation: data, relativeTo: nil)
+                } else if let url = item as? URL {
+                    url
+                } else {
+                    nil
                 }
+                guard let url = resolved else { return }
+                Task { @MainActor in
+                    handleIncomingURL(url)
+                }
+            }
+        }
+        return true
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        guard let parsed = ShioriIncomingURL.parse(url) else { return }
+        if reader.session != nil { reader.close() }
+        switch parsed {
+        case .backup(let fileURL):
+            incomingBackup = IncomingURLRequest(url: fileURL)
+        case .sourcePackage(let fileURL):
+            selection = .browse
+            incomingPackage = IncomingURLRequest(url: fileURL)
+        case .localMedia(let fileURL):
+            if opdsWorkspace.writableIngestSession != nil {
+                selection = .opds
+                opdsWorkspace.enqueueIngestURLs([fileURL])
+                return
+            }
+            selection = .library
+            shelfScope = .local
+            Task { @MainActor in
+                let access = fileURL.startAccessingSecurityScopedResource()
+                defer { if access { fileURL.stopAccessingSecurityScopedResource() } }
+                guard let files = try? await ShioriCBZInspection.discoverCandidateFiles(in: [fileURL]) else { return }
+                for file in files where localShelf.entry(for: file) == nil {
+                    if let doc = try? await LocalComicDocument.open(url: file) {
+                        _ = try? localShelf.add(url: file, title: doc.title)
+                    }
+                }
+            }
+        case .deepLink(let link):
+            switch link {
+            case .library(let local):
+                selection = .library
+                shelfScope = local ? .local : .community
+            case .history:
+                selection = .history
+            case .vocabulary:
+                selection = .vocabulary
+            case .downloads:
+                selection = .downloads
+            case .browse(let search):
+                selection = .browse
+                if let search {
+                    globalSearchNavigation.open(search)
+                }
+            case .statistics:
+                showsReadingStatistics = true
+            case .settings:
+                openSettings()
+            case .opds:
+                selection = .opds
+            case .komga:
+                selection = .komga
+            case .kavita:
+                selection = .kavita
+            case .suwayomi:
+                selection = .suwayomi
             }
         }
     }

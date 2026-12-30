@@ -135,6 +135,7 @@ struct CommunityReadingSettingsView: View {
     var showDownloads: () -> Void
     @EnvironmentObject private var downloads: CommunityDownloads
     @AppStorage("settings.mac.selectedPane") private var selectedPane = Pane.general
+    @AppStorage("appearance.mac.mode") private var appearance = ShioriMacAppearance.system
     @AppStorage("library.community.sortOrder") private var order = CommunityLibraryQuery.Order.libraryOrder
     @State private var activeSheet: SettingsSheet?
     @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
@@ -171,6 +172,14 @@ struct CommunityReadingSettingsView: View {
 
     private var generalPane: some View {
         Form {
+            Section("外观") {
+                Picker("应用外观", selection: $appearance) {
+                    ForEach(ShioriMacAppearance.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            }
+
             Section {
                 Picker("书库排序", selection: $order) {
                     ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -180,7 +189,10 @@ struct CommunityReadingSettingsView: View {
                 Text("书库")
             }
 
-            Section("阅读追踪") { BangumiSettingsButton() }
+            Section("阅读追踪") {
+                BangumiSettingsButton()
+                AniListSettingsButton()
+            }
             CommunityPrivacySettings()
             CommunityAboutSection()
         }
@@ -189,6 +201,14 @@ struct CommunityReadingSettingsView: View {
 
     private var mangaPane: some View {
         Form {
+            Section("外观") {
+                Picker("应用外观", selection: $appearance) {
+                    ForEach(ShioriMacAppearance.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            }
+
             Section {
                 Picker("阅读方式", selection: manga.$mode) {
                     ForEach(CommunityMangaPreferences.ReadingMode.allCases, id: \.self) { mode in

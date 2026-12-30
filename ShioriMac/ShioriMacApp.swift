@@ -9,8 +9,31 @@ import AppKit
 import Combine
 import SwiftUI
 
+enum ShioriMacAppearance: String, CaseIterable {
+    case system
+    case light
+    case dark
+
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 @main
 struct ShioriMacApp: App {
+    @AppStorage("appearance.mac.mode") private var appearance = ShioriMacAppearance.system
     @StateObject private var library: CommunityLibrary
     @StateObject private var history: CommunityReadingHistory
     @StateObject private var libraryUpdates: CommunityLibraryUpdates
@@ -42,7 +65,10 @@ struct ShioriMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { CommunityPrivacyGate { windowContent } }
+        WindowGroup {
+            CommunityPrivacyGate { windowContent }
+                .preferredColorScheme(appearance.colorScheme)
+        }
             .windowToolbarStyle(UnifiedWindowToolbarStyle(showsTitle: true))
             .commands {
                 ShioriMacMenuCommands(library: library, updates: libraryUpdates, downloads: downloads)
@@ -57,6 +83,7 @@ struct ShioriMacApp: App {
                 NotificationCenter.default.post(name: .shioriOpenDownloads, object: nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
+            .preferredColorScheme(appearance.colorScheme)
             .environmentObject(library)
             .environmentObject(history)
             .environmentObject(libraryUpdates)
