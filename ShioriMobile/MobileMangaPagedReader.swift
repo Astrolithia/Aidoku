@@ -59,8 +59,7 @@ enum MobileReaderPageSource {
             let progress = CommunityChapterProgress(sourceID: sourceID, mangaKey: mangaKey, chapterKey: chapter.key)
             progress.recordDisplayedPage(pageIndex, pageCount: count, marksCompletion: true, isImageChapter: true)
             if pageIndex >= 0, pageIndex == count - 1 {
-                BangumiTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
-                AniListTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
+                ReadingTrackerDispatch.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
             }
         }
     }

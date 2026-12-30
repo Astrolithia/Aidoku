@@ -1826,8 +1826,7 @@ struct CommunityPageView: View {
         }
         progress.recordTextPosition(offset, reachedEnd: reachedEnd)
         if reachedEnd {
-            BangumiTracker.shared.finished(sourceID: origin.sourceID, mangaKey: manga.key, chapter: chapter, policy: policy)
-            AniListTracker.shared.finished(sourceID: origin.sourceID, mangaKey: manga.key, chapter: chapter, policy: policy)
+            ReadingTrackerDispatch.finished(sourceID: origin.sourceID, mangaKey: manga.key, chapter: chapter, policy: policy)
         }
         if !didRecordNovelHistory, let mangaEntry {
             didRecordNovelHistory = true
@@ -2027,8 +2026,7 @@ struct CommunityPageView: View {
             index, pageCount: pages.count, marksCompletion: marksCompletion, isImageChapter: hasImagePageList
         )
         if marksCompletion, index >= 0, index == pages.count - 1 {
-            BangumiTracker.shared.finished(sourceID: origin.sourceID, mangaKey: manga.key, chapter: chapter, policy: policy)
-            AniListTracker.shared.finished(sourceID: origin.sourceID, mangaKey: manga.key, chapter: chapter, policy: policy)
+            ReadingTrackerDispatch.finished(sourceID: origin.sourceID, mangaKey: manga.key, chapter: chapter, policy: policy)
         }
         if let mangaEntry { history.record(manga: mangaEntry, chapter: chapter) }
     }

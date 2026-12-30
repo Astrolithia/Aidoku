@@ -8,15 +8,22 @@ private actor MockAniListServer {
     var reads = 0
     var status = 200
     var writeStatus = 200
+    var overrideSaveMediaId: Int? = nil
+    var overrideSaveProgress: Int? = nil
     var pause = false
     var waiting: CheckedContinuation<Void, Never>?
 
-    func configure(progress: Int, total: Int? = 20, inList: Bool = true, status: Int = 200, writeStatus: Int = 200, pause: Bool = false) {
+    func configure(
+        progress: Int, total: Int? = 20, inList: Bool = true, status: Int = 200,
+        writeStatus: Int = 200, overrideSaveMediaId: Int? = nil, overrideSaveProgress: Int? = nil, pause: Bool = false
+    ) {
         remote = progress
         totalChapters = total
         self.inList = inList
         self.status = status
         self.writeStatus = writeStatus
+        self.overrideSaveMediaId = overrideSaveMediaId
+        self.overrideSaveProgress = overrideSaveProgress
         self.pause = pause
     }
 
@@ -54,14 +61,19 @@ private actor MockAniListServer {
         }
 
         if body.query.contains("SaveMediaListEntry") {
+            precondition(body.query.contains("mediaId"), "mutation must request returned mediaId for verification")
             guard case .int(let mediaId) = body.variables?["mediaId"],
                   case .int(let progress) = body.variables?["progress"] else { fatalError("missing mutation vars") }
             precondition(mediaId == 30002 && progress > remote)
             if writeStatus != 200 { return (Data(), writeStatus) }
-            remote = progress
-            inList = true
-            writes.append(progress)
-            let data = "{\"data\":{\"SaveMediaListEntry\":{\"id\":9001,\"progress\":\(progress)}}}"
+            let returnedMediaId = overrideSaveMediaId ?? mediaId
+            let returnedProgress = overrideSaveProgress ?? progress
+            if returnedMediaId == mediaId && returnedProgress >= progress {
+                remote = returnedProgress
+                inList = true
+                writes.append(progress)
+            }
+            let data = "{\"data\":{\"SaveMediaListEntry\":{\"id\":9001,\"mediaId\":\(returnedMediaId),\"progress\":\(returnedProgress)}}}"
             return (Data(data.utf8), 200)
         }
 
@@ -198,24 +210,42 @@ struct AniListChecks {
         try await wait { tracker.sending.isEmpty }
         await server.check([3, 5, 11])
 
-        // Turning on incognito mid-flight pauses write before mutation.
-        await server.configure(progress: 11, pause: true)
+        // Write-back anomaly checks: mismatched returned mediaId or lower progress must fail and preserve pending.
+        await server.configure(progress: 11, overrideSaveMediaId: 99999)
         read(12)
+        try await wait { tracker.sending.isEmpty }
+        precondition(tracker.account!.books[0].pending == 12 && tracker.account!.books[0].confirmed == 11 && tracker.account!.books[0].failure != nil)
+
+        await server.configure(progress: 11, overrideSaveProgress: 11)
+        tracker.retry(bindingID)
+        try await wait { tracker.sending.isEmpty }
+        precondition(tracker.account!.books[0].pending == 12 && tracker.account!.books[0].confirmed == 11 && tracker.account!.books[0].failure != nil)
+
+        // Write-back higher watermark: if server confirms a higher saved.progress (15), drain adopts 15 cleanly.
+        await server.configure(progress: 11, overrideSaveProgress: 15)
+        tracker.retry(bindingID)
+        try await wait { tracker.sending.isEmpty }
+        precondition(tracker.account!.books[0].pending == nil && tracker.account!.books[0].confirmed == 15 && tracker.account!.books[0].failure == nil)
+        await server.check([3, 5, 11, 12])
+
+        // Turning on incognito mid-flight pauses write before mutation.
+        await server.configure(progress: 15, pause: true)
+        read(16)
         try await wait { await server.waiting != nil }
         defaults.set(true, forKey: CommunityReadingPolicy.key)
         await server.resume()
         try await wait { tracker.sending.isEmpty }
-        await server.check([3, 5, 11])
+        await server.check([3, 5, 11, 12])
 
         // Unbind cancels in-flight write.
         defaults.set(false, forKey: CommunityReadingPolicy.key)
-        await server.configure(progress: 11, pause: true)
+        await server.configure(progress: 15, pause: true)
         tracker.retry(bindingID)
         try await wait { await server.waiting != nil }
         tracker.unbind(bindingID)
         await server.resume()
         try await wait { tracker.sending.isEmpty }
-        await server.check([3, 5, 11])
+        await server.check([3, 5, 11, 12])
 
         // Disconnect deletes Keychain token and invalidates stale previews.
         try await tracker.disconnect()

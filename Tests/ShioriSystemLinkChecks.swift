@@ -46,6 +46,8 @@ struct ShioriSystemLinkChecks {
         precondition(ShioriIncomingURL.parse(URL(string: "https://example.org/library")!) == nil)
         precondition(ShioriIncomingURL.parse(URL(string: "shiori://user:pass@library")!) == nil)
         precondition(ShioriIncomingURL.parse(URL(string: "shiori://unknown")!) == nil)
+        precondition(ShioriIncomingURL.parse(URL(string: "shiori://oauth/mal?code=abc&state=xyz")!) == nil)
+        precondition(ShioriIncomingURL.parse(URL(string: "com.astrolithia.shiori://oauth/shikimori?code=abc&state=xyz")!) == nil)
         precondition(ShioriIncomingURL.parse(URL(string: "shiori://search?q=%00bad")!) == nil)
         let huge = String(repeating: "a", count: 250)
         precondition(ShioriIncomingURL.parse(URL(string: "shiori://search?q=\(huge)")!) == nil)

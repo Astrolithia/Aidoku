@@ -192,6 +192,8 @@ struct CommunityReadingSettingsView: View {
             Section("阅读追踪") {
                 BangumiSettingsButton()
                 AniListSettingsButton()
+                OAuthTrackerSettingsButton(descriptor: .myAnimeList, tracker: MyAnimeListClient.shared)
+                OAuthTrackerSettingsButton(descriptor: .shikimori, tracker: ShikimoriClient.shared)
             }
             CommunityPrivacySettings()
             CommunityAboutSection()

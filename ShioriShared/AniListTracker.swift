@@ -118,13 +118,7 @@ final class AniListTracker: ObservableObject {
 
     /// No inference from page indices, chapter order, manual marks, imports or local history.
     static func chapterNumber(_ number: Float?, volume: Float?, title: String?) -> Int? {
-        guard volume == nil, let number, let chapter = Int(exactly: number), (1...99999).contains(chapter) else { return nil }
-        guard let title else { return chapter }
-        let special = #"番外|特[典別别]|外[傳传]|附[錄录]|短[篇編编]|加[筆笔更]|序[章話话]|後記|后记|插[圖图]|休刊|公告|分[卷冊册]|第\s*\d+\s*卷|\b(extra|special|bonus|omake|sp|prologue|volume|vol)\b|[（(]\s*[上中下]\s*[）)]|\d[.．]\d|\d\s*[-~～至]\s*\d"#
-        guard title.range(of: special, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
-        if let range = title.range(of: #"第\s*\d+\s*[话話章回]"#, options: .regularExpression),
-           Int(title[range].filter(\.isNumber)) != chapter { return nil }
-        return chapter
+        ReadingTrackerChapter.number(number, volume: volume, title: title)
     }
 
     func finished(work: Work, number: Float?, volume: Float?, title: String?, policy: CommunityReadingPolicy) {
@@ -162,15 +156,17 @@ final class AniListTracker: ObservableObject {
                 let mediaID = current.books[i].mediaID
                 let remote = try await client.media(mediaID, token: token)
                 try checkAllowed(id)
+                var confirmedProgress = max(target, remote.progress)
                 if remote.progress < target {
                     if let total = remote.chapters, total > 0, target > total {
                         if let row = index(id) { account?.books[row].pending = nil }
                         throw Failure.exceedsTotal
                     }
-                    try await client.update(mediaID, chapter: target, token: token)
+                    let savedProgress = try await client.update(mediaID, chapter: target, token: token)
+                    confirmedProgress = max(confirmedProgress, savedProgress)
                 }
                 guard !Task.isCancelled, let row = index(id), var book = account?.books[row] else { return }
-                book.confirmed = max(target, remote.progress)
+                book.confirmed = max(book.confirmed, confirmedProgress)
                 if (book.pending ?? 0) <= book.confirmed { book.pending = nil }
                 account?.books[row] = book
             }

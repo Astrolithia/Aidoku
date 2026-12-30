@@ -609,8 +609,7 @@ struct MobileNovelReader: View {
     private func recordNovelPosition(_ offset: Int, reachedEnd: Bool) {
         progress.recordTextPosition(offset, reachedEnd: reachedEnd)
         if reachedEnd {
-            BangumiTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
-            AniListTracker.shared.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
+            ReadingTrackerDispatch.finished(sourceID: sourceID, mangaKey: mangaKey, chapter: chapter, policy: policy)
         }
     }
 

@@ -69,6 +69,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>shiori</string>
+				<string>com.astrolithia.shiori</string>
 			</array>
 		</dict>
 	</array>

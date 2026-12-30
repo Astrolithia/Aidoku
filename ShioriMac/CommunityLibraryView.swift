@@ -48,6 +48,8 @@ struct CommunityLibraryView: View {
     @State private var searchText = ""
     @State private var bangumiEntry: CommunityLibraryEntry?
     @State private var aniListEntry: CommunityLibraryEntry?
+    @State private var malEntry: CommunityLibraryEntry?
+    @State private var shikimoriEntry: CommunityLibraryEntry?
     @State private var migrationScope: CommunityMigrationScope?
     @State private var sourceFilter: String?
     @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
@@ -147,6 +149,12 @@ struct CommunityLibraryView: View {
         }
         .sheet(item: $aniListEntry) { entry in
             AniListView(entry: entry)
+        }
+        .sheet(item: $malEntry) { entry in
+            OAuthTrackerView(descriptor: .myAnimeList, tracker: MyAnimeListClient.shared, entry: entry)
+        }
+        .sheet(item: $shikimoriEntry) { entry in
+            OAuthTrackerView(descriptor: .shikimori, tracker: ShikimoriClient.shared, entry: entry)
         }
         .sheet(item: $migrationScope) { scope in
             CommunityMigrationView(scope: scope)
@@ -685,6 +693,8 @@ struct CommunityLibraryView: View {
         Divider()
         Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
         Button("AniList 追踪…", systemImage: "chart.line.uptrend.xyaxis.circle") { aniListEntry = entry }
+        Button("MyAnimeList 追踪…", systemImage: "list.star") { malEntry = entry }
+        Button("Shikimori 追踪…", systemImage: "sparkles.rectangle.stack") { shikimoriEntry = entry }
         Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
         Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
         if newCount > 0 {

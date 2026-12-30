@@ -234,17 +234,21 @@ nonisolated struct AniListClient: Sendable {
     private struct SavePayload: Decodable {
         struct Saved: Decodable {
             let id: Int?
+            let mediaId: Int?
             let progress: Int?
         }
         let SaveMediaListEntry: Saved?
     }
 
-    func update(_ id: Int, chapter: Int, token: String) async throws {
+    /// Updates remote progress and returns the server-confirmed progress (always >= `chapter`),
+    /// verifying that the returned entry belongs to `id`.
+    func update(_ id: Int, chapter: Int, token: String) async throws -> Int {
         guard id > 0, chapter > 0 else { throw Failure.invalid }
         let query = """
         mutation ($mediaId: Int!, $progress: Int!) {
           SaveMediaListEntry(mediaId: $mediaId, progress: $progress) {
             id
+            mediaId
             progress
           }
         }
@@ -252,8 +256,12 @@ nonisolated struct AniListClient: Sendable {
         let payload: SavePayload = try await execute(
             query: query, variables: SaveVariables(mediaId: id, progress: chapter), token: token
         )
-        guard let saved = payload.SaveMediaListEntry, (saved.progress ?? -1) >= chapter else {
+        guard let saved = payload.SaveMediaListEntry,
+              saved.mediaId == id,
+              let savedProgress = saved.progress,
+              savedProgress >= chapter else {
             throw Failure.invalid
         }
+        return savedProgress
     }
 }
