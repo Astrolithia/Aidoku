@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.15.0",
-      "versionDate": "2026-12-30T09:03:38Z",
-      "versionDescription": "Shiori v2.15.0\n\n提交号：`31101e5f`\n\n更新内容\n- 多本漫画批量串行发布：支持一次拖入/选择多本不同漫画进队列，逐本或按系列改好名称后点击「串行发布全部（N 册）」按顺序逐册直传 OpenList 并由 Shiori Server 核验发布；顶部液态玻璃进度条同时显示总批次进度与单卷上传速度，侧栏高亮当前发布中的卷并提供「清除已发布」快捷操作，完成后自动刷新书库。\n- 按系列作用域批量修改：多系列队列中支持「仅应用到当前系列（N 册）」与「应用到全部队列（M 册）」，修改某一部漫画的系列名/作者/分类不会误改队列中的其他作品。\n- 115 防风控串行间隔与 429 退避保护：新增可持久化「串行间隔」设置（无间隔 / 2 秒 / 5 秒 / 10 秒，默认 2 秒），并在遇到 OpenList / 115 限流（HTTP 429）时自动等待 15 秒重试一次；若仍限流则安全暂停剩余队列，避免持续触发风控，后续可随时点击「继续串行发布」。\n\n安装包与签名状态\n- macOS (`Shiori-2.15.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.15.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.15.0/Shiori-2.15.0-iOS.ipa",
-      "size": 15043973,
+      "version": "2.15.1",
+      "versionDate": "2026-12-30T09:27:47Z",
+      "versionDescription": "Shiori v2.15.1\n\n提交号：`dc99c0b9`\n\n修复与优化\n- 支持以「话 / 話 / 区间合集」命名的漫画文件：修复类似 `[Kmoe][黑猫和魔女的课堂]話044-050.epub` 被误拆成系列名 `話044`、单卷标题 `話044 - 卷50` 的问题，现在可准确识别系列名 `黑猫和魔女的课堂`、原始标记 `話044-050`（原样保留繁简字）、单卷标题 `黑猫和魔女的课堂 - 話044-050` 与相对路径 `黑猫和魔女的课堂/黑猫和魔女的课堂 - 話044-050.cbz`。\n- 话/区间元数据与缺卷检测兼容：话与区间合集的「卷号 / 话号」字段填入带单位标记（如 `話044-050`），避免与单行本混排时触发服务端缺卷误报；「卷内排序」自动使用起始话号（如 `44 / 51 / 56…`）。\n- 预设模板智能适配：对「话 / 话范围」文件切换内置命名预设时自动保留话/Ch. 单位，不再错误改成「卷」；自定义模板新增 `{unit}` 占位符。\n\n安装包与签名状态\n- macOS (`Shiori-2.15.1-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.15.1-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.15.1/Shiori-2.15.1-iOS.ipa",
+      "size": 15043975,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.15.1",
+          "buildVersion": "97",
+          "date": "2026-12-30T09:27:47Z",
+          "localizedDescription": "Shiori v2.15.1\n\n提交号：`dc99c0b9`\n\n修复与优化\n- 支持以「话 / 話 / 区间合集」命名的漫画文件：修复类似 `[Kmoe][黑猫和魔女的课堂]話044-050.epub` 被误拆成系列名 `話044`、单卷标题 `話044 - 卷50` 的问题，现在可准确识别系列名 `黑猫和魔女的课堂`、原始标记 `話044-050`（原样保留繁简字）、单卷标题 `黑猫和魔女的课堂 - 話044-050` 与相对路径 `黑猫和魔女的课堂/黑猫和魔女的课堂 - 話044-050.cbz`。\n- 话/区间元数据与缺卷检测兼容：话与区间合集的「卷号 / 话号」字段填入带单位标记（如 `話044-050`），避免与单行本混排时触发服务端缺卷误报；「卷内排序」自动使用起始话号（如 `44 / 51 / 56…`）。\n- 预设模板智能适配：对「话 / 话范围」文件切换内置命名预设时自动保留话/Ch. 单位，不再错误改成「卷」；自定义模板新增 `{unit}` 占位符。\n\n安装包与签名状态\n- macOS (`Shiori-2.15.1-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.15.1-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.15.1/Shiori-2.15.1-iOS.ipa",
+          "size": 15043975,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.15.0",
           "buildVersion": "96",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori v2.2.1 — macOS 详情页与浏览页视觉打磨\n\nShioriMac 详情页\n- 全量切换暖纸 / 深墨画布并统一 32pt / 13pt 原生 Liquid Glass 操作栏与 `GlassEffectContainer`\n- 宽窗口升级为左栏固定精装信息卡（放大精装封面、书脊压痕、栞丝带、单一绯红主 CTA、原生玻璃标签与简介）+ 右栏章节目录双栏布局\n- 章节目录新增「全部 / 未读 / 已下载」筛选、正/倒序切换、「定位续读」按钮以及当前续读章节左侧红条与徽标高亮\n- 清除遗留的扁平 `.quaternary` 胶囊与 `.buttonStyle(.link)`，补齐 Reduce Transparency / Increase Contrast 兜底\n\nShioriMac 浏览页与跨图源搜索\n- 扩展首页、图源结果网格与跨图源搜索卡片统一升级为精装无框 `ShioriMacHardcoverTile`，移除重复红圈箭头与单图源内冗余来源标签\n- 精选轮播卡片增加书脊压痕、悬停反馈与柔和环境光；补齐横幅/轮播指示点 ≥20pt 热区、无障碍标签与 Reduce Motion 适配\n- 补齐顶部柔化滚动边缘 `.scrollEdgeEffectStyle(.soft, for: .top)` 与通知条无障碍兜底",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.1/Shiori-2.2.1-iOS.ipa",
           "size": 12919625,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.2.0",
-          "buildVersion": "67",
-          "date": "2026-12-29T07:06:03Z",
-          "localizedDescription": "Shiori 2.2.0 带来 iOS / iPadOS 端（ShioriMobile）全面重构，统一 iPhone、iPhone Duo 与 iPad 的自适应架构，并与 macOS 端对齐「精装书房 · 栞」家族视觉与 Apple HIG 无障碍标准：\n\n- Phase 1 · 无障碍对比度、Dynamic Type 与 44 pt 热区筑底：\n  - 升级四态 `AccentColor` 与全套浅/深色配色，修复暗红白字（4.13:1 → 5.80:1）、失效警告角标（2.31:1 → 5.9:1）与浅色图源标签对比度，全面接入 `colorSchemeContrast` 与 `accessibilityReduceTransparency` 降级。\n  - 清除固定字号与 9–10 pt 超小字，全面回归语义 Dynamic Type；高频控件与快筛胶囊触控热区统一达到 ≥ 44×44 pt。\n- Phase 2 · 统一自适应导航壳与原生顶栏（兼容 iPhone Duo）：\n  - 废除粗暴的 `isPad` 二分法与 iPhone 手搓假顶栏，全端统一 `TabView` + `.tabViewStyle(.sidebarAdaptable)` + `.tabBarMinimizeBehavior(.onScrollDown)`，大屏自动展开侧边栏、iPhone Duo 自动侧边竖排、滚动自动收起浮动 TabBar。\n  - 移除脆弱的 `UITabBar` 坐标拦截 Hack，恢复原生大标题与 `.searchable`；浏览、搜索、下载与设置页全面统一为原生结构，移除每页重复的 `SHIORI · 栞` 眉标。\n- Phase 3 · 精装书库与 44 pt 沉浸阅读器 HUD 重设计：\n  - 书库新增「正在阅读」绯红燕尾「栞」丝带焦点书签卡（支持左右滑动续读最近 3 部，全屏唯一 Prominent 绯红主按钮）；书架与本地书架全面切换为封面优先精装偶数网格（2/4/6 列避开折叠中缝），带左侧书脊压痕高光、底缘 3 pt 绯红进度细线与完整 2 行书名。\n  - 阅读器顶栏重构为 `GlassEffectContainer` 分组的 44×44 pt 精简布局（返回 / 章节胶囊 / 目录 / 设置 / 更多菜单），全部半屏 Sheet 显式显示拖拽指示器。\n\n双端 Release 构建、签名/沙盒检查及核心回归检查（阅读统计/布局、OPDS/入库/进度）全部通过。\nmacOS arm64：Ad Hoc 签名，未公证。iOS / iPadOS arm64：未签名，需自行侧载。\n版本 2.2.0 (67) · 提交 b952ba68edb8be1ecc04a640e67ea51e7999c363",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.0/Shiori-2.2.0-iOS.ipa",
-          "size": 12920226,
           "minOSVersion": "26.0"
         }
       ]
