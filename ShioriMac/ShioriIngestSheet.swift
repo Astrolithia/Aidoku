@@ -200,57 +200,47 @@ struct ShioriIngestSheet: View {
         return "串行发布全部（\(count) 册）"
     }
 
+    private var primaryUploadBlockedReason: String? {
+        guard !queue.isEmpty else { return nil }
+        if !client.access.canWrite { return "当前令牌无写入权限" }
+        if !conflicts.isEmpty { return "请先解决路径或卷号冲突" }
+        if actionableQueueIDs.isEmpty { return "队列中全部卷已发布" }
+        if !queue.allSatisfy({ ready($0) }) {
+            let waitingLookup = queue.contains { $0.job == nil && targets[$0.query] == nil }
+            return waitingLookup ? "正在识别目标目录…" : "请先在右侧确认目标目录"
+        }
+        return nil
+    }
+
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(queue.count > 1 ? "批量入库队列（\(queue.count) 册）" : "漫画与轻小说入库")
+                    .font(.headline)
+                Spacer()
+                if convertedItemsCount > 0 {
+                    Button("导出转换后的 CBZ（\(convertedItemsCount)）…", systemImage: "square.and.arrow.up", action: exportConvertedArchives)
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider()
+
             HSplitView {
                 queueSidebar
                     .frame(minWidth: 270, idealWidth: 300, maxWidth: 360)
                 detailInspector
                     .frame(minWidth: 460, maxWidth: .infinity)
             }
-            .navigationTitle(queue.count > 1 ? "批量入库队列（\(queue.count) 册）" : "漫画与轻小说入库")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") {
-                        workerTask?.cancel()
-                        if publishedAny { session.refresh() }
-                        dismiss()
-                    }
-                    .buttonStyle(.glass)
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button("选择文件或文件夹…", systemImage: "folder.badge.plus", action: pickArchives)
-                        .buttonStyle(.glass)
-                        .disabled(isWorking)
 
-                    if convertedItemsCount > 0 {
-                        Button("导出转换后的 CBZ（\(convertedItemsCount)）…", systemImage: "square.and.arrow.up", action: exportConvertedArchives)
-                            .buttonStyle(.glass)
-                            .disabled(isWorking)
-                    }
+            Divider()
 
-                    if !queue.isEmpty {
-                        Button(primaryUploadButtonTitle, systemImage: "icloud.and.arrow.up") {
-                            let ids = actionableQueueIDs
-                            startTask { await uploadQueue(ids: ids) }
-                        }
-                        .buttonStyle(.glassProminent)
-                        .font(.callout)
-                        .disabled(!client.access.canWrite || isWorking || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty || actionableQueueIDs.isEmpty)
-                    }
-                    if !queue.isEmpty || records.contains(where: { $0.status == .pending }) {
-                        Menu("手动入库", systemImage: "ellipsis.circle") {
-                            Button("仅登记未登记的卷（\(unregisteredCountInQueue)）") { startTask { await registerAll() } }
-                                .disabled(unregisteredCountInQueue == 0 || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty)
-                            Button("全部核验并发布") { startTask { await completeAllPending() } }
-                                .disabled(pendingJobCountInQueue == 0 && !records.contains(where: { $0.status == .pending }))
-                        }
-                        .buttonStyle(.glass)
-                        .font(.callout)
-                        .disabled(!client.access.canWrite || isWorking)
-                    }
-                }
-            }
+            sheetFooterBar
         }
         .frame(minWidth: 820, idealWidth: 920, minHeight: 580, idealHeight: 680)
         .interactiveDismissDisabled(isWorking)
@@ -309,6 +299,65 @@ struct ShioriIngestSheet: View {
         .onDisappear {
             workerTask?.cancel()
         }
+    }
+
+    private var sheetFooterBar: some View {
+        HStack(spacing: 10) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button("关闭") {
+                        workerTask?.cancel()
+                        if publishedAny { session.refresh() }
+                        dismiss()
+                    }
+                    .buttonStyle(.glass)
+                    .font(.callout)
+                    .frame(height: 32)
+                    .keyboardShortcut(.cancelAction)
+
+                    Button("选择文件或文件夹…", systemImage: "folder.badge.plus", action: pickArchives)
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking)
+
+                    if !queue.isEmpty || records.contains(where: { $0.status == .pending }) {
+                        Menu("手动入库", systemImage: "ellipsis.circle") {
+                            Button("仅登记未登记的卷（\(unregisteredCountInQueue)）") { startTask { await registerAll() } }
+                                .disabled(unregisteredCountInQueue == 0 || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty)
+                            Button("全部核验并发布") { startTask { await completeAllPending() } }
+                                .disabled(pendingJobCountInQueue == 0 && !records.contains(where: { $0.status == .pending }))
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(!client.access.canWrite || isWorking)
+                    }
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            if let blocked = primaryUploadBlockedReason, !isWorking {
+                Text(blocked)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if !queue.isEmpty {
+                Button(primaryUploadButtonTitle, systemImage: "icloud.and.arrow.up") {
+                    let ids = actionableQueueIDs
+                    startTask { await uploadQueue(ids: ids) }
+                }
+                .buttonStyle(.glassProminent)
+                .font(.callout)
+                .frame(height: 32)
+                .disabled(isWorking || primaryUploadBlockedReason != nil)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private var queueSidebar: some View {
@@ -719,7 +768,7 @@ struct ShioriIngestSheet: View {
         } header: {
             Text("批量编辑与串行发布设置")
         } footer: {
-            Text("多本漫画可先逐本或按系列改好名称，再点右上角「\(primaryUploadButtonTitle)」按顺序逐册上传至 OpenList 并核验发布；若遇到 429 限流会自动等待 \(ShioriIngest.SerialCooldown.rateLimitBackoffSeconds) 秒重试一次，仍限流时暂停剩余队列。批量应用绝不自动补写缺失卷号。")
+            Text("多本漫画可先逐本或按系列改好名称，再点右下角「\(primaryUploadButtonTitle)」按顺序逐册上传至 OpenList 并核验发布；若遇到 429 限流会自动等待 \(ShioriIngest.SerialCooldown.rateLimitBackoffSeconds) 秒重试一次，仍限流时暂停剩余队列。批量应用绝不自动补写缺失卷号。")
         }
     }
 
