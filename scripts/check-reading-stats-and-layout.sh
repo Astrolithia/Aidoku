@@ -10,6 +10,11 @@ check() {
         "$@" "Tests/${test}Checks.swift" -o "$tmp/$test"
     "$tmp/$test"
 }
+# Compile the AppKit wheel monitor too: geometry-only tests miss actor isolation errors.
+MACOSX_DEPLOYMENT_TARGET=27.0 xcrun swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
+    ShioriShared/Community{ImageZoom,MangaCurlGeometry}.swift ShioriMac/CommunityZoomableImage.swift \
+    Tests/CommunityImageZoomChecks.swift -o "$tmp/CommunityImageZoom"
+"$tmp/CommunityImageZoom"
 check CommunityReadingLog ShioriShared/CommunityReadingLog.swift
 check CommunityReadingMeter ShioriShared/CommunityReading{Meter,Log}.swift
 "$tmp/CommunityReadingMeter" --corrupt

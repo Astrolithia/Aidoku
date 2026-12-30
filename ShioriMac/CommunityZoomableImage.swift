@@ -99,7 +99,7 @@ private struct CommandWheelInput: NSViewRepresentable {
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 guard let self else { return event }
-                return MainActor.assumeIsolated { self.handle(event) }
+                return self.handle(event)
             }
         }
 
