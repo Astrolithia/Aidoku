@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.9.0",
-      "versionDate": "2026-12-30T03:22:45Z",
-      "versionDescription": "更新内容\n\nMyAnimeList v2 与 Shikimori 阅读追踪（#13）\n- 新增共享追踪引擎与 OAuth2 PKCE 核心（`ReadingTrackerCore`、`ReadingTrackerBrowserAuth`、`OAuthTrackerView`），统一章号解析、一次性 `state`、回调地址核验、系统浏览器 `ASWebAuthenticationSession` 授权、钥匙串令牌存储、单并发令牌刷新、退出/换号竞态保护与章末统一分发。\n- MyAnimeList（官方 API v2）：支持用户填入自己的公开原生客户端 Client ID，使用官方支持的 `plain` PKCE 与回调 `shiori://oauth/mal` 在系统浏览器授权（不内嵌密钥、不借用第三方 ID）；支持按书名搜索与按 ID 核对绑定，章末仅提交 `num_chapters_read`，不修改评分/状态/备注，支持 401 自动刷新、429/断网持久重试与无痕隔离。\n- Shikimori（官方 REST v1/v2）：支持用户填入自己的 Public 客户端 Client ID，使用官方 `S256` PKCE、`scope=user_rates` 与回调 `com.astrolithia.shiori://oauth/shikimori` 授权，请求均附带非通用 `User-Agent`；支持搜索与 ID 核对绑定，章末按 `POST`/`PATCH /api/v2/user_rates` 单向上报并核验返回的 `user_id`/`target_id`/`target_type` 与章号高水位。\n\nAniList 写回核验加固（#13）\n- 修正 `AniListClient.update`：`SaveMediaListEntry` 现同时请求并核验返回的 `mediaId == id`，且将服务端实际更高的 `saved.progress` 传回 `drain` 更新已确认高水位。\n\n验证与签名说明\n- 对应提交：`164b4e3d`（版本 `2.9.0`，构建 `90`）\n- 自动化校验：通过 `check-mal`、`check-shikimori`、`check-anilist`、`check-bangumi`、`check-system-links`、`check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources` 与 `check-mihon`（全部使用隔离 UserDefaults、内存钥匙串与合成模拟传输，不触碰用户书库或真实账号；真实账号 OAuth 线上授权与真机系统浏览器回调尚未验证）。\n- macOS 安装包（`Shiori-2.9.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.9.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.9.0/Shiori-2.9.0-iOS.ipa",
-      "size": 15035176,
+      "version": "2.10.0",
+      "versionDate": "2026-12-30T05:34:15Z",
+      "versionDescription": "Mac 入库\n- 拖入 CBZ、EPUB 或系列文件夹，确认书目信息后点「上传并入库」。批量入库按卷处理，显示本机上传进度与速度，再由服务端转存、回读核验并发布。\n- 图片型 EPUB 自动上传无损转换的 CBZ，文字型 EPUB 保留原格式。待核验任务可重新选择原文件补传；旧版转换任务优先选择当时导出的 CBZ。\n- 远端暂不可见时保留任务。已存在的同大小文件不会重传，只有 SHA-256 核验通过才会发布。仍可手动登记和核验。\n\n启用条件：升级 Shiori Server 至包含 1bb93900229eb911e2b87e70ed3dd3a4880bae65 的版本，在单写实例上启用 `-openlist-uploads`，确认 OpenList 目录权限与反向代理请求体限制。只更新客户端不会启用服务器写入。详见[配置说明](https://github.com/Astrolithia/shiori-server/blob/1bb93900229eb911e2b87e70ed3dd3a4880bae65/docs/openlist.md)。\n\n安装包\n- macOS 27+，Apple 芯片，Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+，arm64，未签名，需自行签名侧载。本次上传入口仅在 Mac 提供。\n- 请用随附的 SHA256SUMS.txt 核对安装包。\n- 客户端提交：001e405b47e10a68b2bf94ec567e8f7d5f769638，构建号 91。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.10.0/Shiori-2.10.0-iOS.ipa",
+      "size": 15036343,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.10.0",
+          "buildVersion": "91",
+          "date": "2026-12-30T05:34:15Z",
+          "localizedDescription": "Mac 入库\n- 拖入 CBZ、EPUB 或系列文件夹，确认书目信息后点「上传并入库」。批量入库按卷处理，显示本机上传进度与速度，再由服务端转存、回读核验并发布。\n- 图片型 EPUB 自动上传无损转换的 CBZ，文字型 EPUB 保留原格式。待核验任务可重新选择原文件补传；旧版转换任务优先选择当时导出的 CBZ。\n- 远端暂不可见时保留任务。已存在的同大小文件不会重传，只有 SHA-256 核验通过才会发布。仍可手动登记和核验。\n\n启用条件：升级 Shiori Server 至包含 1bb93900229eb911e2b87e70ed3dd3a4880bae65 的版本，在单写实例上启用 `-openlist-uploads`，确认 OpenList 目录权限与反向代理请求体限制。只更新客户端不会启用服务器写入。详见[配置说明](https://github.com/Astrolithia/shiori-server/blob/1bb93900229eb911e2b87e70ed3dd3a4880bae65/docs/openlist.md)。\n\n安装包\n- macOS 27+，Apple 芯片，Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+，arm64，未签名，需自行签名侧载。本次上传入口仅在 Mac 提供。\n- 请用随附的 SHA256SUMS.txt 核对安装包。\n- 客户端提交：001e405b47e10a68b2bf94ec567e8f7d5f769638，构建号 91。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.10.0/Shiori-2.10.0-iOS.ipa",
+          "size": 15036343,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.9.0",
           "buildVersion": "90",
