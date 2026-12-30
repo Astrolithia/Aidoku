@@ -447,6 +447,19 @@ struct MihonChecks {
         let sparse = pbString(1, "Reading") + pbInt(2, 7)
         let single = try snapshot(pbBytes(1, identity + pbInt(17, 7)) + pbBytes(2, sparse))
         precondition(single.categories.first?.members == [book.id], "Single category lost its explicit order")
+        let renamedOrder = pbString(1, "ＲＥＡＤＩＮＧ") + pbInt(2, 42)
+        let replay = try snapshot(pbBytes(1, identity + pbInt(17, 42)) + pbBytes(2, renamedOrder))
+        var shelf = CommunityLibraryCategories()
+        for (index, backup) in [single, replay].enumerated() {
+            let actions = backup.categories.map {
+                CommunityLibraryCategories.MissingCategory(id: $0.id, name: $0.name, canCreate: true, members: Set($0.members))
+            }
+            let result = try CommunityMacBackup.mergingShelf(works: [book.id], index: shelf, actions: actions)
+            precondition(result.categories == (index == 0 ? 1 : 0), "Replay created a duplicate category")
+            precondition(result.memberships == (index == 0 ? 1 : 0))
+            shelf = result.index
+        }
+        precondition(shelf.categories.map(\.name) == ["Reading"])
 
         let emptySlot = pbBytes(2, Data())
         let fallback = try snapshot(pbBytes(1, identity + pbInt(17, 1)) + emptySlot + pbBytes(2, cat))

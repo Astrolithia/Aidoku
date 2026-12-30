@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 import UniformTypeIdentifiers
@@ -855,7 +856,7 @@ nonisolated enum MihonBackupImporter {
         }
 
         let finalCategories = names.enumerated().map { idx, name in
-            CommunityMacBackup.Category(id: UUID(), name: name, members: categoryMembers[idx] ?? [])
+            CommunityMacBackup.Category(id: categoryID(for: name), name: name, members: categoryMembers[idx] ?? [])
         }
 
         guard !books.isEmpty || !finalCategories.isEmpty else {
@@ -882,6 +883,20 @@ nonisolated enum MihonBackupImporter {
 
         let normalizedRepos = normalizeBackupRepositories(rawRepos)
         return ParsedBackup(format: format, snapshot: snapshot, repositoryURLs: normalizedRepos)
+    }
+
+    // External categories have no portable UUID. A namespaced UUIDv8 lets the native
+    // restore planner recognize replays even after reordering or a local rename.
+    private static func categoryID(for name: String) -> UUID {
+        let key = CommunityLibraryCategories.nameKey(name).precomposedStringWithCanonicalMapping
+        let seed = Data("Shiori.Mihon.Category.v1\0\(key)".utf8)
+        var bytes = Array(SHA256.hash(data: seed).prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x80
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
     }
 
     private static func normalizeBackupRepositories(_ rawList: [String]) -> [String] {
