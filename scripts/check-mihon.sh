@@ -11,8 +11,8 @@ m="$p/../../Intermediates.noindex/GeneratedModuleMaps"
 
 xcrun swiftc -O -swift-version 5 -default-isolation MainActor -enable-upcoming-feature MemberImportVisibility -parse-as-library \
     ShioriShared/{PlatformBridge,LocalKeychainStore,CommunityPrivacyPolicy,ReadingServerClient,KavitaClient,SuwayomiClient}.swift \
-    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-    ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
+    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages,SourceLists}.swift \
+    ShioriShared/Community{CustomIndexStore,MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
     ShioriShared/CommunitySource{Policy,Catalog,Loader}.swift \
     ShioriShared/CommunityLegacy{Module,Runner}.swift \
     ShioriShared/CommunityLocalSourcePackage.swift \

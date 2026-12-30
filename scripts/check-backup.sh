@@ -13,8 +13,8 @@ for check in CommunityBackupPreviewChecks CommunityBackupArchiveChecks Community
         sources+=(ShioriShared/Community{CoverOverrides,LocalBackups}.swift -I "$tmp")
     fi
     xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
-        ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-        ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
+        ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages,SourceLists}.swift \
+        ShioriShared/Community{CustomIndexStore,MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift \
         "${sources[@]}" -o "$tmp/$check"
     "$tmp/$check"
 done

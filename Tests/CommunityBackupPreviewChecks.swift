@@ -78,7 +78,8 @@ struct CommunityBackupPreviewChecks {
         try verifyResumeImport(date: date)
         try verifyProgressExport(date: date)
         try verifyHistoryMerge(date: date)
-        print("Community backup preview, library merge, progress import/export, and history checks passed")
+        try verifySourceListsRecovery(date: date)
+        print("Community backup preview, library merge, progress import/export, history, and source lists checks passed")
     }
 
     private static func verifyReconciliation(date: Date) throws {
@@ -589,6 +590,171 @@ struct CommunityBackupPreviewChecks {
         let unknown = try CommunityBackupPreview.decode(data, installedSourceIDs: installed, local: .init(library: [], history: nil))
         try expect(unknown.reconciliation?.historyMerge.additions.isEmpty == true && unknown.reconciliation?.historySummary[.unknownLocalStatus] == 7,
                    "unreadable history cannot produce additions")
+    }
+
+    private static func verifySourceListsRecovery(date: Date) throws {
+        let suite = "aib-source-lists-checks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let existing = try CommunityCustomIndex.address("https://saved.example.org/index.json")
+        try CommunityCustomIndex.set(existing, included: true, in: defaults)
+
+        let alpha = try CommunityCustomIndex.address("https://alpha.example.org/index.json")
+        let beta = try CommunityCustomIndex.address("https://beta.example.org/sub/index.json")
+        let oversized = "https://long.example.org/" + String(repeating: "a", count: CommunityCustomIndex.maxAddressBytes)
+
+        // Binary & XML plist with valid, uppercase/default-port duplicate, already-saved, credentialed, malformed, non-string, and oversized items.
+        let plistFixture: [String: Any] = [
+            "date": date,
+            "sourceLists": [
+                "  https://alpha.example.org/index.json  ",
+                "https://ALPHA.EXAMPLE.ORG:443/index.json",
+                "https://saved.example.org/index.json",
+                "https://SAVED.EXAMPLE.ORG:443/index.json",
+                "https://beta.example.org/sub/index.json",
+                "https://user:secret-pass@evil.example.org/index.json",
+                "https://token.example.org/index.json?token=secret123",
+                "https://frag.example.org/index.json#secret",
+                "http://insecure.example.org/index.json",
+                "https://127.0.0.1/index.json",
+                "https://printer.local/index.json",
+                "https://altport.example.org:8443/index.json",
+                "file:///etc/passwd",
+                "",
+                "   ",
+                oversized,
+                42,
+                true,
+                ["nested": "dict"]
+            ] as [Any]
+        ]
+
+        for format in [PropertyListSerialization.PropertyListFormat.binary, .xml] {
+            let data = try PropertyListSerialization.data(fromPropertyList: plistFixture, format: format, options: 0)
+            let preview = try CommunityBackupPreview.decode(
+                data, installedSourceIDs: [], savedSourceLists: CommunityCustomIndex.saved(in: defaults)
+            )
+            let lists = preview.sourceLists
+            try expect(!preview.unsupportedSections.contains("图源列表订阅"), "sourceLists is no longer listed as unsupported")
+            try expect(lists.available == [alpha, beta], "valid available source lists preserve order and normalize host/port")
+            try expect(lists.alreadySaved == [existing], "already saved index is separated from available")
+            try expect(lists.duplicateCount == 2, "both available and saved duplicates are counted")
+            try expect(lists.invalidCount == 14, "credentialed, query, fragment, http, ip, local, port, file, blank, oversized and non-string entries are rejected")
+            try expect(lists.overflowCount == 0 && !lists.malformedContainer, "within limit and valid array")
+            let debugText = String(reflecting: lists)
+            try expect(!debugText.contains("secret-pass") && !debugText.contains("secret123") && !debugText.contains("evil.example.org"),
+                       "invalid or credentialed raw inputs are never retained in preview model")
+        }
+
+        // Legacy JSON format with null, mixed non-strings, credentials, and valid URLs.
+        let jsonText = """
+        {
+            "date": 1700000000,
+            "sourceLists": [
+                "https://alpha.example.org/index.json",
+                null,
+                123,
+                {"bad": true},
+                ["nested"],
+                "https://user:secret@bad.example.org/index.json",
+                "https://saved.example.org/index.json"
+            ]
+        }
+        """
+        let jsonPreview = try CommunityBackupPreview.decode(
+            Data(jsonText.utf8), installedSourceIDs: [], savedSourceLists: CommunityCustomIndex.saved(in: defaults)
+        )
+        try expect(jsonPreview.sourceLists.available == [alpha] && jsonPreview.sourceLists.alreadySaved == [existing]
+                   && jsonPreview.sourceLists.invalidCount == 5 && !jsonPreview.sourceLists.malformedContainer,
+                   "legacy JSON decodes mixed sourceLists safely")
+
+        // Missing, empty, null, and malformed container cases.
+        let missing = try CommunityBackupPreview.decode(Data(#"{"date":1700000000}"#.utf8), installedSourceIDs: [])
+        try expect(missing.sourceLists.isEmpty, "missing sourceLists produces empty plan")
+        let empty = try CommunityBackupPreview.decode(Data(#"{"date":1700000000,"sourceLists":[]}"#.utf8), installedSourceIDs: [])
+        try expect(empty.sourceLists.isEmpty, "empty sourceLists produces empty plan")
+        let nullField = try CommunityBackupPreview.decode(Data(#"{"date":1700000000,"sourceLists":null}"#.utf8), installedSourceIDs: [])
+        try expect(nullField.sourceLists.isEmpty, "null sourceLists produces empty plan")
+        let malformed = try CommunityBackupPreview.decode(Data(#"{"date":1700000000,"sourceLists":{"not":"array"}}"#.utf8), installedSourceIDs: [])
+        try expect(malformed.sourceLists.malformedContainer && malformed.sourceLists.available.isEmpty && !malformed.sourceLists.isEmpty,
+                   "malformed non-array sourceLists fails closed with explicit feedback")
+
+        // Excessive input count bounded at maxInputEntries.
+        let excessTotal = CommunityBackupSourceLists.maxInputEntries + 35
+        let excessEntries = (0..<excessTotal).map { "https://idx\($0).example.org/index.json" }
+        let excessData = try PropertyListSerialization.data(
+            fromPropertyList: ["date": date, "sourceLists": excessEntries], format: .binary, options: 0
+        )
+        let excessPreview = try CommunityBackupPreview.decode(excessData, installedSourceIDs: [])
+        try expect(excessPreview.sourceLists.available.count == CommunityBackupSourceLists.maxInputEntries
+                   && excessPreview.sourceLists.overflowCount == 35,
+                   "excessive sourceLists input is bounded with exact overflow count")
+
+        // Selective opt-in import: unselected writes nothing; selected adds only chosen missing URLs; notification fires; persists across reload.
+        var changeNotifications = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: CommunityCustomIndex.changed, object: nil, queue: nil
+        ) { _ in changeNotifications += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let sampleData = try PropertyListSerialization.data(fromPropertyList: plistFixture, format: .binary, options: 0)
+        let samplePreview = try CommunityBackupPreview.decode(
+            sampleData, installedSourceIDs: [], savedSourceLists: CommunityCustomIndex.saved(in: defaults)
+        )
+        let emptyApply = try samplePreview.sourceLists.apply(selected: [], in: defaults)
+        try expect(emptyApply.added.isEmpty && CommunityCustomIndex.saved(in: defaults) == [existing] && changeNotifications == 0,
+                   "default empty selection writes nothing")
+
+        // Attempting to pass an unlisted URL in selected is ignored.
+        let unlisted = try CommunityCustomIndex.address("https://unlisted.example.org/index.json")
+        let selective = try samplePreview.sourceLists.apply(selected: [alpha, unlisted], in: defaults)
+        try expect(selective.added == [alpha] && selective.alreadySavedCount == 0 && changeNotifications == 1,
+                   "only explicitly selected URLs from the preview are added")
+        let reloadedDefaults = UserDefaults(suiteName: suite)!
+        try expect(CommunityCustomIndex.saved(in: reloadedDefaults) == [existing, alpha],
+                   "saved source list persists in isolated UserDefaults without overwriting existing")
+
+        // Reconciling refreshes available vs alreadySaved.
+        let refreshed = samplePreview.sourceLists.reconciled(with: CommunityCustomIndex.saved(in: reloadedDefaults))
+        try expect(refreshed.available == [beta] && refreshed.alreadySaved == [alpha, existing],
+                   "reconciled plan reflects newly saved URL")
+
+        // Re-applying same selection is idempotent and does not duplicate or notify.
+        let repeatApply = try samplePreview.sourceLists.apply(selected: [alpha], in: defaults)
+        try expect(repeatApply.added.isEmpty && repeatApply.alreadySavedCount == 1
+                   && CommunityCustomIndex.saved(in: defaults) == [existing, alpha] && changeNotifications == 1,
+                   "re-applying already saved URL is idempotent")
+
+        // Concurrent modification + capacity cap (max 20): all-or-nothing, zero partial writes!
+        for i in 0..<(CommunityCustomIndex.maxCount - 3) {
+            try CommunityCustomIndex.set(
+                try CommunityCustomIndex.address("https://fill\(i).example.org/index.json"),
+                included: true, in: defaults
+            )
+        }
+        // Now 19 saved (existing, alpha, + 17 fill URLs); 1 slot left.
+        try expect(CommunityCustomIndex.saved(in: defaults).count == CommunityCustomIndex.maxCount - 1, "19 saved before cap test")
+        let gamma = try CommunityCustomIndex.address("https://gamma.example.org/index.json")
+        let capData = try PropertyListSerialization.data(
+            fromPropertyList: ["date": date, "sourceLists": [beta.absoluteString, gamma.absoluteString]],
+            format: .binary, options: 0
+        )
+        let capPreview = try CommunityBackupPreview.decode(
+            capData, installedSourceIDs: [], savedSourceLists: [existing] // stale snapshot from before concurrent fill
+        )
+        let beforeCap = CommunityCustomIndex.saved(in: defaults)
+        do {
+            _ = try capPreview.sourceLists.apply(selected: [beta, gamma], in: defaults)
+            throw Failure(reason: "exceeding 20-index limit was allowed")
+        } catch CommunityCustomIndex.Failure.limit { }
+        try expect(CommunityCustomIndex.saved(in: defaults) == beforeCap,
+                   "capacity overflow after concurrent modification performs zero partial writes")
+
+        // Selecting 1 URL fits the exact 20th slot cleanly.
+        let exactFit = try capPreview.sourceLists.apply(selected: [beta], in: defaults)
+        try expect(exactFit.added == [beta] && CommunityCustomIndex.saved(in: defaults).count == CommunityCustomIndex.maxCount,
+                   "exact 20th slot succeeds")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

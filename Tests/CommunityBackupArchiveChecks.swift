@@ -369,6 +369,36 @@ struct CommunityBackupArchiveChecks {
         precondition(state.displayedImagePage(in: defaults) == nil)
         state.markUnread(in: defaults)
         precondition(state.displayedImagePage(in: defaults) == nil)
+
+        // Portable opt-in source preferences round-trip, validation, local choice protection, and old-format compatibility.
+        let validPrefs = Backup.SourcePreferences.sanitized(
+            pinned: ["zh.alpha", "en.beta", "https://secret:pass@bad.example/index.json"],
+            disabled: ["zh.gamma", "../escape"]
+        )!
+        precondition(validPrefs.pinned == ["en.beta", "zh.alpha"] && validPrefs.disabled == ["zh.gamma"])
+        let withPrefsData = try await Backup.encode(
+            books: [book], categories: [], progress: [], coverURLs: [:], sourcePreferences: validPrefs
+        )
+        let decodedPrefsBackup = try Backup.decodeIfSupported(withPrefsData)!
+        precondition(decodedPrefsBackup.sourcePreferences == validPrefs)
+        let mergePlan = decodedPrefsBackup.sourcePreferences!.mergePlan(
+            localPinned: ["zh.alpha", "zh.gamma"], // local pinned zh.gamma must NOT be overridden by backup disabled
+            localDisabled: ["en.beta"] // local disabled en.beta must NOT be overridden by backup pinned
+        )
+        precondition(mergePlan.addPinned.isEmpty && mergePlan.addDisabled.isEmpty && mergePlan.keptLocalCount == 3)
+        let freshPlan = decodedPrefsBackup.sourcePreferences!.mergePlan(localPinned: [], localDisabled: [])
+        precondition(freshPlan.addPinned == ["en.beta", "zh.alpha"] && freshPlan.addDisabled == ["zh.gamma"] && freshPlan.keptLocalCount == 0)
+        // Old format without sourcePreferences still decodes with nil.
+        precondition(old?.sourcePreferences == nil)
+        // Invalid or duplicate source preference IDs are rejected.
+        var invalidPrefsBackup = decodedPrefsBackup
+        invalidPrefsBackup.sourcePreferences = .init(pinned: ["https://evil.example"], disabled: [])
+        do { _ = try invalidPrefsBackup.encodeAIB(appVersion: nil); fatalError("invalid source preference ID accepted") }
+        catch Backup.Failure.invalid {}
+        invalidPrefsBackup.sourcePreferences = .init(pinned: ["zh.alpha", "zh.alpha"], disabled: [])
+        do { _ = try invalidPrefsBackup.encodeAIB(appVersion: nil); fatalError("duplicate source preference ID accepted") }
+        catch Backup.Failure.invalid {}
+        print("PASS: portable source preferences round-trip, local choice preservation, old-format compatibility and invalid ID rejection")
         print("Archive checks passed: portable imports, source availability, scheduling, round trip, legacy, corruption, rotation, write failure, progress replay")
     }
 }

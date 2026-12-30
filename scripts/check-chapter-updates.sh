@@ -13,5 +13,5 @@ check() {
 check CommunityChapterScheduleChecks ShioriShared/CommunityChapterSchedule.swift
 check CommunityLibraryChapterCheckChecks ShioriShared/CommunityLibraryChapterCheck.swift
 check CommunityLibraryChapterSnapshotChecks \
-    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
-    ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift
+    ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages,SourceLists}.swift \
+    ShioriShared/Community{CustomIndexStore,MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift

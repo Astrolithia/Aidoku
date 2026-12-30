@@ -118,21 +118,27 @@ final class CommunityLocalBackups: ObservableObject {
         return try await apply()
     }
 
-    func export(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Data {
+    func export(
+        library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides,
+        sourcePreferences: CommunityMacBackup.SourcePreferences? = nil
+    ) async throws -> Data {
         guard !busy else { throw Failure.busy }
         busy = true
         defer { busy = false }
-        return try await Self.encode(library: library, history: history, covers: covers)
+        return try await Self.encode(library: library, history: history, covers: covers, sourcePreferences: sourcePreferences)
     }
 
-    private static func encode(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Data {
+    private static func encode(
+        library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides,
+        sourcePreferences: CommunityMacBackup.SourcePreferences? = nil
+    ) async throws -> Data {
         let state = try library.macBackupState()
         guard history.storageError == nil else { throw CommunityMacBackup.Failure.unreadableLocalData }
         let input = ExportInput(state: state, history: history.entries)
         let customFiles = try covers.backupFiles(for: input.ids)
         let progress = await collectProgress(for: input.ids)
         return try await CommunityMacBackup.encode(books: input.books, categories: input.categories, progress: progress,
-            coverURLs: customFiles, recent: input.recent, appVersion: input.appVersion)
+            coverURLs: customFiles, recent: input.recent, sourcePreferences: sourcePreferences, appVersion: input.appVersion)
     }
 
     /// Run after the safety snapshot, before any part of the proposed change has been written.

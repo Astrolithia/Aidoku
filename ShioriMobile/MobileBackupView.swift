@@ -44,6 +44,7 @@ struct MobileBackupView: View {
     @EnvironmentObject private var covers: CommunityCoverOverrides
 
     @State private var isExporting = false
+    @State private var includeSourcePreferencesOnExport = false
     @State private var exportDocument: MobileAIBBackupDocument?
     @State private var exportFilename = "Shiori-backup.aib"
     @State private var showsExporter = false
@@ -53,15 +54,33 @@ struct MobileBackupView: View {
     @State private var showsImporter = false
     @State private var restoreStage: RestoreStage = .idle
     @State private var detectedExternalFormat: String?
+    @State private var restoreSourcePreferences = false
     @State private var isApplyingRestore = false
     @State private var upstreamAppliedSections: Set<CommunityBackupImport.Kind> = []
     @State private var reading = false
     @State private var pendingImport: CommunityBackupImport?
     @State private var upstreamFeedback: String?
+    @State private var savedSourceLists: [URL] = CommunityCustomIndex.saved()
+    @State private var selectedSourceLists: Set<URL> = []
+    @State private var showsSourceListConfirmation = false
+    @State private var sourceListFeedback: (message: String, isError: Bool)?
+    @State private var showsCustomIndexes = false
+
+    private var currentUpstreamPreview: CommunityBackupPreview? {
+        if case .upstreamPreview(let preview) = restoreStage { return preview }
+        return nil
+    }
+
+    private var remainingSourceListCapacity: Int {
+        max(0, CommunityCustomIndex.maxCount - savedSourceLists.count)
+    }
 
     var body: some View {
         Form {
             Section {
+                Toggle("导出时包含图源置顶与停用偏好（仅稳定 ID，不含账号或插件）", isOn: $includeSourcePreferencesOnExport)
+                    .disabled(isExporting || isApplyingRestore)
+
                 Button {
                     prepareExport()
                 } label: {
@@ -111,6 +130,26 @@ struct MobileBackupView: View {
             Button("取消", role: .cancel) {}
             Button("确认导入") { applyUpstream(action) }
         } message: { action in Text(action.confirmation) }
+        .alert("确认保存所选图源索引？", isPresented: $showsSourceListConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认保存") {
+                if let preview = currentUpstreamPreview {
+                    applySourceLists(preview.sourceLists.reconciled(with: savedSourceLists))
+                }
+            }
+        } message: {
+            Text("将把所选 \(selectedSourceLists.count) 个 HTTPS 索引地址追加到本机「自定义图源索引」，不会覆盖已有配置，也不会联网验证、登录或自动安装插件。保存后请前往「自定义图源索引」逐项核验。")
+        }
+        .sheet(isPresented: $showsCustomIndexes) {
+            CommunityCustomIndexesView()
+        }
+        .onAppear {
+            savedSourceLists = CommunityCustomIndex.saved()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CommunityCustomIndex.changed)) { _ in
+            savedSourceLists = CommunityCustomIndex.saved()
+            selectedSourceLists.subtract(Set(savedSourceLists))
+        }
         .fileExporter(
             isPresented: $showsExporter,
             document: exportDocument,
@@ -186,13 +225,31 @@ struct MobileBackupView: View {
                         if isApplyingRestore {
                             ProgressView()
                         } else {
-                            Text(plan.hasChanges ? "确认无损合并恢复" : "本机已包含全部内容")
+                            Text(plan.hasChanges(includeSourcePreferences: restoreSourcePreferences) ? "确认无损合并恢复" : "本机已包含全部内容")
                                 .fontWeight(.semibold)
                         }
                         Spacer()
                     }
                 }
-                .disabled(!plan.hasChanges || isApplyingRestore || plan.historyUnavailable)
+                .disabled(!plan.hasChanges(includeSourcePreferences: restoreSourcePreferences) || isApplyingRestore || plan.historyUnavailable)
+            }
+
+            if let prefs = plan.sourcePreferences {
+                Section {
+                    Toggle("同时补回图源置顶与停用偏好（默认关闭）", isOn: $restoreSourcePreferences)
+                        .disabled(!prefs.hasAdditions || isApplyingRestore)
+                    LabeledContent("将补回置顶图源", value: "\(prefs.addPinned.count)")
+                    LabeledContent("将补回停用图源", value: "\(prefs.addDisabled.count)")
+                    if prefs.keptLocalCount > 0 {
+                        Text("已自动保留 \(prefs.keptLocalCount) 项本机已有置顶或停用选择。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("图源偏好（可选，不含账号或插件）")
+                } footer: {
+                    Text("仅按稳定图源 ID 追加缺失的置顶或停用状态，不会覆盖本机选择，也不会迁移凭据、插件或私密网址。")
+                }
             }
 
             if !plan.books.isEmpty {
@@ -217,6 +274,12 @@ struct MobileBackupView: View {
                 LabeledContent("补回章节进度", value: "\(report.progress)")
                 LabeledContent("补回阅读历史", value: report.recent.formatted())
                 LabeledContent("补回自定义封面", value: "\(report.covers)")
+                if report.pinnedSources > 0 {
+                    LabeledContent("补回置顶图源", value: "\(report.pinnedSources)")
+                }
+                if report.disabledSources > 0 {
+                    LabeledContent("补回停用图源", value: "\(report.disabledSources)")
+                }
                 if !report.failures.isEmpty {
                     ForEach(report.failures, id: \.self) { failure in
                         Text(failure)
@@ -264,6 +327,11 @@ struct MobileBackupView: View {
                 }
             }
 
+            let lists = preview.sourceLists.reconciled(with: savedSourceLists)
+            if !lists.isEmpty {
+                upstreamSourceListsSection(lists)
+            }
+
             if !preview.unsupportedSourceIDs.isEmpty || !preview.unsupportedSections.isEmpty {
                 Section("暂不导入") {
                     ForEach(preview.unsupportedSections, id: \.self) { Text($0) }
@@ -289,7 +357,17 @@ struct MobileBackupView: View {
         Task {
             defer { isExporting = false }
             do {
-                let data = try await CommunityLocalBackups.shared.export(library: library, history: history, covers: covers)
+                let prefs: CommunityMacBackup.SourcePreferences? = if includeSourcePreferencesOnExport {
+                    {
+                        let policy = CommunitySourcePolicy()
+                        return CommunityMacBackup.SourcePreferences.sanitized(pinned: policy.pinned, disabled: policy.disabled)
+                    }()
+                } else {
+                    nil
+                }
+                let data = try await CommunityLocalBackups.shared.export(
+                    library: library, history: history, covers: covers, sourcePreferences: prefs
+                )
                 let formatter = DateFormatter()
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
@@ -309,8 +387,14 @@ struct MobileBackupView: View {
         defer { reading = false }
         restoreStage = .reading
         detectedExternalFormat = nil
+        restoreSourcePreferences = false
         upstreamAppliedSections.removeAll()
         upstreamFeedback = nil
+        selectedSourceLists.removeAll()
+        showsSourceListConfirmation = false
+        sourceListFeedback = nil
+        let currentSaved = CommunityCustomIndex.saved()
+        savedSourceLists = currentSaved
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
@@ -334,7 +418,9 @@ struct MobileBackupView: View {
                     historyCount: history.entries.count,
                     libraryMetadata: Dictionary(localBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 )
-                let preview = try await CommunityBackupPreview.read(from: url, installedSourceIDs: installed, local: local)
+                let preview = try await CommunityBackupPreview.read(
+                    from: url, installedSourceIDs: installed, local: local, savedSourceLists: currentSaved
+                )
                 restoreStage = .upstreamPreview(preview)
             }
         } catch {
@@ -348,11 +434,124 @@ struct MobileBackupView: View {
         Task {
             defer { isApplyingRestore = false }
             do {
-                let report = try await plan.apply(library: library, history: history, covers: covers)
+                let report = try await plan.apply(
+                    library: library, history: history, covers: covers,
+                    includeSourcePreferences: restoreSourcePreferences
+                )
                 restoreStage = .unifiedFinished(report)
             } catch {
                 restoreStage = .failed((error as? CommunityMacBackup.Failure)?.localizedDescription ?? error.localizedDescription)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func upstreamSourceListsSection(_ lists: CommunityBackupSourceLists) -> some View {
+        let selectedCount = lists.available.filter { selectedSourceLists.contains($0) }.count
+        let remaining = remainingSourceListCapacity
+        let exceedsCapacity = selectedCount > remaining
+
+        Section {
+            LabeledContent("本机容量", value: "\(savedSourceLists.count) / \(CommunityCustomIndex.maxCount)（还可添加 \(remaining) 个）")
+            LabeledContent("可添加地址", value: "\(lists.available.count)")
+            if !lists.alreadySaved.isEmpty {
+                LabeledContent("本机已有", value: "\(lists.alreadySaved.count)")
+            }
+            if lists.duplicateCount > 0 {
+                LabeledContent("备份中重复（已去重）", value: "\(lists.duplicateCount)")
+            }
+            if lists.invalidCount > 0 {
+                LabeledContent("无效或受限条目（已丢弃）", value: "\(lists.invalidCount)")
+            }
+            if lists.overflowCount > 0 {
+                LabeledContent("超出单次预览上限（未读取）", value: "\(lists.overflowCount)")
+            }
+            if lists.malformedContainer {
+                Text("备份中的 sourceLists 字段格式异常，已安全跳过。")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+
+            ForEach(lists.available, id: \.self) { url in
+                Toggle(isOn: Binding(
+                    get: { selectedSourceLists.contains(url) },
+                    set: { checked in
+                        if checked { selectedSourceLists.insert(url) }
+                        else { selectedSourceLists.remove(url) }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: url.absoluteString)
+                            .font(.footnote.monospaced())
+                        Text("地址尚未联网验证")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if exceedsCapacity {
+                Text("已选 \(selectedCount) 个，超出剩余容量 \(remaining) 个（上限 \(CommunityCustomIndex.maxCount) 个）。请减少选择或先移除旧索引。")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+
+            if !lists.available.isEmpty {
+                Button("保存所选索引（\(selectedCount)）…") {
+                    showsSourceListConfirmation = true
+                }
+                .disabled(selectedCount == 0 || exceedsCapacity)
+
+                if selectedCount > 0 {
+                    Button("清空选择", role: .destructive) {
+                        selectedSourceLists.removeAll()
+                    }
+                }
+            }
+
+            if !lists.alreadySaved.isEmpty {
+                DisclosureGroup("本机已有索引（\(lists.alreadySaved.count)）") {
+                    ForEach(lists.alreadySaved, id: \.self) { url in
+                        Text(verbatim: url.absoluteString)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Button("管理自定义图源索引…") {
+                showsCustomIndexes = true
+            }
+
+            if let sourceListFeedback {
+                Text(sourceListFeedback.message)
+                    .font(.footnote)
+                    .foregroundStyle(sourceListFeedback.isError ? .red : .secondary)
+            }
+        } header: {
+            Text("图源索引订阅（可选恢复）")
+        } footer: {
+            Text("备份内容不可信，预览不联网，默认不勾选。无效或含凭据的地址已直接丢弃且不展示。确认后仅保存公开 HTTPS 地址，不覆盖已有配置，也不自动安装插件或登录；保存后请在「自定义图源索引」中手动打开核验内容。")
+        }
+    }
+
+    private func applySourceLists(_ plan: CommunityBackupSourceLists) {
+        let chosen = selectedSourceLists
+        do {
+            let result = try plan.apply(selected: chosen)
+            savedSourceLists = CommunityCustomIndex.saved()
+            selectedSourceLists.removeAll()
+            if result.added.isEmpty {
+                sourceListFeedback = ("未新增图源索引：所选地址已在本机列表中。", false)
+            } else if result.alreadySavedCount > 0 {
+                sourceListFeedback = ("已保存 \(result.added.count) 个图源索引地址（另有 \(result.alreadySavedCount) 个已存在）。地址已保存但内容尚未联网验证，请在「自定义图源索引」中打开核验。", false)
+            } else {
+                sourceListFeedback = ("已保存 \(result.added.count) 个图源索引地址。地址已保存但内容尚未联网验证，请在「自定义图源索引」中打开核验。", false)
+            }
+        } catch {
+            savedSourceLists = CommunityCustomIndex.saved()
+            selectedSourceLists.subtract(Set(savedSourceLists))
+            sourceListFeedback = ("未保存任何索引：\(error.localizedDescription)", true)
         }
     }
 

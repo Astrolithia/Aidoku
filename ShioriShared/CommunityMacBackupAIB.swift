@@ -16,6 +16,7 @@ nonisolated extension CommunityMacBackup {
         let positions: [Progress]
         let covers: [Cover]
         let recent: [Recent]?
+        var sourcePreferences: SourcePreferences? = nil
     }
 
     private struct AIB: Decodable {
@@ -106,7 +107,7 @@ nonisolated extension CommunityMacBackup {
             sourceNames: sourceNames.keys.sorted().map { .init(sourceId: $0, name: sourceNames[$0]!) },
             categoryIDs: categories.map { .init(title: $0.name, id: $0.id) },
             positions: progress.filter { $0.textOffset != nil || ($0.pageIndex != nil && ($0.completed || $0.pageCount == nil)) },
-            covers: covers, recent: recent
+            covers: covers, recent: recent, sourcePreferences: sourcePreferences
         )
         return try CommunityBackupExport.encode(
             books: metadata, date: createdAt, version: appVersion, progress: portable,
@@ -192,7 +193,8 @@ nonisolated extension CommunityMacBackup {
             }
         }
         let snapshot = Self(format: identifier, version: currentVersion, createdAt: root.date,
-                            books: books, categories: categories, progress: records, covers: extra.covers, recent: extra.recent)
+                            books: books, categories: categories, progress: records, covers: extra.covers,
+                            recent: extra.recent, sourcePreferences: extra.sourcePreferences)
         try snapshot.validate()
         return snapshot
     }

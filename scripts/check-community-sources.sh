@@ -37,7 +37,7 @@ done
 "$tmp/checkThirdPartyLogin"
 "${swift[@]}" -enable-upcoming-feature MemberImportVisibility \
     ShioriShared/{PlatformBridge,LocalKeychainStore,CommunityPrivacyPolicy,ReadingServerClient,KavitaClient,SuwayomiClient,MihonExtensionClient,MihonSourceBridge}.swift \
-    ShioriShared/CommunitySource{Loader,Policy,Catalog}.swift ShioriShared/CommunityLegacy{Module,Runner}.swift ShioriShared/CommunityLocalSourcePackage.swift ShioriShared/CommunityCustomIndex.swift \
+    ShioriShared/CommunitySource{Loader,Policy,Catalog}.swift ShioriShared/CommunityLegacy{Module,Runner}.swift ShioriShared/CommunityLocalSourcePackage.swift ShioriShared/CommunityCustomIndexStore.swift ShioriShared/CommunityCustomIndex.swift \
     Tests/CommunitySource{Fixture,LoaderChecks}.swift \
     "${runner_flags[@]}" -o "$tmp/checkLoader"
 wasm="$packages/checkouts/AidokuMacRunner/Tests/AidokuRunnerTests/Resources/Payload/main.wasm"

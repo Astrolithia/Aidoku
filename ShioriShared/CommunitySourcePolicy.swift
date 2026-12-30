@@ -117,4 +117,36 @@ nonisolated struct CommunitySourcePolicy {
         }
         NotificationCenter.default.post(name: changed, object: id)
     }
+
+    /// Appends missing portable pin/disable preferences by stable source ID without overriding local choices.
+    /// Re-reads the live preferences to respect concurrent edits across windows.
+    @MainActor static func restoreMissing(
+        pinned incomingPinned: [String], disabled incomingDisabled: [String], in defaults: UserDefaults = .standard
+    ) -> (pinned: Int, disabled: Int) {
+        let initialPinned = Set(defaults.stringArray(forKey: pinnedKey) ?? [])
+        let initialDisabled = Set(defaults.stringArray(forKey: disabledKey) ?? [])
+        var nextPinned = initialPinned
+        var nextDisabled = initialDisabled
+        var addedPinned = 0
+        var addedDisabled = 0
+        for id in incomingPinned where isPortableSourceID(id) {
+            guard !initialPinned.contains(id), !initialDisabled.contains(id), nextPinned.insert(id).inserted else { continue }
+            addedPinned += 1
+        }
+        for id in incomingDisabled where isPortableSourceID(id) {
+            guard !initialDisabled.contains(id), !initialPinned.contains(id), nextDisabled.insert(id).inserted else { continue }
+            addedDisabled += 1
+        }
+        if addedPinned > 0 { defaults.set(nextPinned.sorted(), forKey: pinnedKey) }
+        if addedDisabled > 0 { defaults.set(nextDisabled.sorted(), forKey: disabledKey) }
+        if addedPinned > 0 || addedDisabled > 0 {
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+        return (addedPinned, addedDisabled)
+    }
+
+    private static func isPortableSourceID(_ id: String) -> Bool {
+        !id.isEmpty && id != "." && id != ".." && id.utf8.count <= 128
+            && id.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || [45, 46, 95].contains($0) }
+    }
 }

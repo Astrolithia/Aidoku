@@ -10,6 +10,8 @@ struct CommunityMacBackupRestore {
         var progress = 0
         var recent = 0
         var covers = 0
+        var pinnedSources = 0
+        var disabledSources = 0
         var failures: [String] = []
     }
 
@@ -20,11 +22,19 @@ struct CommunityMacBackupRestore {
     let progress: [CommunityMacBackup.Progress]
     let covers: [CommunityMacBackup.Cover]
     let recent: CommunityBackupHistoryMerge
+    let sourcePreferences: CommunityMacBackup.SourcePreferences.MergePlan?
     let historyUnavailable: Bool
     let keptProgress: Int
     let keptCovers: Int
 
-    var hasChanges: Bool { !books.isEmpty || !categories.isEmpty || !progress.isEmpty || !covers.isEmpty || !recent.additions.isEmpty }
+    var hasChanges: Bool {
+        hasChanges(includeSourcePreferences: false)
+    }
+
+    func hasChanges(includeSourcePreferences: Bool) -> Bool {
+        !books.isEmpty || !categories.isEmpty || !progress.isEmpty || !covers.isEmpty || !recent.additions.isEmpty
+            || (includeSourcePreferences && sourcePreferences?.hasAdditions == true)
+    }
 
     init(_ backup: CommunityMacBackup, library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) throws {
         let state = try library.macBackupState()
@@ -57,18 +67,30 @@ struct CommunityMacBackupRestore {
                          chapterTitle: item.title, dateRead: item.date)
         }
         recent = .init(additions: Array(additions.prefix(available)))
+        if let incomingPrefs = backup.sourcePreferences, !incomingPrefs.isEmpty {
+            let localPolicy = CommunitySourcePolicy()
+            sourcePreferences = incomingPrefs.mergePlan(localPinned: localPolicy.pinned, localDisabled: localPolicy.disabled)
+        } else {
+            sourcePreferences = nil
+        }
         historyUnavailable = localHistory == nil
         keptProgress = backup.progress.count - progress.count
         keptCovers = backup.covers.count - self.covers.count
     }
 
-    func apply(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Summary {
+    func apply(
+        library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides,
+        includeSourcePreferences: Bool = false
+    ) async throws -> Summary {
         try await CommunityLocalBackups.shared.protect(library: library, history: history, covers: covers) {
-            try await merge(library: library, history: history, covers: covers)
+            try await merge(library: library, history: history, covers: covers, includeSourcePreferences: includeSourcePreferences)
         }
     }
 
-    private func merge(library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides) async throws -> Summary {
+    private func merge(
+        library: CommunityLibrary, history: CommunityReadingHistory, covers: CommunityCoverOverrides,
+        includeSourcePreferences: Bool
+    ) async throws -> Summary {
         var result = try await library.applyMacBackup(books: books, categories: categories) { projected in
             let merged = try history.projectedHistory(recent, library: projected.entries)
             try await CommunityLocalBackups.validateMerge(state: projected, history: history, covers: covers,
@@ -105,6 +127,11 @@ struct CommunityMacBackupRestore {
             } catch { failedCovers += 1 }
         }
         if failedCovers > 0 { result.failures.append("有 \(failedCovers.formatted()) 张封面无法保存，可重新预览后重试。") }
+        if includeSourcePreferences, let prefs = sourcePreferences, prefs.hasAdditions {
+            let applied = CommunitySourcePolicy.restoreMissing(pinned: prefs.addPinned, disabled: prefs.addDisabled)
+            result.pinnedSources = applied.pinned
+            result.disabledSources = applied.disabled
+        }
         return result
     }
 

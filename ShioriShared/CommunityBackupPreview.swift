@@ -24,6 +24,7 @@ nonisolated struct CommunityBackupPreview: Sendable {
     let unsupportedSections: [String]
     let reconciliation: CommunityBackupReconciliation?
     let categories: [CommunityLibraryCategories.UpstreamCategory]
+    let sourceLists: CommunityBackupSourceLists
 
     enum ReadError: LocalizedError {
         case notAFile
@@ -41,7 +42,8 @@ nonisolated struct CommunityBackupPreview: Sendable {
 
     @concurrent
     static func read(
-        from url: URL, installedSourceIDs: Set<String>?, local: CommunityBackupReconciliation.LocalSnapshot? = nil
+        from url: URL, installedSourceIDs: Set<String>?, local: CommunityBackupReconciliation.LocalSnapshot? = nil,
+        savedSourceLists: [URL] = []
     ) async throws -> Self {
         try Task.checkCancellation()
         #if os(macOS)
@@ -56,7 +58,7 @@ nonisolated struct CommunityBackupPreview: Sendable {
         defer { try? file.close() }
         let data = try file.read(upToCount: maximumFileSize + 1) ?? Data()
         try Task.checkCancellation()
-        return try decode(data, installedSourceIDs: installedSourceIDs, local: local) { chapter in
+        return try decode(data, installedSourceIDs: installedSourceIDs, local: local, savedSourceLists: savedSourceLists) { chapter in
             CommunityChapterProgress(
                 sourceID: chapter.work.sourceID, mangaKey: chapter.work.mangaKey, chapterKey: chapter.chapterKey
             ).hasSavedProgress()
@@ -65,6 +67,7 @@ nonisolated struct CommunityBackupPreview: Sendable {
 
     static func decode(
         _ data: Data, installedSourceIDs: Set<String>?, local: CommunityBackupReconciliation.LocalSnapshot? = nil,
+        savedSourceLists: [URL] = [],
         hasSavedProgress: (CommunityBackupReconciliation.ChapterID) -> Bool = { _ in false }
     ) throws -> Self {
         guard data.count <= maximumFileSize else { throw ReadError.tooLarge }
@@ -109,7 +112,13 @@ nonisolated struct CommunityBackupPreview: Sendable {
                 var row = category
                 row.members = row.members.filter { !builtIn.contains($0.sourceID) && installedSourceIDs?.contains($0.sourceID) == true }
                 return row
-            }
+            },
+            sourceLists: CommunityBackupSourceLists.make(
+                validatedEntries: document.sourceListEntries,
+                overflowCount: document.sourceListOverflow,
+                malformedContainer: document.sourceListMalformed,
+                saved: savedSourceLists
+            )
         )
     }
 }
@@ -131,6 +140,9 @@ nonisolated private extension CommunityBackupPreview {
         let resumeCandidates: [CommunityBackupResumePages.Candidate]
         let historyCandidates: [CommunityBackupHistoryMerge.Candidate]
         let chapterTitles: [CommunityBackupReconciliation.ChapterID: String]
+        let sourceListEntries: [URL?]
+        let sourceListOverflow: Int
+        let sourceListMalformed: Bool
 
         private enum Key: String, CodingKey {
             case date, name, version, automatic, library, categories, history, chapters, manga, sources
@@ -279,6 +291,20 @@ nonisolated private extension CommunityBackupPreview {
             }
         }
 
+        private struct SourceListElement: Decodable {
+            let validURL: URL?
+
+            init(from decoder: any Decoder) throws {
+                if let single = try? decoder.singleValueContainer(), !single.decodeNil(),
+                   let raw = try? single.decode(String.self) {
+                    // Validate immediately and discard any invalid raw string so credentials are never retained.
+                    validURL = try? CommunityCustomIndex.address(raw)
+                } else {
+                    validURL = nil
+                }
+            }
+        }
+
         private struct AnyKey: CodingKey {
             let stringValue: String
             let intValue: Int? = nil
@@ -352,8 +378,43 @@ nonisolated private extension CommunityBackupPreview {
 
             let unsupportedArrays: [(Key, String)] = [
                 (.trackItems, "追踪记录"), (.readingSessions, "阅读时段"), (.vocabulary, "词汇表"),
-                (.updates, "更新记录"), (.sourceLists, "图源列表订阅")
+                (.updates, "更新记录")
             ]
+            if root.contains(.sourceLists), (try? root.decodeNil(forKey: .sourceLists)) != true {
+                if var list = try? root.nestedUnkeyedContainer(forKey: .sourceLists) {
+                    var entries: [URL?] = []
+                    var overflow = 0
+                    while !list.isAtEnd {
+                        if entries.count < CommunityBackupSourceLists.maxInputEntries {
+                            if let item = try? list.decode(SourceListElement.self) {
+                                entries.append(item.validURL)
+                            } else {
+                                entries.append(nil)
+                                break
+                            }
+                        } else {
+                            if let total = list.count {
+                                overflow = max(0, total - entries.count)
+                                break
+                            }
+                            _ = try? list.decode(SourceListElement.self)
+                            overflow += 1
+                            if overflow >= 10_000 { break }
+                        }
+                    }
+                    sourceListEntries = entries
+                    sourceListOverflow = overflow
+                    sourceListMalformed = false
+                } else {
+                    sourceListEntries = []
+                    sourceListOverflow = 0
+                    sourceListMalformed = true
+                }
+            } else {
+                sourceListEntries = []
+                sourceListOverflow = 0
+                sourceListMalformed = false
+            }
             var sections = unsupportedArrays.compactMap { key, title -> String? in
                 guard root.contains(key), (try? root.decodeNil(forKey: key)) != true else { return nil }
                 let count = (try? root.nestedUnkeyedContainer(forKey: key))?.count

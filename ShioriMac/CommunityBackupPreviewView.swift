@@ -35,8 +35,26 @@ struct CommunityBackupPreviewView: View {
     @State private var pendingImport: ImportAction?
     @State private var finishedImports: Set<ImportAction.Kind> = []
     @State private var importFeedback: ImportFeedback?
+    @State private var savedSourceLists: [URL] = CommunityCustomIndex.saved()
+    @State private var selectedSourceLists: Set<URL> = []
+    @State private var showsSourceListConfirmation = false
+    @State private var sourceListFeedback: (message: String, isError: Bool)?
+    @State private var showsCustomIndexes = false
 
     private let backupType = UTType.aidokuBackup
+
+    private var currentPreview: CommunityBackupPreview? {
+        if case .preview(let preview) = phase { return preview }
+        return nil
+    }
+
+    private func liveSourceLists(_ preview: CommunityBackupPreview) -> CommunityBackupSourceLists {
+        preview.sourceLists.reconciled(with: savedSourceLists)
+    }
+
+    private var remainingSourceListCapacity: Int {
+        max(0, CommunityCustomIndex.maxCount - savedSourceLists.count)
+    }
 
     private var availableImports: [ImportAction] {
         guard case .preview(let preview) = phase, let reconciliation = preview.reconciliation else { return [] }
@@ -53,6 +71,9 @@ struct CommunityBackupPreviewView: View {
                 Text("预览 Aidoku 备份").font(.headline)
                 Spacer()
                 Button("完成") { dismiss() }
+                    .font(.callout)
+                    .frame(minHeight: ShioriMacGlass.controlHeight)
+                    .buttonStyle(.glass)
                     .keyboardShortcut(.cancelAction)
             }
             Text("选择文件只会预览；确认后才会新增所选数据，不覆盖本机记录。")
@@ -72,23 +93,31 @@ struct CommunityBackupPreviewView: View {
             }
 
             if let importFeedback { importStatus(importFeedback) }
-            HStack {
-                Button("选择备份…", systemImage: "folder") { showsPicker = true }
-                Spacer()
-                if !availableImports.isEmpty {
-                    Menu("导入…", systemImage: "square.and.arrow.down") {
-                        ForEach(availableImports, id: \.kind) { action in
-                            Button(action.title) {
-                                pendingImport = action
-                                showsImportConfirmation = true
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button("选择备份…", systemImage: "folder") { showsPicker = true }
+                        .font(.callout)
+                        .frame(minHeight: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glass)
+                    Spacer()
+                    if !availableImports.isEmpty {
+                        Menu("导入…", systemImage: "square.and.arrow.down") {
+                            ForEach(availableImports, id: \.kind) { action in
+                                Button(action.title) {
+                                    pendingImport = action
+                                    showsImportConfirmation = true
+                                }
                             }
                         }
+                        .font(.callout)
+                        .frame(minHeight: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glassProminent)
                     }
                 }
             }
         }
         .padding(16)
-        .frame(width: 520, height: 550)
+        .frame(width: 560, height: 600)
         .disabled(importing)
         .interactiveDismissDisabled(importing)
         .overlay { if importing { ProgressView("正在导入…") } }
@@ -98,6 +127,25 @@ struct CommunityBackupPreviewView: View {
             Button("确认导入") { applyImport(action) }
         } message: { action in
             Text(action.confirmation)
+        }
+        .alert("确认保存所选图源索引？", isPresented: $showsSourceListConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认保存") {
+                if let preview = currentPreview {
+                    applySourceLists(liveSourceLists(preview))
+                }
+            }
+        } message: {
+            let count = selectedSourceLists.count
+            Text("将把所选 \(count.formatted()) 个 HTTPS 索引地址追加到本机「自定义图源索引」，不会覆盖已有配置，也不会联网验证、登录或自动安装插件。保存后请前往「自定义图源索引」逐项核验。")
+        }
+        .sheet(isPresented: $showsCustomIndexes) {
+            CommunityCustomIndexesView()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CommunityCustomIndex.changed)) { _ in
+            savedSourceLists = CommunityCustomIndex.saved()
+            let savedSet = Set(savedSourceLists)
+            selectedSourceLists.subtract(savedSet)
         }
         .task {
             if let initialURL, request == nil {
@@ -114,6 +162,9 @@ struct CommunityBackupPreviewView: View {
         importFeedback = nil
         pendingImport = nil
         finishedImports.removeAll()
+        selectedSourceLists.removeAll()
+        showsSourceListConfirmation = false
+        sourceListFeedback = nil
         switch result {
         case .success(let url):
             if let onSelectBackup {
@@ -139,8 +190,14 @@ struct CommunityBackupPreviewView: View {
             historyCount: history.entries.count,
             libraryMetadata: Dictionary(localBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         )
+        let currentSaved = CommunityCustomIndex.saved()
+        savedSourceLists = currentSaved
+        selectedSourceLists.removeAll()
+        sourceListFeedback = nil
         do {
-            let preview = try await CommunityBackupPreview.read(from: url, installedSourceIDs: installed, local: local)
+            let preview = try await CommunityBackupPreview.read(
+                from: url, installedSourceIDs: installed, local: local, savedSourceLists: currentSaved
+            )
             guard !Task.isCancelled else { return }
             phase = .preview(preview)
         } catch {
@@ -251,6 +308,11 @@ struct CommunityBackupPreviewView: View {
                 Section("暂不支持的内建或自定义图源") { sourceIDs(preview.unsupportedSourceIDs) }
             }
 
+            let lists = liveSourceLists(preview)
+            if !lists.isEmpty {
+                sourceListsSection(lists)
+            }
+
             if !preview.unsupportedSections.isEmpty {
                 Section("本次只识别、不读取的数据") {
                     ForEach(preview.unsupportedSections, id: \.self) { Text($0) }
@@ -326,6 +388,138 @@ struct CommunityBackupPreviewView: View {
 
     private func count(_ title: String, _ value: Int) -> some View {
         LabeledContent(title, value: value.formatted())
+    }
+
+    private func sourceListsSection(_ lists: CommunityBackupSourceLists) -> some View {
+        let selected = lists.available.filter { selectedSourceLists.contains($0) }
+        let selectedCount = selected.count
+        let remaining = remainingSourceListCapacity
+        let exceedsCapacity = selectedCount > remaining
+
+        return Section {
+            LabeledContent("本机容量", value: "\(savedSourceLists.count) / \(CommunityCustomIndex.maxCount)（还可添加 \(remaining) 个）")
+            count("可添加地址", lists.available.count)
+            if !lists.alreadySaved.isEmpty {
+                count("本机已有", lists.alreadySaved.count)
+            }
+            if lists.duplicateCount > 0 {
+                count("备份中重复（已去重）", lists.duplicateCount)
+            }
+            if lists.invalidCount > 0 {
+                count("无效或受限条目（已丢弃）", lists.invalidCount)
+            }
+            if lists.overflowCount > 0 {
+                count("超出单次预览上限（未读取）", lists.overflowCount)
+            }
+            if lists.malformedContainer {
+                Text("备份中的 sourceLists 字段格式异常，已安全跳过。")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+
+            if !lists.available.isEmpty {
+                ForEach(lists.available, id: \.self) { url in
+                    Toggle(isOn: Binding(
+                        get: { selectedSourceLists.contains(url) },
+                        set: { checked in
+                            if checked { selectedSourceLists.insert(url) }
+                            else { selectedSourceLists.remove(url) }
+                        }
+                    )) {
+                        HStack(spacing: 8) {
+                            Text(verbatim: url.absoluteString)
+                                .font(.callout.monospaced())
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                            Spacer(minLength: 4)
+                            ShioriMacGlassTag(text: "未验证", size: .compact)
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                }
+
+                if exceedsCapacity {
+                    Text("已选 \(selectedCount) 个，超出剩余容量 \(remaining) 个（上限 \(CommunityCustomIndex.maxCount) 个）。请减少勾选或先移除已有索引。")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if selectedCount > 0 {
+                            Button("清空选择") {
+                                selectedSourceLists.removeAll()
+                            }
+                            .font(.callout)
+                            .frame(minHeight: ShioriMacGlass.controlHeight)
+                            .buttonStyle(.glass)
+                        }
+                        Button("保存所选索引（\(selectedCount)）…") {
+                            showsSourceListConfirmation = true
+                        }
+                        .font(.callout)
+                        .frame(minHeight: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glassProminent)
+                        .disabled(selectedCount == 0 || exceedsCapacity)
+                        Spacer()
+                        Button("自定义图源索引…") {
+                            showsCustomIndexes = true
+                        }
+                        .font(.callout)
+                        .frame(minHeight: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glass)
+                    }
+                }
+            } else {
+                Button("管理自定义图源索引…") {
+                    showsCustomIndexes = true
+                }
+                .font(.callout)
+                .frame(minHeight: ShioriMacGlass.controlHeight)
+                .buttonStyle(.glass)
+            }
+
+            if !lists.alreadySaved.isEmpty {
+                DisclosureGroup("本机已有索引（\(lists.alreadySaved.count)）") {
+                    ForEach(lists.alreadySaved, id: \.self) { url in
+                        Text(verbatim: url.absoluteString)
+                            .font(.callout.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            if let sourceListFeedback {
+                Text(sourceListFeedback.message)
+                    .font(.callout)
+                    .foregroundStyle(sourceListFeedback.isError ? .red : .secondary)
+            }
+        } header: {
+            Text("图源索引订阅（可选恢复）")
+        } footer: {
+            Text("备份中的索引地址不可信，预览不联网，默认不勾选。无效或含凭据的地址已直接丢弃且不展示。确认后仅保存公开 HTTPS 地址，不覆盖已有配置，也不自动安装插件或登录；地址已保存不代表内容已验证，请在「自定义图源索引」中手动打开核验。")
+        }
+    }
+
+    private func applySourceLists(_ plan: CommunityBackupSourceLists) {
+        let chosen = selectedSourceLists
+        do {
+            let result = try plan.apply(selected: chosen)
+            savedSourceLists = CommunityCustomIndex.saved()
+            selectedSourceLists.removeAll()
+            if result.added.isEmpty {
+                sourceListFeedback = ("未新增图源索引：所选地址已在本机列表中。", false)
+            } else if result.alreadySavedCount > 0 {
+                sourceListFeedback = ("已保存 \(result.added.count) 个图源索引地址（另有 \(result.alreadySavedCount) 个已存在）。地址已保存但内容尚未联网验证，请在「自定义图源索引」中打开核验。", false)
+            } else {
+                sourceListFeedback = ("已保存 \(result.added.count) 个图源索引地址。地址已保存但内容尚未联网验证，请在「自定义图源索引」中打开核验。", false)
+            }
+        } catch {
+            savedSourceLists = CommunityCustomIndex.saved()
+            selectedSourceLists.subtract(Set(savedSourceLists))
+            sourceListFeedback = ("未保存任何索引：\(error.localizedDescription)", true)
+        }
     }
 
     private func sourceIDs(_ ids: [String]) -> some View {

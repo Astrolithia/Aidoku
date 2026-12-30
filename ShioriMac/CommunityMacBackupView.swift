@@ -33,10 +33,14 @@ struct CommunityMacBackupControls: View {
     @State private var showsRestore = false
     @State private var document: CommunityMacBackupDocument?
     @State private var filename = "Shiori-书库备份"
+    @State private var includeSourcePreferences = false
     @State private var message: String?
     @State private var failed = false
 
     var body: some View {
+        Toggle("导出时包含图源置顶与停用偏好（仅稳定 ID，不含账号或插件）", isOn: $includeSourcePreferences)
+            .font(.callout)
+            .disabled(isPreparing)
         Button("导出 Shiori 备份…", systemImage: "square.and.arrow.up") { export() }
             .disabled(isPreparing)
             .fileExporter(isPresented: $showsExporter, document: document, contentType: .aidokuBackup, defaultFilename: filename) { result in
@@ -75,7 +79,17 @@ struct CommunityMacBackupControls: View {
         Task {
             defer { isPreparing = false }
             do {
-                let data = try await CommunityLocalBackups.shared.export(library: library, history: history, covers: covers)
+                let prefs: CommunityMacBackup.SourcePreferences? = if includeSourcePreferences {
+                    {
+                        let policy = CommunitySourcePolicy()
+                        return CommunityMacBackup.SourcePreferences.sanitized(pinned: policy.pinned, disabled: policy.disabled)
+                    }()
+                } else {
+                    nil
+                }
+                let data = try await CommunityLocalBackups.shared.export(
+                    library: library, history: history, covers: covers, sourcePreferences: prefs
+                )
                 if let fixtureURL {
                     try data.write(to: fixtureURL, options: .atomic)
                     feedback("已将 Mac 备份写入验收沙盒。")
@@ -129,6 +143,7 @@ private struct CommunityMacBackupRestoreView: View {
     @State private var request: Request?
     @State private var stage: Stage = .empty
     @State private var detectedExternalFormat: String?
+    @State private var restoreSourcePreferences = false
     @State private var showsImporter = false
     @State private var isRestoring = false
 
@@ -147,7 +162,12 @@ private struct CommunityMacBackupRestoreView: View {
             HStack {
                 Text("恢复 Shiori 备份").font(.headline)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).disabled(isRestoring)
+                Button("完成") { dismiss() }
+                    .font(.callout)
+                    .frame(minHeight: ShioriMacGlass.controlHeight)
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isRestoring)
             }
             Divider()
             switch stage {
@@ -169,8 +189,14 @@ private struct CommunityMacBackupRestoreView: View {
                         LabeledContent("分类", value: report.categories.formatted())
                         LabeledContent("作品归类", value: report.memberships.formatted())
                         LabeledContent("章节进度", value: report.progress.formatted())
-                    LabeledContent("阅读历史", value: report.recent.formatted())
+                        LabeledContent("阅读历史", value: report.recent.formatted())
                         LabeledContent("自定义封面", value: report.covers.formatted())
+                        if report.pinnedSources > 0 {
+                            LabeledContent("补回置顶图源", value: report.pinnedSources.formatted())
+                        }
+                        if report.disabledSources > 0 {
+                            LabeledContent("补回停用图源", value: report.disabledSources.formatted())
+                        }
                     }
                     if !report.failures.isEmpty {
                         Section("未能保存的内容") {
@@ -179,21 +205,31 @@ private struct CommunityMacBackupRestoreView: View {
                     }
                 }.formStyle(.grouped)
             }
-            HStack {
-                Button("选择备份…", systemImage: "folder") { showsImporter = true }
-                    .disabled(isRestoring)
-#if DEBUG
-                if CommunityShelfFixture.isActive {
-                    Button("打开验收沙盒备份") { select(CommunityMacBackupControls.fixtureBackupURL) }
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button("选择备份…", systemImage: "folder") { showsImporter = true }
+                        .font(.callout)
+                        .frame(minHeight: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glass)
                         .disabled(isRestoring)
-                }
+#if DEBUG
+                    if CommunityShelfFixture.isActive {
+                        Button("打开验收沙盒备份") { select(CommunityMacBackupControls.fixtureBackupURL) }
+                            .font(.callout)
+                            .frame(minHeight: ShioriMacGlass.controlHeight)
+                            .buttonStyle(.glass)
+                            .disabled(isRestoring)
+                    }
 #endif
-                Spacer()
-                if isRestoring { ProgressView("正在恢复…").controlSize(.small) }
-                if case .preview(let plan) = stage {
-                    Button("恢复缺失项", systemImage: "arrow.down.to.line") { restore(plan) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(isRestoring || !plan.hasChanges || plan.historyUnavailable)
+                    Spacer()
+                    if isRestoring { ProgressView("正在恢复…") }
+                    if case .preview(let plan) = stage {
+                        Button("恢复缺失项", systemImage: "arrow.down.to.line") { restore(plan) }
+                            .font(.callout)
+                            .frame(minHeight: ShioriMacGlass.controlHeight)
+                            .buttonStyle(.glassProminent)
+                            .disabled(isRestoring || !plan.hasChanges(includeSourcePreferences: restoreSourcePreferences) || plan.historyUnavailable)
+                    }
                 }
             }
         }
@@ -236,6 +272,23 @@ private struct CommunityMacBackupRestoreView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if let prefs = plan.sourcePreferences {
+                Section {
+                    Toggle("同时补回图源置顶与停用偏好（默认关闭）", isOn: $restoreSourcePreferences)
+                        .font(.callout)
+                        .disabled(!prefs.hasAdditions)
+                    LabeledContent("将补回置顶图源", value: prefs.addPinned.count.formatted())
+                    LabeledContent("将补回停用图源", value: prefs.addDisabled.count.formatted())
+                    if prefs.keptLocalCount > 0 {
+                        Text("已自动保留 \(prefs.keptLocalCount.formatted()) 项本机已有置顶或停用选择。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("图源偏好（可选，不含账号或插件）")
+                } footer: {
+                    Text("仅按稳定图源 ID 追加缺失的置顶或停用状态，不会覆盖本机选择，也不会迁移凭据、插件或私密网址。")
+                }
+            }
             if !plan.books.isEmpty {
                 Section("作品预览") {
                     ForEach(plan.books.prefix(12)) { book in Text("\(book.title) · \(book.sourceName)").lineLimit(2) }
@@ -250,6 +303,7 @@ private struct CommunityMacBackupRestoreView: View {
     }
 
     private func select(_ url: URL) {
+        restoreSourcePreferences = false
         stage = .reading
         request = .init(url: url)
     }
@@ -282,7 +336,12 @@ private struct CommunityMacBackupRestoreView: View {
         isRestoring = true
         Task {
             defer { isRestoring = false }
-            do { stage = .finished(try await plan.apply(library: library, history: history, covers: covers)) }
+            do {
+                stage = .finished(try await plan.apply(
+                    library: library, history: history, covers: covers,
+                    includeSourcePreferences: restoreSourcePreferences
+                ))
+            }
             catch { stage = .failed(error.localizedDescription) }
         }
     }

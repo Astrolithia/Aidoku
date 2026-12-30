@@ -36,6 +36,21 @@ struct CommunitySourcePolicyChecks {
         Policy.apply(.pin(false), to: "en.b", in: defaults)
         precondition(Policy(in: defaults).ordered(installed).map(\.id) == installed.map(\.id))
         precondition(defaults.stringArray(forKey: sentinel) == ["zh.a", "en.b"])
-        print("PASS: exact source IDs, stable pin order, persisted disable, search exclusion, open guard, re-enable and uninstall")
+
+        // Portable opt-in restoreMissing: preserves local choices, rejects non-IDs/URLs, idempotent.
+        Policy.apply(.pin(true), to: "zh.localpin", in: defaults)
+        Policy.apply(.disable(true), to: "zh.localdis", in: defaults)
+        let restored = Policy.restoreMissing(
+            pinned: ["zh.localpin", "zh.localdis", "zh.newpin", "zh.newpin", "https://user:pass@example.org"],
+            disabled: ["zh.localpin", "zh.localdis", "zh.newdis", "../bad"],
+            in: defaults
+        )
+        precondition(restored.pinned == 1 && restored.disabled == 1)
+        let migrated = Policy(in: defaults)
+        precondition(migrated.pinned == ["zh.localpin", "zh.newpin"])
+        precondition(migrated.disabled == ["zh.localdis", "zh.newdis"])
+        let second = Policy.restoreMissing(pinned: ["zh.newpin"], disabled: ["zh.newdis"], in: defaults)
+        precondition(second.pinned == 0 && second.disabled == 0)
+        print("PASS: exact source IDs, stable pin order, persisted disable, search exclusion, open guard, re-enable, uninstall and portable preference restore")
     }
 }

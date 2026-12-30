@@ -15,6 +15,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     static let maxProgress = 250_000
     static let maxPageIndex = 1_000_000
     static let maxTextOffset = 64 * 1024 * 1024
+    static let maxSourcePreferences = 2_000
 
     typealias Work = CommunityLibraryCategories.WorkID
 
@@ -91,6 +92,54 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
         let bytes: Data
     }
 
+    /// Opt-in portable, non-sensitive source ordering/visibility preferences keyed by stable source ID.
+    /// Never carries credentials, plugins, or private URLs.
+    struct SourcePreferences: Codable, Equatable, Sendable {
+        struct MergePlan: Equatable, Sendable {
+            let addPinned: [String]
+            let addDisabled: [String]
+            let keptLocalCount: Int
+
+            var hasAdditions: Bool { !addPinned.isEmpty || !addDisabled.isEmpty }
+        }
+
+        let pinned: [String]
+        let disabled: [String]
+
+        var isEmpty: Bool { pinned.isEmpty && disabled.isEmpty }
+
+        static func sanitized(pinned: Set<String>, disabled: Set<String>) -> Self? {
+            let validPinned = pinned.filter(CommunityMacBackup.isSourceID).sorted()
+            let validDisabled = disabled.filter(CommunityMacBackup.isSourceID).sorted()
+            guard validPinned.count <= CommunityMacBackup.maxSourcePreferences,
+                  validDisabled.count <= CommunityMacBackup.maxSourcePreferences,
+                  !validPinned.isEmpty || !validDisabled.isEmpty else { return nil }
+            return Self(pinned: validPinned, disabled: validDisabled)
+        }
+
+        /// Plans append-only additions that respect all existing local pin/disable choices.
+        func mergePlan(localPinned: Set<String>, localDisabled: Set<String>) -> MergePlan {
+            var addPinned: [String] = []
+            var addDisabled: [String] = []
+            var kept = 0
+            for id in pinned where CommunityMacBackup.isSourceID(id) {
+                if localPinned.contains(id) || localDisabled.contains(id) {
+                    kept += 1
+                } else {
+                    addPinned.append(id)
+                }
+            }
+            for id in disabled where CommunityMacBackup.isSourceID(id) {
+                if localDisabled.contains(id) || localPinned.contains(id) {
+                    kept += 1
+                } else {
+                    addDisabled.append(id)
+                }
+            }
+            return MergePlan(addPinned: addPinned, addDisabled: addDisabled, keptLocalCount: kept)
+        }
+    }
+
     private struct Header: Decodable {
         let format: String
         let version: Int
@@ -104,6 +153,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
     let progress: [Progress]
     let covers: [Cover]
     var recent: [Recent]? = nil
+    var sourcePreferences: SourcePreferences? = nil
 
     enum Failure: LocalizedError {
         case empty, tooLarge, invalid, unsupportedVersion, invalidCover, unreadableLocalData, shelfLimit, coverLimit, progressLimit, mergedSize, changedDuringCheck
@@ -127,7 +177,7 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
 
     @concurrent static func encode(
         books: [Book], categories: [Category], progress: [Progress], coverURLs: [Work: URL],
-        recent: [Recent] = [], appVersion: String? = nil, addingCovers: [Cover] = []
+        recent: [Recent] = [], sourcePreferences: SourcePreferences? = nil, appVersion: String? = nil, addingCovers: [Cover] = []
     ) async throws -> Data {
         guard !books.isEmpty || !categories.isEmpty else { throw Failure.empty }
         guard coverURLs.count <= maxCovers else { throw Failure.tooLarge }
@@ -151,8 +201,10 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
                 covers.append(cover)
             }
         }
+        let normalizedPrefs = sourcePreferences.flatMap { $0.isEmpty ? nil : $0 }
         let snapshot = Self(format: identifier, version: currentVersion, createdAt: .now,
-                            books: books, categories: categories, progress: progress, covers: covers, recent: recent.isEmpty ? nil : recent)
+                            books: books, categories: categories, progress: progress, covers: covers,
+                            recent: recent.isEmpty ? nil : recent, sourcePreferences: normalizedPrefs)
         do { return try snapshot.encodeAIB(appVersion: appVersion) }
         catch CommunityBackupExport.ExportError.tooLarge { throw Failure.tooLarge }
     }
@@ -279,6 +331,18 @@ nonisolated struct CommunityMacBackup: Codable, Sendable {
             guard cover.bytes.count <= (legacy ? 64 * 1024 * 1024 : Self.maxCoverBytes) - imageBytes else { throw Failure.tooLarge }
             imageBytes += cover.bytes.count
             guard (try? CommunityCoverAsset(data: cover.bytes, previewLimit: 64)) != nil else { throw Failure.invalidCover }
+        }
+        if let prefs = sourcePreferences {
+            guard prefs.pinned.count <= Self.maxSourcePreferences,
+                  prefs.disabled.count <= Self.maxSourcePreferences else { throw Failure.tooLarge }
+            var seenPinned = Set<String>()
+            for id in prefs.pinned {
+                guard Self.isSourceID(id), seenPinned.insert(id).inserted else { throw Failure.invalid }
+            }
+            var seenDisabled = Set<String>()
+            for id in prefs.disabled {
+                guard Self.isSourceID(id), seenDisabled.insert(id).inserted else { throw Failure.invalid }
+            }
         }
     }
 
