@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shiori",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "shiori.astrolithia.site",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

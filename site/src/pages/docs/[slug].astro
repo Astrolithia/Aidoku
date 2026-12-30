@@ -1,0 +1,177 @@
+---
+import { getCollection, render } from "astro:content";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { DOC_CATEGORIES, extractDocMeta, type DocCategoryKey } from "../../utils/shiori-meta";
+
+export async function getStaticPaths() {
+  const entries = await getCollection("docs");
+  const allDocs = entries
+    .map((entry) => ({
+      entry,
+      meta: extractDocMeta(entry.id, entry.body, entry.data.title),
+    }))
+    .sort(
+      (a, b) =>
+        a.meta.categoryOrder - b.meta.categoryOrder ||
+        a.meta.itemOrder - b.meta.itemOrder ||
+        a.meta.title.localeCompare(b.meta.title, "zh-CN")
+    );
+
+  return allDocs.map((item, idx) => ({
+    params: { slug: item.meta.slug },
+    props: {
+      entry: item.entry,
+      meta: item.meta,
+      allMeta: allDocs.map((d) => d.meta),
+      prevDoc: idx > 0 ? allDocs[idx - 1].meta : null,
+      nextDoc: idx < allDocs.length - 1 ? allDocs[idx + 1].meta : null,
+    },
+  }));
+}
+
+const { entry, meta, allMeta, prevDoc, nextDoc } = Astro.props;
+const { Content, headings } = await render(entry);
+const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
+
+const sidebarGroups = (Object.keys(DOC_CATEGORIES) as DocCategoryKey[])
+  .sort((a, b) => DOC_CATEGORIES[a].order - DOC_CATEGORIES[b].order)
+  .map((key) => ({
+    key,
+    label: DOC_CATEGORIES[key].label,
+    items: allMeta.filter((m) => m.category === key),
+  }))
+  .filter((g) => g.items.length > 0);
+---
+
+<BaseLayout title={`${meta.title} — Shiori 使用文档`} description={meta.summary}>
+  <main class="mx-auto max-w-[1120px] px-4 pt-24 pb-16 sm:px-6 sm:pt-28">
+    <!-- Breadcrumb -->
+    <nav data-pagefind-ignore aria-label="面包屑导航" class="mb-6 flex flex-wrap items-center gap-1.5 text-sm text-[var(--ink-subtle)]">
+      <a
+        href="/"
+        class="-ml-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--segment-track)] hover:text-[var(--ink)] no-underline"
+      >
+        <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-home"></use></svg>
+        <span>首页</span>
+      </a>
+      <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+      <a
+        href="/docs/"
+        class="rounded-lg px-2 py-1 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--segment-track)] hover:text-[var(--ink)] no-underline"
+      >
+        使用文档
+      </a>
+      <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+      <span aria-current="page" class="font-medium text-[var(--ink)]">{meta.title}</span>
+    </nav>
+
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-[230px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_200px]">
+      <!-- Left Doc Navigation Sidebar -->
+      <aside data-pagefind-ignore class="hidden lg:block" aria-label="文档目录">
+        <div class="sticky top-24 max-h-[calc(100vh-120px)] space-y-5 overflow-y-auto pr-2">
+          {
+            sidebarGroups.map((grp) => (
+              <div>
+                <p class="m-0 mb-1.5 px-2.5 text-[11px] font-semibold tracking-wider text-[var(--ink-subtle)] uppercase">
+                  {grp.label}
+                </p>
+                <ul class="m-0 list-none space-y-0.5 p-0">
+                  {grp.items.map((item) => {
+                    const active = item.slug === meta.slug;
+                    return (
+                      <li>
+                        <a
+                          href={`/docs/${item.slug}/`}
+                          aria-current={active ? "page" : undefined}
+                          class:list={[
+                            "block rounded-xl px-2.5 py-1.5 text-[13px] leading-snug transition-colors no-underline",
+                            active
+                              ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand)]"
+                              : "text-[var(--ink-muted)] hover:bg-[var(--segment-track)] hover:text-[var(--ink)]",
+                          ]}
+                        >
+                          {item.title}
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))
+          }
+        </div>
+      </aside>
+
+      <!-- Main Article Card -->
+      <div>
+        <article class="gallery-card p-6 sm:p-8 md:p-9">
+          <header class="mb-6 border-b border-[var(--hairline)] pb-5">
+            <p class="m-0 mb-1.5 text-xs font-semibold tracking-wider text-[var(--brand)] uppercase">
+              {meta.categoryLabel}
+            </p>
+            <h1 class="display-heading m-0 text-2xl font-bold text-[var(--ink)] sm:text-3xl">
+              {meta.title}
+            </h1>
+          </header>
+
+          <div class="prose-shiori">
+            <Content />
+          </div>
+        </article>
+
+        <!-- Prev / Next Navigation -->
+        <nav data-pagefind-ignore aria-label="上下篇文档" class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {
+            prevDoc ? (
+              <a
+                href={`/docs/${prevDoc.slug}/`}
+                class="gallery-card flex flex-col justify-between p-4 no-underline hover:border-[var(--hairline-strong)]"
+              >
+                <span class="text-xs font-medium text-[var(--ink-subtle)]">← 上一篇</span>
+                <span class="mt-1 text-sm font-semibold text-[var(--ink)]">{prevDoc.title}</span>
+              </a>
+            ) : (
+              <div></div>
+            )
+          }
+          {
+            nextDoc && (
+              <a
+                href={`/docs/${nextDoc.slug}/`}
+                class="gallery-card flex flex-col justify-between p-4 text-right no-underline hover:border-[var(--hairline-strong)]"
+              >
+                <span class="text-xs font-medium text-[var(--ink-subtle)]">下一篇 →</span>
+                <span class="mt-1 text-sm font-semibold text-[var(--ink)]">{nextDoc.title}</span>
+              </a>
+            )
+          }
+        </nav>
+      </div>
+
+      <!-- Right On-This-Page Outline -->
+      {
+        tocHeadings.length > 0 && (
+          <aside data-pagefind-ignore class="hidden xl:block" aria-label="本页大纲">
+            <div class="sticky top-24">
+              <p class="m-0 mb-2 text-[11px] font-semibold tracking-wider text-[var(--ink-subtle)] uppercase">
+                本页目录
+              </p>
+              <ul class="m-0 list-none space-y-1.5 border-l border-[var(--hairline)] p-0 pl-3">
+                {tocHeadings.map((h) => (
+                  <li class={h.depth === 3 ? "pl-2.5" : ""}>
+                    <a
+                      href={`#${h.slug}`}
+                      class="block text-xs leading-snug text-[var(--ink-muted)] transition-colors hover:text-[var(--brand)] no-underline"
+                    >
+                      {h.text}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </aside>
+        )
+      }
+    </div>
+  </main>
+</BaseLayout>

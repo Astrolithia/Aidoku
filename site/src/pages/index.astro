@@ -1,0 +1,544 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { getShioriVersion } from "../utils/shiori-meta";
+import { getRoadmapStats } from "../data/roadmap";
+
+const { version, build } = getShioriVersion();
+const stats = getRoadmapStats();
+
+const features = [
+  {
+    icon: "i-layers",
+    title: "Aidoku × Mihon 双生态",
+    desc: "内置 AidokuMacRunner (.aix) 运行时，原生兼容 Keiyoushi / Tachimanga 的 index.pb 扩展仓库与本地 .apk 插件。",
+    linkLabel: "图源生态指南",
+    href: "/docs/mihon/",
+  },
+  {
+    icon: "i-book-open",
+    title: "双页拼合与实时画质增强",
+    desc: "支持单页、日式右开双页自动拼合、拟真纸张卷曲与条漫卷轴；内置实时自动裁白边、对比度与锐化单书配置。",
+    linkLabel: "图像增强说明",
+    href: "/docs/image-enhancement/",
+  },
+  {
+    icon: "i-server",
+    title: "全栈私人书库直连",
+    desc: "免第三方图源直连 OPDS 1.x、Shiori Server (/api/v1 批量入库与双向书签)、Komga、Kavita 与 Suwayomi。",
+    linkLabel: "配置私人书库",
+    href: "/docs/shiori-server/",
+  },
+  {
+    icon: "i-languages",
+    title: "原图离线 OCR 与查词",
+    desc: "基于本机 Apple Vision 离线识别日 / 简 / 繁 / 英漫画台词，联动系统词典与本地 Yomitan 词典并一键摘录生词本。",
+    linkLabel: "识字与生词本",
+    href: "/docs/page-ocr/",
+  },
+  {
+    icon: "i-done",
+    title: "四大平台进度追踪",
+    desc: "支持 Bangumi、AniList、MyAnimeList 与 Shikimori 官方公开客户端 OAuth2 PKCE 单向章节进度上报。",
+    linkLabel: "设置阅读追踪",
+    href: "/docs/bangumi/",
+  },
+  {
+    icon: "i-download",
+    title: "无感同步与跨端无损迁移",
+    desc: "无需依赖 CloudKit 的双端 WebDAV 增量合并同步，支持导入 Tachimanga (.tmb)、Mihon (.tachibk) 与 .aib 备份。",
+    linkLabel: "备份与同步",
+    href: "/docs/mac-backup/",
+  },
+];
+
+const faqs = [
+  {
+    q: "Shiori 内置任何漫画、轻小说或第三方图源吗？",
+    a: "不内置。Shiori 是纯粹的本地阅读器与协议客户端，不包含任何受版权保护的书籍资源或预装第三方站点。你可以导入本机 CBZ / ZIP / EPUB 文件、连接自建媒体库（Komga / Kavita / OPDS / Shiori Server），或自行配置公开图源仓库。",
+  },
+  {
+    q: "如何从 Tachimanga 或 Mihon 迁移现有的收藏与阅读进度？",
+    a: "在「设置 → 备份与恢复」中直接选择 Tachimanga 导出的 .tmb 备份或 Mihon 导出的 .tachibk / .proto.gz 备份即可无损合并收藏列表、书架分类、已读话数与续读页码，并可一键同步备份内的扩展仓库地址。",
+  },
+  {
+    q: "Mac、iPad 与 iPhone 之间如何同步书架和阅读记录？",
+    a: "Shiori 不强制绑定 Apple ID 或 CloudKit 容器。在各端「设置 → WebDAV 同步」中填入任意标准 WebDAV 服务（如坚果云、Nextcloud、OpenList / Alist 或 NAS），即可跨端增量合并书架分类与每话阅读进度。",
+  },
+  {
+    q: "漫画文字识别（OCR）和阅读统计会上传我的数据吗？",
+    a: "完全不会。Shiori 无任何广告 SDK 与遥测统计；漫画页 OCR 全部由设备本地 Apple Vision 框架离线完成，Yomitan 词典与年度阅读时长热力图均 100% 存储在你的本机沙盒中。",
+  },
+];
+
+const brewCmd = "brew tap astrolithia/tap && brew install --cask shiori";
+const altstoreUrl = "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/apps.json";
+---
+
+<BaseLayout title={`Shiori · 栞 — 面向 Mac、iPad 与 iPhone 的原生漫画与轻小说阅读器 (v${version})`}>
+  <main class="mx-auto max-w-[1120px] px-4 pt-26 pb-16 sm:px-6 sm:pt-32">
+    <!-- 1. Mihon-inspired Split Product Hero with Real Auto-Theme iPhone 18 Pro Hardware Mockup -->
+    <section class="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-8">
+      <div class="text-center lg:col-span-7 lg:text-left">
+        <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-[var(--brand-border)] bg-[var(--brand-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--brand)]">
+          <span>原生 Liquid Glass 架构</span>
+          <span aria-hidden="true">·</span>
+          <span>macOS 27+ · iOS / iPadOS 26+</span>
+        </div>
+
+        <h1
+          data-pagefind-meta="title:Shiori · 栞 首页概览"
+          class="display-heading m-0 text-4xl leading-[1.12] font-extrabold tracking-tight sm:text-5xl lg:text-[3.35rem]"
+        >
+          <span class="brand-gradient-clip block">Shiori · 栞</span>
+          <span class="mt-1.5 block text-[var(--ink)]">纯粹原生的双端阅读器</span>
+        </h1>
+
+        <p class="mx-auto mt-4 max-w-[560px] text-[15.5px] leading-relaxed text-[var(--ink-muted)] sm:text-[16.5px] lg:mx-0">
+          在 Mac、iPad 与 iPhone 上静心通览漫画与轻小说。同台兼容 <strong>Aidoku (.aix)</strong> 与 <strong>Mihon / Tachimanga</strong> 图源生态，直连自建私人书库，内置原图离线 OCR 查词、生词本与 WebDAV 同步。
+        </p>
+
+        <div class="mt-7 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+          <a
+            href="/install/"
+            class="inline-flex min-h-[46px] items-center gap-2 rounded-full bg-[var(--brand-fill)] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_8px_24px_-6px_rgba(201,26,52,0.45)] transition-all hover:opacity-92 no-underline"
+          >
+            <svg class="h-4 w-4" aria-hidden="true"><use href="#i-download"></use></svg>
+            <span>免费下载 Shiori</span>
+          </a>
+          <a
+            href="/docs/"
+            class="inline-flex min-h-[46px] items-center gap-2 rounded-full border border-[var(--hairline-strong)] bg-[var(--card-bg)] px-6 py-2.5 text-sm font-semibold text-[var(--ink)] shadow-[var(--card-shadow)] transition-colors hover:bg-[var(--card-hover)] no-underline"
+          >
+            <span>使用文档</span>
+          </a>
+          <a
+            href="/roadmap/"
+            class="inline-flex min-h-[46px] items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--segment-track)] hover:text-[var(--ink)] no-underline"
+          >
+            <span>开发路线图</span>
+            <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+          </a>
+        </div>
+
+        <!-- Mihon-inspired Latest Stable Release Pill Card -->
+        <aside
+          aria-label="最新正式版本"
+          class="gallery-card mx-auto mt-7 inline-flex flex-wrap items-center justify-between gap-4 rounded-2xl px-4 py-3 text-left sm:px-5 lg:mx-0"
+        >
+          <div class="flex flex-wrap items-center gap-2 text-xs sm:text-[13px]">
+            <span class="rounded-md bg-[var(--status-done-bg)] px-2 py-0.5 font-semibold text-[var(--status-done)]">
+              最新正式版
+            </span>
+            <strong class="tabular-nums font-bold text-[var(--ink)]">Shiori v{version} (Build {build})</strong>
+            <span class="text-[var(--ink-subtle)]">· GPLv3 开源 · 零广告零追踪</span>
+          </div>
+          <a
+            href="https://github.com/Astrolithia/Shiori/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] hover:underline no-underline"
+          >
+            <span>GitHub Release</span>
+            <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+          </a>
+        </aside>
+      </div>
+
+      <!-- Right Floating iPhone 18 Pro Real Screenshot (Auto Light/Dark) -->
+      <div class="relative mx-auto flex w-full max-w-[300px] items-center justify-center sm:max-w-[320px] lg:col-span-5">
+        <div class="hero-device-aura" aria-hidden="true"></div>
+        <div class="device-iphone-frame relative z-10 w-full">
+          <div class="device-iphone-screen">
+            <img
+              src="/screenshots/iphone-light.webp"
+              alt="Shiori iPhone 浅色书库实机截图（展示公有领域漫画《梦乡小尼莫》《我是猫》《月百姿》）"
+              width="840"
+              height="1826"
+              loading="eager"
+              class="shot-light h-auto w-full"
+            />
+            <img
+              src="/screenshots/iphone-dark.webp"
+              alt="Shiori iPhone 深色书库实机截图（展示公有领域漫画《梦乡小尼莫》《北斋漫画》《我是猫》）"
+              width="840"
+              height="1826"
+              loading="eager"
+              class="shot-dark h-auto w-full"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Tachimanga-inspired Multi-Device Real Screenshot Stage (Mac + iPad + iPhone) -->
+    <section id="showcase" class="mt-20 sm:mt-26" aria-labelledby="showcase-heading">
+      <div class="mx-auto max-w-[680px] text-center">
+        <p class="m-0 text-xs font-semibold tracking-[0.15em] text-[var(--brand)] uppercase">
+          Mac · iPad · iPhone 全平台实机界面
+        </p>
+        <h2 id="showcase-heading" class="display-heading m-0 mt-2 text-2xl font-bold text-[var(--ink)] sm:text-4xl">
+          一套书库，跨三端原生呈现
+        </h2>
+        <p class="m-0 mt-2.5 text-sm leading-relaxed text-[var(--ink-muted)] sm:text-[15px]">
+          点击右上角主题按钮即可实时预览浅色画廊与暗夜影院两套实机界面，也可单独切换查看各端高清细节。
+        </p>
+
+        <!-- View Switcher Segmented Control -->
+        <div
+          class="mt-5 inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--hairline)] bg-[var(--card-bg)] p-1 shadow-[var(--card-shadow)]"
+          role="tablist"
+          aria-label="切换设备实机预览"
+          data-device-tabs
+        >
+          <button type="button" role="tab" aria-selected="true" data-device-tab="trio" class="device-tab-btn is-active">
+            三端同框
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-device-tab="mac" class="device-tab-btn">
+            macOS 桌面端
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-device-tab="ipad" class="device-tab-btn">
+            iPadOS 平板端
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-device-tab="iphone" class="device-tab-btn">
+            iPhone 移动端
+          </button>
+        </div>
+      </div>
+
+      <!-- Panel A: Tachimanga-style Layered Trio (Mac + iPad + iPhone) -->
+      <div class="mt-8 sm:mt-10" data-device-panel="trio">
+        <div class="relative mx-auto max-w-[1060px] pb-6 sm:pb-10">
+          <!-- Back-Left: macOS ShioriMac Window -->
+          <div class="device-mac-window w-full md:w-[70%]">
+            <img
+              src="/screenshots/mac-light.webp"
+              alt="ShioriMac 桌面端浅色书架实机截图"
+              width="1718"
+              height="2160"
+              loading="eager"
+              class="shot-light aspect-[16/12.5] w-full object-cover object-top"
+            />
+            <img
+              src="/screenshots/mac-dark.webp"
+              alt="ShioriMac 桌面端深色书架实机截图"
+              width="1718"
+              height="2160"
+              loading="eager"
+              class="shot-dark aspect-[16/12.5] w-full object-cover object-top"
+            />
+          </div>
+
+          <!-- Middle-Right Overlapping: iPad Pro -->
+          <div class="mt-5 grid grid-cols-12 items-end gap-4 md:mt-0">
+            <div class="col-span-7 md:absolute md:right-[13%] md:bottom-0 md:w-[34%]">
+              <div class="device-ipad-frame">
+                <div class="device-ipad-screen">
+                  <img
+                    src="/screenshots/ipad-light.webp"
+                    alt="Shiori iPadOS 浅色分栏书架实机截图"
+                    width="1280"
+                    height="1857"
+                    loading="eager"
+                    class="shot-light h-auto w-full"
+                  />
+                  <img
+                    src="/screenshots/ipad-dark.webp"
+                    alt="Shiori iPadOS 深色分栏书架实机截图"
+                    width="1280"
+                    height="1857"
+                    loading="eager"
+                    class="shot-dark h-auto w-full"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Front-Right Overlapping: iPhone 18 Pro -->
+            <div class="col-span-5 md:absolute md:right-0 md:bottom-0 md:w-[19.5%]">
+              <div class="device-iphone-frame !rounded-[28px] !p-[6px] sm:!rounded-[34px] sm:!p-[7px]">
+                <div class="device-iphone-screen !rounded-[22px] sm:!rounded-[27px]">
+                  <img
+                    src="/screenshots/iphone-light.webp"
+                    alt="Shiori iPhone 浅色书架与悬浮导航栏实机截图"
+                    width="840"
+                    height="1826"
+                    loading="eager"
+                    class="shot-light h-auto w-full"
+                  />
+                  <img
+                    src="/screenshots/iphone-dark.webp"
+                    alt="Shiori iPhone 深色书架与悬浮导航栏实机截图"
+                    width="840"
+                    height="1826"
+                    loading="eager"
+                    class="shot-dark h-auto w-full"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel B: Single Full-Detail macOS View -->
+      <div class="mt-8" hidden data-device-panel="mac">
+        <div class="device-mac-window mx-auto max-w-[860px]">
+          <img src="/screenshots/mac-light.webp" alt="ShioriMac 完整实机界面（浅色）" width="1718" height="2160" loading="lazy" class="shot-light h-auto w-full" />
+          <img src="/screenshots/mac-dark.webp" alt="ShioriMac 完整实机界面（深色）" width="1718" height="2160" loading="lazy" class="shot-dark h-auto w-full" />
+        </div>
+      </div>
+
+      <!-- Panel C: Single Full-Detail iPadOS View -->
+      <div class="mt-8" hidden data-device-panel="ipad">
+        <div class="device-ipad-frame mx-auto max-w-[680px]">
+          <div class="device-ipad-screen">
+            <img src="/screenshots/ipad-light.webp" alt="Shiori iPad Pro 完整实机界面（浅色）" width="1280" height="1857" loading="lazy" class="shot-light h-auto w-full" />
+            <img src="/screenshots/ipad-dark.webp" alt="Shiori iPad Pro 完整实机界面（深色）" width="1280" height="1857" loading="lazy" class="shot-dark h-auto w-full" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel D: Single Full-Detail iPhone View -->
+      <div class="mt-8" hidden data-device-panel="iphone">
+        <div class="device-iphone-frame mx-auto max-w-[360px]">
+          <div class="device-iphone-screen">
+            <img src="/screenshots/iphone-light.webp" alt="Shiori iPhone 完整实机界面（浅色）" width="840" height="1826" loading="lazy" class="shot-light h-auto w-full" />
+            <img src="/screenshots/iphone-dark.webp" alt="Shiori iPhone 完整实机界面（深色）" width="840" height="1826" loading="lazy" class="shot-dark h-auto w-full" />
+          </div>
+        </div>
+      </div>
+
+      <p class="mx-auto mt-5 max-w-[780px] text-center text-xs leading-relaxed text-[var(--ink-subtle)]">
+        Mac<sup>Apple Silicon</sup>、iPad 与 iPhone 实机运行截图 · 演示书目均采用版权保护期已届满的全球公有领域作品（Winsor McCay《梦乡小尼莫》1905、葛饰北斋《北斋漫画》1814、夏目漱石《我是猫》1905、歌川国芳、月冈芳年及 1894 插图版《傲慢与偏见》等）。
+      </p>
+    </section>
+
+    <!-- 3. Mihon-inspired 3-Column Feature Grid -->
+    <section id="features" class="mt-20 sm:mt-24" aria-labelledby="features-heading">
+      <div class="mb-8 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <p class="m-0 text-xs font-semibold tracking-[0.15em] text-[var(--brand)] uppercase">核心特性</p>
+          <h2 id="features-heading" class="display-heading m-0 mt-1.5 text-2xl font-bold text-[var(--ink)] sm:text-3xl">
+            为深度阅读与自主馆藏而生
+          </h2>
+        </div>
+        <a href="/docs/" class="text-xs font-semibold text-[var(--brand)] hover:underline no-underline">
+          查看全部 21 篇专题文档 →
+        </a>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {
+          features.map((f) => (
+            <a
+              href={f.href}
+              class="gallery-card gallery-card-interactive group flex flex-col justify-between p-6 no-underline"
+            >
+              <div>
+                <div class="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--brand-soft)] text-[var(--brand)]">
+                  <svg class="h-5 w-5" aria-hidden="true"><use href={`#${f.icon}`}></use></svg>
+                </div>
+                <h3 class="display-heading m-0 text-[17px] font-bold text-[var(--ink)] transition-colors group-hover:text-[var(--brand)]">
+                  {f.title}
+                </h3>
+                <p class="m-0 mt-2 text-[13.5px] leading-relaxed text-[var(--ink-muted)]">
+                  {f.desc}
+                </p>
+              </div>
+              <div class="mt-5 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)]">
+                <span>{f.linkLabel}</span>
+                <svg class="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true">
+                  <use href="#i-arrow-right"></use>
+                </svg>
+              </div>
+            </a>
+          ))
+        }
+      </div>
+    </section>
+
+    <!-- 4. Quick Install & Live Roadmap Bento Pair -->
+    <section class="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-12" aria-label="快捷安装与开发路线图">
+      <!-- Quick Install Bento (7 cols) -->
+      <div class="gallery-card flex flex-col justify-between p-6 sm:p-7 lg:col-span-7">
+        <div>
+          <p class="m-0 text-xs font-semibold tracking-[0.14em] text-[var(--brand)] uppercase">快速部署</p>
+          <h2 class="display-heading m-0 mt-1 text-xl font-bold text-[var(--ink)] sm:text-2xl">
+            命令行与订阅源即刻获取更新
+          </h2>
+          <p class="m-0 mt-1.5 text-sm text-[var(--ink-muted)]">
+            macOS 支持 Homebrew Cask 一键安装升级；iOS / iPadOS 支持 AltStore、SideStore、Feather 与 LCSign 订阅源自动接收新版本推送。
+          </p>
+
+          <div class="mt-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-3.5 py-2.5">
+              <div class="min-w-0">
+                <span class="block text-[11px] font-semibold text-[var(--ink-subtle)]">macOS · Homebrew</span>
+                <code class="block truncate text-xs font-medium text-[var(--ink)]">{brewCmd}</code>
+              </div>
+              <button
+                type="button"
+                data-copy-text={brewCmd}
+                class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span data-copy-label>复制</span>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-3.5 py-2.5">
+              <div class="min-w-0">
+                <span class="block text-[11px] font-semibold text-[var(--ink-subtle)]">iOS / iPadOS · 自动更新订阅源</span>
+                <code class="block truncate text-xs font-medium text-[var(--ink)]">{altstoreUrl}</code>
+              </div>
+              <button
+                type="button"
+                data-copy-text={altstoreUrl}
+                class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--hairline)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span data-copy-label>复制</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-4 pt-2">
+          <a href="/install/" class="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] hover:underline no-underline">
+            <span>查看完整双端安装、签名与迁移指南</span>
+            <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+          </a>
+        </div>
+      </div>
+
+      <!-- Roadmap Progress Bento (5 cols) -->
+      <div class="gallery-card flex flex-col justify-between p-6 sm:p-7 lg:col-span-5">
+        <div>
+          <p class="m-0 text-xs font-semibold tracking-[0.14em] text-[var(--brand)] uppercase">透明演进</p>
+          <h2 class="display-heading m-0 mt-1 text-xl font-bold text-[var(--ink)] sm:text-2xl">
+            交互式开发路线图
+          </h2>
+          <p class="m-0 mt-1.5 text-sm leading-relaxed text-[var(--ink-muted)]">
+            实时追踪 {stats.moduleCount} 大核心模块的开发进度，支持按平台范围、完成状态与关键词即时筛选。
+          </p>
+
+          <div class="mt-5 grid grid-cols-3 gap-2.5 text-center">
+            <div class="rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-2 py-3">
+              <span class="tabular-nums block text-xl font-bold text-[var(--status-done)]">{stats.done}</span>
+              <span class="mt-0.5 block text-[11px] font-medium text-[var(--ink-subtle)]">已完成</span>
+            </div>
+            <div class="rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-2 py-3">
+              <span class="tabular-nums block text-xl font-bold text-[var(--ink)]">{stats.planned}</span>
+              <span class="mt-0.5 block text-[11px] font-medium text-[var(--ink-subtle)]">计划中</span>
+            </div>
+            <div class="rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-2 py-3">
+              <span class="tabular-nums block text-xl font-bold text-[var(--brand)]">{stats.pctDone}%</span>
+              <span class="mt-0.5 block text-[11px] font-medium text-[var(--ink-subtle)]">里程碑达成</span>
+            </div>
+          </div>
+
+          <div class="mt-4 flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-[var(--card-muted)]" aria-hidden="true">
+            <div class="h-full bg-[var(--status-done-bar)]" style={`width: ${((stats.done / stats.total) * 100).toFixed(1)}%`}></div>
+            <div class="h-full bg-[var(--status-doing-bar)]" style={`width: ${((stats.doing / stats.total) * 100).toFixed(1)}%`}></div>
+            <div class="h-full bg-[var(--status-planned-bar)]" style={`width: ${((stats.planned / stats.total) * 100).toFixed(1)}%`}></div>
+            <div class="h-full bg-[var(--status-issue-bar)]" style={`width: ${((stats.issue / stats.total) * 100).toFixed(1)}%`}></div>
+          </div>
+        </div>
+
+        <div class="mt-5">
+          <a
+            href="/roadmap/"
+            class="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--ink)] px-4 py-2 text-xs font-semibold text-[var(--page-bg)] transition-opacity hover:opacity-90 no-underline"
+          >
+            <span>打开完整开发路线图</span>
+            <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. FAQ Accordion Section -->
+    <section id="faq" class="mt-20 sm:mt-24" aria-labelledby="faq-heading">
+      <div class="mx-auto max-w-[780px]">
+        <div class="mb-7 text-center">
+          <p class="m-0 text-xs font-semibold tracking-[0.15em] text-[var(--brand)] uppercase">FAQ</p>
+          <h2 id="faq-heading" class="display-heading m-0 mt-1.5 text-2xl font-bold text-[var(--ink)] sm:text-3xl">
+            常见问题解答
+          </h2>
+        </div>
+
+        <div class="space-y-3">
+          {
+            faqs.map((item, idx) => (
+              <details class="gallery-card group px-5 py-4 sm:px-6" open={idx === 0}>
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-[15px] font-semibold text-[var(--ink)] select-none">
+                  <span>{item.q}</span>
+                  <svg class="h-4 w-4 shrink-0 text-[var(--ink-subtle)] transition-transform duration-200 group-open:rotate-90" aria-hidden="true">
+                    <use href="#i-chevron-right"></use>
+                  </svg>
+                </summary>
+                <p class="m-0 mt-3 border-t border-[var(--hairline)] pt-3 text-sm leading-relaxed text-[var(--ink-muted)]">
+                  {item.a}
+                </p>
+              </details>
+            ))
+          }
+        </div>
+      </div>
+    </section>
+  </main>
+</BaseLayout>
+
+<style>
+  .device-tab-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--ink-muted);
+    font-family: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    padding: 7px 14px;
+    min-height: 36px;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+
+  .device-tab-btn:hover {
+    color: var(--ink);
+  }
+
+  .device-tab-btn.is-active {
+    background-color: var(--ink);
+    color: var(--page-bg);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  }
+
+  details summary::-webkit-details-marker {
+    display: none;
+  }
+</style>
+
+<script is:inline>
+  (function () {
+    const tabWrap = document.querySelector("[data-device-tabs]");
+    if (!tabWrap) return;
+    const tabs = Array.from(tabWrap.querySelectorAll("[data-device-tab]"));
+    const panels = Array.from(document.querySelectorAll("[data-device-panel]"));
+
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-device-tab");
+        tabs.forEach((t) => {
+          const active = t === btn;
+          t.classList.toggle("is-active", active);
+          t.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        panels.forEach((p) => {
+          p.hidden = p.getAttribute("data-device-panel") !== target;
+        });
+      });
+    });
+  })();
+</script>

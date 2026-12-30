@@ -1,0 +1,151 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { getShioriVersion } from "../../utils/shiori-meta";
+
+const { version, build } = getShioriVersion();
+const brewCmd = "brew tap astrolithia/tap && brew install --cask shiori";
+const altstoreUrl = "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/apps.json";
+const buildCmd = "./scripts/build-mac-dmg.sh && ./scripts/build-ios-mobile-ipa.sh";
+---
+
+<BaseLayout
+  title={`安装指南 — Shiori · 栞 v${version}`}
+  description="在 macOS 27+ 与 iOS / iPadOS 26+ 上通过 Homebrew Cask、DMG 或 AltStore / SideStore / Feather / LCSign 订阅源安装与更新 Shiori。"
+>
+  <main class="mx-auto max-w-[820px] px-4 pt-24 pb-16 sm:px-6 sm:pt-28">
+    <!-- Breadcrumb -->
+    <nav aria-label="面包屑导航" class="mb-7 flex items-center gap-1.5 text-sm text-[var(--ink-subtle)]">
+      <a
+        href="/"
+        class="-ml-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--segment-track)] hover:text-[var(--ink)] no-underline"
+      >
+        <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-home"></use></svg>
+        <span>首页</span>
+      </a>
+      <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+      <span aria-current="page" class="font-medium text-[var(--ink)]">安装指南</span>
+    </nav>
+
+    <header class="mb-7">
+      <div class="mb-2 flex flex-wrap items-center gap-2.5">
+        <p class="m-0 text-xs font-semibold tracking-[0.14em] text-[var(--brand)] uppercase">获取与更新</p>
+        <span class="h-1 w-1 rounded-full bg-[var(--hairline-strong)]" aria-hidden="true"></span>
+        <span class="tabular-nums text-xs font-medium text-[var(--ink-subtle)]">当前版本 v{version} (Build {build})</span>
+      </div>
+      <h1 class="display-heading m-0 text-3xl font-bold text-[var(--ink)] sm:text-4xl">双端安装指南</h1>
+      <p class="m-0 mt-2.5 text-[15px] leading-relaxed text-[var(--ink-muted)]">
+        Shiori 提供一致性构建的 macOS 原生应用与 iOS / iPadOS 安装包，支持 Homebrew 自动更新与主流 iOS 侧载订阅源。
+      </p>
+    </header>
+
+    <div class="space-y-5">
+      <!-- macOS Card -->
+      <section class="gallery-card p-6 sm:p-7" aria-labelledby="install-mac">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span class="rounded-md bg-[var(--brand-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--brand)]">macOS 27+ · Apple Silicon</span>
+            <h2 id="install-mac" class="display-heading m-0 mt-2 text-xl font-bold text-[var(--ink)]">
+              macOS 桌面端安装
+            </h2>
+          </div>
+          <a
+            href="https://github.com/Astrolithia/Shiori/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--brand-fill)] px-3.5 py-1.5 text-xs font-semibold text-white no-underline hover:opacity-92"
+          >
+            <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-download"></use></svg>
+            <span>下载 Shiori-{version}-macOS.dmg</span>
+          </a>
+        </div>
+
+        <p class="m-0 mt-3 text-sm text-[var(--ink-muted)]">
+          推荐使用 <strong>Homebrew Cask</strong> 安装，后续可直接通过 <code>brew upgrade --cask shiori</code> 一键获取新版本：
+        </p>
+
+        <div class="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-4 py-3">
+          <code class="overflow-x-auto text-xs font-medium text-[var(--ink)] sm:text-[13px]">{brewCmd}</code>
+          <button
+            type="button"
+            data-copy-text={brewCmd}
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+          >
+            <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <span data-copy-label>复制</span>
+          </button>
+        </div>
+
+        <p class="m-0 mt-3 text-xs leading-relaxed text-[var(--ink-subtle)]">
+          注：DMG 包采用 Apple Silicon 原生构建与 Ad Hoc 签名（未公证）。若手动下载 DMG 首次启动提示无法验证开发者，可在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+        </p>
+      </section>
+
+      <!-- iOS / iPadOS Card -->
+      <section class="gallery-card p-6 sm:p-7" aria-labelledby="install-ios">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span class="rounded-md bg-[var(--brand-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--brand)]">iOS / iPadOS 26+ · arm64</span>
+            <h2 id="install-ios" class="display-heading m-0 mt-2 text-xl font-bold text-[var(--ink)]">
+              iPhone 与 iPad 订阅源侧载
+            </h2>
+          </div>
+          <a
+            href="https://github.com/Astrolithia/Shiori/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--hairline-strong)] bg-[var(--card-muted)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] no-underline hover:bg-[var(--card-hover)]"
+          >
+            <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-download"></use></svg>
+            <span>下载未签名 .ipa</span>
+          </a>
+        </div>
+
+        <p class="m-0 mt-3 text-sm text-[var(--ink-muted)]">
+          将下方官方自动更新源地址添加至 <strong>LCSign、AltStore、SideStore、Feather 或 LiveContainer</strong>，即可在每次 Release 发布后直接收到应用内更新推送：
+        </p>
+
+        <div class="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-4 py-3">
+          <code class="overflow-x-auto text-xs font-medium text-[var(--ink)] sm:text-[13px]">{altstoreUrl}</code>
+          <button
+            type="button"
+            data-copy-text={altstoreUrl}
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+          >
+            <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <span data-copy-label>复制</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Migration & Source Build Card -->
+      <section class="gallery-card p-6 sm:p-7" aria-labelledby="install-migrate">
+        <h2 id="install-migrate" class="display-heading m-0 text-lg font-bold text-[var(--ink)]">
+          书架备份迁移与源码构建
+        </h2>
+        <ul class="mt-3 mb-0 space-y-2 pl-5 text-sm leading-relaxed text-[var(--ink-muted)]">
+          <li>
+            <strong>从 Tachimanga / Mihon 迁入</strong>：支持直接在「设置 → 备份与恢复」中无损导入 <code>.tmb</code> 或 <code>.tachibk</code> 备份，详见 <a href="/docs/mihon/" class="font-semibold text-[var(--brand)] no-underline hover:underline">Mihon 与 Tachimanga 图源生态指南</a>。
+          </li>
+          <li>
+            <strong>从旧版 1.x 升级至 Shiori 2.0+</strong>：应用标识已统一为 <code>com.astrolithia.ShioriMac</code> 与 <code>com.astrolithia.ShioriMobile</code>，请先导出 <a href="/docs/mac-backup/" class="font-semibold text-[var(--brand)] no-underline hover:underline">统一 .aib 备份</a> 或通过 <a href="/docs/webdav-sync/" class="font-semibold text-[var(--brand)] no-underline hover:underline">WebDAV 同步</a> 恢复数据。
+          </li>
+          <li>
+            <strong>本地源码构建</strong>（需配备 Xcode 27 的 Apple Silicon Mac）：
+          </li>
+        </ul>
+
+        <div class="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--card-muted)] px-4 py-3">
+          <code class="overflow-x-auto text-xs font-medium text-[var(--ink)] sm:text-[13px]">{buildCmd}</code>
+          <button
+            type="button"
+            data-copy-text={buildCmd}
+            class="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+          >
+            <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <span data-copy-label>复制</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  </main>
+</BaseLayout>

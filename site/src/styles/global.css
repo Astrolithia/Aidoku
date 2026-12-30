@@ -1,0 +1,540 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --page-bg: #F7F8FA;
+  --card-bg: #FFFFFF;
+  --card-muted: #F1F3F6;
+  --card-hover: #F5F6F9;
+  --ink: #14151A;
+  --ink-muted: #4A4E5A;
+  --ink-subtle: #5E6370;
+  --brand: #C91A34;
+  --brand-fill: #C91A34;
+  --brand-soft: rgba(201, 26, 52, 0.10);
+  --brand-border: rgba(201, 26, 52, 0.24);
+  --hairline: rgba(20, 21, 26, 0.08);
+  --hairline-strong: rgba(20, 21, 26, 0.15);
+  --tree-line: rgba(20, 21, 26, 0.11);
+
+  /* Floating Liquid Glass layer (Functional chrome only, per Apple HIG) */
+  --glass-bg: rgba(255, 255, 255, 0.68);
+  --glass-strong-bg: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.72);
+  --glass-outer-ring: rgba(20, 21, 26, 0.07);
+  --glass-highlight: rgba(255, 255, 255, 0.85);
+  --glass-shadow: rgba(15, 18, 28, 0.08);
+
+  /* Semantic status colors (all WCAG AA >= 5.4:1 against card-bg) */
+  --status-done: #047857;
+  --status-done-bg: rgba(4, 120, 87, 0.09);
+  --status-done-bar: #10B981;
+  --status-doing: #0369A1;
+  --status-doing-bg: rgba(3, 105, 161, 0.09);
+  --status-doing-bar: #0EA5E9;
+  --status-planned: #555A66;
+  --status-planned-bg: rgba(85, 90, 102, 0.09);
+  --status-planned-bar: #94A3B8;
+  --status-issue: #BE123C;
+  --status-issue-bg: rgba(190, 18, 60, 0.09);
+  --status-issue-bar: #F43F5E;
+
+  --pill-bg: #F1F3F6;
+  --pill-text: #555A66;
+  --segment-track: rgba(20, 21, 26, 0.055);
+  --segment-active: #FFFFFF;
+  --card-shadow: 0 1px 2px rgba(15, 18, 28, 0.04), 0 10px 30px -12px rgba(15, 18, 28, 0.06);
+
+  --aurora-1: rgba(201, 26, 52, 0.14);
+  --aurora-2: rgba(190, 95, 70, 0.09);
+  --aurora-3: rgba(99, 102, 241, 0.08);
+
+  --icon-bg-top: #E32642;
+  --icon-bg-bottom: #C2142E;
+}
+
+html.dark {
+  color-scheme: dark;
+  --page-bg: #070709;
+  --card-bg: #111216;
+  --card-muted: #181A20;
+  --card-hover: #171920;
+  --ink: #F4F5F8;
+  --ink-muted: #B4B9C6;
+  --ink-subtle: #9399A8;
+  --brand: #FF6F85;
+  --brand-fill: #C61C36;
+  --brand-soft: rgba(255, 111, 133, 0.14);
+  --brand-border: rgba(255, 111, 133, 0.30);
+  --hairline: rgba(255, 255, 255, 0.09);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
+  --tree-line: rgba(255, 255, 255, 0.11);
+
+  --glass-bg: rgba(22, 24, 30, 0.62);
+  --glass-strong-bg: rgba(22, 24, 30, 0.90);
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-outer-ring: rgba(0, 0, 0, 0.45);
+  --glass-highlight: rgba(255, 255, 255, 0.14);
+  --glass-shadow: rgba(0, 0, 0, 0.42);
+
+  --status-done: #34D399;
+  --status-done-bg: rgba(52, 211, 153, 0.12);
+  --status-done-bar: #34D399;
+  --status-doing: #38BDF8;
+  --status-doing-bg: rgba(56, 189, 248, 0.13);
+  --status-doing-bar: #38BDF8;
+  --status-planned: #9399A8;
+  --status-planned-bg: rgba(147, 153, 168, 0.12);
+  --status-planned-bar: #64748B;
+  --status-issue: #FB7185;
+  --status-issue-bg: rgba(251, 113, 133, 0.13);
+  --status-issue-bar: #FB7185;
+
+  --pill-bg: #1B1D24;
+  --pill-text: #9BA1B0;
+  --segment-track: rgba(255, 255, 255, 0.06);
+  --segment-active: rgba(255, 255, 255, 0.14);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 38px -14px rgba(0, 0, 0, 0.55);
+
+  --aurora-1: rgba(198, 28, 54, 0.22);
+  --aurora-2: rgba(136, 45, 96, 0.14);
+  --aurora-3: rgba(56, 89, 168, 0.12);
+
+  --icon-bg-top: #C41933;
+  --icon-bg-bottom: #8E0B1F;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  scroll-padding-top: 92px;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--page-bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.22s ease, color 0.22s ease;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Ambient Aurora Backdrop */
+.aurora-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(88px);
+}
+
+.aurora-blob-1 {
+  top: -14%;
+  left: -6%;
+  width: 46vw;
+  height: 46vw;
+  max-width: 640px;
+  max-height: 640px;
+  background: radial-gradient(circle at 35% 35%, var(--aurora-1), transparent 70%);
+}
+
+.aurora-blob-2 {
+  top: 2%;
+  right: -10%;
+  width: 42vw;
+  height: 42vw;
+  max-width: 580px;
+  max-height: 580px;
+  background: radial-gradient(circle at 60% 40%, var(--aurora-2), transparent 70%);
+}
+
+.aurora-blob-3 {
+  bottom: -18%;
+  left: 26%;
+  width: 48vw;
+  height: 48vw;
+  max-width: 660px;
+  max-height: 660px;
+  background: radial-gradient(circle at 50% 50%, var(--aurora-3), transparent 72%);
+}
+
+.aurora-grain {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.45'/%3E%3C/svg%3E");
+  opacity: 0.022;
+  mix-blend-mode: overlay;
+}
+
+/* Floating Liquid Glass Layer (Navigation, Popovers, Dialogs only) */
+.glass-bar {
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 0 0 0.5px var(--glass-outer-ring),
+    0 10px 32px -10px var(--glass-shadow),
+    inset 0 1px 0 var(--glass-highlight);
+}
+
+.glass-menu {
+  background-color: var(--glass-strong-bg);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 0 0 0.5px var(--glass-outer-ring),
+    0 18px 44px -12px var(--glass-shadow),
+    inset 0 1px 0 var(--glass-highlight);
+}
+
+/* Content Layer Solid Gallery Card */
+.gallery-card {
+  background-color: var(--card-bg);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--card-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  border-radius: 24px;
+  transition:
+    background-color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    transform 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.gallery-card-interactive:hover {
+  border-color: var(--hairline-strong);
+  transform: translateY(-2px);
+}
+
+/* Instant zero-flicker Light / Dark screenshot switching (Mihon VPHero pattern) */
+.shot-dark {
+  display: none !important;
+}
+.shot-light {
+  display: block !important;
+}
+html.dark .shot-light {
+  display: none !important;
+}
+html.dark .shot-dark {
+  display: block !important;
+}
+
+/* Realistic Apple Hardware Bezel Frames for Real App Screenshots */
+.device-iphone-frame {
+  position: relative;
+  border-radius: 44px;
+  padding: 9px;
+  background: linear-gradient(145deg, #2c2e35 0%, #15161a 55%, #24262d 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 26px 64px -14px rgba(10, 12, 20, 0.36),
+    0 8px 20px -6px rgba(10, 12, 20, 0.2);
+}
+
+html.dark .device-iphone-frame {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 30px 72px -12px rgba(0, 0, 0, 0.78),
+    0 10px 26px -6px rgba(0, 0, 0, 0.55);
+}
+
+.device-iphone-screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 36px;
+  background-color: var(--card-bg);
+}
+
+.device-ipad-frame {
+  position: relative;
+  border-radius: 26px;
+  padding: 10px;
+  background: linear-gradient(145deg, #2e3038 0%, #16171c 55%, #23252c 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 28px 68px -16px rgba(10, 12, 20, 0.38),
+    0 10px 24px -8px rgba(10, 12, 20, 0.22);
+}
+
+html.dark .device-ipad-frame {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.15),
+    0 32px 80px -14px rgba(0, 0, 0, 0.8),
+    0 10px 28px -8px rgba(0, 0, 0, 0.55);
+}
+
+.device-ipad-screen {
+  overflow: hidden;
+  border-radius: 17px;
+  background-color: var(--card-bg);
+}
+
+.device-mac-window {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--hairline-strong);
+  background-color: var(--card-bg);
+  box-shadow:
+    0 28px 72px -18px rgba(12, 15, 26, 0.26),
+    0 8px 24px -8px rgba(12, 15, 26, 0.12);
+}
+
+html.dark .device-mac-window {
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 34px 86px -16px rgba(0, 0, 0, 0.82),
+    0 12px 30px -8px rgba(0, 0, 0, 0.55);
+}
+
+/* Soft brand aura behind Hero device (Mihon image-bg inspired) */
+.hero-device-aura {
+  position: absolute;
+  inset: 8% -10% 6% -10%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(201, 26, 52, 0.24) 0%,
+    rgba(139, 92, 246, 0.12) 45%,
+    transparent 74%
+  );
+  filter: blur(48px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+html.dark .hero-device-aura {
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(255, 75, 108, 0.28) 0%,
+    rgba(99, 102, 241, 0.16) 46%,
+    transparent 74%
+  );
+}
+
+/* Brand gradient clip for Hero name */
+.brand-gradient-clip {
+  background: linear-gradient(125deg, var(--brand) 0%, #e11d48 55%, #9f1239 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html.dark .brand-gradient-clip {
+  background: linear-gradient(125deg, #ff8fa0 0%, #ff5470 55%, #f43f5e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.app-squircle {
+  background: linear-gradient(180deg, var(--icon-bg-top) 0%, var(--icon-bg-bottom) 100%);
+  box-shadow:
+    0 2px 6px rgba(201, 26, 52, 0.28),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.app-squircle svg {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.18));
+}
+
+.display-heading {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shiki dual-theme dark mode switch */
+html.dark .astro-code,
+html.dark .astro-code span {
+  color: var(--shiki-dark) !important;
+  background-color: var(--shiki-dark-bg) !important;
+  font-style: var(--shiki-dark-font-style) !important;
+  font-weight: var(--shiki-dark-font-weight) !important;
+  text-decoration: var(--shiki-dark-text-decoration) !important;
+}
+
+/* Editorial Markdown Prose for ../docs/*.md */
+.prose-shiori {
+  color: var(--ink-muted);
+  font-size: 0.96875rem;
+  line-height: 1.75;
+}
+
+.prose-shiori > *:first-child {
+  margin-top: 0;
+}
+
+.prose-shiori h2 {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  color: var(--ink);
+  font-size: 1.325rem;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  margin: 2rem 0 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.prose-shiori h3 {
+  color: var(--ink);
+  font-size: 1.075rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.prose-shiori h4 {
+  color: var(--ink);
+  font-size: 0.96875rem;
+  font-weight: 650;
+  margin: 1.25rem 0 0.4rem;
+}
+
+.prose-shiori p {
+  margin: 0.85rem 0;
+}
+
+.prose-shiori strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.prose-shiori a {
+  color: var(--brand);
+  font-weight: 550;
+  text-decoration: none;
+  border-bottom: 1px solid var(--brand-border);
+  transition: border-color 0.15s ease;
+}
+
+.prose-shiori a:hover {
+  border-bottom-color: var(--brand);
+}
+
+.prose-shiori ul,
+.prose-shiori ol {
+  margin: 0.85rem 0;
+  padding-left: 1.4rem;
+}
+
+.prose-shiori ul {
+  list-style-type: disc;
+}
+
+.prose-shiori ol {
+  list-style-type: decimal;
+}
+
+.prose-shiori li {
+  margin: 0.38rem 0;
+}
+
+.prose-shiori li::marker {
+  color: var(--ink-subtle);
+}
+
+.prose-shiori code:not(pre code) {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  color: var(--ink);
+  background-color: var(--card-muted);
+  border: 1px solid var(--hairline);
+  padding: 0.15rem 0.42rem;
+  border-radius: 6px;
+  word-break: break-word;
+}
+
+.prose-shiori pre {
+  margin: 1.1rem 0;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background-color: var(--card-muted) !important;
+  overflow-x: auto;
+  font-size: 0.845rem;
+  line-height: 1.6;
+}
+
+.prose-shiori blockquote {
+  margin: 1.1rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--brand);
+  background-color: var(--brand-soft);
+  border-radius: 0 12px 12px 0;
+  color: var(--ink);
+}
+
+.prose-shiori blockquote p {
+  margin: 0.3rem 0;
+}
+
+.prose-shiori table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25rem 0;
+  font-size: 0.875rem;
+}
+
+.prose-shiori th,
+.prose-shiori td {
+  text-align: left;
+  padding: 0.625rem 0.85rem;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.prose-shiori th {
+  color: var(--ink);
+  font-weight: 650;
+  background-color: var(--card-muted);
+}
+
+.prose-shiori hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin: 1.75rem 0;
+}
+
+/* Accessibility media queries */
+@media (prefers-reduced-transparency: reduce) {
+  .glass-bar,
+  .glass-menu {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--card-bg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

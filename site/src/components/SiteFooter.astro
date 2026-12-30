@@ -1,0 +1,57 @@
+---
+import { getShioriVersion } from "../utils/shiori-meta";
+const { version, build } = getShioriVersion();
+---
+
+<footer class="relative z-10 px-4 pt-4 pb-8 sm:px-6 sm:pb-10">
+  <div class="gallery-card mx-auto max-w-[1120px] rounded-[28px] p-6 sm:p-8">
+    <div class="flex flex-col justify-between gap-6 md:flex-row md:items-start">
+      <div class="flex max-w-[520px] flex-col gap-2.5">
+        <div class="inline-flex items-center gap-2.5">
+          <span class="app-squircle h-7 w-7 rounded-[7.5px]" aria-hidden="true">
+            <svg class="h-4 w-4"><use href="#shiori-glyph"></use></svg>
+          </span>
+          <span class="text-base font-semibold text-[var(--ink)]">Shiori · 栞</span>
+          <span class="tabular-nums rounded-md bg-[var(--pill-bg)] px-2 py-0.5 text-xs font-medium text-[var(--pill-text)]">
+            v{version} ({build})
+          </span>
+        </div>
+        <p class="m-0 text-[13.5px] leading-relaxed text-[var(--ink-muted)]">
+          Shiori 是面向 macOS 27+ 与 iOS / iPadOS 26+ 原生打造的独立漫画与轻小说阅读器。深度融合 Aidoku (.aix) 与 Mihon / Tachimanga 扩展生态，支持 OPDS、Shiori Server、Komga、Kavita 与 Suwayomi 私人书库，内置离线 OCR 查词、生词本与 WebDAV 同步。
+        </p>
+        <p class="m-0 text-xs text-[var(--ink-subtle)]">
+          基于 GPLv3 协议开源 · 无广告、无遥测追踪，阅读统计与隐私配置仅留存于你的本机设备。
+        </p>
+      </div>
+
+      <div class="flex flex-col gap-3 md:items-end">
+        <div class="flex flex-wrap items-center gap-2">
+          <a
+            href="https://github.com/Astrolithia/Shiori"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--card-muted)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--hairline-strong)] hover:text-[var(--ink)] no-underline"
+          >
+            <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-github"></use></svg>
+            <span>GitHub 仓库</span>
+          </a>
+          <a
+            href="/docs/"
+            class="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--card-muted)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--hairline-strong)] hover:text-[var(--ink)] no-underline"
+          >
+            <span>使用文档</span>
+          </a>
+          <a
+            href="/roadmap/"
+            class="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--card-muted)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--hairline-strong)] hover:text-[var(--ink)] no-underline"
+          >
+            <span>开发路线图</span>
+          </a>
+        </div>
+        <p class="m-0 text-xs text-[var(--ink-subtle)]">
+          感谢 Aidoku 及其开源社区生态 · Astrolithia / Shiori
+        </p>
+      </div>
+    </div>
+  </div>
+</footer>

@@ -1,0 +1,741 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ROADMAP_MODULES, getRoadmapStats, type RoadmapStatus, type RoadmapPlatform } from "../../data/roadmap";
+import { getShioriVersion } from "../../utils/shiori-meta";
+
+const { version } = getShioriVersion();
+const stats = getRoadmapStats(ROADMAP_MODULES);
+
+const statusMeta: Record<RoadmapStatus, { icon: string; cls: string; leafCls: string; sr: string }> = {
+  0: { icon: "i-done", cls: "text-[var(--status-done)]", leafCls: "rm-leaf-done", sr: "（已完成）" },
+  1: { icon: "i-doing", cls: "text-[var(--status-doing)]", leafCls: "rm-leaf-doing", sr: "（开发中）" },
+  2: { icon: "i-planned", cls: "text-[var(--status-planned)]", leafCls: "rm-leaf-planned", sr: "（计划中）" },
+  3: { icon: "i-issue", cls: "text-[var(--status-issue)]", leafCls: "rm-leaf-issue", sr: "（待优化）" },
+};
+
+const platformLabel: Record<RoadmapPlatform, string> = {
+  shared: "",
+  mac: "macOS",
+  ios: "iOS / iPadOS",
+};
+---
+
+<BaseLayout
+  title={`开发路线图 — Shiori · 栞 (v${version})`}
+  description={`Shiori（栞）开发路线图：查看已完成（${stats.done} 项）、开发中（${stats.doing} 项）与计划中（${stats.planned} 项）的功能演进全景。`}
+>
+  <main class="mx-auto max-w-[820px] px-4 pt-24 pb-16 sm:px-6 sm:pt-28">
+    <!-- Breadcrumb -->
+    <nav aria-label="面包屑导航" class="mb-7 flex items-center gap-1.5 text-sm text-[var(--ink-subtle)]">
+      <a
+        href="/"
+        class="-ml-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--segment-track)] hover:text-[var(--ink)] no-underline"
+        aria-label="返回首页"
+      >
+        <svg class="h-3.75 w-3.75" aria-hidden="true"><use href="#i-home"></use></svg>
+        <span>首页</span>
+      </a>
+      <svg class="h-3.5 w-3.5" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+      <span aria-current="page" class="font-medium text-[var(--ink)]">开发路线图</span>
+    </nav>
+
+    <!-- Editorial Header -->
+    <header class="mb-6">
+      <div class="mb-2 flex flex-wrap items-center gap-2.5">
+        <p class="m-0 text-xs font-semibold tracking-[0.14em] text-[var(--brand)] uppercase">功能演进</p>
+        <span class="h-1 w-1 rounded-full bg-[var(--hairline-strong)]" aria-hidden="true"></span>
+        <span class="text-xs font-medium text-[var(--ink-subtle)]">macOS 27+ · iOS / iPadOS 26+</span>
+      </div>
+      <h1 class="display-heading m-0 text-3xl font-bold text-[var(--ink)] sm:text-4xl">开发路线图</h1>
+      <p class="m-0 mt-2.5 max-w-[680px] text-[15px] leading-relaxed text-[var(--ink-muted)]">
+        Shiori（栞）各核心模块的演进进度：共 <strong class="font-semibold text-[var(--ink)]">{stats.done}</strong> 项已完成、<strong class="font-semibold text-[var(--ink)]">{stats.doing}</strong> 项开发中、<strong class="font-semibold text-[var(--ink)]">{stats.planned}</strong> 项计划中。具体构建产物与修复记录详见 <a href="https://github.com/Astrolithia/Shiori/releases" target="_blank" rel="noopener noreferrer" class="font-medium text-[var(--brand)] no-underline hover:underline">Release 更新日志</a>。
+      </p>
+    </header>
+
+    <div class="use-strikethrough flex flex-col gap-4" data-roadmap-root>
+      <!-- Search & Platform Scope Toolbar -->
+      <div class="flex flex-col gap-2.5" data-js-toolbar>
+        <div class="relative flex items-center">
+          <label for="roadmap-search" class="sr-only">搜索功能、图源协议或模块</label>
+          <svg class="pointer-events-none absolute left-3.75 h-4.25 w-4.25 text-[var(--ink-subtle)]" aria-hidden="true">
+            <use href="#i-search"></use>
+          </svg>
+          <input
+            id="roadmap-search"
+            type="search"
+            placeholder="搜索功能或模块（例如：Mihon、OCR、EPUB、WebDAV、AniList）..."
+            autocomplete="off"
+            class="rm-search-input min-h-[46px] w-full rounded-2xl border border-[var(--hairline-strong)] bg-[var(--card-bg)] py-2.5 pr-11 pl-10.5 text-[15px] text-[var(--ink)] placeholder-[var(--ink-subtle)] shadow-[var(--card-shadow)] transition-all focus:border-[var(--brand)] focus:shadow-[0_0_0_3px_var(--brand-soft)] focus:outline-none sm:pr-18"
+            data-search
+          />
+          <div class="absolute right-3 flex items-center gap-1.5">
+            <button
+              type="button"
+              class="inline-flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-full border-0 bg-[var(--card-muted)] text-[var(--ink-muted)] hover:bg-[var(--hairline-strong)] hover:text-[var(--ink)]"
+              aria-label="清空搜索词"
+              hidden
+              data-search-clear
+            >
+              <svg class="h-3.25 w-3.25" aria-hidden="true"><use href="#i-close"></use></svg>
+            </button>
+            <kbd
+              class="pointer-events-none hidden rounded-md border border-[var(--hairline)] bg-[var(--card-muted)] px-1.75 py-0.5 text-xs font-semibold text-[var(--ink-subtle)] sm:inline-block"
+              data-kbd-hint
+            >
+              /
+            </kbd>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="按适用平台筛选">
+          <button type="button" class="rm-platform-pill" data-platform="all" aria-pressed="true">全部平台</button>
+          <button type="button" class="rm-platform-pill" data-platform="shared" aria-pressed="false">双端共享</button>
+          <button type="button" class="rm-platform-pill" data-platform="mac" aria-pressed="false">macOS 专属</button>
+          <button type="button" class="rm-platform-pill" data-platform="ios" aria-pressed="false">iOS / iPadOS 专属</button>
+        </div>
+      </div>
+
+      <!-- Status Overview & Filter Card -->
+      <section class="gallery-card p-5 sm:px-6 sm:py-5.5" aria-label="进度概览与状态筛选">
+        <div class="mb-2.5 flex items-baseline justify-between gap-3">
+          <h2 class="m-0 text-xs font-semibold tracking-wider text-[var(--ink-subtle)] uppercase">
+            状态筛选与整体进度
+          </h2>
+          <span class="tabular-nums text-[13px] font-semibold text-[var(--ink-muted)]" data-progress-label>
+            {stats.pctDone}% 已完成（{stats.done} / {stats.total}）
+          </span>
+        </div>
+
+        <div class="mb-4.5 flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-[var(--card-muted)]" aria-hidden="true">
+          <div class="h-full bg-[var(--status-done-bar)] transition-[width] duration-300" data-bar-done style={`width: ${((stats.done / stats.total) * 100).toFixed(2)}%`}></div>
+          <div class="h-full bg-[var(--status-doing-bar)] transition-[width] duration-300" data-bar-doing style={`width: ${((stats.doing / stats.total) * 100).toFixed(2)}%`}></div>
+          <div class="h-full bg-[var(--status-planned-bar)] transition-[width] duration-300" data-bar-planned style={`width: ${((stats.planned / stats.total) * 100).toFixed(2)}%`}></div>
+          <div class="h-full bg-[var(--status-issue-bar)] transition-[width] duration-300" data-bar-issue style={`width: ${((stats.issue / stats.total) * 100).toFixed(2)}%`}></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4" role="group" aria-label="按开发状态筛选">
+          <button type="button" class="rm-status-btn" data-status-filter="0" aria-pressed="false">
+            <span class="inline-flex items-center gap-1.75">
+              <svg class="h-4 w-4 shrink-0 text-[var(--status-done)]" aria-hidden="true"><use href="#i-done"></use></svg>
+              <span>已完成</span>
+            </span>
+            <span class="tabular-nums font-bold text-[var(--ink)]" data-status-count="0">{stats.done}</span>
+          </button>
+
+          <button type="button" class="rm-status-btn" data-status-filter="1" aria-pressed="false">
+            <span class="inline-flex items-center gap-1.75">
+              <svg class="h-4 w-4 shrink-0 text-[var(--status-doing)]" aria-hidden="true"><use href="#i-doing"></use></svg>
+              <span>开发中</span>
+            </span>
+            <span class="tabular-nums font-bold text-[var(--ink)]" data-status-count="1">{stats.doing}</span>
+          </button>
+
+          <button type="button" class="rm-status-btn" data-status-filter="2" aria-pressed="false">
+            <span class="inline-flex items-center gap-1.75">
+              <svg class="h-4 w-4 shrink-0 text-[var(--status-planned)]" aria-hidden="true"><use href="#i-planned"></use></svg>
+              <span>计划中</span>
+            </span>
+            <span class="tabular-nums font-bold text-[var(--ink)]" data-status-count="2">{stats.planned}</span>
+          </button>
+
+          <button type="button" class="rm-status-btn" data-status-filter="3" aria-pressed="false">
+            <span class="inline-flex items-center gap-1.75">
+              <svg class="h-4 w-4 shrink-0 text-[var(--status-issue)]" aria-hidden="true"><use href="#i-issue"></use></svg>
+              <span>待优化</span>
+            </span>
+            <span class="tabular-nums font-bold text-[var(--ink)]" data-status-count="3">{stats.issue}</span>
+          </button>
+        </div>
+
+        <div class="mt-3 flex items-center justify-between gap-3" hidden data-reset-row>
+          <button
+            type="button"
+            class="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[var(--brand)] hover:underline"
+            data-clear-filter
+          >
+            清除筛选条件
+          </button>
+          <span class="text-xs font-medium text-[var(--ink-subtle)]" data-active-filter-hint></span>
+        </div>
+      </section>
+
+      <!-- Semantic SSR Roadmap Tree Card -->
+      <section class="gallery-card p-4.5 sm:px-6.5 sm:py-5.5" aria-label="功能模块树">
+        <div class="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] pb-3.5">
+          <span class="text-[13px] font-semibold text-[var(--ink-subtle)]" data-module-summary>
+            显示 {stats.moduleCount} 个模块 · {stats.total} 项功能条目
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="rm-utility-btn"
+              data-toggle-strike
+              aria-pressed="true"
+              title="切换已完成项目的删除线显示"
+            >
+              <span>已完成划线</span>
+            </button>
+            <button type="button" class="rm-utility-btn" data-toggle-expand>
+              <span data-expand-label>全部折叠</span>
+            </button>
+          </div>
+        </div>
+
+        <ul class="m-0 flex list-none flex-col gap-1.5 p-0" data-roadmap-tree>
+          {
+            ROADMAP_MODULES.map((mod) => {
+              const modAllItems = mod.groups.flatMap((g) => g.items);
+              const modDoneCount = modAllItems.filter((i) => i.status === 0).length;
+
+              return (
+                <li class="rm-node py-0.5" data-module="1" data-raw-title={mod.title}>
+                  <details open>
+                    <summary class="rm-group text-[15.5px]">
+                      <span class="inline-flex min-w-0 items-center gap-1.75">
+                        <svg class="rm-chevron h-3.75 w-3.75 shrink-0 text-[var(--ink-subtle)]" aria-hidden="true">
+                          <use href="#i-chevron-right"></use>
+                        </svg>
+                        <span class="rm-group-title">{mod.title}</span>
+                      </span>
+                      <span class="tabular-nums shrink-0 rounded-full bg-[var(--pill-bg)] px-2.25 py-0.5 text-xs font-semibold text-[var(--ink-subtle)]" data-mod-badge>
+                        {modDoneCount} / {modAllItems.length}
+                      </span>
+                    </summary>
+
+                    <ul class="rm-children">
+                      {mod.groups.map((grp) => (
+                        <li class="rm-node" data-subgroup="1" data-raw-title={grp.title}>
+                          <details open>
+                            <summary class="rm-group py-1.25 text-sm font-semibold">
+                              <span class="inline-flex min-w-0 items-center gap-1.75">
+                                <svg class="rm-chevron h-3.75 w-3.75 shrink-0 text-[var(--ink-subtle)]" aria-hidden="true">
+                                  <use href="#i-chevron-right"></use>
+                                </svg>
+                                <span class="rm-group-title">{grp.title}</span>
+                              </span>
+                            </summary>
+
+                            <ul class="rm-children">
+                              {grp.items.map((item) => {
+                                const meta = statusMeta[item.status];
+                                const pLabel = platformLabel[item.platform];
+                                const searchBlob = [mod.title, grp.title, item.title, item.ver ?? "", pLabel]
+                                  .join(" ")
+                                  .toLowerCase();
+
+                                return (
+                                  <li
+                                    class="rm-node"
+                                    data-leaf="1"
+                                    data-status={String(item.status)}
+                                    data-platform-item={item.platform}
+                                    data-raw-title={item.title}
+                                    data-search-blob={searchBlob}
+                                  >
+                                    <div class={`rm-leaf ${meta.leafCls}`}>
+                                      <div class="flex min-w-0 items-start gap-2.25">
+                                        <svg class={`mt-[3.5px] h-4 w-4 shrink-0 ${meta.cls}`} aria-hidden="true">
+                                          <use href={`#${meta.icon}`}></use>
+                                        </svg>
+                                        <span class="rm-leaf-title">{item.title}</span>
+                                        <span class="sr-only">{meta.sr}</span>
+                                      </div>
+
+                                      {(pLabel || item.ver || item.status === 3) && (
+                                        <div class="rm-tags">
+                                          {pLabel && <span class="rm-tag">{pLabel}</span>}
+                                          {item.ver && (
+                                            <span
+                                              class:list={[
+                                                "rm-tag tabular-nums",
+                                                item.status === 1 && "rm-tag-wip",
+                                              ]}
+                                            >
+                                              {item.ver}
+                                            </span>
+                                          )}
+                                          {!item.ver && item.status === 3 && (
+                                            <span class="rm-tag rm-tag-issue">持续优化</span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </details>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </li>
+              );
+            })
+          }
+        </ul>
+
+        <div class="px-4 py-12 text-center" hidden data-empty>
+          <p class="m-0 text-[15px] font-semibold text-[var(--ink)]">没有找到匹配的功能或模块</p>
+          <p class="m-0 mt-1.5 mb-3.5 text-[13px] text-[var(--ink-subtle)]">
+            尝试更换关键词，或重置当前的状态与平台筛选条件。
+          </p>
+          <button type="button" class="rm-utility-btn" data-empty-reset>重置全部筛选</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</BaseLayout>
+
+<style is:global>
+  .rm-search-input::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .rm-platform-pill {
+    appearance: none;
+    border: 1px solid var(--hairline);
+    background-color: var(--card-bg);
+    color: var(--ink-muted);
+    font-family: inherit;
+    font-size: 0.8125rem;
+    font-weight: 550;
+    padding: 6px 13px;
+    min-height: 34px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .rm-platform-pill:hover {
+    color: var(--ink);
+    border-color: var(--hairline-strong);
+  }
+
+  .rm-platform-pill[aria-pressed="true"] {
+    background-color: var(--ink);
+    color: var(--page-bg);
+    border-color: var(--ink);
+    font-weight: 600;
+  }
+
+  .rm-status-btn {
+    appearance: none;
+    border: 1px solid var(--hairline);
+    background-color: var(--card-muted);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 0.8125rem;
+    font-weight: 550;
+    min-height: 44px;
+    padding: 10px 13px;
+    border-radius: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+
+  .rm-status-btn:hover {
+    border-color: var(--hairline-strong);
+    transform: translateY(-1px);
+  }
+
+  .rm-status-btn[aria-pressed="true"] {
+    background-color: var(--card-bg);
+    border-color: var(--ink);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  }
+
+  .has-status-filter .rm-status-btn[aria-pressed="false"] {
+    background-color: transparent;
+    opacity: 0.48;
+  }
+
+  .rm-utility-btn {
+    appearance: none;
+    border: 1px solid var(--hairline);
+    background-color: var(--card-muted);
+    color: var(--ink-muted);
+    font-family: inherit;
+    font-size: 0.75rem;
+    font-weight: 550;
+    padding: 6px 11px;
+    min-height: 32px;
+    border-radius: 9px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .rm-utility-btn:hover {
+    color: var(--ink);
+    border-color: var(--hairline-strong);
+  }
+
+  .rm-utility-btn[aria-pressed="true"] {
+    color: var(--brand);
+    border-color: var(--brand-border);
+    background-color: var(--brand-soft);
+  }
+
+  .rm-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    list-style: none;
+    padding: 7px 10px 7px 6px;
+    border-radius: 10px;
+    font-weight: 650;
+    color: var(--ink);
+    user-select: none;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+
+  .rm-group::-webkit-details-marker {
+    display: none;
+  }
+
+  .rm-group:hover {
+    background-color: var(--card-hover);
+    color: var(--brand);
+  }
+
+  .rm-chevron {
+    transition: transform 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  details[open] > .rm-group .rm-chevron {
+    transform: rotate(90deg);
+  }
+
+  .rm-children {
+    list-style: none;
+    margin: 2px 0 6px 13px;
+    padding: 0 0 0 15px;
+    border-left: 1px solid var(--tree-line);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .rm-leaf {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5.5px 8px;
+    border-radius: 9px;
+    font-size: 0.895rem;
+    line-height: 1.5;
+    color: var(--ink-muted);
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .rm-leaf:hover {
+    background-color: var(--card-hover);
+    color: var(--ink);
+  }
+
+  .rm-leaf-doing .rm-leaf-title {
+    color: var(--ink);
+    font-weight: 550;
+  }
+
+  .rm-leaf-done .rm-leaf-title {
+    color: var(--ink-subtle);
+  }
+
+  .use-strikethrough .rm-leaf-done .rm-leaf-title {
+    text-decoration-line: line-through;
+    text-decoration-color: rgba(120, 125, 138, 0.45);
+    text-decoration-thickness: 1px;
+  }
+
+  .use-strikethrough .rm-leaf-done:hover .rm-leaf-title {
+    color: var(--ink);
+    text-decoration-color: rgba(120, 125, 138, 0.25);
+  }
+
+  .rm-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .rm-tag {
+    font-size: 0.6875rem;
+    font-weight: 550;
+    line-height: 1.3;
+    padding: 2px 6.5px;
+    border-radius: 6px;
+    background-color: var(--pill-bg);
+    color: var(--pill-text);
+    white-space: nowrap;
+  }
+
+  .rm-tag-wip {
+    background-color: var(--status-doing-bg);
+    color: var(--status-doing);
+    font-weight: 650;
+  }
+
+  .rm-tag-issue {
+    background-color: var(--status-issue-bg);
+    color: var(--status-issue);
+    font-weight: 600;
+  }
+
+  mark.rm-hl {
+    background-color: var(--brand-soft);
+    color: var(--brand);
+    padding: 0 2px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+
+  @media (max-width: 520px) {
+    .rm-leaf {
+      flex-direction: column;
+      gap: 4px;
+    }
+    .rm-tags {
+      margin-left: 25px;
+    }
+  }
+</style>
+
+<script is:inline>
+  (function () {
+    const root = document.querySelector("[data-roadmap-root]");
+    if (!root) return;
+
+    const treeEl = root.querySelector("[data-roadmap-tree]");
+    const searchInput = root.querySelector("[data-search]");
+    const searchClearBtn = root.querySelector("[data-search-clear]");
+    const kbdHint = root.querySelector("[data-kbd-hint]");
+    const statusButtons = Array.from(root.querySelectorAll("[data-status-filter]"));
+    const platformButtons = Array.from(root.querySelectorAll("[data-platform]"));
+    const resetRow = root.querySelector("[data-reset-row]");
+    const clearFilterBtn = root.querySelector("[data-clear-filter]");
+    const activeFilterHint = root.querySelector("[data-active-filter-hint]");
+    const emptyEl = root.querySelector("[data-empty]");
+    const emptyResetBtn = root.querySelector("[data-empty-reset]");
+    const moduleSummaryEl = root.querySelector("[data-module-summary]");
+    const progressLabelEl = root.querySelector("[data-progress-label]");
+    const toggleStrikeBtn = root.querySelector("[data-toggle-strike]");
+    const toggleExpandBtn = root.querySelector("[data-toggle-expand]");
+    const expandLabelEl = root.querySelector("[data-expand-label]");
+
+    const barDone = root.querySelector("[data-bar-done]");
+    const barDoing = root.querySelector("[data-bar-doing]");
+    const barPlanned = root.querySelector("[data-bar-planned]");
+    const barIssue = root.querySelector("[data-bar-issue]");
+
+    const selectedStatuses = new Set();
+    let selectedPlatform = "all";
+    let allExpanded = true;
+
+    function escapeHTML(str) {
+      return str.replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      }[c]));
+    }
+
+    function highlightText(text, term) {
+      if (!term) return escapeHTML(text);
+      const lower = text.toLowerCase();
+      const idx = lower.indexOf(term);
+      if (idx === -1) return escapeHTML(text);
+      const before = escapeHTML(text.slice(0, idx));
+      const match = escapeHTML(text.slice(idx, idx + term.length));
+      const after = highlightText(text.slice(idx + term.length), term);
+      return `${before}<mark class="rm-hl">${match}</mark>${after}`;
+    }
+
+    function render() {
+      const term = searchInput.value.trim().toLowerCase();
+      searchClearBtn.hidden = term.length === 0;
+      if (kbdHint) kbdHint.style.visibility = term.length === 0 ? "visible" : "hidden";
+
+      const counts = { 0: 0, 1: 0, 2: 0, 3: 0 };
+      let visibleModules = 0;
+      let visibleItems = 0;
+
+      Array.from(treeEl.children).forEach((modLi) => {
+        const modRawTitle = modLi.getAttribute("data-raw-title") || "";
+        const modTitleEl = modLi.querySelector(":scope > details > summary .rm-group-title");
+        if (modTitleEl) modTitleEl.innerHTML = highlightText(modRawTitle, term);
+
+        let modDone = 0;
+        let modTotal = 0;
+        let modVisible = false;
+
+        const subGroups = Array.from(modLi.querySelectorAll(":scope > details > ul > li"));
+        subGroups.forEach((subLi) => {
+          const subRawTitle = subLi.getAttribute("data-raw-title") || "";
+          const subTitleEl = subLi.querySelector(":scope > details > summary .rm-group-title");
+          if (subTitleEl) subTitleEl.innerHTML = highlightText(subRawTitle, term);
+
+          let subVisible = false;
+          const leaves = Array.from(subLi.querySelectorAll(":scope > details > ul > li"));
+          leaves.forEach((leafLi) => {
+            const status = leafLi.getAttribute("data-status") || "0";
+            const plat = leafLi.getAttribute("data-platform-item") || "shared";
+            const blob = leafLi.getAttribute("data-search-blob") || "";
+            const rawTitle = leafLi.getAttribute("data-raw-title") || "";
+            const titleSpan = leafLi.querySelector(".rm-leaf-title");
+
+            const matchText = !term || blob.includes(term);
+            const matchPlat = selectedPlatform === "all" || plat === selectedPlatform;
+
+            if (matchText && matchPlat) {
+              counts[status] = (counts[status] || 0) + 1;
+              modTotal += 1;
+              if (status === "0") modDone += 1;
+            }
+
+            const matchStatus = selectedStatuses.size === 0 || selectedStatuses.has(status);
+            const isVisible = matchText && matchPlat && matchStatus;
+
+            leafLi.hidden = !isVisible;
+            if (isVisible) {
+              if (titleSpan) titleSpan.innerHTML = highlightText(rawTitle, term);
+              subVisible = true;
+              visibleItems += 1;
+            }
+          });
+
+          subLi.hidden = !subVisible;
+          if (subVisible && (term || selectedStatuses.size > 0 || selectedPlatform !== "all")) {
+            const d = subLi.querySelector(":scope > details");
+            if (d) d.open = true;
+          }
+          if (subVisible) modVisible = true;
+        });
+
+        modLi.hidden = !modVisible;
+        const badge = modLi.querySelector("[data-mod-badge]");
+        if (badge) badge.textContent = `${modDone} / ${modTotal}`;
+
+        if (modVisible) {
+          visibleModules += 1;
+          if (term || selectedStatuses.size > 0 || selectedPlatform !== "all") {
+            const d = modLi.querySelector(":scope > details");
+            if (d) d.open = true;
+          }
+        }
+      });
+
+      root.classList.toggle("has-status-filter", selectedStatuses.size > 0);
+      statusButtons.forEach((btn) => {
+        const st = btn.getAttribute("data-status-filter");
+        const countEl = btn.querySelector("[data-status-count]");
+        if (countEl) countEl.textContent = String(counts[st] || 0);
+        btn.setAttribute("aria-pressed", selectedStatuses.has(st) ? "true" : "false");
+      });
+
+      const scopeTotal = counts[0] + counts[1] + counts[2] + counts[3];
+      if (scopeTotal > 0) {
+        const pctDone = Math.round((counts[0] / scopeTotal) * 100);
+        progressLabelEl.textContent = `${pctDone}% 已完成（${counts[0]} / ${scopeTotal}）`;
+        barDone.style.width = `${((counts[0] / scopeTotal) * 100).toFixed(2)}%`;
+        barDoing.style.width = `${((counts[1] / scopeTotal) * 100).toFixed(2)}%`;
+        barPlanned.style.width = `${((counts[2] / scopeTotal) * 100).toFixed(2)}%`;
+        barIssue.style.width = `${((counts[3] / scopeTotal) * 100).toFixed(2)}%`;
+      } else {
+        progressLabelEl.textContent = "0 / 0";
+      }
+
+      const hasAnyFilter = selectedStatuses.size > 0 || selectedPlatform !== "all" || term.length > 0;
+      resetRow.hidden = !hasAnyFilter;
+      if (hasAnyFilter) {
+        activeFilterHint.textContent = `当前显示 ${visibleItems} 项匹配结果`;
+      }
+
+      moduleSummaryEl.textContent = `显示 ${visibleModules} 个模块 · ${visibleItems} 项功能条目`;
+      emptyEl.hidden = visibleItems > 0;
+    }
+
+    searchInput.addEventListener("input", render);
+    searchClearBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      searchInput.focus();
+      render();
+    });
+
+    statusButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const st = btn.getAttribute("data-status-filter");
+        if (selectedStatuses.has(st)) selectedStatuses.delete(st);
+        else selectedStatuses.add(st);
+        render();
+      });
+    });
+
+    platformButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedPlatform = btn.getAttribute("data-platform") || "all";
+        platformButtons.forEach((b) => {
+          b.setAttribute("aria-pressed", b.getAttribute("data-platform") === selectedPlatform ? "true" : "false");
+        });
+        render();
+      });
+    });
+
+    function resetAllFilters() {
+      selectedStatuses.clear();
+      selectedPlatform = "all";
+      platformButtons.forEach((b) => {
+        b.setAttribute("aria-pressed", b.getAttribute("data-platform") === "all" ? "true" : "false");
+      });
+      searchInput.value = "";
+      render();
+    }
+
+    clearFilterBtn.addEventListener("click", resetAllFilters);
+    emptyResetBtn.addEventListener("click", resetAllFilters);
+
+    toggleStrikeBtn.addEventListener("click", () => {
+      const next = !root.classList.contains("use-strikethrough");
+      root.classList.toggle("use-strikethrough", next);
+      toggleStrikeBtn.setAttribute("aria-pressed", next ? "true" : "false");
+    });
+
+    toggleExpandBtn.addEventListener("click", () => {
+      allExpanded = !allExpanded;
+      treeEl.querySelectorAll("details").forEach((d) => {
+        d.open = allExpanded;
+      });
+      expandLabelEl.textContent = allExpanded ? "全部折叠" : "全部展开";
+    });
+
+    document.addEventListener("keydown", (e) => {
+      const dialog = document.getElementById("shiori-search-dialog");
+      if (dialog && dialog.open) return;
+      if (e.key === "/" && document.activeElement !== searchInput) {
+        const tag = (document.activeElement && document.activeElement.tagName) || "";
+        if (tag !== "INPUT" && tag !== "TEXTAREA") {
+          e.preventDefault();
+          searchInput.focus();
+        }
+      } else if (e.key === "Escape" && document.activeElement === searchInput && searchInput.value) {
+        searchInput.value = "";
+        render();
+      }
+    });
+  })();
+</script>

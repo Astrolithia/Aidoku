@@ -1,0 +1,144 @@
+---
+import "../styles/global.css";
+import SvgSprite from "../components/SvgSprite.astro";
+import GlassHeader from "../components/GlassHeader.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SearchModal from "../components/SearchModal.astro";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = "Shiori（栞）是面向 macOS、iOS 与 iPadOS 原生打造的独立漫画与轻小说阅读器，兼容 Aidoku (.aix) 与 Mihon / Tachimanga 图源生态。",
+} = Astro.props;
+
+const canonicalURL = Astro.site ? new URL(Astro.url.pathname, Astro.site).toString() : undefined;
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {canonicalURL && <link rel="canonical" href={canonicalURL} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {canonicalURL && <meta property="og:url" content={canonicalURL} />}
+    <script is:inline>
+      (function () {
+        try {
+          var saved = localStorage.getItem("shiori-site-theme") || "system";
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (saved === "dark" || (saved === "system" && prefersDark)) {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <SvgSprite />
+
+    <div class="aurora-backdrop" aria-hidden="true">
+      <span class="aurora-blob aurora-blob-1"></span>
+      <span class="aurora-blob aurora-blob-2"></span>
+      <span class="aurora-blob aurora-blob-3"></span>
+      <span class="aurora-grain"></span>
+    </div>
+
+    <GlassHeader />
+
+    <div class="relative z-10 flex min-h-screen flex-col">
+      <div class="flex-1" data-pagefind-body>
+        <slot />
+      </div>
+      <SiteFooter />
+    </div>
+
+    <SearchModal />
+
+    <script is:inline>
+      (function () {
+        const themeKey = "shiori-site-theme";
+        const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+        const themeButtons = Array.from(document.querySelectorAll("[data-theme-option]"));
+
+        function getSavedTheme() {
+          try {
+            return localStorage.getItem(themeKey) || "system";
+          } catch (e) {
+            return "system";
+          }
+        }
+
+        function applyTheme(theme) {
+          const isDark = theme === "dark" || (theme === "system" && darkMedia.matches);
+          document.documentElement.classList.toggle("dark", isDark);
+          themeButtons.forEach((btn) => {
+            const active = btn.getAttribute("data-theme-option") === theme;
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-pressed", active ? "true" : "false");
+          });
+        }
+
+        applyTheme(getSavedTheme());
+
+        themeButtons.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const next = btn.getAttribute("data-theme-option") || "system";
+            try {
+              localStorage.setItem(themeKey, next);
+            } catch (e) {}
+            applyTheme(next);
+          });
+        });
+
+        darkMedia.addEventListener("change", () => {
+          if (getSavedTheme() === "system") applyTheme("system");
+        });
+
+        // Mobile navigation toggle
+        const mobileToggle = document.querySelector("[data-mobile-toggle]");
+        const mobileMenu = document.querySelector("[data-mobile-menu]");
+        if (mobileToggle && mobileMenu) {
+          mobileToggle.addEventListener("click", () => {
+            const next = mobileMenu.hidden;
+            mobileMenu.hidden = !next;
+            mobileToggle.setAttribute("aria-expanded", next ? "true" : "false");
+          });
+          document.addEventListener("click", (e) => {
+            if (!mobileMenu.hidden && !mobileMenu.contains(e.target) && !mobileToggle.contains(e.target)) {
+              mobileMenu.hidden = true;
+              mobileToggle.setAttribute("aria-expanded", "false");
+            }
+          });
+        }
+
+        // Copy-to-clipboard helper for install commands
+        document.querySelectorAll("[data-copy-text]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const text = btn.getAttribute("data-copy-text") || "";
+            try {
+              await navigator.clipboard.writeText(text);
+              const label = btn.querySelector("[data-copy-label]");
+              if (label) {
+                const orig = label.textContent;
+                label.textContent = "已复制";
+                setTimeout(() => {
+                  label.textContent = orig;
+                }, 1600);
+              }
+            } catch (e) {}
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>
