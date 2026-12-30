@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.12.0",
-      "versionDate": "2026-12-30T07:18:25Z",
-      "versionDescription": "Mac 入库：可选直传 OpenList\n\n- 在入库窗口点「服务器中转 · 配置直传…」，为当前书库配置 HTTPS 站点、与服务器对应的书库目录和仅限该目录的独立 OpenList 用户令牌。配置保存在 Mac 钥匙串中。请勿使用管理员令牌。未配置时仍沿用原有中转方式。\n- 直传时，Mac 将漫画或小说文件直接交给 OpenList，Shiori Server 仅负责登记、目标检查、读回核验与发布。需启用服务器上传探测，并使用支持禁止覆盖的 OpenList（已在 4.2.10 本地存储测试）；避免并发写入同一路径。\n- 进度显示本机发送的目标与速度；100% 后仍需等待写入确认、大小与 SHA-256 核验。直传失败不会自动转中转，断线后请先核验再决定是否补传。\n\n[配置说明](https://github.com/Astrolithia/Shiori/blob/shiori-v2.12.0/docs/shiori-server.md) · 提交 `59a89543`\n\nmacOS 27+（Apple Silicon）：Ad Hoc 签名，未公证。iOS / iPadOS 26+（arm64）：未签名 IPA，需自行签名侧载。本次功能仅限 Mac。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.12.0/Shiori-2.12.0-iOS.ipa",
-      "size": 15033688,
+      "version": "2.13.0",
+      "versionDate": "2026-12-30T08:27:38Z",
+      "versionDescription": "Shiori v2.13.0\n\n提交号：`ab19f37f`\n\n更新内容\n- 文件名智能识别：自动去除常见来源/画质/汉化组括号标签（如 `【Kmoe】`、`[Kmoe]`、`[高清]`、`（扫描版）` 等），自动识别系列名与中文/阿拉伯数字卷号（例如 `【Kmoe】幼女战记[卷一].cbz`、`[Kmoe][黑猫和魔女的课堂]卷01.epub`）；无卷号文件严格保留为空，绝不自动编造卷号。\n- 自定义命名格式模板：Mac 入库界面新增 4 种一键预设（「保留原卷标」「卷01」「卷一」「Vol.01」）及自定义模板编辑器，支持自由定制单卷标题与目录相对路径格式（占位符 `{series}`、`{vol_raw}`、`{vol02}`、`{vol_cn}`、`{vol}`、`{title}`、`{ext}`），附实时预览并持久化保存。\n- 入库表单实时联动：修改系列名、卷号或命名格式时自动联动更新单卷标题、卷内排序与目录相对路径（同时保留服务端已有系列目录沿用保护）；手动编辑后可随时一键恢复自动格式。单卷队列工具栏亦直接提供「上传并入库」主按钮。\n\n安装包与签名状态\n- macOS (`Shiori-2.13.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.13.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.13.0/Shiori-2.13.0-iOS.ipa",
+      "size": 15034371,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.13.0",
+          "buildVersion": "94",
+          "date": "2026-12-30T08:27:38Z",
+          "localizedDescription": "Shiori v2.13.0\n\n提交号：`ab19f37f`\n\n更新内容\n- 文件名智能识别：自动去除常见来源/画质/汉化组括号标签（如 `【Kmoe】`、`[Kmoe]`、`[高清]`、`（扫描版）` 等），自动识别系列名与中文/阿拉伯数字卷号（例如 `【Kmoe】幼女战记[卷一].cbz`、`[Kmoe][黑猫和魔女的课堂]卷01.epub`）；无卷号文件严格保留为空，绝不自动编造卷号。\n- 自定义命名格式模板：Mac 入库界面新增 4 种一键预设（「保留原卷标」「卷01」「卷一」「Vol.01」）及自定义模板编辑器，支持自由定制单卷标题与目录相对路径格式（占位符 `{series}`、`{vol_raw}`、`{vol02}`、`{vol_cn}`、`{vol}`、`{title}`、`{ext}`），附实时预览并持久化保存。\n- 入库表单实时联动：修改系列名、卷号或命名格式时自动联动更新单卷标题、卷内排序与目录相对路径（同时保留服务端已有系列目录沿用保护）；手动编辑后可随时一键恢复自动格式。单卷队列工具栏亦直接提供「上传并入库」主按钮。\n\n安装包与签名状态\n- macOS (`Shiori-2.13.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.13.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.13.0/Shiori-2.13.0-iOS.ipa",
+          "size": 15034371,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.12.0",
           "buildVersion": "93",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori 2.1.2 为 macOS 端主书库页与本地书库带来一轮基于 Apple Design Improvement 流程的精装书房视觉升级：\n\n- 非对称「正在阅读」焦点舞台：将原有 3 张等权红按钮卡重构为「主书签焦点卡 + 右侧最近续读队列」布局，卡片右上角悬垂 Shiori 专属绯红燕尾「栞」丝带书签（`ShioriBookmarkRibbon`），全屏仅保留唯一一枚绯红 Prominent Liquid Glass「继续阅读」主按钮，宽窄窗口自动响应切换。\n- 封面优先精装书架（Editorial Hardcover Grid）：将书架列宽从 248–320 pt 精炼为 168–214 pt（大屏同屏展示 5–6 册），移除厚重白底卡框与重复播放小圆钮；封面左侧新增精装书脊折痕高光（`ShioriBookSpineCrease`），底缘内嵌 3.5 pt 绯红阅读进度细线，右上角归组玻璃未读/新章角标。\n- 顶部快筛玻璃控制带：书库顶部提供「全部 / 有未读 / 本次新章」与自定义分类的 13 pt / 32 pt 原生 Liquid Glass 快筛胶囊，一键直达并与工具栏筛选菜单双向同步。\n- 暖宣纸 / 墨曜书房画布与本地书库统一：升级浅/深色书房画布（`#F7F6F3` / `#111114`）提升封面显色与对比度，本地书库单册与多卷叠层同步采用同一套精装陈列与玻璃标签体系。\n\n双端 Release 构建、签名/沙盒检查及核心回归检查（阅读统计/布局、OPDS/入库/进度）全部通过。\nmacOS arm64：Ad Hoc 签名，未公证。iOS / iPadOS arm64：未签名，需自行侧载。\n版本 2.1.2 (65) · 提交 c86b9904bf00922c4019fcd35ffa5a882ac137bd",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.1.2/Shiori-2.1.2-iOS.ipa",
           "size": 13209355,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.1.1",
-          "buildVersion": "64",
-          "date": "2026-12-29T06:26:46Z",
-          "localizedDescription": "Shiori 2.1.1 聚焦 macOS 端 Apple HIG 无障碍、原生设置窗口、菜单栏命令与 Liquid Glass 视觉一致性优化：\n\n- 色彩对比度与增强对比度适配：拆分绯红前景/主按钮背景与 tinted 玻璃前景色并接入 `colorSchemeContrast`（暗色主按钮白字 5.80:1、tinted 玻璃 5.18–5.98:1、图源标签与小说页脚均达到 WCAG AA ≥ 4.5:1），同步补齐 `AccentColor` 四态配置消除蓝红强调色分裂。\n- 搜索框无障碍与热区修复：为玻璃搜索框清空按钮补齐 VoiceOver 标签，并将清空/关闭按钮点击热区统一撑开至 ≥ 24×24 pt。\n- 原生 macOS Settings 窗口与菜单栏命令：将设置迁移至标准 `Settings` 多面板固定工具栏窗口（书库与通用 / 漫画 / 小说 / 同步与存储），阅读时按 `⌘,` 不再强制退出阅读器；新增「前往」与「书库」菜单栏命令覆盖侧边栏导航、书库切换、检查新章（`⌘R`）与分类管理。\n- Liquid Glass 容器与降低透明度降级：为所有自定义玻璃组件补齐 `accessibilityReduceTransparency` 不透明降级回退，海报卡片内成组角标与标签统一归入 `GlassEffectContainer`，书库主滚动区补齐顶部柔和滚动边缘过渡。\n- 书库卡片与按钮风格收口：主书库海报卡片统一复用 `ShioriMacPosterCard`，移除下载页、分类弹窗、备份恢复与入库弹窗中残留的旧版 `.bordered` / `.borderedProminent` 与小号按钮样式。\n\n双端 Release 构建、签名/沙盒检查及核心回归检查（阅读统计/布局、OPDS/入库/进度）全部通过。\nmacOS arm64：Ad Hoc 签名，未公证。iOS / iPadOS arm64：未签名，需自行侧载。\n版本 2.1.1 (64) · 提交 f6d72b31e0a5910fa984b302e865c9a9fce79261",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.1.1/Shiori-2.1.1-iOS.ipa",
-          "size": 13209367,
           "minOSVersion": "26.0"
         }
       ]
