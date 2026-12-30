@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.8.0",
-      "versionDate": "2026-12-30T02:56:12Z",
-      "versionDescription": "更新内容\n\nAniList 阅读追踪（#13）\n- 双端新增 AniList GraphQL v2 阅读追踪（设置「阅读追踪 → AniList 追踪」与书库作品快捷菜单「AniList 追踪…」）。\n- 令牌仅保存在本机钥匙串，只向固定主机 `https://graphql.anilist.co` 发送请求并拒绝重定向，不进入备份或 WebDAV。\n- 支持按书名搜索漫画/轻小说（`MANGA`）或按条目 ID 预览核对并显式绑定；章末仅按书源正整数章号单向上报（跳过分卷、小数、番外/特典），远端领先时跳过写入，超总章节数拦截。\n- 支持无痕阅读隔离与请求暂停、断网/401/429 失败保留待上报记录及手动重试、解绑取消与退出清理。\n\nmacOS 系统集成（#15）\n- 在 `ShioriMac-Info.plist` 注册 `.aib`、`.aidokumacbackup`、`.tmb`、`.tachibk` 备份与 `.aix` 图源包文档类型，以及 `shiori://` 深链接协议（支持 `library`、`history`、`vocabulary`、`downloads`、`browse`/`search`、`statistics`、`settings`、`opds`、`komga`、`kavita`、`suwayomi`）。\n- 主窗口支持 Finder 打开与直接拖放备份、`.aix` 插件及本地漫画/EPUB；备份与 `.aix` 均只进入既有安全预览页，绝不静默安装或覆盖本机资料。\n- 设置「书库与通用 → 外观」新增应用外观模式切换（跟随系统 / 浅色 / 深色）。\n\n阅读统计：全年热力图与年度回顾（#16）\n- 双端「阅读统计」新增「热力图与年度回顾」视图：展示年度总时长、活跃天数、最长/当前连续阅读天数、最投入的一天、最忙月份、52/53 周全年热力图（点按格子查看当日作品排行）、12 个月分布柱图与年度作品排行，并支持按年份切换。\n\n验证与签名说明\n- 对应提交：`ae30c69a`（版本 `2.8.0`，构建 `89`）\n- 自动化校验：通过 `check-anilist`、`check-bangumi`、`check-system-links`、`check-reading-stats-and-layout`、`check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources` 与 `check-mihon`（隔离 UserDefaults、内存钥匙串与合成/模拟数据；真实 AniList OAuth 线上账号与真机交互尚未验证）。\n- macOS 安装包（`Shiori-2.8.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.8.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.8.0/Shiori-2.8.0-iOS.ipa",
-      "size": 14813857,
+      "version": "2.9.0",
+      "versionDate": "2026-12-30T03:22:45Z",
+      "versionDescription": "更新内容\n\nMyAnimeList v2 与 Shikimori 阅读追踪（#13）\n- 新增共享追踪引擎与 OAuth2 PKCE 核心（`ReadingTrackerCore`、`ReadingTrackerBrowserAuth`、`OAuthTrackerView`），统一章号解析、一次性 `state`、回调地址核验、系统浏览器 `ASWebAuthenticationSession` 授权、钥匙串令牌存储、单并发令牌刷新、退出/换号竞态保护与章末统一分发。\n- MyAnimeList（官方 API v2）：支持用户填入自己的公开原生客户端 Client ID，使用官方支持的 `plain` PKCE 与回调 `shiori://oauth/mal` 在系统浏览器授权（不内嵌密钥、不借用第三方 ID）；支持按书名搜索与按 ID 核对绑定，章末仅提交 `num_chapters_read`，不修改评分/状态/备注，支持 401 自动刷新、429/断网持久重试与无痕隔离。\n- Shikimori（官方 REST v1/v2）：支持用户填入自己的 Public 客户端 Client ID，使用官方 `S256` PKCE、`scope=user_rates` 与回调 `com.astrolithia.shiori://oauth/shikimori` 授权，请求均附带非通用 `User-Agent`；支持搜索与 ID 核对绑定，章末按 `POST`/`PATCH /api/v2/user_rates` 单向上报并核验返回的 `user_id`/`target_id`/`target_type` 与章号高水位。\n\nAniList 写回核验加固（#13）\n- 修正 `AniListClient.update`：`SaveMediaListEntry` 现同时请求并核验返回的 `mediaId == id`，且将服务端实际更高的 `saved.progress` 传回 `drain` 更新已确认高水位。\n\n验证与签名说明\n- 对应提交：`164b4e3d`（版本 `2.9.0`，构建 `90`）\n- 自动化校验：通过 `check-mal`、`check-shikimori`、`check-anilist`、`check-bangumi`、`check-system-links`、`check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources` 与 `check-mihon`（全部使用隔离 UserDefaults、内存钥匙串与合成模拟传输，不触碰用户书库或真实账号；真实账号 OAuth 线上授权与真机系统浏览器回调尚未验证）。\n- macOS 安装包（`Shiori-2.9.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.9.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.9.0/Shiori-2.9.0-iOS.ipa",
+      "size": 15035176,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.9.0",
+          "buildVersion": "90",
+          "date": "2026-12-30T03:22:45Z",
+          "localizedDescription": "更新内容\n\nMyAnimeList v2 与 Shikimori 阅读追踪（#13）\n- 新增共享追踪引擎与 OAuth2 PKCE 核心（`ReadingTrackerCore`、`ReadingTrackerBrowserAuth`、`OAuthTrackerView`），统一章号解析、一次性 `state`、回调地址核验、系统浏览器 `ASWebAuthenticationSession` 授权、钥匙串令牌存储、单并发令牌刷新、退出/换号竞态保护与章末统一分发。\n- MyAnimeList（官方 API v2）：支持用户填入自己的公开原生客户端 Client ID，使用官方支持的 `plain` PKCE 与回调 `shiori://oauth/mal` 在系统浏览器授权（不内嵌密钥、不借用第三方 ID）；支持按书名搜索与按 ID 核对绑定，章末仅提交 `num_chapters_read`，不修改评分/状态/备注，支持 401 自动刷新、429/断网持久重试与无痕隔离。\n- Shikimori（官方 REST v1/v2）：支持用户填入自己的 Public 客户端 Client ID，使用官方 `S256` PKCE、`scope=user_rates` 与回调 `com.astrolithia.shiori://oauth/shikimori` 授权，请求均附带非通用 `User-Agent`；支持搜索与 ID 核对绑定，章末按 `POST`/`PATCH /api/v2/user_rates` 单向上报并核验返回的 `user_id`/`target_id`/`target_type` 与章号高水位。\n\nAniList 写回核验加固（#13）\n- 修正 `AniListClient.update`：`SaveMediaListEntry` 现同时请求并核验返回的 `mediaId == id`，且将服务端实际更高的 `saved.progress` 传回 `drain` 更新已确认高水位。\n\n验证与签名说明\n- 对应提交：`164b4e3d`（版本 `2.9.0`，构建 `90`）\n- 自动化校验：通过 `check-mal`、`check-shikimori`、`check-anilist`、`check-bangumi`、`check-system-links`、`check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources` 与 `check-mihon`（全部使用隔离 UserDefaults、内存钥匙串与合成模拟传输，不触碰用户书库或真实账号；真实账号 OAuth 线上授权与真机系统浏览器回调尚未验证）。\n- macOS 安装包（`Shiori-2.9.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.9.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.9.0/Shiori-2.9.0-iOS.ipa",
+          "size": 15035176,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.8.0",
           "buildVersion": "89",
