@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.18.0",
-      "versionDate": "2026-12-30T10:39:27Z",
-      "versionDescription": "新功能：本地书架「在 Finder 中显示」与「导出」\n\nmacOS\n- 单卷右键菜单：新增 「导出副本…」（以作品标题自动命名并保留 `.cbz`/`.epub` 扩展名，不改动书库原文件，支持图片文件夹副本导出）与 「在 Finder 中显示」（直接定位沙盒内已下载副本或外部本地文件）。\n- 多卷作品（系列）：右键菜单与系列详情页顶部操作栏新增 「批量导出全部卷…」（自动创建系列文件夹，同名文件自动加序号避免覆盖已有文件）与 「在 Finder 中显示」（批量选中该系列文件）。\n- 导出反馈条：导出完成后在底部显示 Liquid Glass 提示条，可一键跳转在 Finder 中查看导出文件。\n\niOS / iPadOS\n- 单卷与系列分卷长按菜单：新增 「导出 / 分享…」，按作品标题生成规范文件名后调起系统分享表（支持存储到「文件」App 或隔空投送），并在关闭后自动清理临时副本。\n\n安装方式\n- macOS：下载 `Shiori-2.18.0-macOS.dmg`，或执行 `brew upgrade --cask shiori`\n- iOS：使用 AltStore / SideStore / TrollStore 安装 `Shiori-2.18.0-iOS.ipa`",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.0/Shiori-2.18.0-iOS.ipa",
-      "size": 15124259,
+      "version": "2.18.1",
+      "versionDate": "2026-12-30T15:09:40Z",
+      "versionDescription": "修复：iPad / iPhone 社区图源下滑分页加载中断\n\niOS / iPadOS\n- 单飞分页状态机：新增共享 `CommunitySourcePagination`，通过同步门控与请求标识（`Request.id` + `.task(id:)`）防止 iPad 多列（3～5 列）与 iPhone 双列在同一布局帧重复发起同页请求，根治重复响应导致 `nextPage` 被覆盖为 `nil`、仅加载 1～2 次即停滞的问题。\n- 底部可见性哨兵：在图源网格底部新增 `paginationFooter`（`onScrollVisibilityChange` + `.id(request.id)`）并与稳定标识 `ForEach(entries, id: \\.key)` 配合，解决大屏短页或滑到底部时不再续拉的问题。\n- 动态榜单重复页容错：对齐 macOS 策略，允许最多连续 3 页空结果或全重复结果再暂停自动加载并给出可重试提示，不再因单页偏移直接终止分页。\n- 保留全局搜索首屏结果：从全局搜索携带首屏结果进入图源时不再重复清空并重拉第 1 页。\n\n签名与构建信息\n- 提交：`7d94f64d`（`2.18.1 (102)`）\n- macOS：`Shiori-2.18.1-macOS.dmg`（arm64，macOS 27+，Ad Hoc 签名，未公证），或执行 `brew upgrade --cask shiori`\n- iOS / iPadOS：`Shiori-2.18.1-iOS.ipa`（arm64，iOS 26+，未签名，可使用 AltStore / SideStore / TrollStore 侧载安装）",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.1/Shiori-2.18.1-iOS.ipa",
+      "size": 15139985,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.18.1",
+          "buildVersion": "102",
+          "date": "2026-12-30T15:09:40Z",
+          "localizedDescription": "修复：iPad / iPhone 社区图源下滑分页加载中断\n\niOS / iPadOS\n- 单飞分页状态机：新增共享 `CommunitySourcePagination`，通过同步门控与请求标识（`Request.id` + `.task(id:)`）防止 iPad 多列（3～5 列）与 iPhone 双列在同一布局帧重复发起同页请求，根治重复响应导致 `nextPage` 被覆盖为 `nil`、仅加载 1～2 次即停滞的问题。\n- 底部可见性哨兵：在图源网格底部新增 `paginationFooter`（`onScrollVisibilityChange` + `.id(request.id)`）并与稳定标识 `ForEach(entries, id: \\.key)` 配合，解决大屏短页或滑到底部时不再续拉的问题。\n- 动态榜单重复页容错：对齐 macOS 策略，允许最多连续 3 页空结果或全重复结果再暂停自动加载并给出可重试提示，不再因单页偏移直接终止分页。\n- 保留全局搜索首屏结果：从全局搜索携带首屏结果进入图源时不再重复清空并重拉第 1 页。\n\n签名与构建信息\n- 提交：`7d94f64d`（`2.18.1 (102)`）\n- macOS：`Shiori-2.18.1-macOS.dmg`（arm64，macOS 27+，Ad Hoc 签名，未公证），或执行 `brew upgrade --cask shiori`\n- iOS / iPadOS：`Shiori-2.18.1-iOS.ipa`（arm64，iOS 26+，未签名，可使用 AltStore / SideStore / TrollStore 侧载安装）",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.1/Shiori-2.18.1-iOS.ipa",
+          "size": 15139985,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.18.0",
           "buildVersion": "101",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori v2.2.6 (73)\n\niPad 端全面升级 · 方案 A 影院画廊与原生液态玻璃\n- iPadOS 26 悬浮顶栏与首页书库：默认采用悬浮液态玻璃顶部标签栏（书库 / 浏览 / 生词 / 下载 / 设置 + 搜索）与可展开侧边栏；首页影院 Hero 无缝延伸至顶栏之下，书库标题行内嵌单色液态玻璃筛选分段条与排序菜单\n- iPad 作品详情页重构：全出血封面虚化影院 Hero 搭配带书脊压痕的硬壳大封面与单色高对比主操作胶囊；下方采用双栏工作区（左侧圆角章节流卡片 + 当前续读章节竖线高亮 + 筛选/定位/宫格切换；右侧作品简介、标签与档案卡片）\n- iPad 沉浸双页阅读器与 304pt 右侧液态玻璃 OCR 查词面板（`MobileReaderOCRInspector`）：\n  - 顶部悬浮液态玻璃栏集成「‹ 返回书库」「作品 · 章节切换」「单页 | 双页右开 | 条漫」三段胶囊、「画质增强」快捷菜单与高亮「页面查词」按钮；底部重构为单行 46pt 进度药丸胶囊与上下话圆钮\n  - 双页拼版去除中间缝隙并补齐装订中缝光影；展开右侧 OCR 面板时双页舞台与底部进度胶囊平滑让位，支持双页切页、本机 Vision OCR、离线词典/系统词典即查、存入生词本/记笔记与本话已存生词列表\n- iPad 双栏生词与笔记复习页：宽屏下采用左右双栏卡片布局（左侧作品收录列表，右侧大字衬线词条复习卡、原文语境引用、系统查词、上一条/下一条切换与一键导出 Anki TSV）",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.6/Shiori-2.2.6-iOS.ipa",
           "size": 13443247,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.2.5",
-          "buildVersion": "72",
-          "date": "2026-12-29T09:24:27Z",
-          "localizedDescription": "Shiori v2.2.5 (72)\n\nmacOS 沉浸双页阅读器 · 完全对齐方案 A 设计稿\n- 顶部原生液态玻璃浮窗栏：左侧「‹ 返回书库」+「作品名 · 第 XX 话」章节切换胶囊；右侧新增「单页 | 双页右开 | 条漫」原生液态玻璃三段切换胶囊、「画质增强」一键菜单与纯白高亮「页面查词」主胶囊（全部严格统一 13pt / 32pt 控件规范）\n- 右侧 316pt 悬浮液态玻璃 OCR 与查词检查器（`CommunityReaderOCRInspector`，支持 `⌘F` 随时呼出/收起）：\n  - 侧边浮窗展开时双页漫画舞台与底部进度胶囊自动平滑让位，不再用弹窗遮挡阅读画面\n  - 集成双页切页选择、本机 Vision OCR 识别语言切换、划词即查离线词典/系统词典、上下文卡片、「存入生词本 / 记笔记」快捷操作与「本话已存生词」列表\n- 双页跨页书本中缝与底部 44pt 进度药丸胶囊：双页展示时补齐柔和装订中缝光影；底部重构为单行 44pt 胶囊（页码 + 单色滑块 + `⌘F 查词` + 上下话快捷按钮）；进入阅读器默认显示顶底浮窗，点击画面中央或按 `⌥⌘T` 随时切换纯享模式",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.5/Shiori-2.2.5-iOS.ipa",
-          "size": 12956088,
           "minOSVersion": "26.0"
         }
       ]
