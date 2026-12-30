@@ -69,10 +69,11 @@ struct ShioriIngestNamingEditor: View {
 
     private static let placeholderHints: [(token: String, label: String)] = [
         ("{series}", "系列名"),
-        ("{vol_raw}", "原卷标"),
-        ("{vol02}", "两位卷号 01"),
-        ("{vol_cn}", "中文卷号 一"),
-        ("{vol}", "数字卷号 1"),
+        ("{vol_raw}", "原卷/话标"),
+        ("{unit}", "卷/话单位"),
+        ("{vol02}", "两位编号 01"),
+        ("{vol_cn}", "中文编号 一"),
+        ("{vol}", "数字编号 1"),
         ("{title}", "单卷标题"),
         ("{ext}", "扩展名")
     ]

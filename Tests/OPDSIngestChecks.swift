@@ -97,6 +97,42 @@ enum OPDSIngestChecks {
             precondition(ShioriIngestNaming.parseFilename(unnumbered).volumeNumber == nil, "unexpected volume for \(unnumbered)")
         }
 
+        // Chapter & chapter-range parsing (preserving traditional 話 / simplified 话 verbatim, never misread as 卷50).
+        let chapterRanges = [
+            ("[Kmoe][黑猫和魔女的课堂]話044-050.epub", "話044-050", 44, 50),
+            ("[Kmoe][黑猫和魔女的课堂]話051-055.epub", "話051-055", 51, 55),
+            ("[Kmoe][黑猫和魔女的课堂]話056-060.epub", "話056-060", 56, 60),
+            ("[Kmoe][黑猫和魔女的课堂]話071-075.epub", "話071-075", 71, 75)
+        ]
+        for (raw, label, start, end) in chapterRanges {
+            let parsed = ShioriIngestNaming.parseFilename(raw)
+            precondition(parsed.seriesTitle == "黑猫和魔女的课堂", "series mismatch for \(raw): \(parsed.seriesTitle)")
+            precondition(parsed.unitKind == .chapter && parsed.volumeNumber == start && parsed.endNumber == end)
+            precondition(parsed.rawVolumeLabel == label && parsed.volumeString == label)
+            precondition(ShioriIngestNaming.parseVolumeInput(parsed.volumeString) == start)
+            precondition(ShioriIngestNaming.renderTitle(format: .default, seriesTitle: parsed.seriesTitle, volume: parsed.volumeString, rawVolumeLabel: parsed.rawVolumeLabel, originalFilename: raw) == "黑猫和魔女的课堂 - \(label)")
+            precondition(ShioriIngestNaming.renderRelativePath(format: .default, seriesTitle: parsed.seriesTitle, volume: parsed.volumeString, rawVolumeLabel: parsed.rawVolumeLabel, originalFilename: raw) == "黑猫和魔女的课堂/黑猫和魔女的课堂 - \(label).cbz")
+        }
+        let singleChap = ShioriIngestNaming.parseFilename("[Kmoe][黑猫和魔女的课堂]話044.epub")
+        precondition(singleChap.seriesTitle == "黑猫和魔女的课堂" && singleChap.unitKind == .chapter && singleChap.volumeNumber == 44 && singleChap.endNumber == nil && singleChap.volumeString == "話044")
+        let bracketRange = ShioriIngestNaming.parseFilename("【Kmoe】幼女战记[话01-05].cbz")
+        precondition(bracketRange.seriesTitle == "幼女战记" && bracketRange.unitKind == .chapter && bracketRange.volumeNumber == 1 && bracketRange.endNumber == 5 && bracketRange.volumeString == "话01-05")
+        let diRange = ShioriIngestNaming.parseFilename("进击的巨人 第44-50话.cbz")
+        precondition(diRange.seriesTitle == "进击的巨人" && diRange.unitKind == .chapter && diRange.volumeNumber == 44 && diRange.endNumber == 50 && diRange.volumeString == "第44-50话")
+        let chRange = ShioriIngestNaming.parseFilename("星海旅记 Ch.44-50.cbz")
+        precondition(chRange.seriesTitle == "星海旅记" && chRange.unitKind == .chapter && chRange.volumeNumber == 44 && chRange.endNumber == 50 && chRange.volumeString == "Ch.44-50")
+        let volRange = ShioriIngestNaming.parseFilename("幼女战记 卷01-02.cbz")
+        precondition(volRange.seriesTitle == "幼女战记" && volRange.unitKind == .volume && volRange.volumeNumber == 1 && volRange.endNumber == 2 && volRange.volumeString == "卷01-02")
+
+        // Built-in volume presets adapt cleanly for chapters without turning 話044-050 into 卷44 or 卷50.
+        precondition(ShioriIngestNaming.renderTitle(format: ShioriIngestNaming.Preset.paddedNumeric.format, seriesTitle: "黑猫和魔女的课堂", volume: "話044-050", rawVolumeLabel: "話044-050", originalFilename: "raw.cbz") == "黑猫和魔女的课堂 - 話44-50")
+        precondition(ShioriIngestNaming.renderTitle(format: ShioriIngestNaming.Preset.chineseVolume.format, seriesTitle: "黑猫和魔女的课堂", volume: "話044-050", rawVolumeLabel: "話044-050", originalFilename: "raw.cbz") == "黑猫和魔女的课堂 - 話四十四-五十")
+        precondition(ShioriIngestNaming.renderTitle(format: ShioriIngestNaming.Preset.englishVol.format, seriesTitle: "黑猫和魔女的课堂", volume: "話044-050", rawVolumeLabel: "話044-050", originalFilename: "raw.cbz") == "黑猫和魔女的课堂 Ch.44-50")
+        precondition(ShioriIngestNaming.displayVolumeBadge(volume: "話045-051", rawVolumeLabel: "話044-050") == "話045-051")
+        precondition(ShioriIngestNaming.displayVolumeBadge(volume: "1", rawVolumeLabel: "卷一") == "卷一")
+        // Chapter labels mixed with integer volumes must never cause fake missing-volume gap alerts.
+        precondition(ShioriMissingVolumes.analyze(volumeStrings: ["1", "2", "3", "話044-050", "話051-055"]).missing.isEmpty)
+
         // Custom naming templates & presets + double-extension deduplication + persistence.
         precondition(ShioriIngestNaming.renderTitle(format: ShioriIngestNaming.Preset.paddedNumeric.format, seriesTitle: "幼女战记", volume: "1", rawVolumeLabel: "卷一", originalFilename: "【Kmoe】幼女战记[卷一].cbz") == "幼女战记 - 卷01")
         precondition(ShioriIngestNaming.renderRelativePath(format: ShioriIngestNaming.Preset.chineseVolume.format, seriesTitle: "黑猫和魔女的课堂", volume: "12", rawVolumeLabel: "卷12", originalFilename: "raw.cbz") == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 卷十二.cbz")

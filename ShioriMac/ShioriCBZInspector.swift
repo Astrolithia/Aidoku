@@ -449,11 +449,11 @@ nonisolated struct ShioriCBZInspection: Sendable {
         if !cleanExplicitVolume.isEmpty {
             inferredVolume = cleanExplicitVolume
             rawVolumeLabel = parsedFile.rawVolumeLabel
-        } else if let volNum = parsedFile.volumeNumber {
-            inferredVolume = String(volNum)
+        } else if !parsedFile.volumeString.isEmpty {
+            inferredVolume = parsedFile.volumeString
             rawVolumeLabel = parsedFile.rawVolumeLabel
-        } else if let parsedTitle, let volNum = parsedTitle.volumeNumber {
-            inferredVolume = String(volNum)
+        } else if let parsedTitle, !parsedTitle.volumeString.isEmpty {
+            inferredVolume = parsedTitle.volumeString
             rawVolumeLabel = parsedTitle.rawVolumeLabel
         } else if let detected = LocalComicVolumeTitle.number(in: stem, work: inferredSeries) {
             inferredVolume = String(detected)

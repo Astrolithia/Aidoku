@@ -508,7 +508,10 @@ struct ShioriIngestSheet: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     if !item.draft.volume.isEmpty {
-                        let volText = item.draft.rawVolumeLabel.isEmpty ? "卷\(item.draft.volume)" : item.draft.rawVolumeLabel
+                        let volText = ShioriIngestNaming.displayVolumeBadge(
+                            volume: item.draft.volume,
+                            rawVolumeLabel: item.draft.rawVolumeLabel
+                        )
                         Text("· \(volText)")
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -859,7 +862,7 @@ struct ShioriIngestSheet: View {
                 }
             }
             TextField("作者（可选）", text: $queue[index].draft.writer)
-            TextField("卷号（缺失请留空）", text: Binding(
+            TextField("卷号 / 话号（缺失请留空）", text: Binding(
                 get: { queue[index].draft.volume },
                 set: { value in
                     queue[index].draft.volume = value
@@ -867,7 +870,7 @@ struct ShioriIngestSheet: View {
                 }
             ))
             if queue[index].draft.volume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Label("未识别到卷号，已按规范保留为空；如需指定卷号请手动填写。", systemImage: "info.circle")
+                Label("未识别到卷号或话号，已按规范保留为空；如需指定请手动填写（如 1、卷一、話044-050）。", systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

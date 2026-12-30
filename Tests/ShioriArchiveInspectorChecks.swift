@@ -133,6 +133,16 @@ enum ShioriArchiveInspectorChecks {
         precondition(inspectedKuro.title == "黑猫和魔女的课堂 - 卷01", "got \(inspectedKuro.title)")
         precondition(inspectedKuro.suggestedRelativePath == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 卷01.cbz", "got \(inspectedKuro.suggestedRelativePath)")
 
+        let kuroChapterEPUBURL = kmoeDir.appendingPathComponent("[Kmoe][黑猫和魔女的课堂]話044-050.epub")
+        try createImageEPUB(at: kuroChapterEPUBURL, title: "[Kmoe][黑猫和魔女的课堂]話044-050", imageBytes: pngBytes)
+        let inspectedKuroChap = try await ShioriCBZInspection.inspect(url: kuroChapterEPUBURL)
+        defer { withExtendedLifetime(inspectedKuroChap) {} }
+        precondition(inspectedKuroChap.seriesTitle == "黑猫和魔女的课堂", "got \(inspectedKuroChap.seriesTitle)")
+        precondition(inspectedKuroChap.volume == "話044-050" && inspectedKuroChap.rawVolumeLabel == "話044-050")
+        precondition(inspectedKuroChap.suggestedPosition == 44, "got \(inspectedKuroChap.suggestedPosition)")
+        precondition(inspectedKuroChap.title == "黑猫和魔女的课堂 - 話044-050", "got \(inspectedKuroChap.title)")
+        precondition(inspectedKuroChap.suggestedRelativePath == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 話044-050.cbz", "got \(inspectedKuroChap.suggestedRelativePath)")
+
         // 4. Verify recursive directory discovery in natural volume order.
         let discovered = try await ShioriCBZInspection.discoverCandidateFiles(in: [seriesDir, novelDir])
         precondition(discovered.count == 2)
