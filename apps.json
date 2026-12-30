@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.10.0",
-      "versionDate": "2026-12-30T05:34:15Z",
-      "versionDescription": "Mac 入库\n- 拖入 CBZ、EPUB 或系列文件夹，确认书目信息后点「上传并入库」。批量入库按卷处理，显示本机上传进度与速度，再由服务端转存、回读核验并发布。\n- 图片型 EPUB 自动上传无损转换的 CBZ，文字型 EPUB 保留原格式。待核验任务可重新选择原文件补传；旧版转换任务优先选择当时导出的 CBZ。\n- 远端暂不可见时保留任务。已存在的同大小文件不会重传，只有 SHA-256 核验通过才会发布。仍可手动登记和核验。\n\n启用条件：升级 Shiori Server 至包含 1bb93900229eb911e2b87e70ed3dd3a4880bae65 的版本，在单写实例上启用 `-openlist-uploads`，确认 OpenList 目录权限与反向代理请求体限制。只更新客户端不会启用服务器写入。详见[配置说明](https://github.com/Astrolithia/shiori-server/blob/1bb93900229eb911e2b87e70ed3dd3a4880bae65/docs/openlist.md)。\n\n安装包\n- macOS 27+，Apple 芯片，Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+，arm64，未签名，需自行签名侧载。本次上传入口仅在 Mac 提供。\n- 请用随附的 SHA256SUMS.txt 核对安装包。\n- 客户端提交：001e405b47e10a68b2bf94ec567e8f7d5f769638，构建号 91。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.10.0/Shiori-2.10.0-iOS.ipa",
-      "size": 15036343,
+      "version": "2.11.0",
+      "versionDate": "2026-12-30T06:43:41Z",
+      "versionDescription": "Mac 补卷自动识别原目录\n\n- 拖入新卷后，按系列名称、存储后端和格式查找已发布卷。目录唯一时沿用原目录与系列 ID，只生成新文件名。已有多个目录时先选择，可手动修改「目标相对路径」。\n- 单卷和批量都适用。新系列仍按规范生成路径；查询失败时暂停，不误建目录。已登记的上传任务不变。\n- 需要配套 Shiori Server（38b6d73 或包含该接口的后续版本）。目录来自书库记录，不扫描网盘。旧服务端请先手动确认路径。\n\n安装\n\n- macOS 27+、Apple silicon，DMG 为 Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+，IPA 未签名，需要自行签名后侧载。自动补卷入口仅在 Mac。\n- 可通过 SHA256SUMS.txt 校验下载文件。\n\n客户端提交：`acb840044f7ed239d2edfb010024e7f50ed6f342`（2.11.0，构建 92）。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.11.0/Shiori-2.11.0-iOS.ipa",
+      "size": 15036282,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.11.0",
+          "buildVersion": "92",
+          "date": "2026-12-30T06:43:41Z",
+          "localizedDescription": "Mac 补卷自动识别原目录\n\n- 拖入新卷后，按系列名称、存储后端和格式查找已发布卷。目录唯一时沿用原目录与系列 ID，只生成新文件名。已有多个目录时先选择，可手动修改「目标相对路径」。\n- 单卷和批量都适用。新系列仍按规范生成路径；查询失败时暂停，不误建目录。已登记的上传任务不变。\n- 需要配套 Shiori Server（38b6d73 或包含该接口的后续版本）。目录来自书库记录，不扫描网盘。旧服务端请先手动确认路径。\n\n安装\n\n- macOS 27+、Apple silicon，DMG 为 Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+，IPA 未签名，需要自行签名后侧载。自动补卷入口仅在 Mac。\n- 可通过 SHA256SUMS.txt 校验下载文件。\n\n客户端提交：`acb840044f7ed239d2edfb010024e7f50ed6f342`（2.11.0，构建 92）。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.11.0/Shiori-2.11.0-iOS.ipa",
+          "size": 15036282,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.10.0",
           "buildVersion": "91",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori 2.1.0 带来 macOS 端全量原生 Liquid Glass 视觉统一、浏览与跨源搜索融合，以及 Shiori Server M3 入库与封面能力：\n\n• macOS 端统一 Liquid Glass 控件规范：所有含文字的按钮、筛选下拉框、分类标签、分段器与搜索框统一为 13pt 字号与 32pt 高度，所有按钮、搜索框与标签全部采用原生 Liquid Glass 风格。\n• 生词与笔记页升级：统一画布底色、玻璃分段筛选与作品筛选胶囊，空态改为绯红玻璃主按钮，记录列表卡片化。\n• 浏览页与跨图源搜索融合：移除侧边栏空白「搜索」入口，将跨图源搜索合入「浏览」右上角原生工具栏搜索框，已安装扩展升级为卡片网格并支持最近搜索快捷胶囊。\n• 添加扩展弹窗重设计：新增玻璃搜索框、基于目录语言的快筛胶囊（有中文源时默认聚焦中文）、卡片列表与底部本地 .aix 导入 / 自定义索引快捷入口。\n• OPDS 全玻璃化统一：Shiori Server 全库搜索统一接入原生工具栏玻璃搜索框，合并为单层 Liquid Glass 面包屑与搜索状态条。\n• Shiori Server 支持原生 `/api/v1` 封面路径规范化，macOS 端新增单卷 CBZ 检查与幂等入库工作流。\n\n双端 Release 构建、签名/沙盒检查及核心回归检查（生词本、社区图源运行时、OPDS/入库/进度）全部通过。\nmacOS arm64：Ad Hoc 签名，未公证。iOS / iPadOS arm64：未签名，需自行侧载。\n版本 2.1.0 (63) · 提交 19857ab8a7896cd7cb62daf0c5223d1250b2112c",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.1.0/Shiori-2.1.0-iOS.ipa",
           "size": 13209365,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.0.0",
-          "buildVersion": "62",
-          "date": "2026-12-29T03:39:23Z",
-          "localizedDescription": "Shiori 2.0.0 彻底独立化并全项目统一按 Shiori 标准命名：\n\n- 仓库更名为 Astrolithia/Shiori，移除上游原版 Aidoku / AidokuTests 目录、target、旧工作流及无关依赖，仅保留 Shiori 所需 5 个 Swift 包。\n- 工程、源码目录、Scheme 与脚本/CI 全部统一为 Shiori.xcodeproj、ShioriMac、ShioriMobile、ShioriShared。\n- 双端切换独立 Bundle ID：com.astrolithia.ShioriMac 与 com.astrolithia.ShioriMobile（独立数据容器、钥匙串命名空间与后台任务标识）。\n- 升级说明：2.0.0 会被系统视作全新应用，请先在 1.x 旧版导出 .aib 备份或完成 WebDAV 同步，安装 2.0.0 后再导入恢复并重新登录图源/服务器（继续兼容导入 .aib、.aidokumacbackup 与 AidokuSync-v1.plist）。\n\n双端 Release 构建及全部 14 组回归检查脚本（含 OPDS/进度/隐私/备份/社区图源运行时/离线词典）全部通过。真机、真实书库待统一验收。\nmacOS arm64：Ad Hoc 签名，未公证。iOS / iPadOS arm64：未签名，需自行侧载。\n版本 2.0.0 (62) · 提交 8e92b676c2975770483b0765b408a933e8734f14",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.0.0/Shiori-2.0.0-iOS.ipa",
-          "size": 13199449,
           "minOSVersion": "26.0"
         }
       ]
