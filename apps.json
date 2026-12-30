@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.7.0",
-      "versionDate": "2026-12-30T02:44:43Z",
-      "versionDescription": "更新内容\n\n原版 Aidoku `.aib` 图源索引订阅选择性恢复（#11）\n- 支持从原版 Aidoku 二进制/XML plist 与旧版 JSON `.aib` 备份中解析顶层 `sourceLists`，并在 Mac、iPhone 与 iPad 备份预览中提供显式勾选恢复入口。\n- 预览不联网、默认不勾选；按「可添加」「本机已有」「备份重复」「无效或受限（直接丢弃、不展示含凭据的原始输入）」「超出单次预览上限（200 条）」分类展示。\n- 复用 `CommunityCustomIndex` 安全地址校验（仅公开 HTTPS、标准端口、不含账号/查询参数/片段，最长 2048 字节），写入前复核当前 20 个容量上限，超限时整批取消、不部分写入、不覆盖已有配置。\n- 明确区分「地址已保存」与「内容已验证」，不自动安装插件或登录，可一键打开「自定义图源索引」逐项核验。\n\nShiori 备份可选图源偏好迁移（#11）\n- 支持在手动导出 Shiori `.aib` 备份时显式勾选包含图源「置顶 / 停用」偏好（默认关闭），仅按稳定图源 ID 写入，不包含账号凭据、插件包或私密网址。\n- 恢复时同样默认关闭，仅在用户勾选后按稳定 ID 追加缺失的置顶或停用状态，绝不覆盖本机已有选择，完全兼容未包含该字段的旧版 `.aib` 与 `.aidokumacbackup`。\n\n验证与签名说明\n- 对应提交：`51d4026e`（版本 `2.7.0`，构建 `88`）\n- 自动化校验：通过 `check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources`、`check-mihon` 及全部其余独立测试脚本（使用隔离 UserDefaults suite 与合成样本，未在真机运行）。\n- macOS 安装包（`Shiori-2.7.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.7.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.7.0/Shiori-2.7.0-iOS.ipa",
-      "size": 14613876,
+      "version": "2.8.0",
+      "versionDate": "2026-12-30T02:56:12Z",
+      "versionDescription": "更新内容\n\nAniList 阅读追踪（#13）\n- 双端新增 AniList GraphQL v2 阅读追踪（设置「阅读追踪 → AniList 追踪」与书库作品快捷菜单「AniList 追踪…」）。\n- 令牌仅保存在本机钥匙串，只向固定主机 `https://graphql.anilist.co` 发送请求并拒绝重定向，不进入备份或 WebDAV。\n- 支持按书名搜索漫画/轻小说（`MANGA`）或按条目 ID 预览核对并显式绑定；章末仅按书源正整数章号单向上报（跳过分卷、小数、番外/特典），远端领先时跳过写入，超总章节数拦截。\n- 支持无痕阅读隔离与请求暂停、断网/401/429 失败保留待上报记录及手动重试、解绑取消与退出清理。\n\nmacOS 系统集成（#15）\n- 在 `ShioriMac-Info.plist` 注册 `.aib`、`.aidokumacbackup`、`.tmb`、`.tachibk` 备份与 `.aix` 图源包文档类型，以及 `shiori://` 深链接协议（支持 `library`、`history`、`vocabulary`、`downloads`、`browse`/`search`、`statistics`、`settings`、`opds`、`komga`、`kavita`、`suwayomi`）。\n- 主窗口支持 Finder 打开与直接拖放备份、`.aix` 插件及本地漫画/EPUB；备份与 `.aix` 均只进入既有安全预览页，绝不静默安装或覆盖本机资料。\n- 设置「书库与通用 → 外观」新增应用外观模式切换（跟随系统 / 浅色 / 深色）。\n\n阅读统计：全年热力图与年度回顾（#16）\n- 双端「阅读统计」新增「热力图与年度回顾」视图：展示年度总时长、活跃天数、最长/当前连续阅读天数、最投入的一天、最忙月份、52/53 周全年热力图（点按格子查看当日作品排行）、12 个月分布柱图与年度作品排行，并支持按年份切换。\n\n验证与签名说明\n- 对应提交：`ae30c69a`（版本 `2.8.0`，构建 `89`）\n- 自动化校验：通过 `check-anilist`、`check-bangumi`、`check-system-links`、`check-reading-stats-and-layout`、`check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources` 与 `check-mihon`（隔离 UserDefaults、内存钥匙串与合成/模拟数据；真实 AniList OAuth 线上账号与真机交互尚未验证）。\n- macOS 安装包（`Shiori-2.8.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.8.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.8.0/Shiori-2.8.0-iOS.ipa",
+      "size": 14813857,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.8.0",
+          "buildVersion": "89",
+          "date": "2026-12-30T02:56:12Z",
+          "localizedDescription": "更新内容\n\nAniList 阅读追踪（#13）\n- 双端新增 AniList GraphQL v2 阅读追踪（设置「阅读追踪 → AniList 追踪」与书库作品快捷菜单「AniList 追踪…」）。\n- 令牌仅保存在本机钥匙串，只向固定主机 `https://graphql.anilist.co` 发送请求并拒绝重定向，不进入备份或 WebDAV。\n- 支持按书名搜索漫画/轻小说（`MANGA`）或按条目 ID 预览核对并显式绑定；章末仅按书源正整数章号单向上报（跳过分卷、小数、番外/特典），远端领先时跳过写入，超总章节数拦截。\n- 支持无痕阅读隔离与请求暂停、断网/401/429 失败保留待上报记录及手动重试、解绑取消与退出清理。\n\nmacOS 系统集成（#15）\n- 在 `ShioriMac-Info.plist` 注册 `.aib`、`.aidokumacbackup`、`.tmb`、`.tachibk` 备份与 `.aix` 图源包文档类型，以及 `shiori://` 深链接协议（支持 `library`、`history`、`vocabulary`、`downloads`、`browse`/`search`、`statistics`、`settings`、`opds`、`komga`、`kavita`、`suwayomi`）。\n- 主窗口支持 Finder 打开与直接拖放备份、`.aix` 插件及本地漫画/EPUB；备份与 `.aix` 均只进入既有安全预览页，绝不静默安装或覆盖本机资料。\n- 设置「书库与通用 → 外观」新增应用外观模式切换（跟随系统 / 浅色 / 深色）。\n\n阅读统计：全年热力图与年度回顾（#16）\n- 双端「阅读统计」新增「热力图与年度回顾」视图：展示年度总时长、活跃天数、最长/当前连续阅读天数、最投入的一天、最忙月份、52/53 周全年热力图（点按格子查看当日作品排行）、12 个月分布柱图与年度作品排行，并支持按年份切换。\n\n验证与签名说明\n- 对应提交：`ae30c69a`（版本 `2.8.0`，构建 `89`）\n- 自动化校验：通过 `check-anilist`、`check-bangumi`、`check-system-links`、`check-reading-stats-and-layout`、`check-backup`、`check-privacy`、`check-chapter-updates`、`check-community-sources` 与 `check-mihon`（隔离 UserDefaults、内存钥匙串与合成/模拟数据；真实 AniList OAuth 线上账号与真机交互尚未验证）。\n- macOS 安装包（`Shiori-2.8.0-macOS.dmg`）：Apple Silicon `arm64`，macOS 27+，Ad Hoc 签名、未公证；已通过 DMG 挂载、签名、沙盒权限与 Applications 符号链接核验。\n- iOS / iPadOS 安装包（`Shiori-2.8.0-iOS.ipa`）：`arm64`，iOS 26+，未签名（需自行签名侧载）；已通过 ZIP 完整性与元数据核验。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.8.0/Shiori-2.8.0-iOS.ipa",
+          "size": 14813857,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.7.0",
           "buildVersion": "88",
