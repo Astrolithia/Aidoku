@@ -8,10 +8,34 @@ final class OPDSClient {
     static var load: (URL) async throws -> OPDSCatalogue = { _ in throw Failure.offline }
     let library: ShioriServerLibrary?
     let access = ShioriLibraryAccess()
+    struct DeleteBookOutcome: Equatable, Sendable {
+        let deleted: Bool
+        let book_id: String
+        let series_id: String
+        let series_deleted: Bool
+        let files_deleted: Int
+    }
+    struct DeleteSeriesOutcome: Equatable, Sendable {
+        let deleted: Bool
+        let series_id: String
+        let books_deleted: Int
+        let files_deleted: Int
+    }
     var categoryAttempts = 0
+    var deleteBookAttempts: [(String, Bool)] = []
+    var deleteSeriesAttempts: [(String, Bool)] = []
+    var nextDeleteBookSeriesDeleted = false
     func updateSeriesCategory(seriesID: String, category: String) async throws {
         categoryAttempts += 1
         throw Failure.offline
+    }
+    func deleteBook(bookID: String, deleteFile: Bool) async throws -> DeleteBookOutcome {
+        deleteBookAttempts.append((bookID, deleteFile))
+        return .init(deleted: true, book_id: bookID, series_id: "s", series_deleted: nextDeleteBookSeriesDeleted, files_deleted: deleteFile ? 1 : 0)
+    }
+    func deleteSeries(seriesID: String, deleteFile: Bool) async throws -> DeleteSeriesOutcome {
+        deleteSeriesAttempts.append((seriesID, deleteFile))
+        return .init(deleted: true, series_id: seriesID, books_deleted: 1, files_deleted: deleteFile ? 1 : 0)
     }
     init?(url: URL, credentials: OPDSCredentials) { library = ShioriServerLibrary(root: url) }
     func catalogue(at url: URL) async throws -> OPDSCatalogue { try await Self.load(url) }

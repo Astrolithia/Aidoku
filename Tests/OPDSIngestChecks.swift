@@ -59,6 +59,18 @@ enum OPDSIngestChecks {
         precondition((try? ShioriIngest.importURL(id: "../secret", in: library)) == nil)
         precondition(library.seriesID(from: URL(string: "https://host.example/reader/api/v1/series/ser_1/books")!) == "ser_1")
         precondition(library.seriesID(from: URL(string: "https://other.example/reader/api/v1/series/ser_1/books")!) == nil)
+        precondition(library.bookID(from: URL(string: "https://host.example/reader/api/v1/books/book_9/download")!) == "book_9")
+        precondition(library.bookID(from: URL(string: "https://other.example/reader/api/v1/books/book_9/download")!) == nil)
+        let delBookNoFile = try library.deleteBookURL(bookID: "book_9", deleteFile: false)
+        let delBookWithFile = try library.deleteBookURL(bookID: "book_9", deleteFile: true)
+        let delSeriesNoFile = try library.deleteSeriesURL(seriesID: "ser_1", deleteFile: false)
+        let delSeriesWithFile = try library.deleteSeriesURL(seriesID: "ser_1", deleteFile: true)
+        precondition(delBookNoFile.absoluteString == "https://host.example/reader/api/v1/books/book_9")
+        precondition(delBookWithFile.absoluteString == "https://host.example/reader/api/v1/books/book_9?delete_file=true")
+        precondition(delSeriesNoFile.absoluteString == "https://host.example/reader/api/v1/series/ser_1")
+        precondition(delSeriesWithFile.absoluteString == "https://host.example/reader/api/v1/series/ser_1?delete_file=true")
+        precondition((try? library.deleteBookURL(bookID: "../escape", deleteFile: false)) == nil)
+        precondition((try? library.deleteSeriesURL(seriesID: "../escape", deleteFile: true)) == nil)
 
         // Relative path validation.
         for valid in ["星海旅记/星海旅记 - 卷01.cbz", "Sample & Test #1/vol.cbz", "single.cbz", "轻小说/第一卷.epub"] {

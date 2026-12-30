@@ -50,6 +50,29 @@ nonisolated struct ShioriServerLibrary: Sendable {
         return base.appendingPathComponent("api/v1/series/\(seriesID)")
     }
 
+    func deleteBookURL(bookID: String, deleteFile: Bool) throws -> URL {
+        guard validID(bookID) else { throw InvalidPage() }
+        let url = base.appendingPathComponent("api/v1/books/\(bookID)")
+        return deleteFile ? try adding("delete_file", value: "true", to: url) : url
+    }
+
+    func deleteSeriesURL(seriesID: String, deleteFile: Bool) throws -> URL {
+        guard validID(seriesID) else { throw InvalidPage() }
+        let url = base.appendingPathComponent("api/v1/series/\(seriesID)")
+        return deleteFile ? try adding("delete_file", value: "true", to: url) : url
+    }
+
+    func bookID(from downloadURL: URL) -> String? {
+        guard OPDSOrigin(downloadURL) == origin else { return nil }
+        let basePrefix = base.path(percentEncoded: true)
+        let prefix = (basePrefix.hasSuffix("/") ? basePrefix : basePrefix + "/") + "api/v1/books/"
+        let suffix = "/download"
+        let path = downloadURL.path(percentEncoded: true)
+        guard path.hasPrefix(prefix), path.hasSuffix(suffix) else { return nil }
+        let id = String(path.dropFirst(prefix.count).dropLast(suffix.count))
+        return validID(id) ? id : nil
+    }
+
     func decodeCategories(_ data: Data) throws -> [CategoryItem] {
         guard data.count <= 256 * 1024,
               let envelope = try? JSONDecoder().decode(CategoriesEnvelope.self, from: data) else {

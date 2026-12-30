@@ -276,6 +276,44 @@ final class OPDSWindowSession: Identifiable {
         refresh(saving: (seriesID, category))
     }
 
+    func deleteBook(bookID: String, deleteFile: Bool) {
+        guard let client, client.access.canWrite, let rootPage = route.first else { return }
+        start(deleteFile ? "正在删除云端单卷与网盘文件…" : "正在删除云端单卷…") { [weak self] in
+            let outcome = try await client.deleteBook(bookID: bookID, deleteFile: deleteFile)
+            try Task.checkCancellation()
+            if let library = client.library, let store = ShioriIngestStore(library: library) {
+                for record in store.records where record.bookID == bookID {
+                    store.remove(id: record.id)
+                }
+            }
+            guard let self else { return }
+            if outcome.series_deleted {
+                let feed = try await client.catalogue(at: rootPage.url)
+                try Task.checkCancellation()
+                self.route = [Page(url: rootPage.url, feed: feed, directory: rootPage.directory, isCatalogueRoot: true)]
+            } else if let current = self.route.last {
+                let feed = try await client.catalogue(at: current.url)
+                try Task.checkCancellation()
+                if let index = self.route.indices.last, self.route[index].id == current.id {
+                    self.route[index] = Page(url: current.url, feed: feed, directory: current.directory,
+                                             isCatalogueRoot: current.isCatalogueRoot, query: self.searchText)
+                }
+            }
+        }
+    }
+
+    func deleteSeries(seriesID: String, deleteFile: Bool) {
+        guard let client, client.access.canWrite, let rootPage = route.first else { return }
+        start(deleteFile ? "正在删除云端系列与网盘文件…" : "正在删除云端系列…") { [weak self] in
+            _ = try await client.deleteSeries(seriesID: seriesID, deleteFile: deleteFile)
+            try Task.checkCancellation()
+            let feed = try await client.catalogue(at: rootPage.url)
+            try Task.checkCancellation()
+            guard let self else { return }
+            self.route = [Page(url: rootPage.url, feed: feed, directory: rootPage.directory, isCatalogueRoot: true)]
+        }
+    }
+
     private var prefetchedAccessPage: UUID?
 
     func refreshAccess(for page: Page, client: OPDSClient) async {

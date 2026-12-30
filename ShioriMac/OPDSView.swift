@@ -29,6 +29,7 @@ struct OPDSView: View {
     @State private var selectedFormatFilter: OPDSAcquisition.Format?
     @State private var editingCategorySeriesID: String?
     @State private var editingCategoryDraft = ""
+    @State private var pendingDelete: ShioriDeleteTarget?
 
     private var activeLibraryQuery: String? {
         guard session.canSearchLibrary, let url = session.route.last?.url else { return nil }
@@ -208,7 +209,8 @@ struct OPDSView: View {
             showsLibraryUpdates: $showsLibraryUpdates,
             editingCategorySeriesID: $editingCategorySeriesID,
             editingCategoryDraft: $editingCategoryDraft,
-            openingDownloadError: $openingDownloadError
+            openingDownloadError: $openingDownloadError,
+            pendingDelete: $pendingDelete
         )
     }
 
@@ -625,6 +627,15 @@ struct OPDSView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(session.isWorking)
+
+                            Button {
+                                pendingDelete = ShioriDeleteTarget(kind: .series(seriesID: sid), title: directory.title)
+                            } label: {
+                                Label("删除系列…", systemImage: "trash")
+                                    .shioriMacGlassPill(.regular)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(session.isWorking)
                         }
                         if let missingSummary = gapAnalysis.summaryText {
                             Label(missingSummary, systemImage: "exclamationmark.triangle")
@@ -728,6 +739,31 @@ struct OPDSView: View {
         .padding(.vertical, 3)
         .listRowSeparator(.visible, edges: .bottom)
         .help(entry.title)
+        .contextMenu {
+            deleteContextMenuButton(for: entry)
+        }
+    }
+
+    private func deleteTarget(for entry: OPDSCatalogue.Entry) -> ShioriDeleteTarget? {
+        guard canWrite, let library = session.client?.library else { return nil }
+        if let directory = entry.directory, let sid = library.seriesID(from: directory) {
+            return ShioriDeleteTarget(kind: .series(seriesID: sid), title: entry.title)
+        }
+        if let bid = entry.acquisitions.first?.edition?.id
+            ?? entry.acquisitions.first.flatMap({ library.bookID(from: $0.url) }) {
+            return ShioriDeleteTarget(kind: .book(bookID: bid), title: entry.title)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func deleteContextMenuButton(for entry: OPDSCatalogue.Entry) -> some View {
+        if let target = deleteTarget(for: entry) {
+            Button(target.isSeries ? "从云端书库删除整个系列…" : "从云端书库删除此卷…", systemImage: "trash", role: .destructive) {
+                pendingDelete = target
+            }
+            .disabled(session.isWorking)
+        }
     }
 
     private func isDownloaded(_ entry: OPDSCatalogue.Entry) -> Bool {
@@ -769,6 +805,9 @@ struct OPDSView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            deleteContextMenuButton(for: entry)
+        }
     }
 
     private var downloadQueueMenu: some View {
@@ -950,6 +989,7 @@ private struct OPDSDialogPresentations: ViewModifier {
     @Binding var editingCategorySeriesID: String?
     @Binding var editingCategoryDraft: String
     @Binding var openingDownloadError: String?
+    @Binding var pendingDelete: ShioriDeleteTarget?
 
     func body(content: Content) -> some View {
         content
@@ -981,6 +1021,16 @@ private struct OPDSDialogPresentations: ViewModifier {
             .sheet(isPresented: $showsLibraryUpdates) {
                 if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
                     ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+                }
+            }
+            .sheet(item: $pendingDelete) { target in
+                ShioriDeleteConfirmSheet(target: target) { deleteFile in
+                    switch target.kind {
+                    case .book(let bookID):
+                        session.deleteBook(bookID: bookID, deleteFile: deleteFile)
+                    case .series(let seriesID):
+                        session.deleteSeries(seriesID: seriesID, deleteFile: deleteFile)
+                    }
                 }
             }
             .alert("设置系列分类", isPresented: Binding(

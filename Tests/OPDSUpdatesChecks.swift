@@ -52,9 +52,14 @@ enum OPDSUpdatesChecks {
         precondition(mixed.items[0].directory == volume.directory)
         let boundary = try library.updates(page(series, next: 15), after: 0)
         precondition(boundary.hasMore && boundary.items.count == 1 && boundary.next == 15)
+        let deletedBook = event.replacingOccurrences(of: "upsert", with: "delete")
+        let deletedSeries = series.replacingOccurrences(of: "upsert", with: "delete")
+        let deletions = try library.updates(page(deletedSeries + "," + deletedBook), after: 0)
+        precondition(deletions.items.count == 2 && deletions.items[0].kind == .deletedSeries && deletions.items[1].kind == .deletedBook)
+        precondition(deletions.items[0].isDeletion && deletions.items[1].isDeletion)
         for bad in [page(event.replacingOccurrences(of: "book", with: "unknown")), page(""), page(event, next: 21), page(event + "," + event),
                     page(event.replacingOccurrences(of: "s1", with: "../outside")),
-                    page(event.replacingOccurrences(of: "upsert", with: "delete")),
+                    page(event.replacingOccurrences(of: "upsert", with: "rename")),
                     page(event.replacingOccurrences(of: "\"id\":\"b1\"", with: "\"id\":\"b2\"")),
                     page(event.replacingOccurrences(of: "60", with: "-1"))] {
             precondition((try? library.updates(bad, after: 0)) == nil)

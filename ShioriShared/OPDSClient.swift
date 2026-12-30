@@ -99,6 +99,87 @@ final class OPDSClient {
         return try library.decodeCategories(data)
     }
 
+    struct DeleteBookOutcome: Decodable, Equatable, Sendable {
+        let deleted: Bool
+        let book_id: String
+        let series_id: String
+        let series_deleted: Bool
+        let files_deleted: Int
+    }
+
+    struct DeleteSeriesOutcome: Decodable, Equatable, Sendable {
+        let deleted: Bool
+        let series_id: String
+        let books_deleted: Int
+        let files_deleted: Int
+    }
+
+    func deleteBook(bookID: String, deleteFile: Bool) async throws -> DeleteBookOutcome {
+        guard let library else { throw Failure.address }
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
+        let url = try library.deleteBookURL(bookID: bookID, deleteFile: deleteFile)
+        var req = try request(url, accepts: "application/json")
+        req.httpMethod = "DELETE"
+        req.timeoutInterval = 120
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 64 * 1024)
+        switch http.statusCode {
+        case 200:
+            guard let decoded = try? JSONDecoder().decode(DeleteBookOutcome.self, from: data), decoded.deleted else {
+                throw ShioriIngest.Failure.invalidResponse
+            }
+            return decoded
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriIngest.Failure.permission
+        case 404:
+            throw ShioriIngest.Failure.invalidRequest("云端书库中已不存在该卷，请刷新目录。")
+        case 501:
+            throw ShioriIngest.Failure.invalidRequest("当前服务端存储后端不支持删除网盘文件。")
+        case 502:
+            throw ShioriIngest.Failure.invalidRequest("OpenList / 115 拒绝删除文件，请检查服务端令牌权限；云端书目未受影响。")
+        case 503:
+            throw ShioriIngest.Failure.storageUnavailable
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
+    func deleteSeries(seriesID: String, deleteFile: Bool) async throws -> DeleteSeriesOutcome {
+        guard let library else { throw Failure.address }
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
+        let url = try library.deleteSeriesURL(seriesID: seriesID, deleteFile: deleteFile)
+        var req = try request(url, accepts: "application/json")
+        req.httpMethod = "DELETE"
+        req.timeoutInterval = 300
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 64 * 1024)
+        switch http.statusCode {
+        case 200:
+            guard let decoded = try? JSONDecoder().decode(DeleteSeriesOutcome.self, from: data), decoded.deleted else {
+                throw ShioriIngest.Failure.invalidResponse
+            }
+            return decoded
+        case 401:
+            throw Failure.authentication
+        case 403:
+            throw ShioriIngest.Failure.permission
+        case 404:
+            throw ShioriIngest.Failure.invalidRequest("云端书库中已不存在该系列，请刷新书库。")
+        case 501:
+            throw ShioriIngest.Failure.invalidRequest("当前服务端存储后端不支持删除网盘文件。")
+        case 502:
+            throw ShioriIngest.Failure.invalidRequest("OpenList / 115 拒绝删除文件，请检查服务端令牌权限；云端书目未受影响。")
+        case 503:
+            throw ShioriIngest.Failure.storageUnavailable
+        default:
+            throw Failure.status(http.statusCode)
+        }
+    }
+
     func updateSeriesCategory(seriesID: String, category: String) async throws {
         guard let library else { throw Failure.address }
         guard access.canWrite else { throw ShioriIngest.Failure.permission }

@@ -74,7 +74,11 @@ struct ShioriUpdatesView: View {
                         ForEach(updates.items) { item in
                             Button {
                                 dismiss()
-                                session.openUpdatedSeries(item)
+                                if item.kind == .deletedSeries {
+                                    session.refresh()
+                                } else {
+                                    session.openUpdatedSeries(item)
+                                }
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 4) {
@@ -83,17 +87,21 @@ struct ShioriUpdatesView: View {
                                             switch item.kind {
                                             case .series: Text("系列更新")
                                             case .book(let pages, let version): Text("\(pages) 页 · 文件版本 \(version)")
+                                            case .deletedSeries: Text("已从云端书库移除系列")
+                                            case .deletedBook: Text("已从云端书库移除单卷")
                                             }
                                         }
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(item.isDeletion ? Color.secondary : Color.secondary)
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                    if item.kind != .deletedSeries {
+                                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                    }
                                 }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityHint("打开所属系列")
+                            .accessibilityHint(item.kind == .deletedSeries ? "刷新书库列表" : "打开所属系列")
                         }
                     }
                 } header: {

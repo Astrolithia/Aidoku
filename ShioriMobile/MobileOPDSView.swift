@@ -15,6 +15,7 @@ struct MobileOPDSView: View {
     @State private var selectedFormatFilter: OPDSAcquisition.Format?
     @State private var editingCategorySeriesID: String?
     @State private var editingCategoryDraft = ""
+    @State private var pendingDelete: ShioriDeleteTarget?
     @AppStorage("mobile.opds.gridMode") private var prefersGrid = true
 
     var body: some View {
@@ -30,10 +31,21 @@ struct MobileOPDSView: View {
             selectedCategoryFilter = ""
             selectedFormatFilter = nil
             editingCategorySeriesID = nil
+            pendingDelete = nil
         }
         .sheet(isPresented: $showsLibraryUpdates) {
             if let client = session.client, let library = client.library, let bookmark = ShioriUpdateBookmark(library: library) {
                 ShioriUpdatesView(session: session, client: client, bookmark: bookmark)
+            }
+        }
+        .sheet(item: $pendingDelete) { target in
+            ShioriDeleteConfirmSheet(target: target) { deleteFile in
+                switch target.kind {
+                case .book(let bookID):
+                    session.deleteBook(bookID: bookID, deleteFile: deleteFile)
+                case .series(let seriesID):
+                    session.deleteSeries(seriesID: seriesID, deleteFile: deleteFile)
+                }
             }
         }
         .alert("无法打开书籍", isPresented: Binding(
@@ -371,6 +383,15 @@ struct MobileOPDSView: View {
                                         .font(.caption.weight(.semibold))
                                 }
                                 .buttonStyle(.glass)
+
+                                Button(role: .destructive) {
+                                    pendingDelete = ShioriDeleteTarget(kind: .series(seriesID: sid), title: feed.title)
+                                } label: {
+                                    Label("删除系列", systemImage: "trash")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.glass)
+                                .disabled(session.isWorking)
                             }
                             if let gapSummary {
                                 ShioriTagPill(text: gapSummary, tone: .amber, showDot: true)
@@ -531,6 +552,31 @@ struct MobileOPDSView: View {
                 }
             }
         }
+        .contextMenu {
+            mobileDeleteContextMenu(for: entry)
+        }
+    }
+
+    private func mobileDeleteTarget(for entry: OPDSCatalogue.Entry) -> ShioriDeleteTarget? {
+        guard session.client?.access.canWrite == true, let library = session.client?.library else { return nil }
+        if let directory = entry.directory, let sid = library.seriesID(from: directory) {
+            return ShioriDeleteTarget(kind: .series(seriesID: sid), title: entry.title)
+        }
+        if let bid = entry.acquisitions.first?.edition?.id
+            ?? entry.acquisitions.first.flatMap({ library.bookID(from: $0.url) }) {
+            return ShioriDeleteTarget(kind: .book(bookID: bid), title: entry.title)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func mobileDeleteContextMenu(for entry: OPDSCatalogue.Entry) -> some View {
+        if let target = mobileDeleteTarget(for: entry) {
+            Button(target.isSeries ? "从云端书库删除整个系列…" : "从云端书库删除此卷…", systemImage: "trash", role: .destructive) {
+                pendingDelete = target
+            }
+            .disabled(session.isWorking)
+        }
     }
 
     @ViewBuilder
@@ -587,6 +633,9 @@ struct MobileOPDSView: View {
             }
         }
         .contentShape(Rectangle())
+        .contextMenu {
+            mobileDeleteContextMenu(for: entry)
+        }
         .onTapGesture {
             if let directory = entry.directory, !session.isWorking {
                 session.browseDirectory(directory, title: entry.title)

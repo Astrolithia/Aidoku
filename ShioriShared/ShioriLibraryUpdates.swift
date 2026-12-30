@@ -81,11 +81,20 @@ extension ShioriServerLibrary {
             enum Kind: Equatable, Sendable {
                 case series
                 case book(pages: Int, version: Int)
+                case deletedSeries
+                case deletedBook
             }
             let id: Int64
             let title: String
             let kind: Kind
             let directory: URL
+
+            var isDeletion: Bool {
+                switch kind {
+                case .deletedSeries, .deletedBook: true
+                case .series, .book: false
+                }
+            }
         }
         let after: Int64
         let next: Int64
@@ -136,19 +145,25 @@ extension ShioriServerLibrary {
         var items = [Updates.Item]()
         for event in page.items {
             let payload = event.payload
-            guard event.cursor > cursor, event.action == "upsert", event.entity_id == payload.id,
-                  validID(payload.id), !payload.title.isEmpty else { throw InvalidPage() }
+            guard event.cursor > cursor, event.action == "upsert" || event.action == "delete",
+                  event.entity_id == payload.id, validID(payload.id), !payload.title.isEmpty else { throw InvalidPage() }
             let series: String
             let kind: Updates.Item.Kind
+            let isDelete = event.action == "delete"
             switch event.entity_type {
             case "series":
                 series = payload.id
-                kind = .series
+                kind = isDelete ? .deletedSeries : .series
             case "book":
-                guard let id = payload.series_id, validID(id), let pages = payload.pages, pages >= 0,
-                      let version = payload.asset_version, version > 0 else { throw InvalidPage() }
+                guard let id = payload.series_id, validID(id) else { throw InvalidPage() }
                 series = id
-                kind = .book(pages: pages, version: version)
+                if isDelete {
+                    kind = .deletedBook
+                } else {
+                    guard let pages = payload.pages, pages >= 0,
+                          let version = payload.asset_version, version > 0 else { throw InvalidPage() }
+                    kind = .book(pages: pages, version: version)
+                }
             default:
                 throw InvalidPage()
             }
