@@ -51,22 +51,24 @@
 
 WebDAV 快照沿用 Shiori 运行库的阅读方向编码（1 从左向右、2 从右向左），与原版 `.aib` 的水平阅读方向编号相反。接收新作品时转换，已有本地作品不覆盖，也不需要改写云端文件。
 
-使用已构建的 Mac Release 依赖，在临时目录中验证同步导入、五种阅读方向、缺图查询、并发修改与重启保存（按本机缓存路径调整）：
+第二组检查验证同步导入、五种阅读方向、缺图查询、并发修改与重启保存。先按 [双端打包说明](mac-dmg.md#双端打包) 完成 macOS Release 构建，再从仓库根目录执行。默认使用打包脚本的缓存；如果构建时指定了 `SHIORI_DMG_CACHE_DIR` 或 `SHIORI_SOURCE_PACKAGES`，检查时也要沿用相同的值。
 
 ```zsh
 (
   set -e
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  p="$HOME/Library/Caches/ShioriMac-dmg/DerivedData/Build/Products/Release"
+  cache=${SHIORI_DMG_CACHE_DIR:-${AIDOKU_DMG_CACHE_DIR:-$HOME/Library/Caches/ShioriMac-dmg}}
+  packages=${SHIORI_SOURCE_PACKAGES:-${AIDOKU_SOURCE_PACKAGES:-$cache/SourcePackages}}
+  p=${SHIORI_MAC_RELEASE:-$cache/DerivedData/Build/Products/Release}
   m="$p/../../Intermediates.noindex/GeneratedModuleMaps"
   xcrun swiftc -swift-version 5 -default-isolation MainActor -parse-as-library \
     ShioriShared/CommunityBackup{Archive,Export,HistoryMerge,LibraryMerge,Preview,ReadMarks,Reconciliation,ResumePages}.swift \
     ShioriShared/Community{MacBackup,MacBackupAIB,ChapterProgress,LibraryCategories,CoverAsset,PageRotation}.swift ShioriShared/WebDAVMerge.swift \
     ShioriShared/Community{Library,WorkRecovery,ImageURL,MangaTitle,CoverRepairs}.swift Tests/CommunityCoverRepairChecks.swift \
-    -I "$p" -Xcc -I"$HOME/Developer/AidokuMacBuild/SourcePackages/checkouts/Wasm3/Sources/wasm3-c/include" \
+    -I "$p" -Xcc -I"$packages/checkouts/Wasm3/Sources/wasm3-c/include" \
     -Xcc -fmodule-map-file="$m/wasm3-c.modulemap" -Xcc -fmodule-map-file="$m/wasm3-support.modulemap" \
-    "$p"/{AidokuMacRunner,SwiftSoup,Wasm3,wasm3-c,wasm3-support}.o -o "$tmp/check"
+    "$p"/{AidokuMacRunner,SwiftSoup,Wasm3,wasm3-c,wasm3-support,ZIPFoundation}.o -lz -o "$tmp/check"
   "$tmp/check"
 )
 ```
