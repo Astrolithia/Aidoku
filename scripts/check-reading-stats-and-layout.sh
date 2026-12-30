@@ -20,6 +20,7 @@ check CommunityReadingMeter ShioriShared/CommunityReading{Meter,Log}.swift
 "$tmp/CommunityReadingMeter" --corrupt
 check MobilePaperFold ShioriMobile/MobilePaperFold.swift
 check MobileSourceBookLayout ShioriMobile/MobileSourceBookLayout.swift
+check CommunitySourcePagination ShioriShared/CommunitySearchBatch.swift ShioriShared/CommunitySourcePagination.swift
 check MobileBannerLayout ShioriMobile/MobileBannerLayout.swift
 check MobileNovelBookLayout ShioriShared/CommunityNovelBookLayout.swift ShioriMobile/MobileNovelBookLayout.swift
 for test in CommunityNovelBookLayout CommunityNovelPageTurn; do

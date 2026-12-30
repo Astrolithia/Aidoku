@@ -8,6 +8,13 @@ struct MobileSourceContentView: View {
         case search
     }
 
+    private enum RequestKind: Equatable {
+        case listing(AidokuMacRunner.Listing)
+        case search(query: String?, filters: [FilterValue])
+    }
+
+    private typealias Pagination = CommunitySourcePagination<RequestKind, AidokuMacRunner.Manga>
+
     private typealias HomeLink = AidokuMacRunner.HomeComponent.Value.Link
 
     private struct HomeShelf: Identifiable {
@@ -108,11 +115,8 @@ struct MobileSourceContentView: View {
     @State private var isLoadingHome = false
     @State private var homeError: String?
 
-    @State private var entries: [AidokuMacRunner.Manga] = []
-    @State private var nextPage: Int?
-    @State private var isLoadingPage = false
-    @State private var pageError: String?
-    @State private var loadToken = UUID()
+    @State private var pagination: Pagination
+    @State private var activeFetchID: UUID?
     @State private var showsSettings = false
 
     init(
@@ -126,12 +130,14 @@ struct MobileSourceContentView: View {
             _mode = State(initialValue: .search)
             _query = State(initialValue: seed.query)
             _submittedQuery = State(initialValue: seed.query)
-            _entries = State(initialValue: seed.entries)
-            _nextPage = State(initialValue: seed.nextPage)
-        } else if loaded.source.features.providesHome {
-            _mode = State(initialValue: .home)
+            _pagination = State(initialValue: Pagination(
+                seededKind: .search(query: seed.query, filters: []),
+                entries: seed.entries,
+                nextPage: seed.nextPage
+            ))
         } else {
-            _mode = State(initialValue: .search)
+            _pagination = State(initialValue: Pagination())
+            _mode = State(initialValue: loaded.source.features.providesHome ? .home : .search)
         }
     }
 
@@ -154,7 +160,7 @@ struct MobileSourceContentView: View {
             MobileKeyboard.dismiss()
             mode = .search
             submittedQuery = CommunitySearchBatch.keyword(query)
-            Task { await reloadResults() }
+            startCurrentResults()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -168,11 +174,16 @@ struct MobileSourceContentView: View {
         }
         .sheet(isPresented: $showsSettings) {
             MobileSourceSettingsView(source: loaded.source, onSessionChange: {
-                Task { await reloadActiveView() }
+                reloadActiveView()
             }, session: session)
         }
         .task {
             await bootstrapSource()
+        }
+        .task(id: pagination.request) { [active = pagination.request] in
+            if let active {
+                await loadPage(active)
+            }
         }
     }
 
@@ -201,6 +212,7 @@ struct MobileSourceContentView: View {
                 if loaded.source.features.providesHome {
                     modeChip(title: "首页", selected: mode == .home) {
                         mode = .home
+                        pagination.reset()
                         if home == nil { Task { await loadHome() } }
                     }
                 }
@@ -208,14 +220,14 @@ struct MobileSourceContentView: View {
                     modeChip(title: listing.name, selected: mode == .listing(listing.id)) {
                         activeListing = listing
                         mode = .listing(listing.id)
-                        Task { await reloadResults() }
+                        startCurrentResults()
                     }
                 }
                 modeChip(title: "筛选 / 搜索", selected: mode == .search) {
                     // Listings and search share the result buffer, but not their page cursors.
-                    guard mode != .search || (entries.isEmpty && !isLoadingPage) else { return }
+                    guard mode != .search || (pagination.entries.isEmpty && !pagination.isLoading) else { return }
                     mode = .search
-                    Task { await reloadResults() }
+                    startCurrentResults()
                 }
             }
             .padding(.horizontal, 16)
@@ -236,7 +248,7 @@ struct MobileSourceContentView: View {
                 if !filterOverrides.isEmpty {
                     Button("重置筛选") {
                         filterOverrides = [:]
-                        Task { await reloadResults() }
+                        startCurrentResults()
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
@@ -266,7 +278,7 @@ struct MobileSourceContentView: View {
                     let option = options[index]
                     Button {
                         filterOverrides[filter.id] = option.value == defaultID ? nil : .select(id: filter.id, value: option.value)
-                        Task { await reloadResults() }
+                        startCurrentResults()
                     } label: {
                         if option.value == selected {
                             Label(option.title, systemImage: "checkmark")
@@ -343,7 +355,7 @@ struct MobileSourceContentView: View {
         } else {
             filterOverrides[id] = .sort(SortFilterValue(id: id, index: index, ascending: ascending))
         }
-        Task { await reloadResults() }
+        startCurrentResults()
     }
 
     private var contentArea: some View {
@@ -572,19 +584,20 @@ struct MobileSourceContentView: View {
 
     @ViewBuilder
     private func resultsGridView(layout: MobileSourceBookLayout) -> some View {
-        if isLoadingPage && entries.isEmpty {
+        let entries = pagination.entries
+        if pagination.isLoading && entries.isEmpty {
             ProgressView("正在加载内容…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let pageError, entries.isEmpty {
+        } else if let pageError = pagination.errorMessage, entries.isEmpty {
             ContentUnavailableView {
                 Label("加载失败", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(pageError)
             } actions: {
-                Button("重试") { Task { await reloadResults() } }
+                Button("重试") { retryResults() }
                     .buttonStyle(.glassProminent)
             }
-        } else if entries.isEmpty {
+        } else if entries.isEmpty && pagination.nextPage == nil {
             ContentUnavailableView(
                 "没有找到作品",
                 systemImage: "magnifyingglass",
@@ -593,10 +606,10 @@ struct MobileSourceContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let columns = Array(repeating: GridItem(.flexible(), spacing: layout.spacing, alignment: .top), count: layout.columns)
+            let prefetchKeys = Set(entries.suffix(max(layout.columns, 4)).map(\.key))
             ScrollView {
                 LazyVGrid(columns: columns, spacing: layout.rowSpacing) {
-                    ForEach(entries.indices, id: \.self) { index in
-                        let manga = entries[index]
+                    ForEach(entries, id: \.key) { manga in
                         let workID = CommunityLibraryEntry.ID(sourceID: loaded.source.key, mangaKey: manga.key)
                         let isSaved = library.contains(workID)
                         NavigationLink {
@@ -642,8 +655,10 @@ struct MobileSourceContentView: View {
                         }
                         .buttonStyle(.plain)
                         .onAppear {
-                            if index >= entries.count - 4, let page = nextPage, !isLoadingPage {
-                                Task { await fetchPage(page) }
+                            if prefetchKeys.contains(manga.key),
+                               let completed = pagination.request,
+                               let page = pagination.nextPage {
+                                loadMore(after: completed, page: page)
                             }
                         }
                     }
@@ -651,29 +666,52 @@ struct MobileSourceContentView: View {
                 .padding(.horizontal, layout.sideMargin)
                 .padding(.vertical, 8)
 
-                if isLoadingPage {
-                    ProgressView()
-                        .padding(.bottom, 20)
-                } else if let pageError {
-                    VStack(spacing: 8) {
-                        Text(pageError)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Button("重试加载下一页") {
-                            if let page = nextPage { Task { await fetchPage(page) } }
-                        }
-                    }
-                    .padding(.bottom, 20)
-                }
+                paginationFooter
             }
-            .refreshable { await reloadResults() }
+            .refreshable { await refreshResults() }
+        }
+    }
+
+    @ViewBuilder
+    private var paginationFooter: some View {
+        if pagination.isLoading {
+            ProgressView("正在加载更多…")
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .padding(.bottom, 20)
+        } else if let pageError = pagination.errorMessage {
+            VStack(spacing: 8) {
+                Text(pageError)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("重试加载下一页") {
+                    retryResults()
+                }
+                .buttonStyle(.glass)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 20)
+        } else if let activeRequest = pagination.request, let nextPage = pagination.nextPage {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .overlay {
+                    Color.clear
+                        .onScrollVisibilityChange(threshold: 0.1) { isVisible in
+                            if isVisible {
+                                loadMore(after: activeRequest, page: nextPage)
+                            }
+                        }
+                }
+                .id(activeRequest.id)
+                .accessibilityHidden(true)
         }
     }
 
     private func openListing(_ listing: AidokuMacRunner.Listing) {
         activeListing = listings.first { $0.id == listing.id } ?? listing
         mode = .listing(listing.id)
-        Task { await reloadResults() }
+        startCurrentResults()
     }
 
     private func bootstrapSource() async {
@@ -691,14 +729,20 @@ struct MobileSourceContentView: View {
                   let bundled = try? JSONDecoder().decode([AidokuMacRunner.Filter].self, from: data) {
             searchFilters = bundled.compactMap(CommunityBrowseFilter.init)
         }
-        await reloadActiveView()
+        if mode == .home {
+            if home == nil && !isLoadingHome {
+                await loadHome()
+            }
+        } else if pagination.request == nil {
+            startCurrentResults()
+        }
     }
 
-    private func reloadActiveView() async {
+    private func reloadActiveView() {
         if mode == .home {
-            await loadHome()
+            Task { await loadHome() }
         } else {
-            await reloadResults()
+            startCurrentResults()
         }
     }
 
@@ -715,39 +759,66 @@ struct MobileSourceContentView: View {
         }
     }
 
-    private func reloadResults() async {
-        loadToken = UUID()
-        entries = []
-        nextPage = nil
-        pageError = nil
-        await fetchPage(1)
+    private var currentRequestKind: RequestKind? {
+        switch mode {
+        case .listing:
+            guard let listing = activeListing else { return nil }
+            return .listing(listing)
+        case .search, .home:
+            let activeFilters = searchFilters.compactMap { filterOverrides[$0.id] }
+            return .search(query: submittedQuery, filters: activeFilters)
+        }
     }
 
-    private func fetchPage(_ page: Int) async {
-        let token = loadToken
-        isLoadingPage = true
-        pageError = nil
+    @discardableResult
+    private func startCurrentResults() -> Pagination.Request? {
+        guard let kind = currentRequestKind else {
+            pagination.reset()
+            return nil
+        }
+        return pagination.start(kind)
+    }
+
+    private func loadMore(after completed: Pagination.Request, page: Int) {
+        pagination.loadMore(after: completed, page: page)
+    }
+
+    private func retryResults() {
+        if pagination.retry() == nil {
+            startCurrentResults()
+        }
+    }
+
+    private func refreshResults() async {
+        guard let request = startCurrentResults() else { return }
+        await loadPage(request)
+    }
+
+    private func loadPage(_ active: Pagination.Request) async {
+        guard pagination.isLoading, pagination.request == active, activeFetchID != active.id else { return }
+        activeFetchID = active.id
         defer {
-            if loadToken == token { isLoadingPage = false }
+            if activeFetchID == active.id { activeFetchID = nil }
         }
         do {
             let result: AidokuMacRunner.MangaPageResult
-            switch mode {
-            case .listing:
-                guard let listing = activeListing else { return }
-                result = try await loaded.source.getMangaList(listing: listing, page: page)
-            case .search, .home:
-                let activeFilters = searchFilters.compactMap { filterOverrides[$0.id] }
-                result = try await loaded.source.getSearchMangaList(query: submittedQuery, page: page, filters: activeFilters)
+            switch active.kind {
+            case .listing(let listing):
+                result = try await loaded.source.getMangaList(listing: listing, page: active.page)
+            case .search(let query, let filters):
+                result = try await loaded.source.getSearchMangaList(query: query, page: active.page, filters: filters)
             }
-            guard !Task.isCancelled, loadToken == token else { return }
-            let existingKeys = Set(entries.map(\.key))
-            let added = CommunitySearchBatch.uniqueResults(result.entries, excluding: existingKeys, key: \.key)
-            entries.append(contentsOf: added)
-            nextPage = result.hasNextPage && !added.isEmpty ? page + 1 : nil
+            guard !Task.isCancelled else {
+                pagination.cancel(active)
+                return
+            }
+            pagination.finish(active, fetched: result.entries, hasNextPage: result.hasNextPage, key: \.key)
         } catch {
-            guard !MobileCancellation.isCancelled(error), loadToken == token else { return }
-            pageError = error.localizedDescription
+            guard !MobileCancellation.isCancelled(error) else {
+                pagination.cancel(active)
+                return
+            }
+            pagination.fail(active, message: error.localizedDescription)
         }
     }
 
