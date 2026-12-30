@@ -201,6 +201,54 @@ nonisolated enum ShioriIngest {
         let error: String
     }
 
+    struct TargetQuery: Encodable, Hashable, Sendable {
+        let series_title: String
+        let backend: String
+        let format: MediaFormat
+
+        init(_ draft: BatchDraft) {
+            series_title = draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            backend = draft.backend.trimmingCharacters(in: .whitespacesAndNewlines)
+            format = draft.format
+        }
+    }
+
+    struct ImportTarget: Decodable, Equatable, Sendable {
+        let series_id: String
+        let directory: String
+    }
+
+    enum TargetLookup: Equatable, Sendable {
+        case found([ImportTarget])
+        case legacy
+        case incompatible
+        case failed
+
+        static func decode(_ data: Data, library: ShioriServerLibrary) throws -> Self {
+            let targets = try JSONDecoder().decode([ImportTarget].self, from: data)
+            guard targets.count <= 64, targets.allSatisfy({ target in
+                library.validID(target.series_id) && (target.directory.isEmpty ||
+                    (ShioriIngest.isValidRelativePath(target.directory) &&
+                     !target.directory.split(separator: "/").contains { $0.hasPrefix(".") }))
+            }) else { throw Failure.invalidResponse }
+            return .found(targets)
+        }
+
+        func selected(_ choice: ImportTarget?) -> ImportTarget? {
+            guard case .found(let targets) = self else { return nil }
+            if targets.count == 1 { return targets.first }
+            guard let choice, targets.contains(choice) else { return nil }
+            return choice
+        }
+
+        func ready(_ choice: ImportTarget?) -> Bool {
+            switch self {
+            case .failed, .incompatible, .legacy: false
+            case .found(let targets): targets.isEmpty || selected(choice) != nil
+            }
+        }
+    }
+
     /// Pure-Foundation editable draft for single and batch M3/M5 ingest queues.
     struct BatchDraft: Identifiable, Equatable, Sendable {
         let id: UUID
@@ -216,6 +264,20 @@ nonisolated enum ShioriIngest {
         var bookPosition: Int
         var backend: String
         var relativePath: String
+
+        func applyingDirectory(_ target: ImportTarget?, manual: Bool) -> Self {
+            guard !manual else { return self }
+            var result = self
+            let suggested = ShioriIngest.suggestedRelativePath(
+                seriesTitle: seriesTitle, volume: volume, originalFilename: originalFilename, format: format
+            )
+            if let target, let name = suggested.split(separator: "/").last {
+                result.relativePath = target.directory.isEmpty ? String(name) : target.directory + "/" + name
+            } else {
+                result.relativePath = suggested
+            }
+            return result
+        }
 
         init(
             id: UUID = UUID(),

@@ -102,6 +102,34 @@ enum OPDSIngestChecks {
             return false
         }))
 
+        // Supplementary volumes inherit only the directory and series identity, never an old filename.
+        let matched = try ShioriIngest.TargetLookup.decode(Data(#"[{"series_id":"series-1","directory":"历史/旧名 [作者] # %"}]"#.utf8), library: library)
+        let existing = matched.selected(nil)!
+        precondition(matched.ready(nil) && existing.series_id == "series-1")
+        var next = batchInput[0]
+        next.volume = "4"
+        let inherited = next.applyingDirectory(existing, manual: false)
+        precondition(inherited.relativePath == "历史/旧名 [作者] # %/旧名 - 卷04.cbz")
+        next.relativePath = "手动/第 4 卷.cbz"
+        precondition(next.applyingDirectory(existing, manual: true).relativePath == next.relativePath)
+        precondition(next.applyingDirectory(nil, manual: false).relativePath == "旧名/旧名 - 卷04.cbz")
+        let rootTarget = ShioriIngest.ImportTarget(series_id: "series-1", directory: "")
+        precondition(next.applyingDirectory(rootTarget, manual: false).relativePath == "旧名 - 卷04.cbz")
+        precondition(batchInput[1].applyingDirectory(existing, manual: false).relativePath == "历史/旧名 [作者] # %/特典.cbz")
+        let multiple = ShioriIngest.TargetLookup.found([existing, rootTarget])
+        precondition(!multiple.ready(nil) && multiple.selected(nil) == nil)
+        precondition(multiple.ready(rootTarget) && multiple.selected(rootTarget) == rootTarget)
+        precondition(!multiple.ready(.init(series_id: "other", directory: "")))
+        precondition(ShioriIngest.TargetLookup.found([]).ready(nil))
+        precondition(!ShioriIngest.TargetLookup.failed.ready(nil) && !ShioriIngest.TargetLookup.incompatible.ready(nil))
+        for unsafe in ["/abs", "a/../b", "a//b", "x/.hidden", "a/"] {
+            let data = try JSONEncoder().encode([["series_id":"s", "directory":unsafe]])
+            precondition((try? ShioriIngest.TargetLookup.decode(data, library: library)) == nil)
+        }
+        precondition(ShioriIngest.TargetQuery(next) == ShioriIngest.TargetQuery(batchInput[0]))
+        next.seriesTitle = "改名"
+        precondition(ShioriIngest.TargetQuery(next) != ShioriIngest.TargetQuery(batchInput[0]))
+
         // Request validation & JSON contract encoding (M3 CBZ omits nil M5 fields; M5 EPUB emits format/category/characters).
         let req = ShioriIngest.Request(
             series_id: "ser_1",

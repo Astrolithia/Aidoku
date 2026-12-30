@@ -213,6 +213,27 @@ final class OPDSClient {
         }
     }
 
+    func importTargets(_ query: ShioriIngest.TargetQuery) async throws -> ShioriIngest.TargetLookup {
+        guard access.canWrite else { throw ShioriIngest.Failure.permission }
+        guard let library else { throw Failure.address }
+        var req = try request(library.base.appendingPathComponent("api/v1/import-targets"), accepts: "application/json")
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(query)
+        let (data, http) = try await Self.readRaw(req, session: session, delegate: delegate, limit: 512 * 1024)
+        switch http.statusCode {
+        case 200: return try ShioriIngest.TargetLookup.decode(data, library: library)
+        case 404, 405: return .legacy
+        case 409: return .incompatible
+        case 401: throw Failure.authentication
+        case 403: throw ShioriIngest.Failure.permission
+        default: throw Failure.status(http.statusCode)
+        }
+    }
+
     func createIngestJob(_ payload: ShioriIngest.Request, idempotencyKey: String) async throws -> ShioriIngest.Job {
         guard access.canWrite else { throw ShioriIngest.Failure.permission }
         guard let library else { throw Failure.address }

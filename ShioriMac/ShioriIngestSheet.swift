@@ -9,6 +9,9 @@ struct ShioriIngestSheet: View {
         var job: ShioriIngest.Job?
         var awaitingRemoteObject = false
         var itemError: String?
+        var manualPath = false
+
+        var query: ShioriIngest.TargetQuery { .init(draft) }
 
         var id: UUID { draft.id }
     }
@@ -22,6 +25,15 @@ struct ShioriIngestSheet: View {
 
     @State private var queue: [QueueItem] = []
     @State private var selectedID: UUID?
+    @State private var targets: [ShioriIngest.TargetQuery: ShioriIngest.TargetLookup] = [:]
+    @State private var choices: [ShioriIngest.TargetQuery: ShioriIngest.ImportTarget] = [:]
+    @State private var retryLookup = 0
+    @State private var confirmedLegacy = Set<ShioriIngest.TargetQuery>()
+
+    private struct LookupTask: Equatable {
+        let queries: [ShioriIngest.TargetQuery]
+        let retry: Int
+    }
     @State private var batchSeriesTitle = ""
     @State private var batchWriter = ""
     @State private var batchCategory = ""
@@ -39,8 +51,46 @@ struct ShioriIngestSheet: View {
     @State private var transferProgress: Double?
     @State private var transferLabel = ""
 
+    private var targetQueries: [ShioriIngest.TargetQuery] {
+        guard client.access.canWrite else { return [] }
+        var seen = Set<ShioriIngest.TargetQuery>()
+        return queue.filter { $0.job == nil }.map(\.query).filter {
+            !$0.series_title.isEmpty && !$0.backend.isEmpty && seen.insert($0).inserted
+        }
+    }
+
+    private func loadTargets() async {
+        let queries = targetQueries
+        let active = Set(queries)
+        targets = targets.filter { active.contains($0.key) }
+        choices = choices.filter { active.contains($0.key) }
+        confirmedLegacy.formIntersection(active)
+        guard queries.contains(where: { targets[$0] == nil }) else { return }
+        try? await Task.sleep(for: .milliseconds(300))
+        for query in queries where targets[query] == nil {
+            guard !Task.isCancelled, session.client === client else { return }
+            let result: ShioriIngest.TargetLookup
+            do { result = try await client.importTargets(query) }
+            catch { result = .failed }
+            guard !Task.isCancelled, session.client === client else { return }
+            targets[query] = result
+        }
+    }
+
+    private func ready(_ item: QueueItem) -> Bool {
+        if item.job != nil { return true }
+        if targets[item.query] == .legacy { return confirmedLegacy.contains(item.query) }
+        return targets[item.query]?.ready(choices[item.query]) == true
+    }
+
+    private func resolvedDraft(_ item: QueueItem) -> ShioriIngest.BatchDraft {
+        guard item.job == nil else { return item.draft }
+        let target = targets[item.query]?.selected(choices[item.query])
+        return item.draft.applyingDirectory(target, manual: item.manualPath)
+    }
+
     private var conflicts: [ShioriIngest.BatchConflict] {
-        ShioriIngest.BatchPlan.detectConflicts(in: queue.map(\.draft))
+        ShioriIngest.BatchPlan.detectConflicts(in: queue.map { resolvedDraft($0) })
     }
 
     private var convertedItemsCount: Int {
@@ -90,12 +140,12 @@ struct ShioriIngestSheet: View {
                         }
                         .buttonStyle(.glassProminent)
                         .font(.callout)
-                        .disabled(!client.access.canWrite || isWorking || !conflicts.isEmpty || unregisteredCountInQueue + pendingJobCountInQueue == 0)
+                        .disabled(!client.access.canWrite || isWorking || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty || unregisteredCountInQueue + pendingJobCountInQueue == 0)
                     }
                     if !queue.isEmpty || records.contains(where: { $0.status == .pending }) {
                         Menu("手动入库", systemImage: "ellipsis.circle") {
                             Button("仅登记未登记的卷（\(unregisteredCountInQueue)）") { startTask { await registerAll() } }
-                                .disabled(unregisteredCountInQueue == 0 || !conflicts.isEmpty)
+                                .disabled(unregisteredCountInQueue == 0 || !queue.allSatisfy { ready($0) } || !conflicts.isEmpty)
                             Button("全部核验并发布") { startTask { await completeAllPending() } }
                                 .disabled(pendingJobCountInQueue == 0 && !records.contains(where: { $0.status == .pending }))
                         }
@@ -108,6 +158,7 @@ struct ShioriIngestSheet: View {
         }
         .frame(minWidth: 820, idealWidth: 920, minHeight: 580, idealHeight: 680)
         .interactiveDismissDisabled(isWorking)
+        .task(id: LookupTask(queries: targetQueries, retry: retryLookup)) { await loadTargets() }
         .dropDestination(for: URL.self) { items, _ in
             let files = items.filter(\.isFileURL)
             guard !isWorking, !files.isEmpty else { return false }
@@ -202,6 +253,64 @@ struct ShioriIngestSheet: View {
         }
     }
 
+    @ViewBuilder
+    private func targetControls(_ item: QueueItem) -> some View {
+        let query = item.query
+        switch targets[query] {
+        case nil:
+            Text(query.series_title.isEmpty || query.backend.isEmpty ? "请填写系列名称和存储后端。" : "正在识别已有卷的目录…")
+                .foregroundStyle(.secondary)
+        case .failed:
+            HStack {
+                Text("目录查询失败，未改用新目录。")
+                Button("重新识别") {
+                    targets[query] = nil
+                    retryLookup += 1
+                }
+                .buttonStyle(.glass)
+                .font(.callout)
+                .frame(height: 32)
+            }
+        case .incompatible:
+            Text("无法安全沿用目录，请核对同名系列的格式、后端和已登记路径。")
+                .foregroundStyle(.orange)
+        case .legacy:
+            HStack {
+                Text("服务端不支持目录识别，请手动核对本系列的路径。")
+                    .foregroundStyle(.orange)
+                Button(confirmedLegacy.contains(query) ? "已确认" : "确认本系列路径") {
+                    confirmedLegacy.insert(query)
+                }
+                .buttonStyle(.glass)
+                .font(.callout)
+                .frame(height: 32)
+                .disabled(confirmedLegacy.contains(query))
+            }
+        case .found(let options):
+            if options.count > 1 {
+                Menu("选择已有目录（同系列全部未登记卷）") {
+                    ForEach(options.indices, id: \.self) { index in
+                        let target = options[index]
+                        Button("\(target.directory.isEmpty ? "书库根目录" : target.directory) · \(target.series_id)") {
+                            choices[query] = target
+                        }
+                    }
+                }
+                .buttonStyle(.glass)
+                .font(.callout)
+                .frame(height: 32)
+            }
+            if let target = targets[query]?.selected(choices[query]) {
+                let folder = target.directory.isEmpty ? "书库根目录" : target.directory
+                Text(item.manualPath ? "手动路径 · 已有目录：\(folder)" : "沿用已有目录：\(folder)")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(options.isEmpty ? "未找到已发布的同名系列，按下方路径入库。" : "匹配到多个目录或系列，请先选择。")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func queueRow(_ item: QueueItem) -> some View {
         HStack(spacing: 10) {
             if let image = NSImage(data: item.inspection.coverJPEG) {
@@ -233,6 +342,10 @@ struct ShioriIngestSheet: View {
                     Text(item.itemError != nil ? "操作失败，点选查看" : item.awaitingRemoteObject ? "待远端文件可见" : statusLabel(job.status))
                         .font(.callout)
                         .foregroundStyle(item.itemError == nil ? statusColor(job.status) : .red)
+                } else if !ready(item) {
+                    Text(targets[item.query] == nil ? "等待识别目录" : "请确认目标目录")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 } else if let err = item.itemError {
                     Text(err)
                         .font(.callout)
@@ -431,25 +544,27 @@ struct ShioriIngestSheet: View {
             Stepper("系列排序：\(queue[index].draft.seriesPosition)", value: $queue[index].draft.seriesPosition, in: 1...99999)
             Stepper("卷内排序：\(queue[index].draft.bookPosition)", value: $queue[index].draft.bookPosition, in: 1...99999)
             TextField("存储后端", text: $queue[index].draft.backend)
+            if item.job == nil { targetControls(item) }
             HStack(spacing: 8) {
-                TextField("目标相对路径", text: $queue[index].draft.relativePath)
+                TextField("目标相对路径", text: Binding(
+                    get: { resolvedDraft(queue[index]).relativePath },
+                    set: { value in
+                        queue[index].manualPath = true
+                        queue[index].draft.relativePath = value
+                    }
+                ))
                     .font(.system(.callout, design: .monospaced))
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
-                        Button("按规范生成") {
-                            let d = queue[index].draft
-                            queue[index].draft.relativePath = ShioriIngest.suggestedRelativePath(
-                                seriesTitle: d.seriesTitle,
-                                volume: d.volume,
-                                originalFilename: d.originalFilename,
-                                format: d.format
-                            )
+                        Button("自动路径") {
+                            queue[index].manualPath = false
                         }
                         .buttonStyle(.glass)
                         .font(.callout)
                         .disabled(isWorking)
 
                         Button("仅文件名") {
+                            queue[index].manualPath = true
                             queue[index].draft.relativePath = item.inspection.filename
                         }
                         .buttonStyle(.glass)
@@ -490,7 +605,7 @@ struct ShioriIngestSheet: View {
                         .buttonStyle(.glassProminent)
                         .font(.callout)
                         .frame(height: 32)
-                        .disabled(!client.access.canWrite || isWorking)
+                        .disabled(!client.access.canWrite || isWorking || !ready(item))
                     }
                     Menu("更多操作") {
                         if let job = item.job {
@@ -506,7 +621,7 @@ struct ShioriIngestSheet: View {
                             }
                         } else {
                             Button("仅登记此卷任务") { startTask { await registerSingle(id: item.id) } }
-                                .disabled(!client.access.canWrite)
+                                .disabled(!client.access.canWrite || !ready(item))
                         }
                     }
                     .buttonStyle(.glass)
@@ -697,7 +812,9 @@ struct ShioriIngestSheet: View {
             regeneratePaths: true
         )
         for idx in queue.indices where idx < drafts.count && queue[idx].job == nil {
+            let manual = queue[idx].manualPath ? queue[idx].draft.relativePath : nil
             queue[idx].draft = drafts[idx]
+            if let manual { queue[idx].draft.relativePath = manual }
         }
         noticeMessage = "已更新未登记的卷，已登记任务保持不变。"
     }
@@ -745,7 +862,7 @@ struct ShioriIngestSheet: View {
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         let targets = queue.compactMap { item -> (URL, String)? in
             guard let staged = item.inspection.kind.stagedCBZURL else { return nil }
-            let targetName = (item.draft.relativePath as NSString).lastPathComponent
+            let targetName = (resolvedDraft(item).relativePath as NSString).lastPathComponent
             return (staged, targetName.isEmpty ? item.inspection.filename : targetName)
         }
         startTask {
@@ -938,7 +1055,11 @@ struct ShioriIngestSheet: View {
     @discardableResult
     private func registerQueueIndex(_ idx: Int, seriesCache: inout [String: String]) async -> Bool {
         let item = queue[idx]
-        let draft = item.draft
+        guard ready(item), let lookup = targets[item.query] else {
+            queue[idx].itemError = "请先确认目标目录。"
+            return false
+        }
+        let draft = resolvedDraft(item)
         let cleanSeries = draft.seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCategory = draft.seriesCategory.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -948,15 +1069,13 @@ struct ShioriIngestSheet: View {
         let cleanPath = draft.relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let identity = ShioriIngest.seriesIdentity(for: cleanSeries, format: draft.format)
-        let cacheKey = "\(draft.format.rawValue):\(cleanSeries)"
+        let cacheKey = "\(draft.format.rawValue):\(cleanBackend):\(cleanSeries)"
         let matchedSeriesID: String?
-        if let cached = seriesCache[cacheKey] {
-            matchedSeriesID = cached
-        } else if let found = await findExistingSeriesID(matching: cleanSeries) {
-            seriesCache[cacheKey] = found
-            matchedSeriesID = found
+        if case .legacy = lookup, seriesCache[cacheKey] == nil {
+            matchedSeriesID = await findExistingSeriesID(matching: cleanSeries)
+            seriesCache[cacheKey] = matchedSeriesID
         } else {
-            matchedSeriesID = nil
+            matchedSeriesID = lookup.selected(choices[item.query])?.series_id ?? seriesCache[cacheKey]
         }
 
         let payload = ShioriIngest.Request(
@@ -986,6 +1105,7 @@ struct ShioriIngestSheet: View {
             try Task.checkCancellation()
             guard session.client === client else { throw CancellationError() }
             let job = try await client.createIngestJob(payload, idempotencyKey: key)
+            queue[idx].draft = draft
             queue[idx].job = job
             queue[idx].itemError = nil
             if let sid = job.series_id, !sid.isEmpty {
