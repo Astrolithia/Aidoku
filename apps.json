@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.18.1",
-      "versionDate": "2026-12-30T15:09:40Z",
-      "versionDescription": "修复：iPad / iPhone 社区图源下滑分页加载中断\n\niOS / iPadOS\n- 单飞分页状态机：新增共享 `CommunitySourcePagination`，通过同步门控与请求标识（`Request.id` + `.task(id:)`）防止 iPad 多列（3～5 列）与 iPhone 双列在同一布局帧重复发起同页请求，根治重复响应导致 `nextPage` 被覆盖为 `nil`、仅加载 1～2 次即停滞的问题。\n- 底部可见性哨兵：在图源网格底部新增 `paginationFooter`（`onScrollVisibilityChange` + `.id(request.id)`）并与稳定标识 `ForEach(entries, id: \\.key)` 配合，解决大屏短页或滑到底部时不再续拉的问题。\n- 动态榜单重复页容错：对齐 macOS 策略，允许最多连续 3 页空结果或全重复结果再暂停自动加载并给出可重试提示，不再因单页偏移直接终止分页。\n- 保留全局搜索首屏结果：从全局搜索携带首屏结果进入图源时不再重复清空并重拉第 1 页。\n\n签名与构建信息\n- 提交：`7d94f64d`（`2.18.1 (102)`）\n- macOS：`Shiori-2.18.1-macOS.dmg`（arm64，macOS 27+，Ad Hoc 签名，未公证），或执行 `brew upgrade --cask shiori`\n- iOS / iPadOS：`Shiori-2.18.1-iOS.ipa`（arm64，iOS 26+，未签名，可使用 AltStore / SideStore / TrollStore 侧载安装）",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.1/Shiori-2.18.1-iOS.ipa",
-      "size": 15139985,
+      "version": "2.18.2",
+      "versionDate": "2026-12-30T15:26:35Z",
+      "versionDescription": "修复\n- 修复 iPhone、iPad 阅读漫画时部分 WebP 页面提示「保存图片失败，请稍后重试」的问题。分页、双页和条漫均适用。\n- 优先沿用原保存方式。仅当系统相册拒绝图片资源时，才以原分辨率无损 PNG 重试一次，不改变权限设置。\n- macOS 同步版本号，图片导出方式不变。\n\n安装说明\n- macOS 27+（Apple Silicon）：Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+（arm64）：未签名 IPA，需自行签名侧载。\n\n提交：a4f10a3c1888b1e0bf07bf668d3bce474e8ecdab",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.2/Shiori-2.18.2-iOS.ipa",
+      "size": 15143062,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.18.2",
+          "buildVersion": "103",
+          "date": "2026-12-30T15:26:35Z",
+          "localizedDescription": "修复\n- 修复 iPhone、iPad 阅读漫画时部分 WebP 页面提示「保存图片失败，请稍后重试」的问题。分页、双页和条漫均适用。\n- 优先沿用原保存方式。仅当系统相册拒绝图片资源时，才以原分辨率无损 PNG 重试一次，不改变权限设置。\n- macOS 同步版本号，图片导出方式不变。\n\n安装说明\n- macOS 27+（Apple Silicon）：Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+（arm64）：未签名 IPA，需自行签名侧载。\n\n提交：a4f10a3c1888b1e0bf07bf668d3bce474e8ecdab",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.2/Shiori-2.18.2-iOS.ipa",
+          "size": 15143062,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.18.1",
           "buildVersion": "102",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori v2.2.7 (74)\n\niPhone 端单手交互与细节打磨\n- 独立无字圆形搜索按钮 + 双击拉起键盘：改用原生 `Tab(value:role:.search)` 呈现右下角独立液态玻璃圆形放大镜按键（去除下方「搜索」文字）；在任意页双击或复点右下角搜索键即自动聚焦拉起键盘，并新增最近搜索历史胶囊\n- 复点当前 Tab 平滑回顶：在书库、浏览、下载页面再次点击底部当前高亮 Tab，即可平滑滚回顶部\n- 阅读器左边缘右滑 & 下拉跟手退出：\n  - iPhone 全模式（及条漫/小说模式）支持左边缘右滑跟手缩放退出；分页阅读画面（未放大时）与顶栏支持下拉跟手退出，与左右翻页零冲突\n  - 条漫与滚动小说开始滑动时自动收起顶底工具栏，保持沉浸视野\n- iPhone 底部快捷 OCR 查词半屏窗 + 进度条页码气泡：底部工具栏新增「查词」胶囊直达半屏液态玻璃 OCR 与词典面板；拖动进度条时上方实时浮出当前页码与百分比气泡并伴随刻度轻震动\n- 全套克制触觉反馈（Haptics）：覆盖 Tab 切换、筛选胶囊、收藏书签、章节切换、边界提示、进度条刻度、存词与保存图片成功等关键节点",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.7/Shiori-2.2.7-iOS.ipa",
           "size": 13556301,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.2.6",
-          "buildVersion": "73",
-          "date": "2026-12-29T09:38:46Z",
-          "localizedDescription": "Shiori v2.2.6 (73)\n\niPad 端全面升级 · 方案 A 影院画廊与原生液态玻璃\n- iPadOS 26 悬浮顶栏与首页书库：默认采用悬浮液态玻璃顶部标签栏（书库 / 浏览 / 生词 / 下载 / 设置 + 搜索）与可展开侧边栏；首页影院 Hero 无缝延伸至顶栏之下，书库标题行内嵌单色液态玻璃筛选分段条与排序菜单\n- iPad 作品详情页重构：全出血封面虚化影院 Hero 搭配带书脊压痕的硬壳大封面与单色高对比主操作胶囊；下方采用双栏工作区（左侧圆角章节流卡片 + 当前续读章节竖线高亮 + 筛选/定位/宫格切换；右侧作品简介、标签与档案卡片）\n- iPad 沉浸双页阅读器与 304pt 右侧液态玻璃 OCR 查词面板（`MobileReaderOCRInspector`）：\n  - 顶部悬浮液态玻璃栏集成「‹ 返回书库」「作品 · 章节切换」「单页 | 双页右开 | 条漫」三段胶囊、「画质增强」快捷菜单与高亮「页面查词」按钮；底部重构为单行 46pt 进度药丸胶囊与上下话圆钮\n  - 双页拼版去除中间缝隙并补齐装订中缝光影；展开右侧 OCR 面板时双页舞台与底部进度胶囊平滑让位，支持双页切页、本机 Vision OCR、离线词典/系统词典即查、存入生词本/记笔记与本话已存生词列表\n- iPad 双栏生词与笔记复习页：宽屏下采用左右双栏卡片布局（左侧作品收录列表，右侧大字衬线词条复习卡、原文语境引用、系统查词、上一条/下一条切换与一键导出 Anki TSV）",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.6/Shiori-2.2.6-iOS.ipa",
-          "size": 13443247,
           "minOSVersion": "26.0"
         }
       ]
