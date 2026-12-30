@@ -79,7 +79,54 @@ struct OPDSView: View {
     }
 
     private var opdsMainContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let activeIngest = ShioriIngestController.existing(for: session)
+        return VStack(alignment: .leading, spacing: 0) {
+            if let activeIngest, activeIngest.isWorking, !showsIngestSheet {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activeIngest.statusMessage ?? activeIngest.toolbarBadgeTitle)
+                            .font(.callout.weight(.medium))
+                            .lineLimit(1)
+                        if !activeIngest.transferLabel.isEmpty {
+                            Text(activeIngest.transferLabel)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if let progress = activeIngest.transferProgress {
+                        ProgressView(value: progress)
+                            .frame(width: 120)
+                    }
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button("查看进度") {
+                                showsIngestSheet = true
+                            }
+                            .buttonStyle(.glass)
+                            .font(.callout)
+                            .frame(height: 32)
+
+                            Button("停止上传", role: .destructive) {
+                                activeIngest.cancelActiveWork()
+                            }
+                            .buttonStyle(.glass)
+                            .font(.callout)
+                            .frame(height: 32)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 28)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+            }
             if session.status != nil || session.failure != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     if let status = session.status {
@@ -169,21 +216,29 @@ struct OPDSView: View {
                 }
                 if session.client?.library != nil {
                     ToolbarItem(placement: .primaryAction) {
+                        let activeIngest = ShioriIngestController.existing(for: session)
                         Button {
                             stagedIngestURLs = []
                             showsIngestSheet = true
                         } label: {
-                            Label("入库…", systemImage: "doc.badge.plus")
-                                .labelStyle(.titleAndIcon)
+                            Label(
+                                activeIngest?.toolbarBadgeTitle ?? "入库…",
+                                systemImage: activeIngest?.toolbarBadgeIcon ?? "doc.badge.plus"
+                            )
+                            .labelStyle(.titleAndIcon)
+                            .monospacedDigit()
                         }
-                        .disabled(session.isWorking || !canWrite)
+                        .disabled(!canWrite || (session.isWorking && activeIngest?.isWorking != true))
                         .help(!canWrite
                               ? "请确认服务器允许写入，并使用有写入权限的设备令牌"
-                              : "批量或单卷预检 CBZ / EPUB 并通过 Shiori Server 核验发布（⇧⌘I）")
+                              : (activeIngest?.toolbarHelpText ?? "批量或单卷预检 CBZ / EPUB 并通过 Shiori Server 核验发布（⇧⌘I）"))
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("断开连接") { session.disconnect(using: servers) }
+                    Button("断开连接") {
+                        ShioriIngestController.reset(for: session)
+                        session.disconnect(using: servers)
+                    }
                 }
             }
         }
@@ -192,7 +247,10 @@ struct OPDSView: View {
             refresh: session.refresh,
             showLibraryUpdates: session.canSearchLibrary ? { showsLibraryUpdates = true } : nil,
             showIngest: canWrite ? { showsIngestSheet = true } : nil,
-            disconnect: { session.disconnect(using: servers) }
+            disconnect: {
+                ShioriIngestController.reset(for: session)
+                session.disconnect(using: servers)
+            }
         ))
     }
 
@@ -1015,7 +1073,8 @@ private struct OPDSDialogPresentations: ViewModifier {
             }
             .sheet(isPresented: $showsIngestSheet, onDismiss: { stagedIngestURLs = [] }) {
                 if let client = session.client, let library = client.library, let store = ShioriIngestStore(library: library) {
-                    ShioriIngestSheet(session: session, client: client, store: store, pendingURLs: $stagedIngestURLs)
+                    let controller = ShioriIngestController.controller(for: session, client: client, store: store)
+                    ShioriIngestSheet(controller: controller, pendingURLs: $stagedIngestURLs)
                 }
             }
             .sheet(isPresented: $showsLibraryUpdates) {
