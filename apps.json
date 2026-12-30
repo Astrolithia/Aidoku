@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.17.0",
-      "versionDate": "2026-12-30T10:17:55Z",
-      "versionDescription": "Shiori v2.17.0\n\n提交号：`196a493c`（包含 v2.16.0 的云端删除单卷/系列功能，并关闭 #44）\n\n更新内容\n- 后台入库队列不再因关闭弹窗而中断（#44）：将入库队列与串行上传执行器抽离至窗口级 `ShioriIngestController`，与入库弹窗开合解耦。上传进行中点击左下角「后台运行（隐藏）」仅隐藏窗口，上传与核验在后台持续执行；只有显式点击「停止上传」或断开服务器连接时才会终止任务。\n- 主界面实时入库进度展示：在 OPDS 主界面顶部展示液态玻璃后台进度条（实时显示批次进度、当前文件名、百分比与传输速率，附「查看进度」「停止上传」按钮），工具栏按钮同步显示 `入库中 2/4 · 63%` / `入库完成` / `入库异常` 状态。\n- 重开弹窗完整保留队列与状态：上传完成后关闭弹窗，再次打开「入库…」仍保留本次会话的队列列表与每册状态（待发布 / 上传中 / 已发布 / 失败），可手动点「清除已发布」或「清空」；若存在上次未完成的历史 `pending` 任务，会在右侧顶部显式提示一键核验。\n\n安装包与签名状态\n- macOS (`Shiori-2.17.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.17.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.17.0/Shiori-2.17.0-iOS.ipa",
-      "size": 15097514,
+      "version": "2.18.0",
+      "versionDate": "2026-12-30T10:39:27Z",
+      "versionDescription": "新功能：本地书架「在 Finder 中显示」与「导出」\n\nmacOS\n- 单卷右键菜单：新增 「导出副本…」（以作品标题自动命名并保留 `.cbz`/`.epub` 扩展名，不改动书库原文件，支持图片文件夹副本导出）与 「在 Finder 中显示」（直接定位沙盒内已下载副本或外部本地文件）。\n- 多卷作品（系列）：右键菜单与系列详情页顶部操作栏新增 「批量导出全部卷…」（自动创建系列文件夹，同名文件自动加序号避免覆盖已有文件）与 「在 Finder 中显示」（批量选中该系列文件）。\n- 导出反馈条：导出完成后在底部显示 Liquid Glass 提示条，可一键跳转在 Finder 中查看导出文件。\n\niOS / iPadOS\n- 单卷与系列分卷长按菜单：新增 「导出 / 分享…」，按作品标题生成规范文件名后调起系统分享表（支持存储到「文件」App 或隔空投送），并在关闭后自动清理临时副本。\n\n安装方式\n- macOS：下载 `Shiori-2.18.0-macOS.dmg`，或执行 `brew upgrade --cask shiori`\n- iOS：使用 AltStore / SideStore / TrollStore 安装 `Shiori-2.18.0-iOS.ipa`",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.0/Shiori-2.18.0-iOS.ipa",
+      "size": 15124259,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.18.0",
+          "buildVersion": "101",
+          "date": "2026-12-30T10:39:27Z",
+          "localizedDescription": "新功能：本地书架「在 Finder 中显示」与「导出」\n\nmacOS\n- 单卷右键菜单：新增 「导出副本…」（以作品标题自动命名并保留 `.cbz`/`.epub` 扩展名，不改动书库原文件，支持图片文件夹副本导出）与 「在 Finder 中显示」（直接定位沙盒内已下载副本或外部本地文件）。\n- 多卷作品（系列）：右键菜单与系列详情页顶部操作栏新增 「批量导出全部卷…」（自动创建系列文件夹，同名文件自动加序号避免覆盖已有文件）与 「在 Finder 中显示」（批量选中该系列文件）。\n- 导出反馈条：导出完成后在底部显示 Liquid Glass 提示条，可一键跳转在 Finder 中查看导出文件。\n\niOS / iPadOS\n- 单卷与系列分卷长按菜单：新增 「导出 / 分享…」，按作品标题生成规范文件名后调起系统分享表（支持存储到「文件」App 或隔空投送），并在关闭后自动清理临时副本。\n\n安装方式\n- macOS：下载 `Shiori-2.18.0-macOS.dmg`，或执行 `brew upgrade --cask shiori`\n- iOS：使用 AltStore / SideStore / TrollStore 安装 `Shiori-2.18.0-iOS.ipa`",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.18.0/Shiori-2.18.0-iOS.ipa",
+          "size": 15124259,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.17.0",
           "buildVersion": "100",
@@ -293,15 +302,6 @@
           "localizedDescription": "Shiori v2.2.5 (72)\n\nmacOS 沉浸双页阅读器 · 完全对齐方案 A 设计稿\n- 顶部原生液态玻璃浮窗栏：左侧「‹ 返回书库」+「作品名 · 第 XX 话」章节切换胶囊；右侧新增「单页 | 双页右开 | 条漫」原生液态玻璃三段切换胶囊、「画质增强」一键菜单与纯白高亮「页面查词」主胶囊（全部严格统一 13pt / 32pt 控件规范）\n- 右侧 316pt 悬浮液态玻璃 OCR 与查词检查器（`CommunityReaderOCRInspector`，支持 `⌘F` 随时呼出/收起）：\n  - 侧边浮窗展开时双页漫画舞台与底部进度胶囊自动平滑让位，不再用弹窗遮挡阅读画面\n  - 集成双页切页选择、本机 Vision OCR 识别语言切换、划词即查离线词典/系统词典、上下文卡片、「存入生词本 / 记笔记」快捷操作与「本话已存生词」列表\n- 双页跨页书本中缝与底部 44pt 进度药丸胶囊：双页展示时补齐柔和装订中缝光影；底部重构为单行 44pt 胶囊（页码 + 单色滑块 + `⌘F 查词` + 上下话快捷按钮）；进入阅读器默认显示顶底浮窗，点击画面中央或按 `⌥⌘T` 随时切换纯享模式",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.5/Shiori-2.2.5-iOS.ipa",
           "size": 12956088,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.2.4",
-          "buildVersion": "71",
-          "date": "2026-12-29T09:00:21Z",
-          "localizedDescription": "Shiori v2.2.4 (71)\n\nmacOS 沉浸阅读器（方案 A · 影院画廊 & 原生液态玻璃）\n- 重塑阅读器顶部浮窗栏：居中原生液态玻璃标题胶囊（含章节/作品名与无痕标识），两侧统一 32pt 圆形液态玻璃控件，任意明暗漫画画面下均保持清晰可读\n- 重塑底部浮窗进度条（`CommunityPageScrubber`）：电影比例（最大宽 680pt）单色高对比液态玻璃浮窗，新增上一话/下一话快捷切换按钮、阅读进度百分比与剩余页数\n- 统一 Webtoon 自动滚动播放按钮、小说分页边缘箭头、章节加载胶囊与错误重试按钮为方案 A 单色原生液态玻璃样式，完整支持减弱透明度、减少动态效果与高对比度\n\niOS 端方案 A 同步升级\n- 书库首页与本地书架同步升级为纯黑 OLED 影院画廊 / 浅色冷白极简画廊，新增全出血电影 Hero 续读横幅与 3 列画廊网格\n- 作品详情页升级为全出血模糊封面背景、单色高亮续读主 CTA 与液态玻璃底栏，修复浅色模式下顶部工具栏对比度\n\n图源抓取诊断与目录基线保护\n- 细化 `CommunitySavedWorkLookup` 错误分类：再漫画 / 轻小说文库 / Zero 未登录或会话失效时明确提示前往图源设置登录，透传图源 Wasm 返回的具体错误信息，不再一刀切折叠为模糊提示\n- 保护已有非空章节目录基线：拷贝漫画等图源因上游限流临时返回空章节列表时，不再清空书库中已缓存的有效目录与未读统计，并在详情页空目录状态提供「重新检查」按钮",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.4/Shiori-2.2.4-iOS.ipa",
-          "size": 12956093,
           "minOSVersion": "26.0"
         }
       ]
