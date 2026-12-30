@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.15.2",
-      "versionDate": "2026-12-30T09:40:01Z",
-      "versionDescription": "Shiori v2.15.2\n\n提交号：`392955b9`\n\n修复内容\n- 修复入库弹窗批量串行发布按钮不可见问题：macOS 弹窗中 `.toolbar` 的 `.primaryAction` 仅展示首个按钮导致「串行发布全部（N 册）」与「手动入库」被隐藏；现改为弹窗底部固定操作栏，将「串行发布全部（N 册）」常驻在右下角，并在不可点击时直接提示原因（如正在识别目录、需确认目录或存在冲突）。\n\n安装包与签名状态\n- macOS (`Shiori-2.15.2-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.15.2-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.15.2/Shiori-2.15.2-iOS.ipa",
-      "size": 15043972,
+      "version": "2.16.0",
+      "versionDate": "2026-12-30T10:09:31Z",
+      "versionDescription": "Shiori v2.16.0\n\n提交号：`1e6ce76f`\n\n更新内容\n- 云端书库删除单卷 / 整个系列（macOS & iOS）：读写权限连接下，可在系列卡片或单卷卡片右键/长按菜单以及系列详情顶部选择「从云端书库删除此卷…」或「从云端书库删除整个系列…」。\n- 可选同步删除 115 / OpenList 文件：二次确认弹窗默认仅删除 Shiori Server 书目（保护原件，并保留设备本地已下载副本），勾选「同时删除 115 网盘 / OpenList 中的对应文件」后由服务端在事务外精确删除对应单文件（绝不删目录）；删除后缺卷提示即时刷新，若为系列最后一卷则自动清理空系列。\n- 增量更新兼容删除事件：共享层 `ShioriLibraryUpdates` 与「书库更新」界面同步支持服务端 `delete` 变更事件，避免旧逻辑报错。\n\n安装包与签名状态\n- macOS (`Shiori-2.16.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.16.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.16.0/Shiori-2.16.0-iOS.ipa",
+      "size": 15097520,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.16.0",
+          "buildVersion": "99",
+          "date": "2026-12-30T10:09:31Z",
+          "localizedDescription": "Shiori v2.16.0\n\n提交号：`1e6ce76f`\n\n更新内容\n- 云端书库删除单卷 / 整个系列（macOS & iOS）：读写权限连接下，可在系列卡片或单卷卡片右键/长按菜单以及系列详情顶部选择「从云端书库删除此卷…」或「从云端书库删除整个系列…」。\n- 可选同步删除 115 / OpenList 文件：二次确认弹窗默认仅删除 Shiori Server 书目（保护原件，并保留设备本地已下载副本），勾选「同时删除 115 网盘 / OpenList 中的对应文件」后由服务端在事务外精确删除对应单文件（绝不删目录）；删除后缺卷提示即时刷新，若为系列最后一卷则自动清理空系列。\n- 增量更新兼容删除事件：共享层 `ShioriLibraryUpdates` 与「书库更新」界面同步支持服务端 `delete` 变更事件，避免旧逻辑报错。\n\n安装包与签名状态\n- macOS (`Shiori-2.16.0-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名、未公证。\n- iOS / iPadOS (`Shiori-2.16.0-iOS.ipa`)：arm64，iOS 26+，未签名，需自行签名侧载。",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.16.0/Shiori-2.16.0-iOS.ipa",
+          "size": 15097520,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.15.2",
           "buildVersion": "98",
@@ -293,15 +302,6 @@
           "localizedDescription": "更新内容\n\nmacOS 作品详情页重设计（方案 A 影院画廊）\n- 全出血氛围模糊头图：封面作全宽模糊氛围背景并通过 `backgroundExtensionEffect()` 穿透至顶栏与悬浮侧栏背后，无缝融入纯黑 OLED（深色）/ 冷白画廊（浅色）画布；顶部悬浮单色 Liquid Glass 操作栏，左侧锐利 2:3 封面、右侧 13pt/32pt 元数据胶囊、标题与作者链接、`继续阅读 / 离线续读` 亮白/墨黑主按钮。\n- 大屏双栏布局：宽窗下左侧为 Apple Music 风格利落章节流（当前在读章节改为单色竖向指示条与 `在读` 玻璃标签，去掉绯红底色与边框），右侧为干净实底的「作品简介 / 来源状态」与「题材与标签」信息栏；窄窗自动堆叠适配。\n\nmacOS 生词与笔记页重设计（方案 A 三栏工作台）\n- Master-Detail 双栏详情工作台：搭配左侧主边栏形成经典 macOS 三栏结构——中栏为可快速点选的最近收录词条流，右栏实时展示大号词条、读音、13pt/32pt 单色 Liquid Glass 标签、释义/笔记正文与带竖向引用线的「原书出处语境」卡片，免去阅读笔记时频繁弹弹窗。\n- 全面去绯红与字号统一：顶部分段筛选改为单色原生 Liquid Glass，所有控件与标签统一 13pt / 32pt；侧栏「生词与笔记」同步接入实时条数角标。\n\n安装包与签名状态\n\n- macOS (`Shiori-2.2.3-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名（未公证）。\n- iOS / iPadOS (`Shiori-2.2.3-iOS.ipa`)：arm64，iOS 26+，未签名（需自行签名侧载）。\n- 构建提交：`609537c7`（版本 `2.2.3 (70)`）",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.3/Shiori-2.2.3-iOS.ipa",
           "size": 12919558,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.2.2",
-          "buildVersion": "69",
-          "date": "2026-12-29T08:10:43Z",
-          "localizedDescription": "更新内容\n\nmacOS 首页重设计（纯黑影院画廊 / 自适应冷白画廊）\n- 全新全出血影院 Hero（`CinemaHeroBanner`）：替代原有卡片式“正在阅读”区，将最近在读封面作全宽模糊氛围背景并通过 macOS 26 原生 `backgroundExtensionEffect()` 穿透至顶栏与悬浮侧栏下方；右侧呈现锐利 2:3 精装主封面及最近 3 本快捷切换缩略图，左侧集中呈现章节进度与主操作按钮。\n- 双色自适应画布：深色模式升级为纯黑 OLED 画布（`#000000`），浅色模式自适应冷白极简画廊（`#F7F8FA`）。\n- 单色原生 Liquid Glass 与字号统一：暗色主按钮调整为高对比亮白玻璃（浅色为墨黑玻璃），标签与控件统一 13pt 字号与 32pt 高度；精装书封网格去掉彩色图源标签与红边悬停，收敛为单行书名、克制副标题与单色细进度条，本地书库同步对齐。\n- 侧栏增强：侧栏「书库」接入实时作品计数，微调侧栏默认宽度以提升桌面端呼吸感。\n\n安装包与签名状态\n\n- macOS (`Shiori-2.2.2-macOS.dmg`)：Apple Silicon (arm64)，macOS 27+，Ad Hoc 签名（未公证）。\n- iOS / iPadOS (`Shiori-2.2.2-iOS.ipa`)：arm64，iOS 26+，未签名（需自行签名侧载）。\n- 构建提交：`b85ddf95`（版本 `2.2.2 (69)`）",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.2.2/Shiori-2.2.2-iOS.ipa",
-          "size": 12919923,
           "minOSVersion": "26.0"
         }
       ]
