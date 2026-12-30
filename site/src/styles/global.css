@@ -48,9 +48,6 @@
   --aurora-1: rgba(201, 26, 52, 0.14);
   --aurora-2: rgba(190, 95, 70, 0.09);
   --aurora-3: rgba(99, 102, 241, 0.08);
-
-  --icon-bg-top: #E32642;
-  --icon-bg-bottom: #C2142E;
 }
 
 html.dark {
@@ -99,9 +96,6 @@ html.dark {
   --aurora-1: rgba(198, 28, 54, 0.22);
   --aurora-2: rgba(136, 45, 96, 0.14);
   --aurora-3: rgba(56, 89, 168, 0.12);
-
-  --icon-bg-top: #C41933;
-  --icon-bg-bottom: #8E0B1F;
 }
 
 html {
@@ -342,23 +336,6 @@ html.dark .brand-gradient-clip {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-}
-
-.app-squircle {
-  background: linear-gradient(180deg, var(--icon-bg-top) 0%, var(--icon-bg-bottom) 100%);
-  box-shadow:
-    0 2px 6px rgba(201, 26, 52, 0.28),
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.42);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  position: relative;
-  overflow: hidden;
-}
-
-.app-squircle svg {
-  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.18));
 }
 
 .display-heading {

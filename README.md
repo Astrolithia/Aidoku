@@ -1,6 +1,8 @@
 # Shiori · 栞
 
-[下载 Shiori（iOS / iPadOS / macOS）](https://github.com/Astrolithia/Shiori/releases/latest) · [版本与构建](docs/mac-dmg.md) · [Mihon 与 Tachimanga 图源](docs/mihon.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md) · [OPDS 与 Shiori Server](docs/shiori-server.md) · [Bangumi 追踪](docs/bangumi.md) · [漫画图像增强](docs/image-enhancement.md) · [识别文字与查词](docs/page-ocr.md) · [生词本与笔记](docs/vocabulary-notes.md) · [Komga 书库](docs/komga.md) · [Kavita 书库](docs/kavita.md) · [Suwayomi 书库](docs/suwayomi.md)
+[官网](https://shiori.astrolithia.site/) · [在线文档](https://shiori.astrolithia.site/docs/) · [下载 Shiori（iOS / iPadOS / macOS）](https://github.com/Astrolithia/Shiori/releases/latest)
+
+[版本与构建](docs/mac-dmg.md) · [Mihon 与 Tachimanga 图源](docs/mihon.md) · [备份](docs/mac-backup.md) · [WebDAV](docs/webdav-sync.md) · [OPDS 与 Shiori Server](docs/shiori-server.md) · [Bangumi 追踪](docs/bangumi.md) · [漫画图像增强](docs/image-enhancement.md) · [识别文字与查词](docs/page-ocr.md) · [生词本与笔记](docs/vocabulary-notes.md) · [Komga 书库](docs/komga.md) · [Kavita 书库](docs/kavita.md) · [Suwayomi 书库](docs/suwayomi.md)
 
 Shiori（栞）是面向 Apple 平台（macOS / iOS / iPadOS）的独立漫画与轻小说阅读器，基于 [Aidoku](https://github.com/Aidoku/Aidoku) 社区生态演进而来。
 
