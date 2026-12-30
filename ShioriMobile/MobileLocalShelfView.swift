@@ -20,6 +20,9 @@ struct MobileLocalShelfView: View {
     @State private var showsImporter = false
     @State private var showsGroupingSheet = false
     @State private var isImporting = false
+    @State private var isExporting = false
+    @State private var shareItem: MobileLocalExportSheetItem?
+    @State private var shareTempDirectory: URL?
     @State private var feedback: String?
     @State private var pendingRemoval: LocalComicShelf.Entry?
 
@@ -128,6 +131,14 @@ struct MobileLocalShelfView: View {
         .sheet(isPresented: $showsGroupingSheet) {
             MobileLocalGroupingSheet()
         }
+        .sheet(item: $shareItem, onDismiss: {
+            if let dir = shareTempDirectory {
+                try? FileManager.default.removeItem(at: dir)
+                shareTempDirectory = nil
+            }
+        }) { item in
+            MobileActivityShareSheet(url: item.fileURL)
+        }
         .localShelfRemoval($pendingRemoval, errorMessage: $feedback)
         .alert("本地书架提示", isPresented: Binding(
             get: { feedback != nil },
@@ -159,6 +170,11 @@ struct MobileLocalShelfView: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
+                Button("导出 / 分享…", systemImage: "square.and.arrow.up") {
+                    Task { await exportEntry(entry) }
+                }
+                .disabled(isExporting)
+                Divider()
                 Button("移除", systemImage: "trash", role: .destructive) {
                     pendingRemoval = entry
                 }
@@ -250,6 +266,19 @@ struct MobileLocalShelfView: View {
             feedback = "扫描目录失败：\(error.localizedDescription)"
         }
     }
+
+    private func exportEntry(_ entry: LocalComicShelf.Entry) async {
+        guard !isExporting else { return }
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            let item = try await MobileLocalExportSheetItem.prepare(for: entry, in: localShelf)
+            shareTempDirectory = item.tempDirectory
+            shareItem = item
+        } catch {
+            feedback = "导出失败：\(error.localizedDescription)"
+        }
+    }
 }
 
 struct MobileLocalCoverView: View {
@@ -284,6 +313,9 @@ private struct MobileLocalGroupDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var pendingRemoval: LocalComicShelf.Entry?
+    @State private var isExporting = false
+    @State private var shareItem: MobileLocalExportSheetItem?
+    @State private var shareTempDirectory: URL?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -344,6 +376,19 @@ private struct MobileLocalGroupDetailView: View {
                         }
                         .tint(.orange)
                     }
+                    .contextMenu {
+                        Button("导出 / 分享…", systemImage: "square.and.arrow.up") {
+                            Task { await exportEntry(volume) }
+                        }
+                        .disabled(isExporting)
+                        Divider()
+                        Button("移出分组", systemImage: "rectangle.portrait.and.arrow.right") {
+                            try? localShelf.separateVolume(volume.id)
+                        }
+                        Button("移除", systemImage: "trash", role: .destructive) {
+                            pendingRemoval = volume
+                        }
+                    }
                 }
             }
         }
@@ -358,6 +403,14 @@ private struct MobileLocalGroupDetailView: View {
                     dismiss()
                 }
             }
+        }
+        .sheet(item: $shareItem, onDismiss: {
+            if let dir = shareTempDirectory {
+                try? FileManager.default.removeItem(at: dir)
+                shareTempDirectory = nil
+            }
+        }) { item in
+            MobileActivityShareSheet(url: item.fileURL)
         }
         .localShelfRemoval($pendingRemoval, errorMessage: $errorMessage)
         .alert("本地书架提示", isPresented: Binding(
@@ -400,6 +453,67 @@ private struct MobileLocalGroupDetailView: View {
             errorMessage = error.localizedDescription
         }
     }
+
+    private func exportEntry(_ entry: LocalComicShelf.Entry) async {
+        guard !isExporting else { return }
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            let item = try await MobileLocalExportSheetItem.prepare(for: entry, in: localShelf)
+            shareTempDirectory = item.tempDirectory
+            shareItem = item
+        } catch {
+            errorMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+private struct MobileLocalExportSheetItem: Identifiable {
+    let id = UUID()
+    let tempDirectory: URL
+    let fileURL: URL
+
+    @MainActor
+    static func prepare(
+        for entry: LocalComicShelf.Entry,
+        in shelf: LocalComicShelf
+    ) async throws -> MobileLocalExportSheetItem {
+        let resolved = try shelf.resolve(entry)
+        let requiresScope = entry.managedArchive != true
+        let managedExt = entry.managedArchive == true ? entry.managedExtension : nil
+        let filename = LocalComicExport.sanitizedFilename(
+            title: entry.title,
+            sourceURL: resolved.url,
+            managedExtension: managedExt,
+            isDirectory: false
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShioriExport-\(UUID().uuidString)", isDirectory: true)
+        let destination = tempDir.appendingPathComponent(filename)
+        let saved = try await Task.detached(priority: .userInitiated) {
+            try LocalComicExport.exportItem(
+                from: resolved.url,
+                to: destination,
+                requiresSecurityScope: requiresScope,
+                overwrite: true
+            )
+        }.value
+        return MobileLocalExportSheetItem(tempDirectory: tempDir, fileURL: saved)
+    }
+
+    func cleanup() {
+        try? FileManager.default.removeItem(at: tempDirectory)
+    }
+}
+
+private struct MobileActivityShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 private struct MobileLocalGroupingSheet: View {

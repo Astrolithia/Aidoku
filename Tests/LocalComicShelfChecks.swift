@@ -8,6 +8,7 @@ struct LocalComicShelfChecks {
         try checkGroups()
         try checkAcquisitionIdentity()
         try checkInferredSeries()
+        try checkLocalExport()
         print("Local comic shelf checks passed")
     }
 
@@ -115,6 +116,101 @@ struct LocalComicShelfChecks {
         try expect(resume(original, id: id) == 0, "a valid shelf page zero wins over older path progress")
         LocalComicReadingPosition.forgetShelfPosition(id, defaults: defaults)
         try expect(resume(original, id: id) == 3 && resume(moved) == 0, "removing a shelf entry does not remove path-based history")
+    }
+
+    private static func checkLocalExport() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("LocalComicExportChecks-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        // 1. Filename sanitization & extension deduplication
+        let uuidCBZ = root.appendingPathComponent("A1B2C3.cbz")
+        let uuidEPUB = root.appendingPathComponent("D4E5F6.epub")
+        try expect(
+            LocalComicExport.sanitizedFilename(title: "幼女战记 / 卷一: 特别篇", sourceURL: uuidCBZ, managedExtension: "cbz")
+                == "幼女战记 卷一 特别篇.cbz",
+            "path separators and colons are sanitized and managed extension appended"
+        )
+        try expect(
+            LocalComicExport.sanitizedFilename(title: "黑猫和魔女的课堂 - 卷01.CBZ", sourceURL: uuidCBZ, managedExtension: "cbz")
+                == "黑猫和魔女的课堂 - 卷01.CBZ",
+            "existing matching extension is not duplicated"
+        )
+        try expect(
+            LocalComicExport.sanitizedFilename(title: "   ...   ", sourceURL: uuidEPUB, managedExtension: "epub")
+                == "D4E5F6.epub",
+            "blank or dot-only title falls back to source filename"
+        )
+        let folderSrc = root.appendingPathComponent("MyComicFolder", isDirectory: true)
+        try expect(
+            LocalComicExport.sanitizedFilename(title: "图集:第一卷", sourceURL: folderSrc, managedExtension: nil, isDirectory: true)
+                == "图集 第一卷",
+            "directory export does not append an archive extension"
+        )
+
+        // 2. Batch folder avoids double-nesting
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+        let seriesDir = LocalComicExport.resolvedBatchDirectory(baseDirectory: downloads, groupTitle: "幼女战记")
+        try expect(seriesDir.lastPathComponent == "幼女战记", "creates series subfolder when picking generic parent")
+        let alreadyNamed = LocalComicExport.resolvedBatchDirectory(baseDirectory: seriesDir, groupTitle: "幼女战记")
+        try expect(alreadyNamed == seriesDir, "does not double-nest when user already selected matching folder")
+
+        // 3. Single file export, overwrite protection, atomic replacement, same-location refusal
+        let src1 = root.appendingPathComponent("src1.cbz")
+        let src2 = root.appendingPathComponent("src2.cbz")
+        let payload1 = Data("CBZ-VOLUME-1".utf8)
+        let payload2 = Data("CBZ-VOLUME-2".utf8)
+        try payload1.write(to: src1)
+        try payload2.write(to: src2)
+
+        let outDir = root.appendingPathComponent("Exported", isDirectory: true)
+        let dest1 = outDir.appendingPathComponent("幼女战记 - 卷01.cbz")
+        _ = try LocalComicExport.exportItem(from: src1, to: dest1, requiresSecurityScope: false, overwrite: false)
+        try expect(try Data(contentsOf: dest1) == payload1, "exported file matches source bytes")
+        try expect(fm.fileExists(atPath: src1.path), "source file remains untouched after export")
+
+        var refusedOverwrite = false
+        do {
+            _ = try LocalComicExport.exportItem(from: src2, to: dest1, requiresSecurityScope: false, overwrite: false)
+        } catch LocalComicExport.ExportError.destinationExists {
+            refusedOverwrite = true
+        }
+        try expect(refusedOverwrite && (try Data(contentsOf: dest1) == payload1), "overwrite=false refuses to clobber existing file")
+
+        _ = try LocalComicExport.exportItem(from: src2, to: dest1, requiresSecurityScope: false, overwrite: true)
+        try expect(try Data(contentsOf: dest1) == payload2, "overwrite=true replaces destination atomically")
+
+        var refusedSame = false
+        do {
+            _ = try LocalComicExport.exportItem(from: src1, to: src1, requiresSecurityScope: false, overwrite: true)
+        } catch LocalComicExport.ExportError.sameLocation {
+            refusedSame = true
+        }
+        try expect(refusedSame, "refuses exporting a file onto itself")
+
+        // 4. Batch export auto-deduplicates colliding titles and preserves pre-existing files
+        let batchDir = root.appendingPathComponent("Batch", isDirectory: true)
+        try fm.createDirectory(at: batchDir, withIntermediateDirectories: true)
+        let preexisting = batchDir.appendingPathComponent("重名卷.cbz")
+        try Data("KEEP-ME".utf8).write(to: preexisting)
+
+        let missingSrc = root.appendingPathComponent("missing.cbz")
+        let result = LocalComicExport.batchExport([
+            LocalComicExportTarget(title: "重名卷", sourceURL: src1, managedExtension: "cbz", requiresSecurityScope: false),
+            LocalComicExportTarget(title: "重名卷", sourceURL: src2, managedExtension: "cbz", requiresSecurityScope: false),
+            LocalComicExportTarget(title: "缺失卷", sourceURL: missingSrc, managedExtension: "cbz", requiresSecurityScope: false)
+        ], into: batchDir)
+
+        try expect(result.exportedURLs.count == 2, "batch exports both valid items despite collision and one missing item")
+        try expect(result.failures.count == 1 && result.failures[0].title == "缺失卷", "missing source is reported in failures")
+        try expect(try Data(contentsOf: preexisting) == Data("KEEP-ME".utf8), "batch export never overwrites preexisting file")
+        try expect(result.exportedURLs.map(\.lastPathComponent) == ["重名卷 (2).cbz", "重名卷 (3).cbz"],
+                   "colliding names receive clean sequential suffixes")
+        let batchData0 = try Data(contentsOf: result.exportedURLs[0])
+        let batchData1 = try Data(contentsOf: result.exportedURLs[1])
+        try expect(batchData0 == payload1 && batchData1 == payload2,
+                   "batch exported file contents match sources")
     }
 
     private static func expect(_ condition: Bool, _ message: String) throws {

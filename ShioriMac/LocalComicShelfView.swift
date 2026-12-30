@@ -11,6 +11,11 @@ struct LocalComicShelfView: View {
     @Environment(CommunityReaderPresentation.self) private var reader
     @Environment(ShioriMacMenuRouter.self) private var menuRouter
     @AppStorage(ComicVolumeLayout.storageKey) private var volumeLayout = ComicVolumeLayout.list
+    private struct ExportNotice: Equatable {
+        let message: String
+        let revealURLs: [URL]
+    }
+
     @State private var search = ""
     @State private var errorMessage: String?
     @State private var opening: LocalComicShelf.Entry?
@@ -20,6 +25,9 @@ struct LocalComicShelfView: View {
     @State private var dissolving: LocalComicShelfIndex.Group?
     @State private var showsImporter = false
     @State private var importing: Task<Void, Never>?
+    @State private var exporting: Task<Void, Never>?
+    @State private var exportStatusText: String?
+    @State private var exportNotice: ExportNotice?
 
     private let importTypes: [UTType] = [.folder, .zip, .epub, UTType(filenameExtension: "cbz") ?? .zip]
 
@@ -67,15 +75,27 @@ struct LocalComicShelfView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if importing != nil {
-                    ProgressView("正在导入…").controlSize(.small)
+                if importing != nil || exporting != nil {
+                    ProgressView(exporting != nil ? (exportStatusText ?? "正在导出…") : "正在导入…")
+                        .controlSize(.small)
                         .padding(10)
                         .background(.regularMaterial, in: Capsule())
                         .padding(.top, 12)
                         .padding(.trailing, 16)
                 }
             }
-            .onDisappear { importing?.cancel() }
+            .overlay(alignment: .bottom) {
+                if let notice = exportNotice {
+                    exportNoticeBar(notice)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .onDisappear {
+                importing?.cancel()
+                exporting?.cancel()
+            }
             .task(id: opening?.id) {
                 if let opening { await open(opening) }
             }
@@ -144,6 +164,14 @@ struct LocalComicShelfView: View {
 
     @ViewBuilder
     private func volumeActions(_ entry: LocalComicShelf.Entry) -> some View {
+        Button("导出副本…", systemImage: "square.and.arrow.up") {
+            exportEntry(entry)
+        }
+        .disabled(exporting != nil)
+        Button("在 Finder 中显示", systemImage: "folder") {
+            revealEntries([entry])
+        }
+        Divider()
         Button("归入多卷作品…", systemImage: "books.vertical") { assigning = entry }
         if entry.groupID != nil {
             Button("从多卷作品移出", systemImage: "rectangle.portrait.and.arrow.right") {
@@ -167,6 +195,16 @@ struct LocalComicShelfView: View {
             groupID = group.id
         }
         .contextMenu {
+            if !volumes.isEmpty {
+                Button("批量导出全部卷…", systemImage: "square.and.arrow.up") {
+                    exportGroup(group, volumes: volumes)
+                }
+                .disabled(exporting != nil)
+                Button("在 Finder 中显示", systemImage: "folder") {
+                    revealEntries(volumes)
+                }
+                Divider()
+            }
             Button("解散归组…", systemImage: "rectangle.portrait.on.rectangle.portrait.slash") { dissolving = group }
         }
     }
@@ -192,14 +230,35 @@ struct LocalComicShelfView: View {
             }
         }
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Button("返回本地书库", systemImage: "chevron.left") { groupID = nil }
-                    .buttonStyle(.glass)
-                    .keyboardShortcut(reader.session == nil ? .cancelAction : nil)
-                    .disabled(opening != nil)
-                Spacer()
-                Button("解散归组…") { dissolving = group }
-                    .buttonStyle(.glass)
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button("返回本地书库", systemImage: "chevron.left") { groupID = nil }
+                        .font(ShioriMacGlass.controlFont())
+                        .frame(height: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glass)
+                        .keyboardShortcut(reader.session == nil ? .cancelAction : nil)
+                        .disabled(opening != nil)
+                    Spacer()
+                    if !volumes.isEmpty {
+                        Button("在 Finder 中显示", systemImage: "folder") { revealEntries(volumes) }
+                            .font(ShioriMacGlass.controlFont())
+                            .frame(height: ShioriMacGlass.controlHeight)
+                            .buttonStyle(.glass)
+                            .disabled(opening != nil)
+                        Button("导出全部卷…", systemImage: "square.and.arrow.up") {
+                            exportGroup(group, volumes: volumes)
+                        }
+                        .font(ShioriMacGlass.controlFont())
+                        .frame(height: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glass)
+                        .disabled(opening != nil || exporting != nil)
+                    }
+                    Button("解散归组…") { dissolving = group }
+                        .font(ShioriMacGlass.controlFont())
+                        .frame(height: ShioriMacGlass.controlHeight)
+                        .buttonStyle(.glass)
+                        .disabled(opening != nil || exporting != nil)
+                }
             }
             if volumeLayout == .cards {
                 ScrollView {
@@ -344,6 +403,244 @@ struct LocalComicShelfView: View {
             guard !Task.isCancelled else { return }
             errorMessage = entry.managedArchive == true ? "无法读取已下载的 \(entry.managedExtension.uppercased())。请从 OPDS 目录重新下载。"
                 : "无法读取原文件。请确认文件位置或重新连接存放漫画的磁盘。书库条目与进度仍会保留。"
+        }
+    }
+
+    @ViewBuilder
+    private func exportNoticeBar(_ notice: ExportNotice) -> some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(notice.message)
+                    .font(ShioriMacGlass.controlFont())
+                    .lineLimit(1)
+                if !notice.revealURLs.isEmpty {
+                    Button("在 Finder 中显示", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(notice.revealURLs)
+                        exportNotice = nil
+                    }
+                    .font(ShioriMacGlass.controlFont())
+                    .frame(height: ShioriMacGlass.controlHeight)
+                    .buttonStyle(.glassProminent)
+                }
+                Button {
+                    exportNotice = nil
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .accessibilityLabel("关闭提示")
+                .font(ShioriMacGlass.controlFont())
+                .frame(width: ShioriMacGlass.controlHeight, height: ShioriMacGlass.controlHeight)
+                .buttonStyle(.glass)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .shioriMacGlassPanel(cornerRadius: 16)
+        }
+    }
+
+    private func resolveEntryURL(_ entry: LocalComicShelf.Entry) -> (url: URL, requiresScope: Bool, isDirectory: Bool)? {
+        guard let resolved = try? shelf.resolve(entry) else { return nil }
+        let requiresScope = entry.managedArchive != true
+        let accessed = requiresScope ? resolved.url.startAccessingSecurityScopedResource() : false
+        defer { if accessed { resolved.url.stopAccessingSecurityScopedResource() } }
+        guard FileManager.default.fileExists(atPath: resolved.url.path) else { return nil }
+        let isDir = (try? resolved.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        if resolved.isStale, let bookmark = try? LocalComicShelf.bookmark(for: resolved.url) {
+            try? shelf.refreshBookmark(bookmark, for: entry.id)
+        }
+        return (resolved.url, requiresScope, isDir)
+    }
+
+    private func revealEntries(_ entries: [LocalComicShelf.Entry]) {
+        var urls: [URL] = []
+        var scopedURLs: [URL] = []
+        defer {
+            for url in scopedURLs { url.stopAccessingSecurityScopedResource() }
+        }
+        for entry in entries {
+            guard let resolved = try? shelf.resolve(entry) else { continue }
+            let requiresScope = entry.managedArchive != true
+            if requiresScope, resolved.url.startAccessingSecurityScopedResource() {
+                scopedURLs.append(resolved.url)
+            }
+            guard FileManager.default.fileExists(atPath: resolved.url.path) else { continue }
+            if resolved.isStale, let bookmark = try? LocalComicShelf.bookmark(for: resolved.url) {
+                try? shelf.refreshBookmark(bookmark, for: entry.id)
+            }
+            urls.append(resolved.url)
+        }
+        guard !urls.isEmpty else {
+            if entries.count == 1, let only = entries.first {
+                errorMessage = only.managedArchive == true
+                    ? "找不到已下载的 \(only.managedExtension.uppercased()) 文件，请从 OPDS 目录重新下载。"
+                    : "找不到原文件，请确认文件未被移动或重新连接存放漫画的磁盘。"
+            } else {
+                errorMessage = "找不到该作品对应的本地文件，请确认文件位置或重新下载。"
+            }
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    private func exportEntry(_ entry: LocalComicShelf.Entry) {
+        guard exporting == nil else { return }
+        guard let resolved = resolveEntryURL(entry) else {
+            errorMessage = entry.managedArchive == true
+                ? "找不到已下载的 \(entry.managedExtension.uppercased()) 文件，请从 OPDS 目录重新下载。"
+                : "找不到原文件，请确认文件未被移动或重新连接存放漫画的磁盘。"
+            return
+        }
+
+        let managedExt = entry.managedArchive == true ? entry.managedExtension : nil
+        let preferredName = LocalComicExport.sanitizedFilename(
+            title: entry.title,
+            sourceURL: resolved.url,
+            managedExtension: managedExt,
+            isDirectory: resolved.isDirectory
+        )
+
+        if resolved.isDirectory {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "导出到此文件夹"
+            panel.message = "选择导出位置，将复制《\(entry.title)》文件夹副本（不会覆盖已有文件夹）。"
+            guard panel.runModal() == .OK, let folder = panel.url else { return }
+
+            exportNotice = nil
+            exportStatusText = "正在导出文件夹…"
+            exporting = Task { @MainActor in
+                defer {
+                    exporting = nil
+                    exportStatusText = nil
+                }
+                do {
+                    let saved = try await Task.detached(priority: .userInitiated) {
+                        var reserved: Set<String> = []
+                        let destination = LocalComicExport.uniqueDestinationURL(
+                            preferredFilename: preferredName,
+                            in: folder,
+                            isDirectory: true,
+                            reservedNames: &reserved
+                        )
+                        return try LocalComicExport.exportItem(
+                            from: resolved.url,
+                            to: destination,
+                            requiresSecurityScope: resolved.requiresScope,
+                            overwrite: false
+                        )
+                    }.value
+                    exportNotice = ExportNotice(
+                        message: "已导出「\(saved.lastPathComponent)」",
+                        revealURLs: [saved]
+                    )
+                } catch {
+                    errorMessage = "导出失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+
+        let ext = LocalComicExport.resolvedExtension(sourceURL: resolved.url, managedExtension: managedExt)
+        let panel = NSSavePanel()
+        panel.title = "导出副本"
+        panel.message = "以作品标题保存副本，不会改动本地书库中的原文件。"
+        panel.nameFieldStringValue = preferredName
+        panel.canCreateDirectories = true
+        panel.allowsOtherFileTypes = false
+        if let contentType = UTType(filenameExtension: ext) {
+            panel.allowedContentTypes = [contentType]
+        }
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+
+        exportNotice = nil
+        exportStatusText = "正在导出副本…"
+        exporting = Task { @MainActor in
+            defer {
+                exporting = nil
+                exportStatusText = nil
+            }
+            do {
+                let saved = try await Task.detached(priority: .userInitiated) {
+                    try LocalComicExport.exportItem(
+                        from: resolved.url,
+                        to: destination,
+                        requiresSecurityScope: resolved.requiresScope,
+                        overwrite: true
+                    )
+                }.value
+                exportNotice = ExportNotice(
+                    message: "已导出「\(saved.lastPathComponent)」",
+                    revealURLs: [saved]
+                )
+            } catch {
+                errorMessage = "导出失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func exportGroup(_ group: LocalComicShelfIndex.Group, volumes: [LocalComicShelf.Entry]) {
+        guard exporting == nil, !volumes.isEmpty else { return }
+        var targets: [LocalComicExportTarget] = []
+        var missingTitles: [String] = []
+
+        for entry in volumes {
+            if let resolved = resolveEntryURL(entry) {
+                targets.append(LocalComicExportTarget(
+                    title: entry.title,
+                    sourceURL: resolved.url,
+                    managedExtension: entry.managedArchive == true ? entry.managedExtension : nil,
+                    requiresSecurityScope: resolved.requiresScope
+                ))
+            } else {
+                missingTitles.append(entry.title)
+            }
+        }
+
+        guard !targets.isEmpty else {
+            errorMessage = "找不到《\(group.title)》对应的本地文件，请确认文件位置或重新下载。"
+            return
+        }
+
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "批量导出"
+        panel.message = "选择导出位置，将在「\(LocalComicExport.sanitizedBasename(group.title))」文件夹内导出全部 \(targets.count) 卷（不会覆盖已有文件）。"
+        guard panel.runModal() == .OK, let baseDirectory = panel.url else { return }
+
+        let destinationDirectory = LocalComicExport.resolvedBatchDirectory(
+            baseDirectory: baseDirectory,
+            groupTitle: group.title
+        )
+        exportNotice = nil
+        exportStatusText = "正在导出 \(targets.count) 卷…"
+        exporting = Task { @MainActor in
+            defer {
+                exporting = nil
+                exportStatusText = nil
+            }
+            let result = await Task.detached(priority: .userInitiated) {
+                LocalComicExport.batchExport(targets, into: destinationDirectory)
+            }.value
+
+            if !result.exportedURLs.isEmpty {
+                exportNotice = ExportNotice(
+                    message: "已导出 \(result.exportedURLs.count) 卷至「\(destinationDirectory.lastPathComponent)」",
+                    revealURLs: [destinationDirectory]
+                )
+            }
+            var errors = missingTitles.map { "\($0)：找不到原文件" }
+            errors.append(contentsOf: result.failures.map { "\($0.title)：\($0.reason)" })
+            if !errors.isEmpty {
+                errorMessage = errors.prefix(5).joined(separator: "\n")
+            }
         }
     }
 }
