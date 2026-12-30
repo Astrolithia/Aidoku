@@ -11,7 +11,7 @@ fi
 xcrun swiftc -swift-version 6 -parse-as-library -I "$products" "$products"/{ZIPFoundation,SwiftSoup}.o -lz \
     ShioriShared/Local{ComicDocument,ComicVolumeTitle,ComicShelfIndex,EPUB}.swift \
     ShioriShared/OPDS{Catalogue,Authentication,SavedServer,DirectoryIdentity,DownloadRoute}.swift \
-    ShioriShared/Shiori{MissingVolumes,Bookmarks,ServerLibrary,LibraryUpdates,ReadingProgress,Ingest}.swift \
+    ShioriShared/Shiori{MissingVolumes,Bookmarks,ServerLibrary,LibraryUpdates,ReadingProgress,Ingest,IngestNaming}.swift \
     ShioriShared/ValidatedOPDSArchive.swift ShioriMac/ShioriCBZInspector.swift \
     Tests/ShioriArchiveInspectorChecks.swift -o "$tmp/check"
 "$tmp/check"

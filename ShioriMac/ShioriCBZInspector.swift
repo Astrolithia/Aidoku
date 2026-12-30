@@ -61,6 +61,7 @@ nonisolated struct ShioriCBZInspection: Sendable {
     let title: String
     let writer: String
     let volume: String
+    let rawVolumeLabel: String
     let suggestedPosition: Int
     let suggestedRelativePath: String
     let hasComicInfo: Bool
@@ -237,6 +238,7 @@ nonisolated struct ShioriCBZInspection: Sendable {
             title: inferred.title,
             writer: inferred.writer,
             volume: inferred.volume,
+            rawVolumeLabel: inferred.rawVolumeLabel,
             suggestedPosition: inferred.position,
             suggestedRelativePath: inferred.relativePath,
             hasComicInfo: comicInfo != nil
@@ -301,6 +303,7 @@ nonisolated struct ShioriCBZInspection: Sendable {
                 title: inferred.title,
                 writer: inferred.writer,
                 volume: inferred.volume,
+                rawVolumeLabel: inferred.rawVolumeLabel,
                 suggestedPosition: inferred.position,
                 suggestedRelativePath: inferred.relativePath,
                 hasComicInfo: false
@@ -347,6 +350,7 @@ nonisolated struct ShioriCBZInspection: Sendable {
             title: inferred.title,
             writer: inferred.writer,
             volume: inferred.volume,
+            rawVolumeLabel: inferred.rawVolumeLabel,
             suggestedPosition: inferred.position,
             suggestedRelativePath: inferred.relativePath,
             hasComicInfo: true
@@ -411,43 +415,84 @@ nonisolated struct ShioriCBZInspection: Sendable {
         explicitVolume: String?,
         explicitWriter: String?,
         format: ShioriIngest.MediaFormat
-    ) -> (series: String, title: String, writer: String, volume: String, position: Int, relativePath: String) {
+    ) -> (series: String, title: String, writer: String, volume: String, rawVolumeLabel: String, position: Int, relativePath: String) {
         let filename = url.lastPathComponent
         let stem = url.deletingPathExtension().lastPathComponent
         let parentName = url.deletingLastPathComponent().lastPathComponent
         let genericFolders: Set<String> = ["Desktop", "Downloads", "Documents", "tmp", "Temp", ""]
 
+        let parsedFile = ShioriIngestNaming.parseFilename(filename)
+        let cleanExplicitTitle = explicitTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parsedTitle = cleanExplicitTitle.isEmpty ? nil : ShioriIngestNaming.parseFilename(cleanExplicitTitle)
+        let cleanExplicitSeries = explicitSeries?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
         let inferredSeries: String
-        if let series = explicitSeries?.trimmingCharacters(in: .whitespacesAndNewlines), !series.isEmpty {
-            inferredSeries = series
+        if !cleanExplicitSeries.isEmpty {
+            inferredSeries = cleanExplicitSeries
+        } else if parsedFile.hasStructuredHint && !parsedFile.seriesTitle.isEmpty {
+            inferredSeries = parsedFile.seriesTitle
+        } else if let parsedTitle, parsedTitle.hasStructuredHint && !parsedTitle.seriesTitle.isEmpty {
+            inferredSeries = parsedTitle.seriesTitle
         } else if !genericFolders.contains(parentName) {
             inferredSeries = parentName
+        } else if !parsedFile.seriesTitle.isEmpty {
+            inferredSeries = parsedFile.seriesTitle
         } else {
             inferredSeries = stem
         }
 
-        let cleanTitle = explicitTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let inferredTitle = cleanTitle.isEmpty ? stem : cleanTitle
         let inferredWriter = explicitWriter?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let cleanVolume = explicitVolume?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanExplicitVolume = explicitVolume?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
         let inferredVolume: String
-        if !cleanVolume.isEmpty {
-            inferredVolume = cleanVolume
+        let rawVolumeLabel: String
+        if !cleanExplicitVolume.isEmpty {
+            inferredVolume = cleanExplicitVolume
+            rawVolumeLabel = parsedFile.rawVolumeLabel
+        } else if let volNum = parsedFile.volumeNumber {
+            inferredVolume = String(volNum)
+            rawVolumeLabel = parsedFile.rawVolumeLabel
+        } else if let parsedTitle, let volNum = parsedTitle.volumeNumber {
+            inferredVolume = String(volNum)
+            rawVolumeLabel = parsedTitle.rawVolumeLabel
         } else if let detected = LocalComicVolumeTitle.number(in: stem, work: inferredSeries) {
             inferredVolume = String(detected)
-        } else if let detected = LocalComicVolumeTitle.number(in: inferredTitle, work: inferredSeries) {
+            rawVolumeLabel = ""
+        } else if !cleanExplicitTitle.isEmpty,
+                  let detected = LocalComicVolumeTitle.number(in: cleanExplicitTitle, work: inferredSeries) {
             inferredVolume = String(detected)
+            rawVolumeLabel = ""
         } else {
             inferredVolume = ""
+            rawVolumeLabel = ""
         }
-        let suggestedPosition = max(1, Int(inferredVolume) ?? 1)
+
+        let inferredTitle: String
+        if !inferredVolume.isEmpty {
+            inferredTitle = ShioriIngestNaming.renderTitle(
+                format: .default,
+                seriesTitle: inferredSeries,
+                volume: inferredVolume,
+                rawVolumeLabel: rawVolumeLabel,
+                originalFilename: filename,
+                mediaFormat: format
+            )
+        } else if !cleanExplicitTitle.isEmpty {
+            inferredTitle = cleanExplicitTitle
+        } else {
+            inferredTitle = parsedFile.cleanedStem.isEmpty ? stem : parsedFile.cleanedStem
+        }
+
+        let suggestedPosition = max(1, ShioriIngestNaming.parseVolumeInput(inferredVolume) ?? 1)
         let suggestedPath = ShioriIngest.suggestedRelativePath(
             seriesTitle: inferredSeries,
             volume: inferredVolume,
+            rawVolumeLabel: rawVolumeLabel,
+            title: inferredTitle,
             originalFilename: filename,
             format: format
         )
-        return (inferredSeries, inferredTitle, inferredWriter, inferredVolume, suggestedPosition, suggestedPath)
+        return (inferredSeries, inferredTitle, inferredWriter, inferredVolume, rawVolumeLabel, suggestedPosition, suggestedPath)
     }
 
     private static func extractFirstCoverJPEG(from archive: Archive, candidatePaths: [String]) throws -> Data {

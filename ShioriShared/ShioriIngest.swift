@@ -261,15 +261,26 @@ nonisolated enum ShioriIngest {
         var title: String
         var writer: String
         var volume: String
+        var rawVolumeLabel: String
         var bookPosition: Int
         var backend: String
         var relativePath: String
 
-        func applyingDirectory(_ target: ImportTarget?, manual: Bool) -> Self {
+        func applyingDirectory(
+            _ target: ImportTarget?,
+            manual: Bool,
+            namingFormat: ShioriIngestNaming.Format = .default
+        ) -> Self {
             guard !manual else { return self }
             var result = self
             let suggested = ShioriIngest.suggestedRelativePath(
-                seriesTitle: seriesTitle, volume: volume, originalFilename: originalFilename, format: format
+                seriesTitle: seriesTitle,
+                volume: volume,
+                rawVolumeLabel: rawVolumeLabel,
+                title: title,
+                originalFilename: originalFilename,
+                format: format,
+                namingFormat: namingFormat
             )
             if let target, let name = suggested.split(separator: "/").last {
                 result.relativePath = target.directory.isEmpty ? String(name) : target.directory + "/" + name
@@ -290,9 +301,11 @@ nonisolated enum ShioriIngest {
             title: String,
             writer: String = "",
             volume: String = "",
+            rawVolumeLabel: String = "",
             bookPosition: Int = 1,
             backend: String = ShioriIngest.defaultBackend,
-            relativePath: String? = nil
+            relativePath: String? = nil,
+            namingFormat: ShioriIngestNaming.Format = .default
         ) {
             self.id = id
             self.originalFilename = originalFilename
@@ -304,13 +317,17 @@ nonisolated enum ShioriIngest {
             self.title = title
             self.writer = writer
             self.volume = volume
+            self.rawVolumeLabel = rawVolumeLabel
             self.bookPosition = max(1, bookPosition)
             self.backend = backend
             self.relativePath = relativePath ?? ShioriIngest.suggestedRelativePath(
                 seriesTitle: seriesTitle,
                 volume: volume,
+                rawVolumeLabel: rawVolumeLabel,
+                title: title,
                 originalFilename: originalFilename,
-                format: format
+                format: format,
+                namingFormat: namingFormat
             )
         }
     }
@@ -344,7 +361,9 @@ nonisolated enum ShioriIngest {
             writer: String? = nil,
             category: String? = nil,
             backend: String? = nil,
-            regeneratePaths: Bool = true
+            regeneratePaths: Bool = true,
+            namingFormat: ShioriIngestNaming.Format = .default,
+            regenerateTitles: Bool = false
         ) -> [BatchDraft] {
             let cleanSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanWriter = writer?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -355,8 +374,7 @@ nonisolated enum ShioriIngest {
                 var next = item
                 if let cleanSeries, !cleanSeries.isEmpty {
                     next.seriesTitle = cleanSeries
-                    // Re-detect volume only if currently empty? Plan constraint: 缺卷号不自动补写!
-                    // Keep next.volume untouched!
+                    // Plan constraint: 缺卷号不自动补写! Keep next.volume untouched.
                 }
                 if let cleanWriter, !cleanWriter.isEmpty {
                     next.writer = cleanWriter
@@ -367,17 +385,30 @@ nonisolated enum ShioriIngest {
                 if let cleanBackend, !cleanBackend.isEmpty {
                     next.backend = cleanBackend
                 }
-                if let parsedVol = Int(next.volume.trimmingCharacters(in: .whitespacesAndNewlines)), parsedVol > 0 {
+                if let parsedVol = ShioriIngestNaming.parseVolumeInput(next.volume) {
                     next.bookPosition = parsedVol
                 } else if next.bookPosition < 1 {
                     next.bookPosition = index + 1
+                }
+                if regenerateTitles, !next.volume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    next.title = ShioriIngestNaming.renderTitle(
+                        format: namingFormat,
+                        seriesTitle: next.seriesTitle,
+                        volume: next.volume,
+                        rawVolumeLabel: next.rawVolumeLabel,
+                        originalFilename: next.originalFilename,
+                        mediaFormat: next.format
+                    )
                 }
                 if regeneratePaths {
                     next.relativePath = ShioriIngest.suggestedRelativePath(
                         seriesTitle: next.seriesTitle,
                         volume: next.volume,
+                        rawVolumeLabel: next.rawVolumeLabel,
+                        title: next.title,
                         originalFilename: next.originalFilename,
-                        format: next.format
+                        format: next.format,
+                        namingFormat: namingFormat
                     )
                 }
                 return next
@@ -520,47 +551,26 @@ nonisolated enum ShioriIngest {
         return "mac-\(format.rawValue)-\(shortContent)-\(shortPath)"
     }
 
-    /// Suggests "<Series>/<Series> - 卷01.<ext>" when a volume number is known,
+    /// Suggests a normalized relative path according to the active naming format when a volume number is known,
     /// otherwise preserves the original filename stem under "<Series>/".
     static func suggestedRelativePath(
         seriesTitle: String,
         volume: String,
+        rawVolumeLabel: String = "",
+        title: String? = nil,
         originalFilename: String,
-        format: MediaFormat = .cbz
+        format: MediaFormat = .cbz,
+        namingFormat: ShioriIngestNaming.Format = .default
     ) -> String {
-        let cleanSeries = sanitizeSegment(seriesTitle, fallback: "未命名系列")
-        let trimmedVolume = volume.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ext = format.fileExtension
-        let filename: String
-        if let number = Int(trimmedVolume), number > 0 {
-            let padded = number < 10 ? String(format: "%02d", number) : String(number)
-            filename = sanitizeSegment("\(cleanSeries) - 卷\(padded).\(ext)", fallback: "volume.\(ext)")
-        } else {
-            let nsName = originalFilename as NSString
-            let currentExt = nsName.pathExtension.lowercased()
-            let base: String
-            if currentExt == ext {
-                base = originalFilename
-            } else if !currentExt.isEmpty {
-                base = nsName.deletingPathExtension + ".\(ext)"
-            } else {
-                base = originalFilename + ".\(ext)"
-            }
-            filename = sanitizeSegment(base, fallback: "volume.\(ext)")
-        }
-        return "\(cleanSeries)/\(filename)"
-    }
-
-    private static func sanitizeSegment(_ raw: String, fallback: String) -> String {
-        let cleaned = raw
-            .replacingOccurrences(of: "/", with: " ")
-            .replacingOccurrences(of: "\\", with: " ")
-            .replacingOccurrences(of: "\0", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
-            return fallback
-        }
-        return cleaned
+        ShioriIngestNaming.renderRelativePath(
+            format: namingFormat,
+            seriesTitle: seriesTitle,
+            volume: volume,
+            rawVolumeLabel: rawVolumeLabel,
+            title: title,
+            originalFilename: originalFilename,
+            mediaFormat: format
+        )
     }
 
     /// Generates standard UTF-8 ComicInfo.xml for lossless image-EPUB -> CBZ packaging.

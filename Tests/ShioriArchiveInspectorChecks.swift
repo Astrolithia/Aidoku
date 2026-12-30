@@ -110,7 +110,30 @@ enum ShioriArchiveInspectorChecks {
         let coverSource = CGImageSourceCreateWithData(inspectedNovel.coverJPEG as CFData, nil)
         precondition(coverSource != nil && CGImageSourceGetCount(coverSource!) == 1, "Invalid fallback cover JPEG")
 
-        // 3. Verify recursive directory discovery in natural volume order.
+        // 3. Verify smart filename inference from Kmoe-style CBZ & Image EPUB even inside a generic/unrelated folder.
+        let kmoeDir = work.appendingPathComponent("待整理漫画", isDirectory: true)
+        try FileManager.default.createDirectory(at: kmoeDir, withIntermediateDirectories: true)
+        let youjoCBZURL = kmoeDir.appendingPathComponent("【Kmoe】幼女战记[卷一].cbz")
+        let youjoArchive = try Archive(url: youjoCBZURL, accessMode: .create, pathEncoding: .utf8)
+        try youjoArchive.addEntry(with: "001.png", type: .file, uncompressedSize: Int64(pngBytes.count), compressionMethod: .none) { pos, size in
+            pngBytes.subdata(in: Int(pos)..<(Int(pos) + size))
+        }
+        let inspectedYoujo = try await ShioriCBZInspection.inspect(url: youjoCBZURL)
+        precondition(inspectedYoujo.seriesTitle == "幼女战记", "got \(inspectedYoujo.seriesTitle)")
+        precondition(inspectedYoujo.volume == "1" && inspectedYoujo.rawVolumeLabel == "卷一")
+        precondition(inspectedYoujo.title == "幼女战记 - 卷一", "got \(inspectedYoujo.title)")
+        precondition(inspectedYoujo.suggestedRelativePath == "幼女战记/幼女战记 - 卷一.cbz", "got \(inspectedYoujo.suggestedRelativePath)")
+
+        let kuroEPUBURL = kmoeDir.appendingPathComponent("[Kmoe][黑猫和魔女的课堂]卷01.epub")
+        try createImageEPUB(at: kuroEPUBURL, title: "[Kmoe][黑猫和魔女的课堂]卷01", imageBytes: pngBytes)
+        let inspectedKuro = try await ShioriCBZInspection.inspect(url: kuroEPUBURL)
+        defer { withExtendedLifetime(inspectedKuro) {} }
+        precondition(inspectedKuro.seriesTitle == "黑猫和魔女的课堂", "got \(inspectedKuro.seriesTitle)")
+        precondition(inspectedKuro.volume == "1" && inspectedKuro.rawVolumeLabel == "卷01")
+        precondition(inspectedKuro.title == "黑猫和魔女的课堂 - 卷01", "got \(inspectedKuro.title)")
+        precondition(inspectedKuro.suggestedRelativePath == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 卷01.cbz", "got \(inspectedKuro.suggestedRelativePath)")
+
+        // 4. Verify recursive directory discovery in natural volume order.
         let discovered = try await ShioriCBZInspection.discoverCandidateFiles(in: [seriesDir, novelDir])
         precondition(discovered.count == 2)
 

@@ -9,6 +9,7 @@ struct ShioriIngestSheet: View {
         var job: ShioriIngest.Job?
         var awaitingRemoteObject = false
         var itemError: String?
+        var manualTitle = false
         var manualPath = false
 
         var query: ShioriIngest.TargetQuery { .init(draft) }
@@ -53,6 +54,8 @@ struct ShioriIngestSheet: View {
     @State private var editingUpload = false
     @State private var directEnabled = false
     @State private var transferStart: ContinuousClock.Instant?
+    @State private var namingFormat = ShioriIngestNaming.Format.load()
+    @State private var editingNaming = false
 
     private var uploadSettings: OpenListUploadSettings? {
         client.uploadProfileScope.map { OpenListUploadSettings(scope: $0) }
@@ -93,7 +96,48 @@ struct ShioriIngestSheet: View {
     private func resolvedDraft(_ item: QueueItem) -> ShioriIngest.BatchDraft {
         guard item.job == nil else { return item.draft }
         let target = targets[item.query]?.selected(choices[item.query])
-        return item.draft.applyingDirectory(target, manual: item.manualPath)
+        return item.draft.applyingDirectory(target, manual: item.manualPath, namingFormat: namingFormat)
+    }
+
+    private func syncAutoFields(at index: Int) {
+        guard queue.indices.contains(index), queue[index].job == nil else { return }
+        let vol = queue[index].draft.volume
+        if let parsed = ShioriIngestNaming.parseVolumeInput(vol) {
+            queue[index].draft.bookPosition = parsed
+        }
+        if !queue[index].manualTitle {
+            queue[index].draft.title = ShioriIngestNaming.renderTitle(
+                format: namingFormat,
+                seriesTitle: queue[index].draft.seriesTitle,
+                volume: queue[index].draft.volume,
+                rawVolumeLabel: queue[index].draft.rawVolumeLabel,
+                originalFilename: queue[index].draft.originalFilename,
+                mediaFormat: queue[index].draft.format
+            )
+        }
+        if !queue[index].manualPath {
+            queue[index].draft.relativePath = ShioriIngest.suggestedRelativePath(
+                seriesTitle: queue[index].draft.seriesTitle,
+                volume: queue[index].draft.volume,
+                rawVolumeLabel: queue[index].draft.rawVolumeLabel,
+                title: queue[index].draft.title,
+                originalFilename: queue[index].draft.originalFilename,
+                format: queue[index].draft.format,
+                namingFormat: namingFormat
+            )
+        }
+    }
+
+    private func applyNamingFormatToQueue(_ newFormat: ShioriIngestNaming.Format) {
+        namingFormat = newFormat
+        newFormat.save()
+        for idx in queue.indices where queue[idx].job == nil {
+            syncAutoFields(at: idx)
+        }
+    }
+
+    private var namingFormatSummary: String {
+        namingFormat.matchingPreset?.label ?? "自定义"
     }
 
     private var conflicts: [ShioriIngest.BatchConflict] {
@@ -141,8 +185,8 @@ struct ShioriIngestSheet: View {
                             .disabled(isWorking)
                     }
 
-                    if queue.count > 1 {
-                        Button("全部上传并入库", systemImage: "icloud.and.arrow.up") {
+                    if !queue.isEmpty {
+                        Button(queue.count > 1 ? "全部上传并入库" : "上传并入库", systemImage: "icloud.and.arrow.up") {
                             startTask { await uploadQueue(ids: queue.map(\.id)) }
                         }
                         .buttonStyle(.glassProminent)
@@ -185,10 +229,24 @@ struct ShioriIngestSheet: View {
         .onAppear {
             records = store.records
             directEnabled = uploadSettings?.enabled == true
+            namingFormat = ShioriIngestNaming.Format.load()
         }
         .sheet(isPresented: $editingUpload) {
             if let uploadSettings {
                 OpenListUploadEditor(settings: uploadSettings) { directEnabled = $0 }
+            }
+        }
+        .sheet(isPresented: $editingNaming) {
+            let selected = selectedQueueIndex.map { queue[$0] }
+            ShioriIngestNamingEditor(
+                initialFormat: namingFormat,
+                sampleSeries: selected?.draft.seriesTitle ?? "幼女战记",
+                sampleVolume: selected?.draft.volume ?? "1",
+                sampleRawVolume: selected?.draft.rawVolumeLabel ?? "卷一",
+                sampleFilename: selected?.draft.originalFilename ?? "【Kmoe】幼女战记[卷一].cbz",
+                sampleMediaFormat: selected?.draft.format ?? .cbz
+            ) { updated in
+                applyNamingFormatToQueue(updated)
             }
         }
         .onChange(of: pendingURLs, initial: true) { _, urls in
@@ -219,13 +277,25 @@ struct ShioriIngestSheet: View {
                     }
                 }
 
-                Button(directEnabled ? "直传 OpenList · 设置…" : "服务器中转 · 配置直传…", systemImage: "arrow.up.to.line") {
-                    editingUpload = true
+                GlassEffectContainer(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button(directEnabled ? "直传 OpenList · 设置…" : "服务器中转 · 配置直传…", systemImage: "arrow.up.to.line") {
+                            editingUpload = true
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking || uploadSettings == nil)
+
+                        Button("命名格式 · \(namingFormatSummary)…", systemImage: "textformat") {
+                            editingNaming = true
+                        }
+                        .buttonStyle(.glass)
+                        .font(.callout)
+                        .frame(height: 32)
+                        .disabled(isWorking)
+                    }
                 }
-                .buttonStyle(.glass)
-                .font(.callout)
-                .frame(height: 32)
-                .disabled(isWorking || uploadSettings == nil)
 
                 Text("支持拖入多卷 CBZ、图片型 EPUB（自动无损转 CBZ）、轻小说 EPUB 或整个系列文件夹。")
                     .font(.callout)
@@ -352,7 +422,8 @@ struct ShioriIngestSheet: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     if !item.draft.volume.isEmpty {
-                        Text("· 卷\(item.draft.volume)")
+                        let volText = item.draft.rawVolumeLabel.isEmpty ? "卷\(item.draft.volume)" : item.draft.rawVolumeLabel
+                        Text("· \(volText)")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     } else {
@@ -554,12 +625,87 @@ struct ShioriIngestSheet: View {
         }
 
         Section {
-            TextField("系列名称", text: $queue[index].draft.seriesTitle)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("命名格式")
+                    .font(.callout)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    GlassEffectContainer(spacing: 6) {
+                        HStack(spacing: 6) {
+                            ForEach(ShioriIngestNaming.Preset.allCases) { preset in
+                                if namingFormat == preset.format {
+                                    Button(preset.label) {
+                                        applyNamingFormatToQueue(preset.format)
+                                    }
+                                    .buttonStyle(.glassProminent)
+                                    .font(.callout)
+                                    .frame(height: 32)
+                                } else {
+                                    Button(preset.label) {
+                                        applyNamingFormatToQueue(preset.format)
+                                    }
+                                    .buttonStyle(.glass)
+                                    .font(.callout)
+                                    .frame(height: 32)
+                                }
+                            }
+                            if namingFormat.matchingPreset == nil {
+                                Button("自定义…") {
+                                    editingNaming = true
+                                }
+                                .buttonStyle(.glassProminent)
+                                .font(.callout)
+                                .frame(height: 32)
+                            } else {
+                                Button("自定义…") {
+                                    editingNaming = true
+                                }
+                                .buttonStyle(.glass)
+                                .font(.callout)
+                                .frame(height: 32)
+                            }
+                        }
+                    }
+                }
+            }
+            TextField("系列名称", text: Binding(
+                get: { queue[index].draft.seriesTitle },
+                set: { value in
+                    queue[index].draft.seriesTitle = value
+                    syncAutoFields(at: index)
+                }
+            ))
             TextField("系列分类（可选）", text: $queue[index].draft.seriesCategory)
-            TextField("单卷标题", text: $queue[index].draft.title)
+            HStack(spacing: 8) {
+                TextField("单卷标题", text: Binding(
+                    get: { queue[index].draft.title },
+                    set: { value in
+                        queue[index].manualTitle = true
+                        queue[index].draft.title = value
+                        if !queue[index].manualPath {
+                            syncAutoFields(at: index)
+                        }
+                    }
+                ))
+                if queue[index].manualTitle {
+                    Button("按格式生成") {
+                        queue[index].manualTitle = false
+                        syncAutoFields(at: index)
+                    }
+                    .buttonStyle(.glass)
+                    .font(.callout)
+                    .frame(height: 32)
+                    .disabled(isWorking)
+                }
+            }
             TextField("作者（可选）", text: $queue[index].draft.writer)
-            TextField("卷号（缺失请留空）", text: $queue[index].draft.volume)
-            if item.inspection.missingVolume && queue[index].draft.volume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            TextField("卷号（缺失请留空）", text: Binding(
+                get: { queue[index].draft.volume },
+                set: { value in
+                    queue[index].draft.volume = value
+                    syncAutoFields(at: index)
+                }
+            ))
+            if queue[index].draft.volume.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Label("未识别到卷号，已按规范保留为空；如需指定卷号请手动填写。", systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -581,9 +727,11 @@ struct ShioriIngestSheet: View {
                     HStack(spacing: 8) {
                         Button("自动路径") {
                             queue[index].manualPath = false
+                            syncAutoFields(at: index)
                         }
                         .buttonStyle(.glass)
                         .font(.callout)
+                        .frame(height: 32)
                         .disabled(isWorking)
 
                         Button("仅文件名") {
@@ -592,6 +740,7 @@ struct ShioriIngestSheet: View {
                         }
                         .buttonStyle(.glass)
                         .font(.callout)
+                        .frame(height: 32)
                         .disabled(isWorking)
                     }
                 }
@@ -599,7 +748,7 @@ struct ShioriIngestSheet: View {
         } header: {
             Text("2. 书目信息与远端对象路径")
         } footer: {
-            Text("上传到 OpenList 的目标相对路径，核验通过后发布。图片 EPUB 自动上传转换后的 CBZ，无需导出。已登记的路径不能直接修改。")
+            Text("修改系列名、卷号或命名格式会自动联动单卷标题与目录相对路径；手动编辑后可随时恢复自动。已登记的路径不能直接修改。")
         }
         .disabled(isWorking || item.job != nil)
 
@@ -773,6 +922,17 @@ struct ShioriIngestSheet: View {
                 statusMessage = "正在预检（\(idx + 1)/\(candidates.count)）：\(candidate.lastPathComponent)…"
                 do {
                     let result = try await ShioriCBZInspection.inspect(url: candidate)
+                    let activeFormat = namingFormat
+                    let formattedTitle = result.missingVolume
+                        ? result.title
+                        : ShioriIngestNaming.renderTitle(
+                            format: activeFormat,
+                            seriesTitle: result.seriesTitle,
+                            volume: result.volume,
+                            rawVolumeLabel: result.rawVolumeLabel,
+                            originalFilename: result.filename,
+                            mediaFormat: result.format
+                        )
                     let draft = ShioriIngest.BatchDraft(
                         originalFilename: result.filename,
                         format: result.format,
@@ -780,12 +940,13 @@ struct ShioriIngestSheet: View {
                         seriesTitle: result.seriesTitle,
                         seriesCategory: batchCategory,
                         seriesPosition: 1,
-                        title: result.title,
+                        title: formattedTitle,
                         writer: result.writer,
                         volume: result.volume,
+                        rawVolumeLabel: result.rawVolumeLabel,
                         bookPosition: result.suggestedPosition,
                         backend: batchBackend,
-                        relativePath: result.suggestedRelativePath
+                        namingFormat: activeFormat
                     )
                     addedItems.append(QueueItem(inspection: result, draft: draft))
                 } catch is CancellationError {
@@ -832,14 +993,18 @@ struct ShioriIngestSheet: View {
             writer: batchWriter,
             category: batchCategory,
             backend: batchBackend,
-            regeneratePaths: true
+            regeneratePaths: true,
+            namingFormat: namingFormat,
+            regenerateTitles: true
         )
         for idx in queue.indices where idx < drafts.count && queue[idx].job == nil {
-            let manual = queue[idx].manualPath ? queue[idx].draft.relativePath : nil
+            let manualTitleValue = queue[idx].manualTitle ? queue[idx].draft.title : nil
+            let manualPathValue = queue[idx].manualPath ? queue[idx].draft.relativePath : nil
             queue[idx].draft = drafts[idx]
-            if let manual { queue[idx].draft.relativePath = manual }
+            if let manualTitleValue { queue[idx].draft.title = manualTitleValue }
+            if let manualPathValue { queue[idx].draft.relativePath = manualPathValue }
         }
-        noticeMessage = "已更新未登记的卷，已登记任务保持不变。"
+        noticeMessage = "已更新未登记的卷（含单卷标题与目录相对路径），已登记任务保持不变。"
     }
 
     private func removeQueueItem(_ id: UUID) {

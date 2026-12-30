@@ -67,6 +67,42 @@ enum OPDSIngestChecks {
         precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "异界手札", volume: "2", originalFilename: "vol2.epub", format: .epub) == "异界手札/异界手札 - 卷02.epub")
         precondition(ShioriIngest.suggestedRelativePath(seriesTitle: "异界手札", volume: "", originalFilename: "短篇集.epub", format: .epub) == "异界手札/短篇集.epub")
 
+        // Smart filename parsing (release tags, nested brackets, Chinese & Arabic volumes, no false volumes).
+        let youjo = ShioriIngestNaming.parseFilename("【Kmoe】幼女战记[卷一].cbz")
+        precondition(youjo.seriesTitle == "幼女战记" && youjo.volumeNumber == 1 && youjo.rawVolumeLabel == "卷一" && youjo.hasStructuredHint)
+        precondition(ShioriIngestNaming.renderTitle(format: .default, seriesTitle: youjo.seriesTitle, volume: youjo.volumeString, rawVolumeLabel: youjo.rawVolumeLabel, originalFilename: "【Kmoe】幼女战记[卷一].cbz") == "幼女战记 - 卷一")
+        precondition(ShioriIngestNaming.renderRelativePath(format: .default, seriesTitle: youjo.seriesTitle, volume: youjo.volumeString, rawVolumeLabel: youjo.rawVolumeLabel, originalFilename: "【Kmoe】幼女战记[卷一].cbz") == "幼女战记/幼女战记 - 卷一.cbz")
+
+        let kuroNeko = ShioriIngestNaming.parseFilename("[Kmoe][黑猫和魔女的课堂]卷01.epub")
+        precondition(kuroNeko.seriesTitle == "黑猫和魔女的课堂" && kuroNeko.volumeNumber == 1 && kuroNeko.rawVolumeLabel == "卷01")
+        precondition(ShioriIngestNaming.renderTitle(format: .default, seriesTitle: kuroNeko.seriesTitle, volume: kuroNeko.volumeString, rawVolumeLabel: kuroNeko.rawVolumeLabel, originalFilename: "[Kmoe][黑猫和魔女的课堂]卷01.epub") == "黑猫和魔女的课堂 - 卷01")
+        precondition(ShioriIngestNaming.renderRelativePath(format: .default, seriesTitle: kuroNeko.seriesTitle, volume: kuroNeko.volumeString, rawVolumeLabel: kuroNeko.rawVolumeLabel, originalFilename: "[Kmoe][黑猫和魔女的课堂]卷01.epub") == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 卷01.cbz")
+
+        let titan = ShioriIngestNaming.parseFilename("【汉化】进击的巨人 第十二卷 (扫描版).cbz")
+        precondition(titan.seriesTitle == "进击的巨人" && titan.volumeNumber == 12 && titan.rawVolumeLabel == "第十二卷")
+        let noSpace = ShioriIngestNaming.parseFilename("幼女战记卷三.cbz")
+        precondition(noSpace.seriesTitle == "幼女战记" && noSpace.volumeNumber == 3 && noSpace.rawVolumeLabel == "卷三")
+        let englishVol = ShioriIngestNaming.parseFilename("星海旅记 Vol.04 [高清].cbz")
+        precondition(englishVol.seriesTitle == "星海旅记" && englishVol.volumeNumber == 4 && englishVol.rawVolumeLabel == "Vol.04")
+        for unnumbered in ["星海旅记 序章.cbz", "特典.cbz", "海贼王 2024.cbz"] {
+            precondition(ShioriIngestNaming.parseFilename(unnumbered).volumeNumber == nil, "unexpected volume for \(unnumbered)")
+        }
+
+        // Custom naming templates & presets + double-extension deduplication + persistence.
+        precondition(ShioriIngestNaming.renderTitle(format: ShioriIngestNaming.Preset.paddedNumeric.format, seriesTitle: "幼女战记", volume: "1", rawVolumeLabel: "卷一", originalFilename: "【Kmoe】幼女战记[卷一].cbz") == "幼女战记 - 卷01")
+        precondition(ShioriIngestNaming.renderRelativePath(format: ShioriIngestNaming.Preset.chineseVolume.format, seriesTitle: "黑猫和魔女的课堂", volume: "12", rawVolumeLabel: "卷12", originalFilename: "raw.cbz") == "黑猫和魔女的课堂/黑猫和魔女的课堂 - 卷十二.cbz")
+        precondition(ShioriIngestNaming.renderRelativePath(format: ShioriIngestNaming.Preset.englishVol.format, seriesTitle: "幼女战记", volume: "2", originalFilename: "raw.cbz") == "幼女战记/幼女战记 Vol.02.cbz")
+        let customWithExt = ShioriIngestNaming.Format(titleTemplate: "{series} - {vol_raw}.{ext}", pathTemplate: "{series}/{title}.{ext}")
+        let customTitle = ShioriIngestNaming.renderTitle(format: customWithExt, seriesTitle: "幼女战记", volume: "1", rawVolumeLabel: "卷一", originalFilename: "【Kmoe】幼女战记[卷一].cbz")
+        precondition(customTitle == "幼女战记 - 卷一.cbz")
+        precondition(ShioriIngestNaming.renderRelativePath(format: customWithExt, seriesTitle: "幼女战记", volume: "1", rawVolumeLabel: "卷一", title: customTitle, originalFilename: "【Kmoe】幼女战记[卷一].cbz") == "幼女战记/幼女战记 - 卷一.cbz")
+        precondition(ShioriIngestNaming.parseVolumeInput("十二") == 12 && ShioriIngestNaming.toChineseNumeral(23) == "二十三")
+        let namingSuite = "Shiori.Naming.Tests.\(UUID().uuidString)"
+        let namingDefaults = UserDefaults(suiteName: namingSuite)!
+        defer { namingDefaults.removePersistentDomain(forName: namingSuite) }
+        customWithExt.save(defaults: namingDefaults)
+        precondition(ShioriIngestNaming.Format.load(defaults: namingDefaults) == customWithExt)
+
         // Deterministic series identity & idempotency key (comic and novel namespaces never collide).
         let idA = ShioriIngest.seriesIdentity(for: "星海旅记")
         let idB = ShioriIngest.seriesIdentity(for: "  星海旅记  ")
