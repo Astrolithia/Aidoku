@@ -50,6 +50,13 @@ struct ShioriIngestSheet: View {
     @State private var activeUpload: UUID?
     @State private var transferProgress: Double?
     @State private var transferLabel = ""
+    @State private var editingUpload = false
+    @State private var directEnabled = false
+    @State private var transferStart: ContinuousClock.Instant?
+
+    private var uploadSettings: OpenListUploadSettings? {
+        client.uploadProfileScope.map { OpenListUploadSettings(scope: $0) }
+    }
 
     private var targetQueries: [ShioriIngest.TargetQuery] {
         guard client.access.canWrite else { return [] }
@@ -175,7 +182,15 @@ struct ShioriIngestSheet: View {
                     .allowsHitTesting(false)
             }
         }
-        .onAppear { records = store.records }
+        .onAppear {
+            records = store.records
+            directEnabled = uploadSettings?.enabled == true
+        }
+        .sheet(isPresented: $editingUpload) {
+            if let uploadSettings {
+                OpenListUploadEditor(settings: uploadSettings) { directEnabled = $0 }
+            }
+        }
         .onChange(of: pendingURLs, initial: true) { _, urls in
             if !urls.isEmpty && workerTask == nil { startTask {} }
         }
@@ -203,6 +218,14 @@ struct ShioriIngestSheet: View {
                         .disabled(isWorking)
                     }
                 }
+
+                Button(directEnabled ? "直传 OpenList · 设置…" : "服务器中转 · 配置直传…", systemImage: "arrow.up.to.line") {
+                    editingUpload = true
+                }
+                .buttonStyle(.glass)
+                .font(.callout)
+                .frame(height: 32)
+                .disabled(isWorking || uploadSettings == nil)
 
                 Text("支持拖入多卷 CBZ、图片型 EPUB（自动无损转 CBZ）、轻小说 EPUB 或整个系列文件夹。")
                     .font(.callout)
@@ -975,19 +998,36 @@ struct ShioriIngestSheet: View {
             try Task.checkCancellation()
             guard session.client === client else { throw CancellationError() }
             statusMessage = "正在检查远端：\(file.filename)…"
-            let clock = ContinuousClock()
-            let start = clock.now
-            try await client.uploadIngestFile(id: jobID, file: file.uploadURL, size: file.fileSize) { sent in
+            guard let record = records.first(where: { $0.id == jobID }), record.expectedSize == file.fileSize,
+                  record.idempotencyKey == ShioriIngest.idempotencyKey(sha256: file.sha256, relativePath: record.relativePath, format: file.format),
+                  let uploadSettings, directEnabled == uploadSettings.enabled else {
+                throw ShioriIngest.Failure.invalidRequest("任务或上传配置已变化，请重新打开入库窗口核对。")
+            }
+            let direct: OpenListUpload?
+            do { direct = try await uploadSettings.load() }
+            catch { throw ShioriIngest.Failure.invalidRequest("无法读取直传配置，请检查钥匙串权限或重新配置。未改走中转。") }
+            guard directEnabled == (direct != nil), direct == nil || record.backend == ShioriIngest.defaultBackend else {
+                throw ShioriIngest.Failure.invalidRequest("直传仅支持 openlist-115 存储，请核对任务和直传设置。")
+            }
+            guard session.client === client else { throw CancellationError() }
+            let destination = direct == nil ? "Shiori Server" : "OpenList"
+            transferStart = nil
+            try await client.uploadIngestFile(id: jobID, file: file.uploadURL, size: file.fileSize,
+                                              relativePath: record.relativePath, direct: direct) { sent in
+                let now = ContinuousClock.now
                 Task { @MainActor in
                     guard activeUpload == token else { return }
+                    if sent == 0 { transferStart = now }
                     let fraction = min(1, Double(sent) / Double(file.fileSize))
+                    guard fraction >= (transferProgress ?? 0) else { return }
                     transferProgress = fraction
-                    let elapsed = start.duration(to: clock.now).components
+                    let elapsed = (transferStart ?? now).duration(to: now).components
                     let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-                    let speed = Int64(Double(sent) / max(0.1, seconds))
-                    statusMessage = fraction < 1 ? "正在上传至 Shiori Server：\(file.filename)" : "服务端正在转存至 OpenList…"
+                    let speed = Int64(Double(sent) / max(0.001, seconds))
+                    statusMessage = fraction < 1 ? "正在上传至 \(destination)：\(file.filename)" :
+                        (direct == nil ? "服务端正在转存至 OpenList…" : "本机已发完，等待 OpenList 确认写入…")
                     let rate = ByteCountFormatter.string(fromByteCount: speed, countStyle: .file)
-                    transferLabel = "\(Int(fraction * 100))% · \(rate)/秒（本机 → 服务端）"
+                    transferLabel = "\(Int(fraction * 100))% · \(rate)/秒（本机 → \(destination)）"
                 }
             }
             activeUpload = nil
@@ -1006,7 +1046,7 @@ struct ShioriIngestSheet: View {
             noticeMessage = "远端文件暂不可见，任务已保留。请稍后点击「核验并发布」，无需重复上传。"
             return .waiting
         } catch {
-            let message = Task.isCancelled ? "补传已取消，任务已保留。" : OPDSClient.failureMessage(for: error)
+            let message = Task.isCancelled ? "上传已取消，任务已保留。请先核验再决定是否补传。" : OPDSClient.failureMessage(for: error)
             errorMessage = message
             if let index = queue.firstIndex(where: { $0.job?.id == jobID }) { queue[index].itemError = message }
             return .failed

@@ -7,6 +7,29 @@ enum OPDSIngestChecks {
         let root = URL(string: "https://host.example/reader/api/v1/series")!
         let library = ShioriServerLibrary(root: root)!
 
+        let direct = OpenListUpload(address: "https://storage.example/list/", directory: "/115/Books", token: "fixture-only")
+        let upload = try direct.request(relativePath: "试刊/卷 1+#%.cbz", size: 1024)
+        precondition(upload.url?.absoluteString == "https://storage.example/list/api/fs/put" && upload.httpMethod == "PUT")
+        precondition(upload.value(forHTTPHeaderField: "File-Path")?.removingPercentEncoding == "/115/Books/试刊/卷 1+#%.cbz")
+        precondition(upload.value(forHTTPHeaderField: "Authorization") == "fixture-only")
+        precondition(upload.value(forHTTPHeaderField: "Overwrite") == "false" && upload.value(forHTTPHeaderField: "As-Task") == "false")
+        for site in ["http://a", "https://a/?t=x", "https://x@y", "https://a/#t", "https://a/../b", "https://a/%2e%2e"] {
+            let bad = OpenListUpload(address: site, directory: "/", token: "fixture-only")
+            precondition((try? bad.request(relativePath: "1.cbz", size: 1)) == nil)
+        }
+        for path in ["../1.cbz", "/x", "x//1", "x\r\nheader", "x\\y"] {
+            precondition((try? direct.request(relativePath: path, size: 1)) == nil)
+        }
+        for path in ["", "115", "//115", "/115/..", "/115/", "/115\\test"] {
+            let bad = OpenListUpload(address: direct.address, directory: path, token: "fixture-only")
+            precondition((try? bad.request(relativePath: "1.cbz", size: 1)) == nil)
+        }
+        let ok = Data(#"{"code":200}"#.utf8)
+        try OpenListUpload.validate(status: 200, data: ok)
+        for (status, body) in [(302, ok), (401, ok), (500, ok), (200, Data()), (200, Data(#"{"code":403,"message":"file exists"}"#.utf8))] {
+            precondition((try? OpenListUpload.validate(status: status, data: body)) == nil)
+        }
+
         // Endpoints and ID safety.
         precondition(ShioriIngest.importsURL(in: library).absoluteString == "https://host.example/reader/api/v1/imports")
         let jobURL = try ShioriIngest.importURL(id: "job_1", in: library)

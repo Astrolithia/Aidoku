@@ -288,7 +288,13 @@ final class OPDSClient {
         }
     }
 
-    func uploadIngestFile(id: String, file: URL, size: Int64, progress: @escaping @Sendable (Int64) -> Void) async throws {
+    var uploadProfileScope: String? {
+        guard let library, case .bearer(let token) = credentials else { return nil }
+        return OPDSLocalIdentity.directoryKey(url: library.root, account: token, authentication: .bearer)
+    }
+
+    func uploadIngestFile(id: String, file: URL, size: Int64, relativePath: String, direct: OpenListUpload?,
+                          progress: @escaping @Sendable (Int64) -> Void) async throws {
         guard access.canWrite else { throw ShioriIngest.Failure.permission }
         guard let library else { throw Failure.address }
         let url = try ShioriIngest.uploadURL(id: id, in: library)
@@ -306,15 +312,30 @@ final class OPDSClient {
               Int64(localSize) == size else {
             throw ShioriIngest.Failure.invalidRequest("本地文件不可用或已变更，请在已保存的任务中重新选择原文件补传。")
         }
-        req.httpMethod = "PUT"
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        req.setValue(String(size), forHTTPHeaderField: "Content-Length")
+        // Keep the job-scoped GET probe, but never copy catalogue headers to OpenList.
+        if let direct {
+            req = try direct.request(relativePath: relativePath, size: size)
+        } else {
+            req.httpMethod = "PUT"
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.setValue(String(size), forHTTPHeaderField: "Content-Length")
+        }
+        guard let destination = req.url, let uploadOrigin = OPDSOrigin(destination) else { throw Failure.address }
         req.timeoutInterval = 3660
         progress(0)
-        let observer = OPDSRequestDelegate(origin: origin, username: "", password: "", onUpload: progress)
-        let (data, result) = try await transferSession.upload(for: req, fromFile: file, delegate: observer)
+        let observer = OPDSRequestDelegate(origin: uploadOrigin, username: "", password: "", onUpload: progress)
+        let data: Data, result: URLResponse
+        do {
+            (data, result) = try await transferSession.upload(for: req, fromFile: file, delegate: observer)
+        } catch where direct != nil && !Task.isCancelled {
+            throw ShioriIngest.Failure.invalidRequest("OpenList 直传未收到确认，未改走中转。请先点「核验并发布」，确认缺文件后再补传。")
+        }
         try Task.checkCancellation()
-        guard let http = result as? HTTPURLResponse, http.url == url else { throw Failure.address }
+        guard let http = result as? HTTPURLResponse, http.url == destination else { throw Failure.address }
+        if direct != nil {
+            try OpenListUpload.validate(status: http.statusCode, data: data)
+            return
+        }
         guard try !ShioriIngest.uploadNeeded(status: http.statusCode, data: data) else { throw ShioriIngest.Failure.invalidResponse }
     }
 

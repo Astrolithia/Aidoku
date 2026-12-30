@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 sources=(
-    ShioriShared/LocalComic{VolumeTitle,ShelfIndex}.swift
+    ShioriShared/LocalComic{VolumeTitle,ShelfIndex}.swift ShioriShared/OpenListUpload.swift
     ShioriShared/OPDS{Catalogue,Authentication,SavedServer,DirectoryIdentity,DownloadRoute}.swift
     ShioriShared/Shiori{MissingVolumes,Bookmarks,ServerLibrary,LibraryUpdates,ReadingProgress,Ingest}.swift
 )
