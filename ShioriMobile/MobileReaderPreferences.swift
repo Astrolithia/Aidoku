@@ -209,6 +209,12 @@ struct MobileReaderSettingsView: View {
                             }
                         }
                         Toggle("双页模式首页单独展示", isOn: manga.$firstPageAlone)
+                        Stepper(
+                            "左右间距：\(CommunityMangaPreferences.horizontalSpacingLabel(manga.horizontalSpacing))",
+                            value: manga.$horizontalSpacing,
+                            in: CommunityMangaPreferences.horizontalSpacingRange,
+                            step: CommunityMangaPreferences.horizontalSpacingStep
+                        )
                         MobileTurnSettings(enabled: manga.$turnAnimationEnabled, style: manga.$turnAnimationStyle)
                         Stepper("预加载页数：\(manga.pagesToPreload) 页", value: manga.$pagesToPreload, in: 1...8)
                         Picker("移动端图片缓存上限", selection: $mobileCacheLimit) {
@@ -511,6 +517,13 @@ private struct MobileMangaOverrideSection: View {
                 Text("跟随全局").tag(Optional<CommunityMangaPreferences.PagedLayout>.none)
                 ForEach(CommunityMangaPreferences.PagedLayout.allCases, id: \.self) { layout in
                     Text(layout.title).tag(Optional(layout))
+                }
+            }
+            Picker("本作品左右间距", selection: overrides.$horizontalSpacing) {
+                Text("跟随全局（\(CommunityMangaPreferences.horizontalSpacingLabel(defaults.horizontalSpacing))）")
+                    .tag(Optional<Int>.none)
+                ForEach(CommunityMangaPreferences.horizontalSpacingOptions(including: overrides.horizontalSpacing), id: \.self) { value in
+                    Text(CommunityMangaPreferences.horizontalSpacingLabel(value)).tag(Optional(value))
                 }
             }
             if !overrides.isEmpty {

@@ -3,7 +3,7 @@ import Foundation
 import CoreGraphics
 #endif
 
-/// Place decoded pages in their physical display order, with both inner edges touching at the live reader’s spine.
+/// Place decoded pages in their physical display order, aligned around the live reader’s spine with optional horizontal margins.
 nonisolated struct CommunityMangaSpreadLayout {
     let pageRects: [CGRect]
     let bounds: CGRect
@@ -18,17 +18,33 @@ nonisolated struct CommunityMangaSpreadLayout {
         return [spine, width - spine]
     }
 
-    init?(sizes: [CGSize], viewport: CGSize, displayScale: CGFloat) {
+    /// Keep spacing symmetric and bounded so narrow windows never collapse a page.
+    static func clampedHorizontalMargin(_ margin: CGFloat, forColumnWidth columnWidth: CGFloat) -> CGFloat {
+        guard margin.isFinite, margin > 0, columnWidth.isFinite, columnWidth > 2 else { return 0 }
+        return min(margin, floor(columnWidth * 0.35))
+    }
+
+    /// Keep the center spine crease inside the gutter so spaced pages retain crisp white clearance.
+    static func spineShadowWidth(forHorizontalMargin margin: CGFloat) -> CGFloat {
+        guard margin.isFinite, margin > 0 else { return 24 }
+        return min(24, max(8, margin))
+    }
+
+    init?(sizes: [CGSize], viewport: CGSize, displayScale: CGFloat, horizontalMargin: CGFloat = 0) {
         guard (1...2).contains(sizes.count), viewport.width.isFinite, viewport.height.isFinite,
               viewport.width >= 1, viewport.height >= 1 else { return nil }
         let widths = Self.columnWidths(viewportWidth: viewport.width, pageCount: sizes.count, displayScale: displayScale)
+        let inset = Self.clampedHorizontalMargin(horizontalMargin, forColumnWidth: widths.min() ?? viewport.width)
         var rects: [CGRect] = []
         for (index, size) in sizes.enumerated() {
             guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
             let column = widths[index]
-            let fitted = CommunityMangaCurlGeometry.fittedRect(imageSize: size, in: CGSize(width: column, height: viewport.height))
-            // Both images hug the spine; a single image stays centered.
-            let x = sizes.count == 1 ? fitted.minX : (index == 0 ? column - fitted.width : widths[0])
+            let innerWidth = max(1, column - 2 * inset)
+            let fitted = CommunityMangaCurlGeometry.fittedRect(imageSize: size, in: CGSize(width: innerWidth, height: viewport.height))
+            // Both images align toward the spine with `inset` clearance; a single image stays centered.
+            let x = sizes.count == 1
+                ? inset + fitted.minX
+                : (index == 0 ? column - inset - fitted.width : widths[0] + inset)
             rects.append(CGRect(x: x, y: fitted.minY, width: fitted.width, height: fitted.height))
         }
         pageRects = rects

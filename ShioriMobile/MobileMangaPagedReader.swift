@@ -76,6 +76,7 @@ struct MobileMangaPagedReader: View {
     let rightToLeft: Bool
     let pagedLayout: CommunityMangaPreferences.PagedLayout
     let firstPageAlone: Bool
+    var horizontalSpacing: CGFloat = 0
     let preloadCount: Int
     let turnStyle: CommunityMangaTurn.Style?
     let paper: Color
@@ -124,10 +125,12 @@ struct MobileMangaPagedReader: View {
             let preview = curl.map { self.spread(containing: $0.to, pairPages: pairPages, preview: true) }
             let previewKey = preview.map { LoadKey(spread: $0, retry: retryNonce, rotations: spreadRotations($0), enhancement: enhancement) }
             let canCurl = animationStyle == .pageFlip && ready && turn == nil
+            let columnWidth = ordered.count == 2 ? proxy.size.width / 2 : proxy.size.width
+            let inset = CommunityMangaSpreadLayout.clampedHorizontalMargin(horizontalSpacing, forColumnWidth: columnWidth)
 
             HStack(spacing: 0) {
                 ForEach(ordered, id: \.self) { index in
-                    singlePageSlot(index, pairPages: pairPages) { point in
+                    singlePageSlot(index, pairPages: pairPages, horizontalMargin: inset) { point in
                         let slot: CGFloat = index == ordered.first ? 0 : 1
                         guard curl == nil else { return }
                         let x = (slot + point.x) / CGFloat(ordered.count)
@@ -154,14 +157,14 @@ struct MobileMangaPagedReader: View {
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .frame(width: 24)
+                    .frame(width: CommunityMangaSpreadLayout.spineShadowWidth(forHorizontalMargin: inset))
                     .allowsHitTesting(false)
                 }
             }
             .modifier(MobilePageTransition(
                 turn: $turn, ready: ready, paper: paper, dragOffset: swipeOffset
             ) { old in
-                artwork(old)
+                artwork(old, in: proxy.size.width)
             })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -183,7 +186,10 @@ struct MobileMangaPagedReader: View {
                     }
                 }
             ) { page in
-                artwork(page == currentIndex ? spread : self.spread(containing: page, pairPages: pairPages, preview: true))
+                artwork(
+                    page == currentIndex ? spread : self.spread(containing: page, pairPages: pairPages, preview: true),
+                    in: proxy.size.width
+                )
             })
             .task(id: previewKey) {
                 guard let previewKey else {
@@ -206,6 +212,7 @@ struct MobileMangaPagedReader: View {
             .onChange(of: animationStyle) { turn = nil }
             .onChange(of: proxy.size) { turn = nil; swipeOffset = 0 }
             .onChange(of: rightToLeft) { turn = nil; swipeOffset = 0 }
+            .onChange(of: horizontalSpacing) { curl = nil; turn = nil; swipeOffset = 0 }
             .onChange(of: spread) { _, nextSpread in
                 curl = nil
                 zoomedPages = zoomedPages.filter { nextSpread.contains($0) }
@@ -237,12 +244,13 @@ struct MobileMangaPagedReader: View {
     }
 
     @ViewBuilder
-    private func singlePageSlot(_ index: Int, pairPages: Bool, onTap: @escaping (CGPoint) -> Void) -> some View {
+    private func singlePageSlot(_ index: Int, pairPages: Bool, horizontalMargin: CGFloat, onTap: @escaping (CGPoint) -> Void) -> some View {
         if let image = orientedImages[index] ?? loadedImages[index] {
             let turn = rotations[index] ?? .original
             MobileZoomablePageView(
                 pageID: "\(chapter.key)-\(index)-\(turn.rawValue)",
                 image: displayedImage(image, at: index),
+                horizontalMargin: horizontalMargin,
                 onTap: onTap,
                 onZoomChange: { zoomed in
                     if zoomed { zoomedPages.insert(index); swipeOffset = 0 }
@@ -341,11 +349,17 @@ struct MobileMangaPagedReader: View {
         return (0..<pageCount).contains(next) ? next : nil
     }
 
-    private func artwork(_ old: ClosedRange<Int>) -> some View {
-        HStack(spacing: 0) {
-            ForEach(rightToLeft ? Array(old.reversed()) : Array(old), id: \.self) { index in
+    private func artwork(_ old: ClosedRange<Int>, in viewportWidth: CGFloat) -> some View {
+        let ordered = rightToLeft ? Array(old.reversed()) : Array(old)
+        let inset = CommunityMangaSpreadLayout.clampedHorizontalMargin(
+            horizontalSpacing,
+            forColumnWidth: ordered.count == 2 ? viewportWidth / 2 : viewportWidth
+        )
+        return HStack(spacing: 0) {
+            ForEach(ordered, id: \.self) { index in
                 if let image = orientedImages[index] ?? loadedImages[index] {
                     Image(uiImage: displayedImage(image, at: index)).resizable().scaledToFit()
+                        .padding(.horizontal, inset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }

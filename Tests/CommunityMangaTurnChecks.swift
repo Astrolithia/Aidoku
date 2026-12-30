@@ -182,6 +182,51 @@ struct CommunityMangaTurnChecks {
         try expect(CommunityMangaSpreadLayout(sizes: [portrait, .zero], viewport: viewport, displayScale: 1) == nil
                    && CommunityMangaSpreadLayout(sizes: [portrait, portrait, portrait], viewport: viewport, displayScale: 1) == nil,
                    "empty or unsupported spreads never create invalid drawing geometry")
+
+        // Horizontal spacing keeps symmetric white breathing room from both the outer edges and the center spine.
+        let wideViewport = CGSize(width: 1200, height: 800)
+        guard let spacedPair = CommunityMangaSpreadLayout(
+            sizes: [portrait, portrait], viewport: wideViewport, displayScale: 2, horizontalMargin: 24
+        ) else {
+            throw Failure(reason: "spaced double spread must produce valid layout")
+        }
+        try expect(spacedPair.pageRects == [CGRect(x: 176, y: 0, width: 400, height: 800),
+                                            CGRect(x: 624, y: 0, width: 400, height: 800)],
+                   "height-constrained double spread shifts symmetrically away from the center spine")
+        try expect(spacedPair.pageRects[1].minX - spacedPair.pageRects[0].maxX == 48,
+                   "double spread center gutter is twice the per-side spacing")
+
+        let tightViewport = CGSize(width: 1000, height: 800)
+        let tallPage = CGSize(width: 600, height: 800)
+        guard let tightSpaced = CommunityMangaSpreadLayout(
+            sizes: [tallPage, tallPage], viewport: tightViewport, displayScale: 2, horizontalMargin: 24
+        ) else {
+            throw Failure(reason: "width-constrained spaced spread must fit cleanly")
+        }
+        try expect(abs(tightSpaced.pageRects[0].minX - 24) < 0.001
+                   && abs(tightSpaced.pageRects[0].maxX - 476) < 0.001
+                   && abs(tightSpaced.pageRects[1].minX - 524) < 0.001
+                   && abs(tightSpaced.pageRects[1].maxX - 976) < 0.001,
+                   "width-constrained double spread preserves both outer and spine margins")
+
+        guard let singleSpaced = CommunityMangaSpreadLayout(
+            sizes: [CGSize(width: 1200, height: 800)], viewport: tightViewport, displayScale: 2, horizontalMargin: 24
+        ) else {
+            throw Failure(reason: "spaced single page must fit cleanly")
+        }
+        try expect(abs(singleSpaced.pageRects[0].minX - 24) < 0.001
+                   && abs(singleSpaced.pageRects[0].maxX - 976) < 0.001,
+                   "single page honors left and right horizontal margins")
+
+        try expect(CommunityMangaSpreadLayout.clampedHorizontalMargin(-10, forColumnWidth: 500) == 0
+                   && CommunityMangaSpreadLayout.clampedHorizontalMargin(.nan, forColumnWidth: 500) == 0
+                   && CommunityMangaSpreadLayout.clampedHorizontalMargin(64, forColumnWidth: 100) == 35,
+                   "invalid or oversized horizontal margins clamp safely without collapsing artwork")
+        try expect(CommunityMangaSpreadLayout.spineShadowWidth(forHorizontalMargin: 0) == 24
+                   && CommunityMangaSpreadLayout.spineShadowWidth(forHorizontalMargin: 8) == 8
+                   && CommunityMangaSpreadLayout.spineShadowWidth(forHorizontalMargin: 16) == 16
+                   && CommunityMangaSpreadLayout.spineShadowWidth(forHorizontalMargin: 40) == 24,
+                   "spine shadow stays within the white gutter when horizontal spacing is active")
     }
 
     private static func expect(_ matches: Bool, _ reason: String) throws {

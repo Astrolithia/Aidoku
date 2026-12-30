@@ -230,6 +230,17 @@ struct CommunityReadingSettingsView: View {
                 }
                 .help("只改变漫画画面周围的底色，不改变原图。")
                 Toggle("首页单独展示", isOn: manga.$firstPageAlone)
+                ReadingNumberRow(
+                    title: "左右间距",
+                    value: manga.$horizontalSpacing,
+                    adjustment: .init(
+                        bounds: CommunityMangaPreferences.horizontalSpacingRange,
+                        step: CommunityMangaPreferences.horizontalSpacingStep
+                    )
+                ) {
+                    CommunityMangaPreferences.horizontalSpacingLabel($0)
+                }
+                .help("为分页漫画的左右边缘及双页中缝增加留白，让画面与书脊保持距离。")
                 Toggle("翻页动画", isOn: manga.$turnAnimationEnabled)
                     .help("只用于手动翻到相邻漫画页；系统启用「减少动态效果」时不播放。")
                 Picker("动画样式", selection: manga.$turnAnimationStyle) {

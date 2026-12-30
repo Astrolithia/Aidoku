@@ -6,6 +6,7 @@ struct CommunityZoomableImage: View {
     let image: NSImage
     @Binding var zoom: CommunityImageZoom
     var alignment: Alignment = .center
+    var horizontalMargin: CGFloat = 0
     var fillsViewport = false
     var onClick: (CGPoint) -> Void = { _ in }
 
@@ -39,14 +40,25 @@ struct CommunityZoomableImage: View {
                 .accessibilityHidden(true)
             }
             .onChange(of: size) { _, _ in zoom = CommunityImageZoom() }
+            .onChange(of: horizontalMargin) { _, _ in zoom = CommunityImageZoom() }
         }
     }
 
     private func imageFrame(in size: CGSize) -> CGRect {
         if fillsViewport { return CGRect(origin: .zero, size: size) }
-        var fitted = CommunityMangaCurlGeometry.fittedRect(imageSize: image.size, in: size)
-        if alignment == .leading { fitted.origin.x = 0 }
-        if alignment == .trailing { fitted.origin.x = size.width - fitted.width }
+        let inset = horizontalMargin.isFinite && horizontalMargin > 0 && size.width > 2
+            ? min(horizontalMargin, floor(size.width * 0.35))
+            : 0
+        let innerSize = CGSize(width: max(1, size.width - 2 * inset), height: size.height)
+        var fitted = CommunityMangaCurlGeometry.fittedRect(imageSize: image.size, in: innerSize)
+        switch alignment {
+        case .leading:
+            fitted.origin.x = inset
+        case .trailing:
+            fitted.origin.x = size.width - inset - fitted.width
+        default:
+            fitted.origin.x += inset
+        }
         return fitted
     }
 

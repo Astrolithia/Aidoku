@@ -50,7 +50,25 @@ struct CommunityImageEnhancementChecks {
         precondition(book.enhancement != nil)
         book.reset()
         precondition(book.isEmpty && CommunityMangaOverrides(sourceID: source, mangaKey: "one").enhancement == nil)
-        print("PASS: defaults, explicit original, per-source/per-title persistence, reset, invalid ranges")
+        precondition(CommunityMangaPreferences.clampedHorizontalSpacing(-8) == 0
+                     && CommunityMangaPreferences.clampedHorizontalSpacing(24) == 24
+                     && CommunityMangaPreferences.clampedHorizontalSpacing(999) == 64)
+        precondition(CommunityMangaPreferences.horizontalSpacingLabel(0) == "无"
+                     && CommunityMangaPreferences.horizontalSpacingLabel(24) == "24 pt")
+        precondition(CommunityMangaPreferences.horizontalSpacingOptions(including: nil) == [0, 8, 16, 24, 32, 40, 48, 56, 64])
+        precondition(CommunityMangaPreferences.horizontalSpacingOptions(including: 20).contains(20))
+        book.horizontalSpacing = 24
+        precondition(!book.isEmpty && CommunityMangaOverrides(sourceID: source, mangaKey: "one").horizontalSpacing == 24)
+        precondition(other.horizontalSpacing == nil && alternate.horizontalSpacing == nil)
+        book.horizontalSpacing = 0
+        precondition(!book.isEmpty && CommunityMangaOverrides(sourceID: source, mangaKey: "one").horizontalSpacing == 0)
+        book.reset()
+        precondition(book.isEmpty && CommunityMangaOverrides(sourceID: source, mangaKey: "one").horizontalSpacing == nil)
+        book.horizontalSpacing = 32
+        CommunityMangaOverrides.removeSettings(sourceID: source, mangaKey: "one")
+        let cleared = CommunityMangaOverrides(sourceID: source, mangaKey: "one")
+        precondition(cleared.isEmpty && cleared.horizontalSpacing == nil)
+        print("PASS: defaults, explicit original, per-source/per-title persistence, horizontal spacing overrides, reset, invalid ranges")
 
         let page = fixture { x, y in
             // Asymmetric margins with a single faint page-number pixel near the bottom.

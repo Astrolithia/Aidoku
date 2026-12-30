@@ -603,6 +603,9 @@ struct MobileImmersiveReader: View {
                         rightToLeft: rightToLeft,
                         pagedLayout: overrides.layout ?? mangaPrefs.layout,
                         firstPageAlone: overrides.firstPageAlone ?? mangaPrefs.firstPageAlone,
+                        horizontalSpacing: CGFloat(
+                            CommunityMangaPreferences.clampedHorizontalSpacing(overrides.horizontalSpacing ?? mangaPrefs.horizontalSpacing)
+                        ),
                         preloadCount: mangaPrefs.pagesToPreload,
                         turnStyle: mangaPrefs.turnAnimationEnabled ? mangaPrefs.turnAnimationStyle : nil,
                         paper: readerBackground(for: mode),

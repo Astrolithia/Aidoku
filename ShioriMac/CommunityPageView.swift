@@ -254,6 +254,9 @@ struct CommunityPageView: View {
     private var enhancement: CommunityImageEnhancement { overrides.enhancement ?? defaults.enhancement }
     private var pagedLayout: CommunityMangaPreferences.PagedLayout { overrides.layout ?? defaults.layout }
     private var firstPageAlone: Bool { overrides.firstPageAlone ?? defaults.firstPageAlone }
+    private var horizontalSpacing: CGFloat {
+        CGFloat(CommunityMangaPreferences.clampedHorizontalSpacing(overrides.horizontalSpacing ?? defaults.horizontalSpacing))
+    }
     private var mangaPaperColor: Color { defaults.background.color(following: systemColorScheme) }
     private var turnStyle: CommunityMangaTurn.Style? {
         defaults.turnAnimationStyle.effective(
@@ -472,6 +475,7 @@ struct CommunityPageView: View {
         }
         .onChange(of: pagedLayout) { _, _ in clearTurns() }
         .onChange(of: firstPageAlone) { _, _ in clearTurns() }
+        .onChange(of: horizontalSpacing) { _, _ in clearTurns() }
         .onChange(of: readingMode) { _, mode in
             clearTurns()
             webtoonVisibleRange = nil
@@ -1141,6 +1145,13 @@ struct CommunityPageView: View {
                     Text("开").tag(Optional(true))
                     Text("关").tag(Optional(false))
                 }
+                Picker("左右间距", selection: overrides.$horizontalSpacing) {
+                    let global = CommunityMangaPreferences.horizontalSpacingLabel(defaults.horizontalSpacing)
+                    Text("跟随全局（\(global)）").tag(nil as Int?)
+                    ForEach(CommunityMangaPreferences.horizontalSpacingOptions(including: overrides.horizontalSpacing), id: \.self) { value in
+                        Text(CommunityMangaPreferences.horizontalSpacingLabel(value)).tag(Optional(value))
+                    }
+                }
             }
 
             Divider()
@@ -1172,7 +1183,7 @@ struct CommunityPageView: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .help("翻页方向、背景、生词本与作品简介")
+        .help("本作品阅读设置、左右间距、生词本与作品简介")
     }
 
     private var isLocal: Bool {
@@ -1459,7 +1470,7 @@ struct CommunityPageView: View {
         return CommunityMangaTurnSurface(
             turn: plan, curlPages: curl, grip: grip,
             outgoing: spreadPages(outgoing, pairPages: pairPages), incoming: spreadPages(incoming, pairPages: pairPages),
-            progress: progress, paperColor: mangaPaperColor
+            progress: progress, paperColor: mangaPaperColor, horizontalMargin: horizontalSpacing
         )
     }
 
@@ -1468,6 +1479,9 @@ struct CommunityPageView: View {
         return GeometryReader { geometry in
             let widths = CommunityMangaSpreadLayout.columnWidths(
                 viewportWidth: geometry.size.width, pageCount: indices.count, displayScale: displayScale
+            )
+            let inset = CommunityMangaSpreadLayout.clampedHorizontalMargin(
+                horizontalSpacing, forColumnWidth: widths.min() ?? geometry.size.width
             )
             HStack(spacing: 0) {
                 ForEach(indices, id: \.self) { index in
@@ -1480,7 +1494,13 @@ struct CommunityPageView: View {
                         contentClicked(at: x, viewport: geometry.size, indices: displayed.indices, pairPages: pairPages)
                     }
                     if interactive, case .success(.image(let image))? = page {
-                        CommunityZoomableImage(image: image, zoom: zoomBinding(for: index), alignment: side, onClick: onClick)
+                        CommunityZoomableImage(
+                            image: image,
+                            zoom: zoomBinding(for: index),
+                            alignment: side,
+                            horizontalMargin: inset,
+                            onClick: onClick
+                        )
                             .frame(width: width, height: geometry.size.height)
                             .contextMenu {
                                 if case .success(.image(let original))? = displayed.exportPage(at: index) {
@@ -1496,6 +1516,7 @@ struct CommunityPageView: View {
                             }
                     } else {
                         spreadPage(page)
+                            .padding(.horizontal, inset)
                             .frame(width: width, height: geometry.size.height, alignment: side)
                             .contentShape(Rectangle())
                             .gesture(SpatialTapGesture().onEnded { onClick($0.location) },
@@ -1520,7 +1541,10 @@ struct CommunityPageView: View {
                             startPoint: .leading,
                             endPoint: .trailing
                         )
-                        .frame(width: 24, height: bounds.height)
+                        .frame(
+                            width: CommunityMangaSpreadLayout.spineShadowWidth(forHorizontalMargin: inset),
+                            height: bounds.height
+                        )
                         .position(x: widths[0], y: bounds.midY)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -1545,7 +1569,12 @@ struct CommunityPageView: View {
 
     private func readingBounds(for spread: DisplayedSpread?, viewport: CGSize) -> CGRect {
         if let images = spread?.imagesInDisplayOrder(rightToLeft: readingMode == .rightToLeft),
-           let layout = CommunityMangaSpreadLayout(sizes: images.map(\.size), viewport: viewport, displayScale: displayScale) {
+           let layout = CommunityMangaSpreadLayout(
+            sizes: images.map(\.size),
+            viewport: viewport,
+            displayScale: displayScale,
+            horizontalMargin: horizontalSpacing
+           ) {
             return layout.bounds
         }
         return CGRect(origin: .zero, size: viewport)

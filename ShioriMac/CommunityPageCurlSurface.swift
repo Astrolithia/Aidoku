@@ -13,8 +13,13 @@ struct CommunityPageCurlSurface: View, Animatable {
         let layout: CommunityMangaSpreadLayout
         let images: [GraphicsContext.ResolvedImage]
 
-        init?(_ pages: [NSImage], in size: CGSize, displayScale: CGFloat, context: GraphicsContext) {
-            guard let layout = CommunityMangaSpreadLayout(sizes: pages.map(\.size), viewport: size, displayScale: displayScale) else { return nil }
+        init?(_ pages: [NSImage], in size: CGSize, displayScale: CGFloat, horizontalMargin: CGFloat, context: GraphicsContext) {
+            guard let layout = CommunityMangaSpreadLayout(
+                sizes: pages.map(\.size),
+                viewport: size,
+                displayScale: displayScale,
+                horizontalMargin: horizontalMargin
+            ) else { return nil }
             self.layout = layout
             images = pages.map { context.resolve(Image(nsImage: $0)) }
         }
@@ -44,6 +49,7 @@ struct CommunityPageCurlSurface: View, Animatable {
     let grip: CommunityMangaCurlGeometry.Grip
     var progress: CGFloat
     var palette: Palette = .paper
+    var horizontalMargin: CGFloat = 0
 
     var animatableData: CGFloat {
         get { progress }
@@ -52,8 +58,8 @@ struct CommunityPageCurlSurface: View, Animatable {
 
     var body: some View {
         Canvas { context, size in
-            let oldSpread = Spread(pages.outgoing, in: size, displayScale: displayScale, context: context)
-            let newSpread = Spread(pages.incoming, in: size, displayScale: displayScale, context: context)
+            let oldSpread = Spread(pages.outgoing, in: size, displayScale: displayScale, horizontalMargin: horizontalMargin, context: context)
+            let newSpread = Spread(pages.incoming, in: size, displayScale: displayScale, horizontalMargin: horizontalMargin, context: context)
             if progress <= 0 || newSpread == nil {
                 oldSpread?.draw(in: context)
             } else if let newSpread {

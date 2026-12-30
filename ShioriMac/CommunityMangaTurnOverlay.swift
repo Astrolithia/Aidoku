@@ -9,6 +9,7 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
     let incoming: Spread
     let progress: CGFloat
     let paperColor: Color
+    var horizontalMargin: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
@@ -22,7 +23,13 @@ struct CommunityMangaTurnSurface<Spread: View>: View {
                         .offset(x: movement * (progress - 1) * geometry.size.width)
                 case .pageFlip:
                     if let curlPages {
-                        CommunityPageCurlSurface(pages: curlPages, curlsFromRight: turn.travelsLeft, grip: grip, progress: progress)
+                        CommunityPageCurlSurface(
+                            pages: curlPages,
+                            curlsFromRight: turn.travelsLeft,
+                            grip: grip,
+                            progress: progress,
+                            horizontalMargin: horizontalMargin
+                        )
                     } else {
                         incoming
                     }
