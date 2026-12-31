@@ -24,6 +24,7 @@ struct ReadingServerView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var loaded = false
+    @State private var lastRefreshedAt: Date?
 
     var body: some View {
         Group {
@@ -39,15 +40,33 @@ struct ReadingServerView: View {
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Button("重新拉取书库", systemImage: "arrow.clockwise") {
-                                    refreshConnectedLibraries(using: client)
+                                HStack(spacing: 10) {
+                                    Button {
+                                        refreshConnectedLibraries(using: client)
+                                    } label: {
+                                        if busy {
+                                            HStack(spacing: 6) {
+                                                ProgressView().controlSize(.small)
+                                                Text("正在拉取…")
+                                            }
+                                        } else {
+                                            Label("重新拉取书库", systemImage: "arrow.clockwise")
+                                        }
+                                    }
+                                    #if os(macOS)
+                                    .font(.callout)
+                                    .frame(minHeight: 32)
+                                    .buttonStyle(.glass)
+                                    #endif
+                                    .disabled(busy)
+
+                                    if let lastRefreshedAt, !busy {
+                                        Text("已于 \(lastRefreshedAt.formatted(date: .omitted, time: .standard)) 刷新")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
                                 }
-                                #if os(macOS)
-                                .font(.callout)
-                                .frame(minHeight: 32)
-                                .buttonStyle(.glass)
-                                #endif
-                                .disabled(busy)
                             }
                             .padding(.vertical, 6)
                         }
@@ -216,6 +235,7 @@ struct ReadingServerView: View {
             defer { busy = false }
             do {
                 libraries = try await connection.libraries()
+                lastRefreshedAt = Date()
             } catch {
                 self.error = error.localizedDescription
             }

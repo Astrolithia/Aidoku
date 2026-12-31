@@ -117,7 +117,7 @@ func attrString(_ el: AXUIElement, _ key: String) -> String {
 }
 
 func collectRows(_ el: AXUIElement, depth: Int = 0, out: inout [AXUIElement]) {
-    if depth > 10 { return }
+    if depth > 16 { return }
     if attrString(el, kAXRoleAttribute) == "AXRow" {
         out.append(el)
         return
@@ -174,8 +174,17 @@ func capture(_ path: String) -> Bool {
 
 var wRef: CFTypeRef?
 AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &wRef)
-guard let mainWin = (wRef as? [AXUIElement])?.first else {
-    fputs("Error: no visible window for \(bundleID).\n", stderr)
+let allWindows = (wRef as? [AXUIElement]) ?? []
+func windowArea(_ el: AXUIElement) -> CGFloat {
+    guard attrString(el, kAXRoleAttribute) == "AXWindow" else { return 0 }
+    var sRef: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sRef)
+    var sz = CGSize.zero
+    if let sv = sRef { AXValueGetValue(sv as! AXValue, .cgSize, &sz) }
+    return sz.width * sz.height
+}
+guard let mainWin = allWindows.max(by: { windowArea($0) < windowArea($1) }), windowArea(mainWin) > 0 else {
+    fputs("Error: no visible AXWindow for \(bundleID).\n", stderr)
     exit(1)
 }
 

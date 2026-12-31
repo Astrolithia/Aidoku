@@ -227,6 +227,7 @@ struct OPDSView: View {
                             )
                             .labelStyle(.titleAndIcon)
                             .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                         .disabled(!canWrite || (session.isWorking && activeIngest?.isWorking != true))
                         .help(!canWrite

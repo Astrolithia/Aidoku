@@ -214,10 +214,12 @@ struct ShioriMacCornerBadge: View {
             Text(text)
                 .font(.caption2.weight(.bold).monospacedDigit())
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
+        .fixedSize(horizontal: true, vertical: false)
 
         if reduceTransparency {
             content
