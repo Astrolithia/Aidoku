@@ -29,26 +29,17 @@ struct MobileLibraryView: View {
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     @State private var smartScope: SmartScope
-    @State private var retainedShelfScope: SmartScope
-    @State private var hasShownCommunityShelf: Bool
-    @State private var hasShownHistory: Bool
+    @State private var pagerProgress: CGFloat = 0
+    @State private var visitedScopes: Set<SmartScope>
+    @State private var isSearching = false
+    @State private var showsStatistics = false
     @AppStorage("shiori.pad.library.list") private var usesListLayout = false
     private let initialScope: SmartScope
 
     init(initialScope: SmartScope = .all) {
         self.initialScope = initialScope
         _smartScope = State(initialValue: initialScope)
-        let isCommunity = Self.isCommunityScope(initialScope)
-        _retainedShelfScope = State(initialValue: isCommunity ? initialScope : .all)
-        _hasShownCommunityShelf = State(initialValue: isCommunity)
-        _hasShownHistory = State(initialValue: initialScope == .history)
-    }
-
-    private static func isCommunityScope(_ scope: SmartScope) -> Bool {
-        switch scope {
-        case .all, .updates, .category: true
-        case .local, .history: false
-        }
+        _visitedScopes = State(initialValue: [initialScope])
     }
 
     @State private var searchText = ""
@@ -76,13 +67,56 @@ struct MobileLibraryView: View {
         }
     }
 
-    private var scopeTitle: String {
-        switch smartScope {
+    private func title(for scope: SmartScope) -> String {
+        switch scope {
         case .all: "书库"
         case .updates: "有新章"
         case .history: "阅读历史"
         case .local: "本地书架"
         case .category(let id): library.categoryIndex.categories.first { $0.id == id }?.name ?? "书库"
+        }
+    }
+
+    private var scopeTitle: String {
+        title(for: smartScope)
+    }
+
+    private var displayedScope: SmartScope {
+        let scopes = swipeableScopes
+        guard !scopes.isEmpty else { return smartScope }
+        let idx = MobileHorizontalSwipePolicy.nearestIndex(progress: pagerProgress, count: scopes.count)
+        return scopes[idx]
+    }
+
+    private var displayedScopeTitle: String {
+        title(for: displayedScope)
+    }
+
+    private var pillDescriptors: [MobilePillDescriptor<SmartScope>] {
+        swipeableScopes.map { scope in
+            switch scope {
+            case .all:
+                return .init(
+                    item: .all,
+                    title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)"
+                )
+            case .updates:
+                return .init(
+                    item: .updates,
+                    title: "有新章 \(updatedWorksCount)",
+                    showsAlertDot: true
+                )
+            case .local:
+                return .init(
+                    item: .local,
+                    title: localShelf.entries.isEmpty ? "本地书架" : "本地 \(localShelf.entries.count)"
+                )
+            case .history:
+                return .init(item: .history, title: "历史")
+            case .category(let id):
+                let name = library.categoryIndex.categories.first { $0.id == id }?.name ?? "分类"
+                return .init(item: .category(id), title: name)
+            }
         }
     }
 
@@ -112,24 +146,6 @@ struct MobileLibraryView: View {
         return scopes
     }
 
-    private var canSwipeBackward: Bool {
-        initialScope == .all
-            && MobileHorizontalSwipePolicy.adjacentItem(in: swipeableScopes, from: smartScope, step: -1) != nil
-    }
-
-    private var canSwipeForward: Bool {
-        initialScope == .all
-            && MobileHorizontalSwipePolicy.adjacentItem(in: swipeableScopes, from: smartScope, step: 1) != nil
-    }
-
-    private func stepSmartScope(by step: Int) {
-        guard initialScope == .all,
-              let next = MobileHorizontalSwipePolicy.adjacentItem(in: swipeableScopes, from: smartScope, step: step) else {
-            return
-        }
-        smartScope = next
-    }
-
     private func showsContinueStage(for scope: SmartScope) -> Bool {
         scope == .all
             && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -140,95 +156,21 @@ struct MobileLibraryView: View {
 
     var body: some View {
         let _ = progressRevision
-        let isCommunityActive = Self.isCommunityScope(smartScope)
-        let showsHeroInline = showsContinueStage(for: smartScope) && !library.entries.isEmpty && library.loadError == nil
-        VStack(spacing: 0) {
-            if initialScope == .all && !showsHeroInline {
-                if horizontalSizeClass == .regular {
-                    HStack {
-                        padScopeSegmentedBar
-                        Spacer(minLength: 8)
-                    }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 8)
-                } else {
-                    smartPillStrip
-                        .padding(.vertical, 4)
-                }
-            }
-
-            ZStack {
-                if isCommunityActive || hasShownCommunityShelf {
-                    let shelfScope = isCommunityActive ? smartScope : retainedShelfScope
-                    let shelfEntries = filteredEntries(for: shelfScope)
-                    let shelfUnreadCounts = libraryUpdates.unreadCounts(for: library.shelfIndex.ids)
-                    let shelfShowsHero = showsContinueStage(for: shelfScope)
-                    communityShelfContent(
-                        displayedEntries: shelfEntries,
-                        unreadCounts: shelfUnreadCounts,
-                        latestHistoryByWork: history.latestWorkByID,
-                        showsHero: shelfShowsHero
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(isCommunityActive)
-                    .accessibilityHidden(!isCommunityActive)
-                }
-
-                if smartScope == .history || hasShownHistory {
-                    MobileHistoryView(embedded: true, filterText: smartScope == .history ? searchText : "")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(smartScope == .history ? 1 : 0)
-                        .allowsHitTesting(smartScope == .history)
-                        .accessibilityHidden(smartScope != .history)
-                }
-
-                if smartScope == .local {
-                    MobileLocalShelfView(searchText: $searchText)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(ShioriTheme.canvas)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .mobileHorizontalSwipeSwitch(
-                isEnabled: initialScope == .all,
-                canStepBackward: canSwipeBackward,
-                canStepForward: canSwipeForward
-            ) { step in
-                stepSmartScope(by: step)
+        Group {
+            if initialScope == .all {
+                pagedLibraryBody
+            } else {
+                standaloneScopeBody
             }
         }
         .onChange(of: smartScope) { _, next in
-            if Self.isCommunityScope(next) {
-                retainedShelfScope = next
-                hasShownCommunityShelf = true
-            } else if next == .history {
-                hasShownHistory = true
-            }
+            visitedScopes.insert(next)
         }
         .background(ShioriTheme.canvas)
         .scrollDismissesKeyboard(.interactively)
-        .mobileTapBlankToDismissKeyboard()
-        .navigationTitle(showsHeroInline ? "" : scopeTitle)
-        .navigationBarTitleDisplayMode(showsHeroInline ? .inline : .large)
-        .toolbarBackground(showsHeroInline ? .hidden : .automatic, for: .navigationBar)
-        .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if smartScope != .local && smartScope != .history {
-                    Button("检查更新", systemImage: "arrow.clockwise") {
-                        library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
-                        guard libraryUpdates.canRefresh, !library.entries.isEmpty else { return }
-                        Task { await libraryUpdates.refresh(library) }
-                    }
-                    .disabled(!libraryUpdates.canRefresh || library.entries.isEmpty)
-
-                    if horizontalSizeClass == .regular {
-                        Button(usesListLayout ? "宫格视图" : "列表视图", systemImage: usesListLayout ? "square.grid.2x2" : "list.bullet") {
-                            usesListLayout.toggle()
-                        }
-                    }
-                }
-                filterAndMoreMenu
+        .mobileTapBlankToDismissKeyboard {
+            if isSearching && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                withAnimation(.snappy(duration: 0.2)) { isSearching = false }
             }
         }
         .onChange(of: updatedWorksCount) { _, count in
@@ -245,6 +187,9 @@ struct MobileLibraryView: View {
             if next == .unread {
                 libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
             }
+        }
+        .sheet(isPresented: $showsStatistics) {
+            CommunityReadingStatisticsView()
         }
         .sheet(item: $bangumiEntry) { entry in
             BangumiView(entry: entry)
@@ -287,74 +232,214 @@ struct MobileLibraryView: View {
         }
     }
 
+    private var pagedLibraryBody: some View {
+        let scopes = swipeableScopes
+        let activeIndex = scopes.firstIndex(of: smartScope) ?? 0
+        let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 16
+        let heroGlowEntry = showsContinueStage(for: .all) && !library.entries.isEmpty && library.loadError == nil
+            ? continueReadingItems.first?.entry
+            : nil
+
+        return ZStack(alignment: .top) {
+            ShioriTheme.canvas.ignoresSafeArea()
+
+            if let heroGlowEntry {
+                libraryAmbientBackdrop(entry: heroGlowEntry)
+                    .opacity(MobileHorizontalSwipePolicy.heroBackdropOpacity(progress: pagerProgress))
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
+            VStack(spacing: 0) {
+                MobileCompactHeaderBar(
+                    title: displayedScopeTitle,
+                    sidePadding: sidePadding,
+                    showsSearchButton: true,
+                    searchPrompt: "搜索\(displayedScopeTitle)",
+                    searchText: $searchText,
+                    isSearching: $isSearching
+                ) {
+                    libraryHeaderTrailingActions
+                }
+
+                HStack(spacing: 8) {
+                    MobileContinuousPillStrip(
+                        items: pillDescriptors,
+                        progress: pagerProgress,
+                        selected: smartScope,
+                        sidePadding: sidePadding
+                    ) { next in
+                        smartScope = next
+                    }
+                    if horizontalSizeClass == .regular {
+                        padSortMenuPill
+                            .padding(.trailing, sidePadding)
+                    }
+                }
+                .padding(.bottom, 2)
+
+                MobileHorizontalPager(
+                    items: scopes,
+                    selection: $smartScope,
+                    progress: $pagerProgress
+                ) { scope, index in
+                    libraryPage(for: scope, index: index, activeIndex: activeIndex)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var standaloneScopeBody: some View {
+        Group {
+            if smartScope == .history {
+                MobileHistoryView(embedded: false, filterText: searchText)
+            } else if smartScope == .local {
+                MobileLocalShelfView(searchText: $searchText)
+            } else {
+                communityShelfContent(
+                    scope: smartScope,
+                    displayedEntries: filteredEntries(for: smartScope),
+                    unreadCounts: libraryUpdates.unreadCounts(for: library.shelfIndex.ids),
+                    latestHistoryByWork: history.latestWorkByID,
+                    showsHero: false
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(scopeTitle)
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, prompt: "搜索\(scopeTitle)")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if smartScope != .local && smartScope != .history {
+                    Button("检查更新", systemImage: "arrow.clockwise") {
+                        library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
+                        guard libraryUpdates.canRefresh, !library.entries.isEmpty else { return }
+                        Task { await libraryUpdates.refresh(library) }
+                    }
+                    .disabled(!libraryUpdates.canRefresh || library.entries.isEmpty)
+
+                    if horizontalSizeClass == .regular {
+                        Button(usesListLayout ? "宫格视图" : "列表视图", systemImage: usesListLayout ? "square.grid.2x2" : "list.bullet") {
+                            usesListLayout.toggle()
+                        }
+                    }
+                }
+                filterAndMoreMenu
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func libraryPage(for scope: SmartScope, index: Int, activeIndex: Int) -> some View {
+        let shouldMount = MobileHorizontalSwipePolicy.shouldMountPage(
+            index: index,
+            activeIndex: activeIndex,
+            progress: pagerProgress,
+            visited: visitedScopes.contains(scope),
+            preloadAdjacent: true
+        )
+        if shouldMount {
+            switch scope {
+            case .history:
+                MobileHistoryView(embedded: true, filterText: smartScope == .history ? searchText : "")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .local:
+                MobileLocalShelfView(searchText: $searchText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .all, .updates, .category:
+                communityShelfContent(
+                    scope: scope,
+                    displayedEntries: filteredEntries(for: scope),
+                    unreadCounts: libraryUpdates.unreadCounts(for: library.shelfIndex.ids),
+                    latestHistoryByWork: history.latestWorkByID,
+                    showsHero: showsContinueStage(for: scope)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var libraryHeaderTrailingActions: some View {
+        if displayedScope == .history {
+            MobileHeaderIconButton(label: "阅读统计", systemImage: "chart.bar.fill") {
+                showsStatistics = true
+            }
+        } else if displayedScope != .local {
+            MobileHeaderIconButton(
+                label: "检查更新",
+                systemImage: "arrow.clockwise",
+                disabled: !libraryUpdates.canRefresh || library.entries.isEmpty
+            ) {
+                library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
+                guard libraryUpdates.canRefresh, !library.entries.isEmpty else { return }
+                Task { await libraryUpdates.refresh(library) }
+            }
+            if horizontalSizeClass == .regular {
+                MobileHeaderIconButton(
+                    label: usesListLayout ? "宫格视图" : "列表视图",
+                    systemImage: usesListLayout ? "square.grid.2x2" : "list.bullet"
+                ) {
+                    usesListLayout.toggle()
+                }
+            }
+        }
+
+        Menu {
+            filterAndMoreMenuContent
+        } label: {
+            Image(systemName: chapterFilter != .all || selectedSourceID != nil
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(chapterFilter != .all || selectedSourceID != nil ? Color.accentColor : .primary)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("筛选与管理")
+    }
+
+    private func libraryAmbientBackdrop(entry: CommunityLibraryEntry) -> some View {
+        let isDark = colorScheme == .dark
+        let canvas = ShioriTheme.canvas
+        return GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                CommunityLibraryCover(entry: entry, cornerRadius: 0, placeholderFont: .largeTitle)
+                    .id(entry.id)
+                    .frame(width: proxy.size.width, height: 320)
+                    .clipped()
+                    .blur(radius: 44, opaque: true)
+                    .saturation(isDark ? 1.25 : 1.05)
+                    .brightness(isDark ? -0.25 : 0.25)
+                    .opacity(isDark ? 0.52 : 0.24)
+
+                LinearGradient(
+                    stops: [
+                        .init(color: canvas.opacity(isDark ? 0.28 : 0.35), location: 0.0),
+                        .init(color: canvas.opacity(0.84), location: 0.62),
+                        .init(color: canvas, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 320)
+            }
+            .frame(maxWidth: .infinity, maxHeight: 320, alignment: .top)
+            .clipped()
+        }
+        .frame(height: 320)
+    }
+
     private var filterAndMoreMenu: some View {
         Menu {
-            if initialScope == .all && horizontalSizeClass == .regular {
-                Picker("书架", selection: $smartScope) {
-                    Text("全部作品").tag(SmartScope.all)
-                    Text("阅读历史").tag(SmartScope.history)
-                    Text("本地书架").tag(SmartScope.local)
-                    Text("有新章").tag(SmartScope.updates)
-                    ForEach(library.categoryIndex.categories, id: \.id) { category in
-                        Text(category.name).tag(SmartScope.category(category.id))
-                    }
-                }
-            }
-
-            Picker("排序方式", selection: $sortOrder) {
-                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
-                    Text(order.title).tag(order)
-                }
-            }
-
-            Picker("章节筛选", selection: $chapterFilter) {
-                ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
-                    Text(filter.title).tag(filter)
-                }
-            }
-
-            let sources = library.shelfIndex.sources
-            if sources.count > 1 {
-                Picker("按图源筛选", selection: $selectedSourceID) {
-                    Text("全部图源").tag(Optional<String>.none)
-                    ForEach(sources) { option in
-                        Text(option.title).tag(Optional(option.id))
-                    }
-                }
-            }
-
-            Divider()
-
-            CommunityMigrationMenu(
-                entries: library.entries,
-                precomputedSources: sources,
-                precomputedCounts: library.shelfIndex.sourceCounts,
-                scope: $migrationScope
-            )
-            Button("生词本与阅读笔记", systemImage: "text.book.closed") {
-                showsVocabulary = true
-            }
-            Button("管理分类", systemImage: "folder.badge.gearshape") {
-                showsCategoryManager = true
-            }
-
-            if !libraryUpdates.chapterCheckFailures.isEmpty {
-                Button("重试失败的更新检查", systemImage: "arrow.clockwise.circle") {
-                    Task { await libraryUpdates.retryFailedChapterChecks(in: library) }
-                }
-            }
-
-            if let report = libraryUpdates.latestChapterCheck, !report.newChaptersByWork.isEmpty {
-                Button("批量下载本次新未读章节", systemImage: "arrow.down.circle") {
-                    downloadScope = .init(checkID: libraryUpdates.latestChapterCheckID, workIDs: filteredEntries(for: smartScope).map(\.id))
-                }
-            }
-
-            if library.entries.contains(where: { !libraryUpdates.hasCatalogue(for: $0.id) }) {
-                Button("补齐缺失章节目录", systemImage: "list.bullet.rectangle") {
-                    Task { await libraryUpdates.fillMissingCatalogues(in: library) }
-                }
-            }
+            filterAndMoreMenuContent
         } label: {
             Label("筛选与管理", systemImage: chapterFilter != .all || selectedSourceID != nil
                   ? "line.3.horizontal.decrease.circle.fill"
@@ -362,58 +447,76 @@ struct MobileLibraryView: View {
         }
     }
 
-    private var padScopeSegmentedBar: some View {
-        let isDark = colorScheme == .dark
-        let selectedFill = isDark ? Color.white.opacity(0.92) : Color(red: 0.08, green: 0.08, blue: 0.10)
-        let selectedFg: Color = isDark ? .black : .white
-        let items: [(title: String, scope: SmartScope, hasDot: Bool)] = {
-            var list: [(String, SmartScope, Bool)] = [
-                ("全部", .all, false),
-            ]
-            if updatedWorksCount > 0 || smartScope == .updates {
-                list.append(("有新章 \(updatedWorksCount)", .updates, true))
-            }
-            list.append(("本地", .local, false))
-            list.append(("历史", .history, false))
-            return list
-        }()
-
-        return GlassEffectContainer(spacing: 2) {
-            HStack(spacing: 2) {
-                ForEach(items, id: \.scope) { item in
-                    let isSelected = smartScope == item.scope
-                    Button {
-                        smartScope = item.scope
-                    } label: {
-                        HStack(spacing: 5) {
-                            if item.hasDot {
-                                Circle()
-                                    .fill(isSelected ? selectedFg : ShioriTheme.crimsonForeground(for: colorScheme, contrast: colorSchemeContrast))
-                                    .frame(width: 5.5, height: 5.5)
-                            }
-                            Text(item.title)
-                                .font(.footnote.weight(isSelected ? .semibold : .medium))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(isSelected ? selectedFg : .secondary)
-                        .padding(.horizontal, 13)
-                        .frame(minHeight: 36)
-                        .background {
-                            if isSelected {
-                                Capsule().fill(selectedFill)
-                            }
-                        }
-                        .animation(.snappy(duration: 0.2), value: smartScope)
-                        .frame(minHeight: 44)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    @ViewBuilder
+    private var filterAndMoreMenuContent: some View {
+        if initialScope == .all && horizontalSizeClass == .regular {
+            Picker("书架", selection: $smartScope) {
+                Text("全部作品").tag(SmartScope.all)
+                Text("本地书架").tag(SmartScope.local)
+                Text("阅读历史").tag(SmartScope.history)
+                Text("有新章").tag(SmartScope.updates)
+                ForEach(library.categoryIndex.categories, id: \.id) { category in
+                    Text(category.name).tag(SmartScope.category(category.id))
                 }
             }
-            .padding(.horizontal, 4)
-            .shioriMobileGlassCapsule()
+        }
+
+        Picker("排序方式", selection: $sortOrder) {
+            ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
+                Text(order.title).tag(order)
+            }
+        }
+
+        Picker("章节筛选", selection: $chapterFilter) {
+            ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
+                Text(filter.title).tag(filter)
+            }
+        }
+
+        let sources = library.shelfIndex.sources
+        if sources.count > 1 {
+            Picker("按图源筛选", selection: $selectedSourceID) {
+                Text("全部图源").tag(Optional<String>.none)
+                ForEach(sources) { option in
+                    Text(option.title).tag(Optional(option.id))
+                }
+            }
+        }
+
+        Divider()
+
+        CommunityMigrationMenu(
+            entries: library.entries,
+            precomputedSources: sources,
+            precomputedCounts: library.shelfIndex.sourceCounts,
+            scope: $migrationScope
+        )
+        Button("阅读时长与统计", systemImage: "chart.bar.fill") {
+            showsStatistics = true
+        }
+        Button("生词本与阅读笔记", systemImage: "text.book.closed") {
+            showsVocabulary = true
+        }
+        Button("管理分类", systemImage: "folder.badge.gearshape") {
+            showsCategoryManager = true
+        }
+
+        if !libraryUpdates.chapterCheckFailures.isEmpty {
+            Button("重试失败的更新检查", systemImage: "arrow.clockwise.circle") {
+                Task { await libraryUpdates.retryFailedChapterChecks(in: library) }
+            }
+        }
+
+        if let report = libraryUpdates.latestChapterCheck, !report.newChaptersByWork.isEmpty {
+            Button("批量下载本次新未读章节", systemImage: "arrow.down.circle") {
+                downloadScope = .init(checkID: libraryUpdates.latestChapterCheckID, workIDs: filteredEntries(for: smartScope).map(\.id))
+            }
+        }
+
+        if library.entries.contains(where: { !libraryUpdates.hasCatalogue(for: $0.id) }) {
+            Button("补齐缺失章节目录", systemImage: "list.bullet.rectangle") {
+                Task { await libraryUpdates.fillMissingCatalogues(in: library) }
+            }
         }
     }
 
@@ -434,82 +537,15 @@ struct MobileLibraryView: View {
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 14)
-            .frame(minHeight: 44)
+            .frame(minHeight: 36)
             .shioriMobileGlassCapsule(interactive: true)
             .contentShape(Capsule())
         }
     }
 
-    private var smartPillStrip: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ShioriSmartPill(
-                            title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)",
-                            isSelected: smartScope == .all
-                        ) {
-                            MobileHaptics.selection()
-                            smartScope = .all
-                        }
-                        .id(SmartScope.all)
-
-                        if updatedWorksCount > 0 || smartScope == .updates {
-                            ShioriSmartPill(
-                                title: "有新章 \(updatedWorksCount)",
-                                isSelected: smartScope == .updates,
-                                style: .alertDot
-                            ) {
-                                MobileHaptics.selection()
-                                smartScope = .updates
-                            }
-                            .id(SmartScope.updates)
-                        }
-
-                        ShioriSmartPill(
-                            title: localShelf.entries.isEmpty ? "本地书架" : "本地 \(localShelf.entries.count)",
-                            isSelected: smartScope == .local
-                        ) {
-                            MobileHaptics.selection()
-                            smartScope = .local
-                        }
-                        .id(SmartScope.local)
-
-                        ShioriSmartPill(
-                            title: "历史",
-                            isSelected: smartScope == .history
-                        ) {
-                            MobileHaptics.selection()
-                            smartScope = .history
-                        }
-                        .id(SmartScope.history)
-
-                        ForEach(library.categoryIndex.categories) { category in
-                            let scope = SmartScope.category(category.id)
-                            ShioriSmartPill(
-                                title: category.name,
-                                isSelected: smartScope == scope
-                            ) {
-                                MobileHaptics.selection()
-                                smartScope = scope
-                            }
-                            .id(scope)
-                        }
-                    }
-                    .animation(.snappy(duration: 0.2), value: smartScope)
-                    .padding(.horizontal, 16)
-                }
-            }
-            .onChange(of: smartScope) { _, next in
-                withAnimation(.snappy(duration: 0.22)) {
-                    scrollProxy.scrollTo(next, anchor: .center)
-                }
-            }
-        }
-    }
-
     @ViewBuilder
     private func communityShelfContent(
+        scope: SmartScope,
         displayedEntries: [CommunityLibraryEntry],
         unreadCounts: [CommunityLibraryEntry.ID: Int],
         latestHistoryByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry],
@@ -534,30 +570,26 @@ struct MobileLibraryView: View {
                 let columns = isRegularList
                     ? [GridItem(.flexible())]
                     : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 12)
-                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 18
+                let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 16
                 let withoutCatalogue = chapterFilter == .unread ? library.entries.filter {
                     !libraryUpdates.hasCatalogue(for: $0.id) || libraryUpdates.unavailableWorks.contains($0.id)
                 }.count : 0
 
                 ScrollViewReader { scrollProxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 16) {
                             Color.clear
                                 .frame(height: 0)
                                 .id("shiori-library-top")
 
                             if showsHero {
-                            continueReadingStage(
-                                items: continueReadingItems,
-                                unreadCounts: unreadCounts,
-                                containerWidth: width,
-                                sidePadding: sidePadding
-                            )
-                        }
-
-                        VStack(alignment: .leading, spacing: 18) {
-                            if showsHero && initialScope == .all && horizontalSizeClass == .compact {
-                                smartPillStrip
+                                continueReadingStage(
+                                    items: continueReadingItems,
+                                    unreadCounts: unreadCounts,
+                                    containerWidth: width,
+                                    sidePadding: sidePadding
+                                )
+                                .padding(.horizontal, sidePadding)
                             }
 
                             statusBanner
@@ -608,23 +640,13 @@ struct MobileLibraryView: View {
                                 }
                             } else {
                                 VStack(alignment: .leading, spacing: 14) {
-                                    HStack(alignment: .center, spacing: 10) {
-                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                            Text(showsHero ? "书库" : scopeTitle)
-                                                .font(horizontalSizeClass == .regular ? .title2.weight(.bold) : .title3.weight(.bold))
-                                            Text("\(displayedEntries.count.formatted()) 部")
-                                                .font(.footnote.monospacedDigit())
-                                                .foregroundStyle(.secondary)
-                                        }
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(showsHero ? "全部藏书" : title(for: scope))
+                                            .font(horizontalSizeClass == .regular ? .title3.weight(.bold) : .headline.weight(.bold))
+                                        Text("\(displayedEntries.count.formatted()) 部")
+                                            .font(.footnote.monospacedDigit())
+                                            .foregroundStyle(.secondary)
                                         Spacer(minLength: 8)
-                                        if horizontalSizeClass == .regular && initialScope == .all && showsHero {
-                                            GlassEffectContainer(spacing: 8) {
-                                                HStack(spacing: 8) {
-                                                    padScopeSegmentedBar
-                                                    padSortMenuPill
-                                                }
-                                            }
-                                        }
                                     }
                                     .padding(.horizontal, sidePadding)
 
@@ -658,11 +680,9 @@ struct MobileLibraryView: View {
                                 }
                             }
                         }
-                        .padding(.top, showsHero ? 6 : 8)
+                        .padding(.top, 6)
                         .padding(.bottom, 32)
                     }
-                }
-                    .ignoresSafeArea(.container, edges: showsHero ? .top : [])
                     .refreshable {
                         library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
                         guard libraryUpdates.canRefresh else { return }
@@ -677,6 +697,7 @@ struct MobileLibraryView: View {
                         libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                     }
                     .onChange(of: tabCoordinator.scrollToTopRevision[.library]) { _, _ in
+                        guard smartScope == scope else { return }
                         withAnimation(.easeOut(duration: 0.25)) {
                             scrollProxy.scrollTo("shiori-library-top", anchor: .top)
                         }
@@ -1196,49 +1217,29 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        let canvas = ShioriTheme.canvas
         let isResuming = resumingWorkID == current.entry.id
+        let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
         ZStack(alignment: .bottomLeading) {
-            // Full-bleed Cinema Cover Backdrop
             GeometryReader { proxy in
-                let fillWidth = max(proxy.size.width, proxy.size.height * (2.0 / 3.0))
-                let fillHeight = fillWidth * 1.5
                 CommunityLibraryCover(entry: current.entry, cornerRadius: 0, placeholderFont: .largeTitle)
                     .id(current.id)
-                    .frame(width: fillWidth, height: fillHeight)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: isRegularWidth ? .center : .top)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped()
-                    .blur(radius: isRegularWidth ? 36 : 0, opaque: true)
-                    .saturation(isDark ? 1.18 : 1.05)
-                    .brightness(isRegularWidth ? (isDark ? -0.22 : 0.14) : (isDark ? -0.06 : 0.0))
-                    .opacity(isRegularWidth ? (isDark ? 0.78 : 0.36) : (isDark ? 0.92 : 0.86))
-                    .backgroundExtensionEffect()
+                    .blur(radius: 30, opaque: true)
+                    .saturation(isDark ? 1.22 : 1.08)
+                    .brightness(isDark ? -0.26 : 0.22)
+                    .opacity(isDark ? 0.65 : 0.26)
             }
-            .clipped()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
 
-            // Top soft vignette for status bar & floating toolbar legibility
             LinearGradient(
                 colors: isDark
-                    ? [Color.black.opacity(0.62), Color.clear]
-                    : [canvas.opacity(0.55), Color.clear],
-                startPoint: .top,
-                endPoint: .center
-            )
-            .allowsHitTesting(false)
-
-            // Bottom seamless dissolve into OLED black / cool-white gallery canvas
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: isRegularWidth ? 0.18 : 0.28),
-                    .init(color: canvas.opacity(0.76), location: 0.62),
-                    .init(color: canvas.opacity(0.95), location: 0.82),
-                    .init(color: canvas, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+                    ? [Color.white.opacity(0.08), Color.black.opacity(0.45)]
+                    : [Color.white.opacity(0.76), Color.white.opacity(0.88)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
             .allowsHitTesting(false)
 
@@ -1248,14 +1249,22 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                 compactHeroContent(isResuming: isResuming)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: isRegularWidth ? 350 : 428, alignment: .bottomLeading)
+        .clipShape(cardShape)
+        .overlay {
+            cardShape.strokeBorder(
+                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                lineWidth: colorSchemeContrast == .increased ? 1.0 : 0.75
+            )
+        }
+        .shadow(color: ShioriTheme.cardShadow(for: colorScheme), radius: 14, y: 6)
         .onChange(of: items.map(\.id)) { _, _ in
             if selectedIndex >= items.count { selectedIndex = 0 }
         }
     }
 
     private func compactHeroContent(isResuming: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let coverShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(Color.primary)
@@ -1266,22 +1275,50 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if items.count > 1 {
-                    recentSwitcherThumbnails(width: 28, height: 42)
+                    recentSwitcherThumbnails(width: 24, height: 36)
                 }
             }
 
-            Text(current.entry.title)
-                .font(.title.bold())
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+            HStack(alignment: .center, spacing: 13) {
+                NavigationLink {
+                    MobileMangaDetailView(
+                        sourceID: current.entry.sourceID,
+                        sourceName: current.entry.sourceName,
+                        manga: current.entry.manga
+                    )
+                } label: {
+                    CommunityLibraryCover(entry: current.entry, cornerRadius: 10, placeholderFont: .headline)
+                        .id(current.id)
+                        .frame(width: 64, height: 96)
+                        .overlay { ShioriMobileBookSpineCrease() }
+                        .clipShape(coverShape)
+                        .overlay {
+                            coverShape.strokeBorder(
+                                ShioriTheme.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
+                                lineWidth: 0.5
+                            )
+                        }
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 10, y: 4)
+                }
+                .buttonStyle(.plain)
 
-            Text(current.history.chapterTitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(current.entry.title)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
 
-            progressBarBlock
+                    Text(current.history.chapterTitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    progressBarBlock
+                        .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
@@ -1297,7 +1334,7 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                         Image(systemName: "info.circle")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
-                            .frame(width: 48, height: 48)
+                            .frame(width: 44, height: 44)
                             .contentShape(Circle())
                             .modifier(MobileCinemaGlassCircleModifier())
                     }
@@ -1305,18 +1342,15 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                     .accessibilityLabel("查看《\(current.entry.title)》详情")
                 }
             }
-            .padding(.top, 4)
         }
-        .padding(.horizontal, sidePadding)
-        .padding(.top, 112)
-        .padding(.bottom, 18)
+        .padding(16)
         .contextMenu { contextMenu(current) }
     }
 
     private func regularHeroContent(isResuming: Bool) -> some View {
-        let coverShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return HStack(alignment: .bottom, spacing: 28) {
-            VStack(alignment: .leading, spacing: 11) {
+        let coverShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(alignment: .center, spacing: 24) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Circle().fill(Color.primary).frame(width: 5, height: 5)
                     Text("继续阅读 · \(current.entry.sourceName)")
@@ -1325,7 +1359,7 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                 }
 
                 Text(current.entry.title)
-                    .font(.largeTitle.bold())
+                    .font(.title2.bold())
                     .foregroundStyle(.primary)
                     .lineLimit(2)
 
@@ -1340,7 +1374,7 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                 GlassEffectContainer(spacing: 10) {
                     HStack(spacing: 10) {
                         primaryResumeButton(isResuming: isResuming)
-                            .frame(maxWidth: 220)
+                            .frame(maxWidth: 200)
 
                         NavigationLink {
                             MobileMangaDetailView(
@@ -1353,22 +1387,22 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 18)
-                                .frame(height: 48)
+                                .frame(height: 44)
                                 .contentShape(Capsule())
                                 .modifier(MobileCinemaGlassCapsuleModifier())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(alignment: .bottom, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 10) {
                 if items.count > 1 {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            thumbnailButton(item: item, index: index, width: 40, height: 60)
+                            thumbnailButton(item: item, index: index, width: 34, height: 51)
                         }
                     }
                 }
@@ -1380,9 +1414,9 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                         manga: current.entry.manga
                     )
                 } label: {
-                    CommunityLibraryCover(entry: current.entry, cornerRadius: 14, placeholderFont: .largeTitle)
+                    CommunityLibraryCover(entry: current.entry, cornerRadius: 12, placeholderFont: .largeTitle)
                         .id(current.id)
-                        .frame(width: 154, height: 231)
+                        .frame(width: 118, height: 177)
                         .overlay { ShioriMobileBookSpineCrease() }
                         .clipShape(coverShape)
                         .overlay {
@@ -1391,15 +1425,13 @@ private struct MobileCinemaHeroBanner<MenuContent: View>: View {
                                 lineWidth: 0.5
                             )
                         }
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.65 : 0.22), radius: 20, y: 10)
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.20), radius: 14, y: 6)
                 }
                 .buttonStyle(.plain)
                 .contextMenu { contextMenu(current) }
             }
         }
-        .padding(.horizontal, sidePadding)
-        .padding(.top, 84)
-        .padding(.bottom, 22)
+        .padding(20)
     }
 
     @ViewBuilder

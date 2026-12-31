@@ -61,6 +61,34 @@ struct MobileHorizontalSwipePolicyChecks {
         precondition(MobileHorizontalSwipePolicy.adjacentItem(in: browseTabs, from: .opds, step: 1) == nil)
         precondition(MobileHorizontalSwipePolicy.adjacentItem(in: browseTabs, from: .opds, step: -1) == .suwayomi)
 
-        print("PASS: horizontal swipe dominance, thresholds, boundary damping, and Library/Browse tab traversal")
+        // 6. Continuous pill indicator interpolation & nearest index
+        let segments: [MobileHorizontalSwipePolicy.IndicatorSegment] = [
+            .init(minX: 0, width: 84),
+            .init(minX: 92, width: 68),
+            .init(minX: 168, width: 52),
+        ]
+        precondition(MobileHorizontalSwipePolicy.interpolatedIndicator(segments: segments, progress: -0.5) == segments[0])
+        precondition(MobileHorizontalSwipePolicy.interpolatedIndicator(segments: segments, progress: 0.0) == segments[0])
+        let mid01 = MobileHorizontalSwipePolicy.interpolatedIndicator(segments: segments, progress: 0.5)!
+        precondition(abs(mid01.minX - 46) < 0.001 && abs(mid01.width - 76) < 0.001)
+        precondition(MobileHorizontalSwipePolicy.interpolatedIndicator(segments: segments, progress: 1.0) == segments[1])
+        precondition(MobileHorizontalSwipePolicy.interpolatedIndicator(segments: segments, progress: 2.8) == segments[2])
+        precondition(MobileHorizontalSwipePolicy.nearestIndex(progress: 0.49, count: 3) == 0)
+        precondition(MobileHorizontalSwipePolicy.nearestIndex(progress: 0.51, count: 3) == 1)
+        precondition(MobileHorizontalSwipePolicy.nearestIndex(progress: 5.0, count: 3) == 2)
+
+        // 7. Hero ambient backdrop opacity curve
+        precondition(abs(MobileHorizontalSwipePolicy.heroBackdropOpacity(progress: 0) - 1.0) < 0.001)
+        precondition(MobileHorizontalSwipePolicy.heroBackdropOpacity(progress: 0.5) > 0.3 && MobileHorizontalSwipePolicy.heroBackdropOpacity(progress: 0.5) < 0.5)
+        precondition(MobileHorizontalSwipePolicy.heroBackdropOpacity(progress: 1.0) == 0)
+
+        // 8. Lazy page mounting on drag vs resting
+        precondition(MobileHorizontalSwipePolicy.shouldMountPage(index: 0, activeIndex: 0, progress: 0, visited: false, preloadAdjacent: false))
+        precondition(!MobileHorizontalSwipePolicy.shouldMountPage(index: 1, activeIndex: 0, progress: 0, visited: false, preloadAdjacent: false))
+        precondition(MobileHorizontalSwipePolicy.shouldMountPage(index: 1, activeIndex: 0, progress: 0.1, visited: false, preloadAdjacent: false))
+        precondition(MobileHorizontalSwipePolicy.shouldMountPage(index: 1, activeIndex: 0, progress: 0, visited: false, preloadAdjacent: true))
+        precondition(MobileHorizontalSwipePolicy.shouldMountPage(index: 3, activeIndex: 0, progress: 0, visited: true, preloadAdjacent: false))
+
+        print("PASS: horizontal swipe dominance, thresholds, boundary damping, continuous pill interpolation, hero fade, lazy mount, and Library/Browse tab traversal")
     }
 }

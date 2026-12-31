@@ -62,12 +62,14 @@ struct MobileHistoryView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                Spacer()
-                CommunityStatisticsButton().buttonStyle(.glass)
+            if !embedded {
+                HStack {
+                    Spacer()
+                    CommunityStatisticsButton().buttonStyle(.glass)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .background(ShioriTheme.canvas)
             }
-            .padding(.horizontal, 16).padding(.vertical, 6)
-            .background(ShioriTheme.canvas)
         }
         .background(ShioriTheme.canvas)
         .task(id: requested?.id) {

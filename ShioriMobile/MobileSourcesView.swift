@@ -22,11 +22,11 @@ struct MobileSourcesView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
     @State private var activeTab: BrowseTab = .sources
+    @State private var pagerProgress: CGFloat = 0
+    @State private var visitedTabs: Set<BrowseTab> = [.sources]
+    @State private var isSearching = false
     @State private var languageFilter: SourceLanguageFilter = .all
     @State private var adultRatingFilter: CommunitySourceAdultRating? = nil
-    @State private var hasShownMihon = false
-    @State private var hasShownOPDS = false
-    @State private var shownServers: Set<ReadingServer> = []
     @State private var selectingPackage = false
     @State private var showsIndexes = false
     @State private var searchText = ""
@@ -71,29 +71,19 @@ struct MobileSourcesView: View {
         return tabs
     }
 
-    private var canSwipeBackward: Bool {
-        MobileHorizontalSwipePolicy.adjacentItem(in: swipeableTabs, from: activeTab, step: -1) != nil
-    }
-
-    private var canSwipeForward: Bool {
-        MobileHorizontalSwipePolicy.adjacentItem(in: swipeableTabs, from: activeTab, step: 1) != nil
-    }
-
-    private func stepBrowseTab(by step: Int) {
-        guard let next = MobileHorizontalSwipePolicy.adjacentItem(in: swipeableTabs, from: activeTab, step: step) else {
-            return
-        }
-        selectBrowseTab(next)
+    private var displayedTab: BrowseTab {
+        let tabs = swipeableTabs
+        guard !tabs.isEmpty else { return activeTab }
+        let idx = MobileHorizontalSwipePolicy.nearestIndex(progress: pagerProgress, count: tabs.count)
+        return tabs[idx]
     }
 
     private func selectBrowseTab(_ next: BrowseTab) {
-        withAnimation(.snappy(duration: 0.2)) {
-            activeTab = next
-        }
+        activeTab = next
     }
 
-    private var navigationTitleText: String {
-        switch activeTab {
+    private func title(for tab: BrowseTab) -> String {
+        switch tab {
         case .sources, .updates: "浏览"
         case .mihon: "Mihon 扩展"
         case .server(let service): service.rawValue
@@ -101,108 +91,69 @@ struct MobileSourcesView: View {
         }
     }
 
+    private var displayedTabTitle: String {
+        title(for: displayedTab)
+    }
+
+    private var showsHeaderSearchButton: Bool {
+        switch displayedTab {
+        case .sources, .updates, .mihon: true
+        case .server, .opds: false
+        }
+    }
+
     private var activeSearchBinding: Binding<String> {
-        activeTab == .mihon ? $mihonSearchText : $searchText
+        displayedTab == .mihon ? $mihonSearchText : $searchText
     }
 
     private var activeSearchPrompt: String {
-        activeTab == .mihon ? "搜索 Mihon 扩展或已装图源" : "查找图源名称或语言"
+        displayedTab == .mihon ? "搜索 Mihon 扩展或已装图源" : "查找图源名称或语言"
+    }
+
+    private var pillDescriptors: [MobilePillDescriptor<BrowseTab>] {
+        swipeableTabs.map { tab in
+            switch tab {
+            case .sources:
+                return .init(
+                    item: .sources,
+                    title: "全部图源",
+                    isDimmedByFilter: activeTab == .sources && languageFilter != .all
+                )
+            case .mihon:
+                return .init(item: .mihon, title: "Mihon 扩展")
+            case .updates:
+                return .init(item: .updates, title: "待更新 \(updatableEntries.count)", showsAlertDot: true)
+            case .server(let service):
+                return .init(item: .server(service), title: service.rawValue)
+            case .opds:
+                return .init(item: .opds, title: "OPDS 书库")
+            }
+        }
     }
 
     var body: some View {
-        let isSourcesGalleryActive = activeTab == .sources || activeTab == .updates
+        let tabs = swipeableTabs
+        let activeIndex = tabs.firstIndex(of: activeTab) ?? 0
+        let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 16
+        let isSourcesGalleryActive = displayedTab == .sources || displayedTab == .updates
+
         VStack(spacing: 0) {
-            smartPillStrip
-                .padding(.vertical, 4)
-
-            ZStack {
-                Group {
-                    if horizontalSizeClass == .regular {
-                        padGallery
-                            .refreshable { await refreshAll() }
-                    } else {
-                        sourcesGalleryContent
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(isSourcesGalleryActive ? 1 : 0)
-                .allowsHitTesting(isSourcesGalleryActive)
-                .accessibilityHidden(!isSourcesGalleryActive)
-
-                if activeTab == .mihon || hasShownMihon {
-                    MihonExtensionsView(
-                        embedded: true,
-                        isEmbeddedActive: activeTab == .mihon,
-                        externalSearchQuery: mihonSearchText
-                    ) { sourceID in
-                        reloadInstalled()
-                        Task { await openInstalled(sourceID) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(activeTab == .mihon ? 1 : 0)
-                    .allowsHitTesting(activeTab == .mihon)
-                    .accessibilityHidden(activeTab != .mihon)
-                }
-
-                ForEach([ReadingServer.komga, .kavita, .suwayomi], id: \.self) { service in
-                    let isActive = activeTab == .server(service)
-                    if isActive || shownServers.contains(service) {
-                        ReadingServerView(service: service, embedded: true)
-                            .scrollContentBackground(.hidden)
-                            .background(ShioriTheme.canvas)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .opacity(isActive ? 1 : 0)
-                            .allowsHitTesting(isActive)
-                            .accessibilityHidden(!isActive)
-                    }
-                }
-
-                if activeTab == .opds || hasShownOPDS {
-                    MobileOPDSView(isActive: activeTab == .opds)
-                        .scrollContentBackground(.hidden)
-                        .background(ShioriTheme.canvas)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(activeTab == .opds ? 1 : 0)
-                        .allowsHitTesting(activeTab == .opds)
-                        .accessibilityHidden(activeTab != .opds)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .mobileHorizontalSwipeSwitch(
-                isEnabled: true,
-                canStepBackward: canSwipeBackward,
-                canStepForward: canSwipeForward
-            ) { step in
-                stepBrowseTab(by: step)
-            }
-        }
-        .onChange(of: activeTab) { _, next in
-            switch next {
-            case .mihon:
-                hasShownMihon = true
-            case .opds:
-                hasShownOPDS = true
-            case .server(let service):
-                shownServers.insert(service)
-            case .sources, .updates:
-                break
-            }
-        }
-        .background(ShioriTheme.canvas)
-        .scrollDismissesKeyboard(.interactively)
-        .mobileTapBlankToDismissKeyboard()
-        .navigationTitle(navigationTitleText)
-        .navigationBarTitleDisplayMode(.large)
-        .searchable(text: activeSearchBinding, prompt: activeSearchPrompt)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if isSourcesGalleryActive {
-                    Button("刷新", systemImage: "arrow.clockwise") {
-                        Task { await refreshAll() }
-                    }
-                    .disabled(isLoadingCatalog || isUpdatingAll)
-                }
+            MobileCompactHeaderBar(
+                title: displayedTabTitle,
+                sidePadding: sidePadding,
+                showsSearchButton: showsHeaderSearchButton,
+                searchPrompt: activeSearchPrompt,
+                searchText: activeSearchBinding,
+                isSearching: $isSearching
+            ) {
                 Menu {
+                    if isSourcesGalleryActive {
+                        Button("刷新图源目录", systemImage: "arrow.clockwise") {
+                            Task { await refreshAll() }
+                        }
+                        .disabled(isLoadingCatalog || isUpdatingAll)
+                        Divider()
+                    }
                     CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
                     Divider()
                     Button("Mihon 图源扩展", systemImage: "puzzlepiece.extension.fill") { selectBrowseTab(.mihon) }
@@ -224,10 +175,51 @@ struct MobileSourcesView: View {
                         .disabled(isUpdatingAll)
                     }
                 } label: {
-                    Label("图源与服务器", systemImage: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
                 }
+                .accessibilityLabel("图源与服务器")
+            }
+
+            MobileContinuousPillStrip(
+                items: pillDescriptors,
+                progress: pagerProgress,
+                selected: activeTab,
+                sidePadding: sidePadding
+            ) { next in
+                if next == .sources {
+                    languageFilter = .all
+                }
+                selectBrowseTab(next)
+            } trailing: {
+                trailingFilterPills
+            }
+            .padding(.bottom, 2)
+
+            MobileHorizontalPager(
+                items: tabs,
+                selection: $activeTab,
+                progress: $pagerProgress
+            ) { tab, index in
+                browsePage(for: tab, index: index, activeIndex: activeIndex)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: activeTab) { _, next in
+            visitedTabs.insert(next)
+        }
+        .background(ShioriTheme.canvas)
+        .scrollDismissesKeyboard(.interactively)
+        .mobileTapBlankToDismissKeyboard {
+            let activeText = displayedTab == .mihon ? mihonSearchText : searchText
+            if isSearching && activeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                withAnimation(.snappy(duration: 0.2)) { isSearching = false }
             }
         }
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $openingSourceRoute) { route in
             MobileSourceContentView(loaded: route.loaded)
         }
@@ -277,15 +269,67 @@ struct MobileSourcesView: View {
         }
     }
 
-    private var padGallery: some View {
-        GeometryReader { proxy in
-            padGallery(width: proxy.size.width)
+    @ViewBuilder
+    private func browsePage(for tab: BrowseTab, index: Int, activeIndex: Int) -> some View {
+        let shouldMount = MobileHorizontalSwipePolicy.shouldMountPage(
+            index: index,
+            activeIndex: activeIndex,
+            progress: pagerProgress,
+            visited: visitedTabs.contains(tab),
+            preloadAdjacent: false
+        )
+        if shouldMount {
+            switch tab {
+            case .sources:
+                if horizontalSizeClass == .regular {
+                    padGallery(isUpdates: false)
+                        .refreshable { await refreshAll() }
+                } else {
+                    sourcesGalleryContent(isUpdates: false)
+                }
+            case .updates:
+                if horizontalSizeClass == .regular {
+                    padGallery(isUpdates: true)
+                        .refreshable { await refreshAll() }
+                } else {
+                    sourcesGalleryContent(isUpdates: true)
+                }
+            case .mihon:
+                MihonExtensionsView(
+                    embedded: true,
+                    isEmbeddedActive: activeTab == .mihon,
+                    externalSearchQuery: mihonSearchText
+                ) { sourceID in
+                    reloadInstalled()
+                    Task { await openInstalled(sourceID) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .server(let service):
+                ReadingServerView(service: service, embedded: true)
+                    .scrollContentBackground(.hidden)
+                    .background(ShioriTheme.canvas)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .opds:
+                MobileOPDSView(isActive: activeTab == .opds)
+                    .scrollContentBackground(.hidden)
+                    .background(ShioriTheme.canvas)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func padGallery(width: CGFloat) -> some View {
+    private func padGallery(isUpdates: Bool) -> some View {
+        GeometryReader { proxy in
+            padGallery(width: proxy.size.width, isUpdates: isUpdates)
+        }
+    }
+
+    private func padGallery(width: CGFloat, isUpdates: Bool) -> some View {
         let sources = filteredInstalled().filter { source in
-            activeTab != .updates || (source.allowsCommunityUpdates && !policy.disabled.contains(source.id) && (catalogByID[source.id]?.version ?? 0) > source.version)
+            !isUpdates || (source.allowsCommunityUpdates && !policy.disabled.contains(source.id) && (catalogByID[source.id]?.version ?? 0) > source.version)
         }
         let entries = filteredDiscoveryCatalog()
         let layout = MobileSourceBookLayout(width: width, isPad: true)
@@ -302,17 +346,17 @@ struct MobileSourcesView: View {
                     .padding(.vertical, 12)
                     .listRowInsets(EdgeInsets())
                 } header: {
-                    Text(activeTab == .updates ? "可更新" : "我的图源").font(.title2.bold()).foregroundStyle(.primary)
+                    Text(isUpdates ? "可更新" : "我的图源").font(.title2.bold()).foregroundStyle(.primary)
                 }
             }
-            if activeTab != .updates || sources.isEmpty {
+            if !isUpdates || sources.isEmpty {
                 Section {
                     if isLoadingCatalog && catalogEntries.isEmpty {
                         ProgressView("正在加载社区图源索引…")
                     } else if catalogLoadFailed && catalogEntries.isEmpty {
                         Button("重新加载图源目录", systemImage: "arrow.clockwise") { triggerCatalogFetch(force: true) }
-                    } else if activeTab == .updates || entries.isEmpty {
-                        Text(activeTab == .updates ? "暂无匹配的更新" : "没有更多匹配的图源").foregroundStyle(.secondary)
+                    } else if isUpdates || entries.isEmpty {
+                        Text(isUpdates ? "暂无匹配的更新" : "没有更多匹配的图源").foregroundStyle(.secondary)
                     } else {
                         LazyVGrid(columns: columns, spacing: layout.rowSpacing) {
                             ForEach(entries, id: \.id) { entry in
@@ -324,7 +368,7 @@ struct MobileSourcesView: View {
                         .listRowInsets(EdgeInsets())
                     }
                 } header: {
-                    if activeTab != .updates { Text("社区目录").font(.title2.bold()).foregroundStyle(.primary) }
+                    if !isUpdates { Text("社区目录").font(.title2.bold()).foregroundStyle(.primary) }
                 }
             }
         }.listStyle(.plain)
@@ -415,125 +459,54 @@ struct MobileSourcesView: View {
         .buttonStyle(.glass)
     }
 
-    private var smartPillStrip: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ShioriSmartPill(
-                            title: "全部图源",
-                            isSelected: activeTab == .sources && languageFilter == .all
-                        ) {
-                            MobileHaptics.selection()
-                            withAnimation(.snappy(duration: 0.2)) {
-                                activeTab = .sources
-                                languageFilter = .all
-                            }
-                        }
-                        .id(BrowseTab.sources)
-
-                        ShioriSmartPill(
-                            title: "Mihon 扩展",
-                            isSelected: activeTab == .mihon
-                        ) {
-                            MobileHaptics.selection()
-                            selectBrowseTab(.mihon)
-                        }
-                        .id(BrowseTab.mihon)
-
-                        if !updatableEntries.isEmpty || activeTab == .updates {
-                            ShioriSmartPill(
-                                title: "待更新 \(updatableEntries.count)",
-                                isSelected: activeTab == .updates,
-                                style: .alertDot
-                            ) {
-                                MobileHaptics.selection()
-                                selectBrowseTab(.updates)
-                            }
-                            .id(BrowseTab.updates)
-                        }
-
-                        ForEach([ReadingServer.komga, .kavita, .suwayomi], id: \.self) { service in
-                            let tab = BrowseTab.server(service)
-                            ShioriSmartPill(
-                                title: service.rawValue,
-                                isSelected: activeTab == tab
-                            ) {
-                                MobileHaptics.selection()
-                                selectBrowseTab(tab)
-                            }
-                            .id(tab)
-                        }
-
-                        ShioriSmartPill(
-                            title: "OPDS 书库",
-                            isSelected: activeTab == .opds
-                        ) {
-                            MobileHaptics.selection()
-                            selectBrowseTab(.opds)
-                        }
-                        .id(BrowseTab.opds)
-
-                        ShioriSmartPill(
-                            title: "中文",
-                            isSelected: activeTab == .sources && languageFilter == .chinese
-                        ) {
-                            MobileHaptics.selection()
-                            withAnimation(.snappy(duration: 0.2)) {
-                                if activeTab == .sources && languageFilter == .chinese {
-                                    languageFilter = .all
-                                } else {
-                                    activeTab = .sources
-                                    languageFilter = .chinese
-                                }
-                            }
-                        }
-
-                        ForEach(CommunitySourceAdultRating.allCases) { rating in
-                            ShioriSmartPill(
-                                title: rating.shortTitle,
-                                isSelected: activeTab == .sources && adultRatingFilter == rating,
-                                style: .pastel(adultRatingTone(rating))
-                            ) {
-                                MobileHaptics.selection()
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    if activeTab != .sources {
-                                        activeTab = .sources
-                                        adultRatingFilter = rating
-                                    } else {
-                                        adultRatingFilter = (adultRatingFilter == rating) ? nil : rating
-                                    }
-                                }
-                            }
-                        }
-
-                        ShioriSmartPill(
-                            title: "多语言",
-                            isSelected: activeTab == .sources && languageFilter == .multilingual
-                        ) {
-                            MobileHaptics.selection()
-                            withAnimation(.snappy(duration: 0.2)) {
-                                if activeTab == .sources && languageFilter == .multilingual {
-                                    languageFilter = .all
-                                } else {
-                                    activeTab = .sources
-                                    languageFilter = .multilingual
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
+    @ViewBuilder
+    private var trailingFilterPills: some View {
+        HStack(spacing: 8) {
+            ShioriSmartPill(
+                title: "中文",
+                isSelected: activeTab == .sources && languageFilter == .chinese
+            ) {
+                MobileHaptics.selection()
+                if activeTab == .sources && languageFilter == .chinese {
+                    languageFilter = .all
+                } else {
+                    languageFilter = .chinese
+                    selectBrowseTab(.sources)
                 }
             }
-            .onChange(of: activeTab) { _, next in
-                withAnimation(.snappy(duration: 0.22)) {
-                    scrollProxy.scrollTo(next, anchor: .center)
+
+            ForEach(CommunitySourceAdultRating.allCases) { rating in
+                ShioriSmartPill(
+                    title: rating.shortTitle,
+                    isSelected: activeTab == .sources && adultRatingFilter == rating,
+                    style: .pastel(adultRatingTone(rating))
+                ) {
+                    MobileHaptics.selection()
+                    if activeTab != .sources {
+                        adultRatingFilter = rating
+                        selectBrowseTab(.sources)
+                    } else {
+                        adultRatingFilter = (adultRatingFilter == rating) ? nil : rating
+                    }
+                }
+            }
+
+            ShioriSmartPill(
+                title: "多语言",
+                isSelected: activeTab == .sources && languageFilter == .multilingual
+            ) {
+                MobileHaptics.selection()
+                if activeTab == .sources && languageFilter == .multilingual {
+                    languageFilter = .all
+                } else {
+                    languageFilter = .multilingual
+                    selectBrowseTab(.sources)
                 }
             }
         }
     }
 
-    private var sourcesGalleryContent: some View {
+    private func sourcesGalleryContent(isUpdates: Bool) -> some View {
         let matchingInstalled = filteredInstalled()
         let discoveryCatalog = filteredDiscoveryCatalog()
         let hasKeyword = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -545,7 +518,7 @@ struct MobileSourcesView: View {
                         .frame(height: 0)
                         .id("shiori-browse-top")
 
-                    if activeTab == .updates {
+                    if isUpdates {
                         updatesOnlySection(matchingInstalled)
                     } else {
                         if !matchingInstalled.isEmpty {
@@ -565,6 +538,7 @@ struct MobileSourcesView: View {
                 await refreshAll()
             }
             .onChange(of: tabCoordinator.scrollToTopRevision[.browse]) { _, _ in
+                guard (isUpdates && activeTab == .updates) || (!isUpdates && activeTab == .sources) else { return }
                 withAnimation(.easeOut(duration: 0.25)) {
                     scrollProxy.scrollTo("shiori-browse-top", anchor: .top)
                 }

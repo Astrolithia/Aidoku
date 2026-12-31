@@ -1240,20 +1240,27 @@ struct MihonExtensionsView: View {
 #if !os(macOS)
     private var iOSContainer: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach(SectionTab.allCases) { tab in
-                            let title = tabTitle(tab)
-                            ShioriSmartPill(title: title, isSelected: activeTab == tab) {
-                                withAnimation(.snappy(duration: 0.2)) { activeTab = tab }
+            if embedded {
+                iOSEmbeddedSubBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(SectionTab.allCases) { tab in
+                                let title = tabTitle(tab)
+                                ShioriSmartPill(title: title, isSelected: activeTab == tab) {
+                                    withAnimation(.snappy(duration: 0.2)) { activeTab = tab }
+                                }
                             }
                         }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
                 }
+                .padding(.vertical, 6)
             }
-            .padding(.vertical, 6)
 
             if let errorMessage {
                 iOSBanner(errorMessage, isError: true)
@@ -1292,37 +1299,93 @@ struct MihonExtensionsView: View {
             sourceQuery = query
         }
         .toolbar {
-            if !embedded || isEmbeddedActive {
+            if !embedded {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if embedded {
-                        Menu("导入", systemImage: "square.and.arrow.down") {
-                            Button("导入备份", systemImage: "arrow.down.doc") {
-                                showsBackupImportSheet = true
-                            }
-                            if activeClient != nil {
-                                Button("导入 .apk", systemImage: "square.and.arrow.down") {
-                                    isImportingAPK = true
-                                }
-                                .disabled(connectionBusy || aboutServer == nil)
-                            }
-                        }
-                    } else {
-                        Button("导入备份", systemImage: "arrow.down.doc") {
-                            showsBackupImportSheet = true
-                        }
-                        if activeClient != nil {
-                            Button("导入 .apk", systemImage: "square.and.arrow.down") {
-                                isImportingAPK = true
-                            }
-                            .disabled(connectionBusy || aboutServer == nil)
-                        }
+                    Button("导入备份", systemImage: "arrow.down.doc") {
+                        showsBackupImportSheet = true
                     }
                     if activeClient != nil {
+                        Button("导入 .apk", systemImage: "square.and.arrow.down") {
+                            isImportingAPK = true
+                        }
+                        .disabled(connectionBusy || aboutServer == nil)
                         Button("刷新并同步", systemImage: "arrow.clockwise") {
                             Task { await refreshRuntimeData(syncToBrowse: true) }
                         }
                         .disabled(connectionBusy)
                     }
+                }
+            }
+        }
+    }
+
+    private var iOSEmbeddedSubBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(SectionTab.allCases) { tab in
+                        let isSelected = activeTab == tab
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) { activeTab = tab }
+                        } label: {
+                            Text(tabTitle(tab))
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background {
+                                    if isSelected {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10))
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045))
+                )
+            }
+
+            HStack(spacing: 4) {
+                Menu {
+                    Button("导入备份", systemImage: "arrow.down.doc") {
+                        showsBackupImportSheet = true
+                    }
+                    if activeClient != nil {
+                        Button("导入 .apk", systemImage: "square.and.arrow.down") {
+                            isImportingAPK = true
+                        }
+                        .disabled(connectionBusy || aboutServer == nil)
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)))
+                }
+                .accessibilityLabel("导入 Mihon 备份或扩展包")
+
+                if activeClient != nil {
+                    Button {
+                        Task { await refreshRuntimeData(syncToBrowse: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(connectionBusy ? .tertiary : .primary)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(connectionBusy)
+                    .accessibilityLabel("刷新并同步")
                 }
             }
         }
