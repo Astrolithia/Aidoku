@@ -29,12 +29,26 @@ struct MobileLibraryView: View {
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
 
     @State private var smartScope: SmartScope
+    @State private var retainedShelfScope: SmartScope
+    @State private var hasShownCommunityShelf: Bool
+    @State private var hasShownHistory: Bool
     @AppStorage("shiori.pad.library.list") private var usesListLayout = false
     private let initialScope: SmartScope
 
     init(initialScope: SmartScope = .all) {
         self.initialScope = initialScope
         _smartScope = State(initialValue: initialScope)
+        let isCommunity = Self.isCommunityScope(initialScope)
+        _retainedShelfScope = State(initialValue: isCommunity ? initialScope : .all)
+        _hasShownCommunityShelf = State(initialValue: isCommunity)
+        _hasShownHistory = State(initialValue: initialScope == .history)
+    }
+
+    private static func isCommunityScope(_ scope: SmartScope) -> Bool {
+        switch scope {
+        case .all, .updates, .category: true
+        case .local, .history: false
+        }
     }
 
     @State private var searchText = ""
@@ -55,10 +69,10 @@ struct MobileLibraryView: View {
     @State private var feedback: String?
 
     private var updatedWorksCount: Int {
-        library.entries.reduce(into: 0) { acc, entry in
-            if libraryUpdates.newChapterCount(for: entry.id) > 0 {
-                acc += 1
-            }
+        let updated = libraryUpdates.worksWithNewChapters
+        guard !updated.isEmpty else { return 0 }
+        return library.shelfIndex.ids.reduce(into: 0) { acc, id in
+            if updated.contains(id) { acc += 1 }
         }
     }
 
@@ -72,32 +86,31 @@ struct MobileLibraryView: View {
         }
     }
 
+    private var hasContinueReadingWork: Bool {
+        let booksByID = library.shelfIndex.byID
+        return history.latestWorks.contains { booksByID[$0.manga.id] != nil }
+    }
+
     private var continueReadingItems: [ContinueReadingItem] {
-        let booksByID = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let booksByID = library.shelfIndex.byID
         return history.latestWorks.compactMap { item in
             guard let entry = booksByID[item.manga.id] else { return nil }
             return ContinueReadingItem(entry: entry, history: item)
         }.prefix(3).map { $0 }
     }
 
-    private var showsContinueStage: Bool {
-        smartScope == .all
+    private func showsContinueStage(for scope: SmartScope) -> Bool {
+        scope == .all
             && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && selectedSourceID == nil
             && chapterFilter == .all
-            && !continueReadingItems.isEmpty
+            && hasContinueReadingWork
     }
 
     var body: some View {
         let _ = progressRevision
-        let displayedEntries = filteredEntries()
-        let unreadCounts = libraryUpdates.unreadCounts(for: displayedEntries.map(\.id))
-        let latestHistoryByWork = Dictionary(
-            history.latestWorks.map { ($0.manga.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        let showsHeroInline = showsContinueStage && !library.entries.isEmpty && library.loadError == nil
+        let isCommunityActive = Self.isCommunityScope(smartScope)
+        let showsHeroInline = showsContinueStage(for: smartScope) && !library.entries.isEmpty && library.loadError == nil
         VStack(spacing: 0) {
             if initialScope == .all && !showsHeroInline {
                 if horizontalSizeClass == .regular {
@@ -113,21 +126,46 @@ struct MobileLibraryView: View {
                 }
             }
 
-            Group {
-                switch smartScope {
-                case .local:
-                    MobileLocalShelfView(searchText: $searchText)
-                case .history:
-                    MobileHistoryView(embedded: horizontalSizeClass == .compact, filterText: searchText)
-                case .all, .updates, .category:
+            ZStack {
+                if isCommunityActive || hasShownCommunityShelf {
+                    let shelfScope = isCommunityActive ? smartScope : retainedShelfScope
+                    let shelfEntries = filteredEntries(for: shelfScope)
+                    let shelfUnreadCounts = libraryUpdates.unreadCounts(for: library.shelfIndex.ids)
+                    let shelfShowsHero = showsContinueStage(for: shelfScope)
                     communityShelfContent(
-                        displayedEntries: displayedEntries,
-                        unreadCounts: unreadCounts,
-                        latestHistoryByWork: latestHistoryByWork
+                        displayedEntries: shelfEntries,
+                        unreadCounts: shelfUnreadCounts,
+                        latestHistoryByWork: history.latestWorkByID,
+                        showsHero: shelfShowsHero
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(isCommunityActive)
+                    .accessibilityHidden(!isCommunityActive)
+                }
+
+                if smartScope == .history || hasShownHistory {
+                    MobileHistoryView(embedded: true, filterText: smartScope == .history ? searchText : "")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(smartScope == .history ? 1 : 0)
+                        .allowsHitTesting(smartScope == .history)
+                        .accessibilityHidden(smartScope != .history)
+                }
+
+                if smartScope == .local {
+                    MobileLocalShelfView(searchText: $searchText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(ShioriTheme.canvas)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: smartScope) { _, next in
+            if Self.isCommunityScope(next) {
+                retainedShelfScope = next
+                hasShownCommunityShelf = true
+            } else if next == .history {
+                hasShownHistory = true
+            }
         }
         .background(ShioriTheme.canvas)
         .navigationTitle(showsHeroInline ? "" : scopeTitle)
@@ -230,9 +268,7 @@ struct MobileLibraryView: View {
                 }
             }
 
-            let sources = CommunityLibraryQuery.sourceOptions(
-                from: library.entries.map { ($0.sourceID, $0.sourceName) }
-            )
+            let sources = library.shelfIndex.sources
             if sources.count > 1 {
                 Picker("按图源筛选", selection: $selectedSourceID) {
                     Text("全部图源").tag(Optional<String>.none)
@@ -244,7 +280,12 @@ struct MobileLibraryView: View {
 
             Divider()
 
-            CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
+            CommunityMigrationMenu(
+                entries: library.entries,
+                precomputedSources: sources,
+                precomputedCounts: library.shelfIndex.sourceCounts,
+                scope: $migrationScope
+            )
             Button("生词本与阅读笔记", systemImage: "text.book.closed") {
                 showsVocabulary = true
             }
@@ -260,7 +301,7 @@ struct MobileLibraryView: View {
 
             if let report = libraryUpdates.latestChapterCheck, !report.newChaptersByWork.isEmpty {
                 Button("批量下载本次新未读章节", systemImage: "arrow.down.circle") {
-                    downloadScope = .init(checkID: libraryUpdates.latestChapterCheckID, workIDs: filteredEntries().map(\.id))
+                    downloadScope = .init(checkID: libraryUpdates.latestChapterCheckID, workIDs: filteredEntries(for: smartScope).map(\.id))
                 }
             }
 
@@ -297,7 +338,7 @@ struct MobileLibraryView: View {
                 ForEach(items, id: \.scope) { item in
                     let isSelected = smartScope == item.scope
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) { smartScope = item.scope }
+                        smartScope = item.scope
                     } label: {
                         HStack(spacing: 5) {
                             if item.hasDot {
@@ -318,6 +359,7 @@ struct MobileLibraryView: View {
                                 Capsule().fill(selectedFill)
                             }
                         }
+                        .animation(.snappy(duration: 0.2), value: smartScope)
                         .frame(minHeight: 44)
                         .contentShape(Capsule())
                     }
@@ -362,7 +404,7 @@ struct MobileLibraryView: View {
                         isSelected: smartScope == .all
                     ) {
                         MobileHaptics.selection()
-                        withAnimation(.snappy(duration: 0.2)) { smartScope = .all }
+                        smartScope = .all
                     }
 
                     if updatedWorksCount > 0 || smartScope == .updates {
@@ -372,7 +414,7 @@ struct MobileLibraryView: View {
                             style: .alertDot
                         ) {
                             MobileHaptics.selection()
-                            withAnimation(.snappy(duration: 0.2)) { smartScope = .updates }
+                            smartScope = .updates
                         }
                     }
 
@@ -381,7 +423,7 @@ struct MobileLibraryView: View {
                         isSelected: smartScope == .local
                     ) {
                         MobileHaptics.selection()
-                        withAnimation(.snappy(duration: 0.2)) { smartScope = .local }
+                        smartScope = .local
                     }
 
                     ShioriSmartPill(
@@ -389,7 +431,7 @@ struct MobileLibraryView: View {
                         isSelected: smartScope == .history
                     ) {
                         MobileHaptics.selection()
-                        withAnimation(.snappy(duration: 0.2)) { smartScope = .history }
+                        smartScope = .history
                     }
 
                     ForEach(library.categoryIndex.categories) { category in
@@ -398,10 +440,11 @@ struct MobileLibraryView: View {
                             isSelected: smartScope == .category(category.id)
                         ) {
                             MobileHaptics.selection()
-                            withAnimation(.snappy(duration: 0.2)) { smartScope = .category(category.id) }
+                            smartScope = .category(category.id)
                         }
                     }
                 }
+                .animation(.snappy(duration: 0.2), value: smartScope)
                 .padding(.horizontal, 16)
             }
         }
@@ -411,7 +454,8 @@ struct MobileLibraryView: View {
     private func communityShelfContent(
         displayedEntries: [CommunityLibraryEntry],
         unreadCounts: [CommunityLibraryEntry.ID: Int],
-        latestHistoryByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry]
+        latestHistoryByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry],
+        showsHero: Bool
     ) -> some View {
         if let error = library.loadError {
             ContentUnavailableView(
@@ -441,7 +485,7 @@ struct MobileLibraryView: View {
                                 .frame(height: 0)
                                 .id("shiori-library-top")
 
-                            if showsContinueStage {
+                            if showsHero {
                             continueReadingStage(
                                 items: continueReadingItems,
                                 unreadCounts: unreadCounts,
@@ -451,7 +495,7 @@ struct MobileLibraryView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 18) {
-                            if showsContinueStage && initialScope == .all && horizontalSizeClass == .compact {
+                            if showsHero && initialScope == .all && horizontalSizeClass == .compact {
                                 smartPillStrip
                             }
 
@@ -473,14 +517,14 @@ struct MobileLibraryView: View {
                                 VStack(alignment: .leading, spacing: 14) {
                                     HStack(alignment: .center, spacing: 10) {
                                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                            Text(showsContinueStage ? "书库" : scopeTitle)
+                                            Text(showsHero ? "书库" : scopeTitle)
                                                 .font(horizontalSizeClass == .regular ? .title2.weight(.bold) : .title3.weight(.bold))
                                             Text("\(displayedEntries.count.formatted()) 部")
                                                 .font(.footnote.monospacedDigit())
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 8)
-                                        if horizontalSizeClass == .regular && initialScope == .all && showsContinueStage {
+                                        if horizontalSizeClass == .regular && initialScope == .all && showsHero {
                                             GlassEffectContainer(spacing: 8) {
                                                 HStack(spacing: 8) {
                                                     padScopeSegmentedBar
@@ -491,40 +535,41 @@ struct MobileLibraryView: View {
                                     }
                                     .padding(.horizontal, sidePadding)
 
-                                    LazyVGrid(columns: columns, spacing: isRegularList ? 14 : 18) {
-                                        ForEach(displayedEntries) { entry in
-                                            let unread = unreadCounts[entry.id]
-                                            let newCount = libraryUpdates.newChapterCount(for: entry.id)
-                                            let isUnavailable = libraryUpdates.unavailableWorks.contains(entry.id)
-                                            let latest = latestHistoryByWork[entry.id]
-                                            if isRegularList {
+                                    if isRegularList {
+                                        LazyVGrid(columns: columns, spacing: 14) {
+                                            ForEach(displayedEntries) { entry in
                                                 regularListRow(
                                                     entry,
-                                                    unreadCount: unread,
-                                                    newCount: newCount,
-                                                    isUnavailable: isUnavailable,
-                                                    latestHistory: latest
-                                                )
-                                            } else {
-                                                hardcoverBookTile(
-                                                    entry,
-                                                    unreadCount: unread,
-                                                    newCount: newCount,
-                                                    isUnavailable: isUnavailable,
-                                                    latestHistory: latest
+                                                    unreadCount: unreadCounts[entry.id],
+                                                    newCount: libraryUpdates.newChapterCount(for: entry.id),
+                                                    isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
+                                                    latestHistory: latestHistoryByWork[entry.id]
                                                 )
                                             }
                                         }
+                                        .padding(.horizontal, sidePadding)
+                                    } else {
+                                        LazyVGrid(columns: columns, spacing: 18) {
+                                            ForEach(displayedEntries) { entry in
+                                                hardcoverBookTile(
+                                                    entry,
+                                                    unreadCount: unreadCounts[entry.id],
+                                                    newCount: libraryUpdates.newChapterCount(for: entry.id),
+                                                    isUnavailable: libraryUpdates.unavailableWorks.contains(entry.id),
+                                                    latestHistory: latestHistoryByWork[entry.id]
+                                                )
+                                            }
+                                        }
+                                        .padding(.horizontal, sidePadding)
                                     }
-                                    .padding(.horizontal, sidePadding)
                                 }
                             }
                         }
-                        .padding(.top, showsContinueStage ? 6 : 8)
+                        .padding(.top, showsHero ? 6 : 8)
                         .padding(.bottom, 32)
                     }
                 }
-                    .ignoresSafeArea(.container, edges: showsContinueStage ? .top : [])
+                    .ignoresSafeArea(.container, edges: showsHero ? .top : [])
                     .refreshable {
                         library.refreshMissingCovers(overrides: coverOverrides, clearFailures: true)
                         guard libraryUpdates.canRefresh else { return }
@@ -780,26 +825,14 @@ struct MobileLibraryView: View {
         return "待阅读"
     }
 
-    private func filteredEntries() -> [CommunityLibraryEntry] {
-        let latestReadByWork = Dictionary(
-            history.latestWorks.map { ($0.manga.id, $0.lastReadAt) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let membership = library.categoryIndex.membershipByWork
-        let updatedWorks: Set<CommunityLibraryEntry.ID> = libraryUpdates.latestChapterCheck.map {
-            Set($0.newChaptersByWork.keys)
-        } ?? []
-        let items = library.entries.map { entry in
-            CommunityLibraryQuery.Item(
-                title: entry.title,
-                sourceID: entry.sourceID,
-                lastReadAt: latestReadByWork[entry.id],
-                categoryIDs: membership[entry.id] ?? [],
-                updatedInLatestCheck: updatedWorks.contains(entry.id)
-            )
-        }
-        let activeCategoryID: UUID? = if case .category(let id) = smartScope { id } else { nil }
-        let unreadCounts = libraryUpdates.unreadCounts(for: library.entries.map(\.id))
+    private func filteredEntries(for scope: SmartScope) -> [CommunityLibraryEntry] {
+        let activeCategoryID: UUID? = if case .category(let id) = scope { id } else { nil }
+        let updatedWorks: Set<CommunityLibraryEntry.ID> = chapterFilter == .latestUpdates
+            ? Set(libraryUpdates.latestChapterCheck?.newChaptersByWork.keys.map { $0 } ?? [])
+            : []
+        let unreadCounts: [CommunityLibraryEntry.ID: Int] = chapterFilter == .unread
+            ? libraryUpdates.unreadCounts(for: library.shelfIndex.ids)
+            : [:]
         let query = CommunityLibraryQuery(
             text: searchText,
             sourceID: selectedSourceID,
@@ -807,14 +840,15 @@ struct MobileLibraryView: View {
             categoryID: activeCategoryID,
             chapterFilter: chapterFilter
         )
-        let indices = query.matchingIndices(in: items) { index in
-            let id = library.entries[index].id
-            guard let count = unreadCounts[id] else { return .unknown }
-            return count > 0 ? .hasUnread : .noUnread
-        }
-        var results = indices.map { library.entries[$0] }
-        if smartScope == .updates {
-            results = results.filter { libraryUpdates.newChapterCount(for: $0.id) > 0 }
+        var results = library.shelfIndex.matches(
+            query,
+            dates: history.latestReadAtByWork,
+            updated: updatedWorks,
+            unread: unreadCounts
+        )
+        if scope == .updates {
+            let updated = libraryUpdates.worksWithNewChapters
+            results = results.filter { updated.contains($0.id) }
         }
         return results
     }

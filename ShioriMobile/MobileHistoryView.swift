@@ -22,20 +22,22 @@ struct MobileHistoryView: View {
     }
 
     var body: some View {
+        let works = history.latestWorks
+        let visible = visibleEntries
         Group {
-            if let error = history.storageError, history.latestWorks.isEmpty {
+            if let error = history.storageError, works.isEmpty {
                 ContentUnavailableView(
                     "无法读取历史记录",
                     systemImage: "exclamationmark.triangle",
                     description: Text(error)
                 )
-            } else if history.latestWorks.isEmpty {
+            } else if works.isEmpty {
                 ContentUnavailableView(
                     "暂无阅读历史",
                     systemImage: "clock",
                     description: Text("阅读漫画或小说后，最近的进度会显示在这里。")
                 )
-            } else if visibleEntries.isEmpty {
+            } else if visible.isEmpty {
                 ContentUnavailableView.search(text: filterText)
             } else {
                 ScrollView {
@@ -49,7 +51,7 @@ struct MobileHistoryView: View {
                                 .shioriCardTray(cornerRadius: 14)
                         }
 
-                        ForEach(visibleEntries, id: \.manga.id) { entry in
+                        ForEach(visible, id: \.manga.id) { entry in
                             historyCard(entry)
                         }
                     }
@@ -68,9 +70,6 @@ struct MobileHistoryView: View {
             .background(ShioriTheme.canvas)
         }
         .background(ShioriTheme.canvas)
-        .navigationTitle(embedded ? "" : "阅读历史")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(embedded ? .hidden : .visible, for: .navigationBar)
         .task(id: requested?.id) {
             guard let entry = requested else { return }
             await resume(entry)
