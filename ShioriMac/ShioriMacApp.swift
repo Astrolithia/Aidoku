@@ -118,6 +118,7 @@ struct ShioriMacApp: App {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 coverOverrides.reload()
                 libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
+                libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                 CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
             }
             .environmentObject(localShelf)
@@ -127,6 +128,7 @@ struct ShioriMacApp: App {
             }
             .onAppear {
                 libraryUpdates.scheduleStartupCheck(in: library)
+                libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                 libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
                 CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
             }

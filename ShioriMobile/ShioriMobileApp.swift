@@ -48,6 +48,7 @@ struct ShioriMobileApp: App {
                 CommunityNovelFontStore.ensureDropInFontsDirectory()
                 if UIApplication.shared.applicationState != .background {
                     libraryUpdates.scheduleStartupCheck(in: library)
+                    libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                     libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
                 }
                 CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
@@ -55,6 +56,7 @@ struct ShioriMobileApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 coverOverrides.reload()
                 libraryUpdates.scheduleStartupCheck(in: library)
+                libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                 libraryUpdates.automation.activate(library: library, updates: libraryUpdates)
                 CommunityLocalBackups.shared.check(library: library, history: history, covers: coverOverrides)
             }

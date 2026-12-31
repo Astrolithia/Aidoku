@@ -199,6 +199,11 @@ struct CommunityLibraryView: View {
         .onChange(of: shelfState.selection?.entry.id) { _, _ in
             shelfState.hoverCoordinator.clearAll()
         }
+        .onChange(of: shelfState.chapterFilter) { _, next in
+            if next == .unread {
+                updates.scheduleMissingCataloguesBackfill(in: library)
+            }
+        }
         .navigationTitle(showingHistory ? "历史" : (state.selection?.entry.title ?? "书库"))
         .navigationSubtitle(showingHistory ? "" : navigationSubtitle(workCount: ids.count, unread: unread))
         .toolbar {
@@ -510,12 +515,27 @@ private struct CommunityLibraryShelfPane: View {
                                     .padding(.top, 48)
                             } else if matches.isEmpty && state.chapterFilter == .unread {
                                 ContentUnavailableView {
-                                    Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
+                                    Label(
+                                        updates.isBackfillingCatalogues
+                                            ? "正在补齐章节目录"
+                                            : (withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品"),
+                                        systemImage: "book.closed"
+                                    )
                                 } description: {
-                                    Text(withoutCatalogue > 0
-                                         ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
-                                         : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
+                                    Text(
+                                        updates.isBackfillingCatalogues
+                                            ? "正在后台拉取缺失的章节目录，有未读章节的作品会自动显示在列表中。"
+                                            : (withoutCatalogue > 0
+                                               ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
+                                               : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
+                                    )
                                 } actions: {
+                                    if withoutCatalogue > 0, !updates.isBackfillingCatalogues {
+                                        Button("补齐章节目录") {
+                                            Task { await updates.fillMissingCatalogues(in: library) }
+                                        }
+                                        .disabled(!updates.canRefresh)
+                                    }
                                     Button("清除搜索与筛选", action: state.clearFilters)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -666,7 +686,16 @@ private struct CommunityLibraryShelfPane: View {
                 Spacer()
                 Button("清除未读筛选") { state.chapterFilter = .all }
             }
-            if withoutCatalogue > 0 {
+            if let progress = updates.backfillProgress {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在后台补齐章节目录（\(progress.completed) / \(progress.total)），完成后会自动纳入筛选…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            } else if withoutCatalogue > 0 {
                 HStack {
                     Text("书库有 \(withoutCatalogue) 本作品的目录缺失或原版本不可用，未读状态未知。")
                         .font(.caption)
@@ -759,6 +788,14 @@ private struct CommunityLibraryShelfPane: View {
         if let title = updates.activityTitle {
             ProgressView(title).controlSize(.small)
         } else {
+            if state.chapterFilter != .unread, let progress = updates.backfillProgress {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在后台补齐章节目录（\(progress.completed) / \(progress.total)）…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let summary = updates.summary {
                 HStack(spacing: 10) {
                     Text(summary).foregroundStyle(.secondary)

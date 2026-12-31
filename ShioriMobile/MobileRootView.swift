@@ -273,7 +273,7 @@ private struct MobileSettingsView: View {
 
                 if sync.account != nil {
                     Button {
-                        sync.sync(.init(library: library, history: history, covers: coverOverrides))
+                        sync.sync(.init(library: library, history: history, covers: coverOverrides, updates: libraryUpdates))
                     } label: {
                         if sync.busy {
                             HStack(spacing: 8) {

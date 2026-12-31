@@ -20,6 +20,7 @@ struct MihonBackupRestoreSheet: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
 
     @State private var stage: Stage = .empty
     @State private var showsPicker = false
@@ -331,6 +332,8 @@ struct MihonBackupRestoreSheet: View {
             } else {
                 summary = .init(books: 0, categories: 0, memberships: 0, progress: 0, recent: 0, covers: 0, failures: [])
             }
+            libraryUpdates.recordMissingCatalogues(parsed.catalogues, allowedWorks: Set(library.entries.map(\.id)))
+            libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
 
             var syncedCount = 0
             if syncReposIfOnline, !parsed.repositoryURLs.isEmpty,

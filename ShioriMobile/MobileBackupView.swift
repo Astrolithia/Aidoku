@@ -42,6 +42,7 @@ struct MobileBackupView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
 
     @State private var isExporting = false
     @State private var includeSourcePreferencesOnExport = false
@@ -54,6 +55,7 @@ struct MobileBackupView: View {
     @State private var showsImporter = false
     @State private var restoreStage: RestoreStage = .idle
     @State private var detectedExternalFormat: String?
+    @State private var pendingCatalogues: [CommunityMacBackup.Work: Set<String>] = [:]
     @State private var restoreSourcePreferences = false
     @State private var isApplyingRestore = false
     @State private var upstreamAppliedSections: Set<CommunityBackupImport.Kind> = []
@@ -387,6 +389,7 @@ struct MobileBackupView: View {
         defer { reading = false }
         restoreStage = .reading
         detectedExternalFormat = nil
+        pendingCatalogues = [:]
         restoreSourcePreferences = false
         upstreamAppliedSections.removeAll()
         upstreamFeedback = nil
@@ -402,6 +405,7 @@ struct MobileBackupView: View {
         do {
             if let mihonParsed = try await MihonBackupImporter.openIfSupported(url) {
                 detectedExternalFormat = mihonParsed.format.rawValue
+                pendingCatalogues = mihonParsed.catalogues
                 let plan = try CommunityMacBackupRestore(mihonParsed.snapshot, library: library, history: history, covers: covers)
                 restoreStage = .unifiedPreview(plan)
             } else if let unified = try await CommunityMacBackup.openIfSupported(url) {
@@ -431,6 +435,7 @@ struct MobileBackupView: View {
     private func applyUnifiedRestore(_ plan: CommunityMacBackupRestore) {
         guard !isApplyingRestore else { return }
         isApplyingRestore = true
+        let catalogues = pendingCatalogues
         Task {
             defer { isApplyingRestore = false }
             do {
@@ -438,6 +443,10 @@ struct MobileBackupView: View {
                     library: library, history: history, covers: covers,
                     includeSourcePreferences: restoreSourcePreferences
                 )
+                if !catalogues.isEmpty {
+                    libraryUpdates.recordMissingCatalogues(catalogues, allowedWorks: Set(library.entries.map(\.id)))
+                }
+                libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                 restoreStage = .unifiedFinished(report)
             } catch {
                 restoreStage = .failed((error as? CommunityMacBackup.Failure)?.localizedDescription ?? error.localizedDescription)
@@ -562,6 +571,9 @@ struct MobileBackupView: View {
             defer { isApplyingRestore = false }
             do {
                 let added = try await action.apply(library: library, history: history, covers: covers)
+                if action.kind == .library, added > 0 {
+                    libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
+                }
                 upstreamAppliedSections.insert(action.kind)
                 upstreamFeedback = "已导入 \(added) \(action.kind.unit)。"
             } catch { upstreamFeedback = "导入失败：\(error.localizedDescription)" }

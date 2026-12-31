@@ -241,6 +241,11 @@ struct MobileLibraryView: View {
                 smartScope = .all
             }
         }
+        .onChange(of: chapterFilter) { _, next in
+            if next == .unread {
+                libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
+            }
+        }
         .sheet(item: $bangumiEntry) { entry in
             BangumiView(entry: entry)
         }
@@ -530,6 +535,9 @@ struct MobileLibraryView: View {
                     ? [GridItem(.flexible())]
                     : ShioriTheme.evenShelfColumns(for: width, spacing: horizontalSizeClass == .regular ? 18 : 12)
                 let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 18
+                let withoutCatalogue = chapterFilter == .unread ? library.entries.filter {
+                    !libraryUpdates.hasCatalogue(for: $0.id) || libraryUpdates.unavailableWorks.contains($0.id)
+                }.count : 0
 
                 ScrollViewReader { scrollProxy in
                     ScrollView {
@@ -559,13 +567,45 @@ struct MobileLibraryView: View {
                                     .padding(.horizontal, sidePadding)
                             }
 
+                            if chapterFilter == .unread && (libraryUpdates.backfillProgress != nil || withoutCatalogue > 0) {
+                                unreadCatalogueNotice(withoutCatalogue: withoutCatalogue)
+                                    .padding(.horizontal, sidePadding)
+                            }
+
                             if displayedEntries.isEmpty {
-                                ContentUnavailableView(
-                                    "没有符合条件的作品",
-                                    systemImage: "line.3.horizontal.decrease.circle",
-                                    description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
-                                )
-                                .padding(.top, 44)
+                                if chapterFilter == .unread && (libraryUpdates.isBackfillingCatalogues || withoutCatalogue > 0) {
+                                    ContentUnavailableView {
+                                        Label(
+                                            libraryUpdates.isBackfillingCatalogues ? "正在补齐章节目录" : "未读状态尚未查全",
+                                            systemImage: "book.closed"
+                                        )
+                                    } description: {
+                                        Text(
+                                            libraryUpdates.isBackfillingCatalogues
+                                                ? "正在后台拉取缺失的章节目录，有未读章节的作品会自动显示在列表中。"
+                                                : "当前有 \(withoutCatalogue) 本作品缺少章节目录。补齐章节目录后即可统计未读章节。"
+                                        )
+                                    } actions: {
+                                        if !libraryUpdates.isBackfillingCatalogues {
+                                            Button("补齐缺失章节目录") {
+                                                Task { await libraryUpdates.fillMissingCatalogues(in: library) }
+                                            }
+                                            .disabled(!libraryUpdates.canRefresh)
+                                        }
+                                        Button("清除筛选") {
+                                            chapterFilter = .all
+                                            selectedSourceID = nil
+                                        }
+                                    }
+                                    .padding(.top, 44)
+                                } else {
+                                    ContentUnavailableView(
+                                        "没有符合条件的作品",
+                                        systemImage: "line.3.horizontal.decrease.circle",
+                                        description: Text("尝试切换筛选条件、清空图源筛选或搜索关键词。")
+                                    )
+                                    .padding(.top, 44)
+                                }
                             } else {
                                 VStack(alignment: .leading, spacing: 14) {
                                     HStack(alignment: .center, spacing: 10) {
@@ -634,6 +674,7 @@ struct MobileLibraryView: View {
                         }) {
                             library.refreshMissingCovers(overrides: coverOverrides)
                         }
+                        libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
                     }
                     .onChange(of: tabCoordinator.scrollToTopRevision[.library]) { _, _ in
                         withAnimation(.easeOut(duration: 0.25)) {
@@ -809,6 +850,33 @@ struct MobileLibraryView: View {
     }
 
     @ViewBuilder
+    private func unreadCatalogueNotice(withoutCatalogue: Int) -> some View {
+        HStack(spacing: 10) {
+            if let progress = libraryUpdates.backfillProgress {
+                ProgressView()
+                Text("正在后台补齐章节目录（\(progress.completed) / \(progress.total)），完成后自动纳入筛选…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else if withoutCatalogue > 0 {
+                Text("有 \(withoutCatalogue) 本作品缺少章节目录，未读状态未知。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("补齐目录") {
+                    Task { await libraryUpdates.fillMissingCatalogues(in: library) }
+                }
+                .font(.footnote.weight(.semibold))
+                .frame(minHeight: 44)
+                .disabled(!libraryUpdates.canRefresh)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .shioriCardTray(cornerRadius: 14)
+    }
+
+    @ViewBuilder
     private var statusBanner: some View {
         if let activityTitle = libraryUpdates.activityTitle {
             HStack(spacing: 10) {
@@ -820,6 +888,18 @@ struct MobileLibraryView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .shioriCardTray(cornerRadius: 14)
+            .padding(.horizontal, 16)
+        } else if chapterFilter != .unread, let progress = libraryUpdates.backfillProgress {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("正在后台补齐章节目录（\(progress.completed) / \(progress.total)）…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .shioriCardTray(cornerRadius: 14)
             .padding(.horizontal, 16)
         } else if let summary = libraryUpdates.summary {

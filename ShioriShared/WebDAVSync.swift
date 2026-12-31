@@ -207,6 +207,7 @@ final class WebDAVSync: ObservableObject {
 
     func sync(_ device: DAVDevice, automatic: Bool = false) {
         guard let account else { return }
+        device.updates.pauseBackgroundBackfill()
         perform {
             let connection = try await self.client(account)
             let revision = try await connection.read()
@@ -231,6 +232,7 @@ final class WebDAVSync: ObservableObject {
 
     func confirm(_ device: DAVDevice) {
         guard let account, let attempt = pending else { return }
+        device.updates.pauseBackgroundBackfill()
         perform {
             let connection = try await self.client(account)
             try await self.commit(attempt, account: account, connection: connection, device: device)
@@ -275,8 +277,9 @@ final class WebDAVSync: ObservableObject {
             saved.pendingSources = remainingSources
             try self.save(saved)
             self.sourceSyncFailures = [:]
-            // Also retry missing artwork on a no-op sync, not during preview or a failed commit.
+            // Also retry missing artwork and chapter catalogues on a no-op sync, not during preview or a failed commit.
             device.library.refreshMissingCovers(overrides: device.covers)
+            device.updates.scheduleMissingCataloguesBackfill(in: device.library)
             if remainingSources.isEmpty {
                 self.message = "同步完成 · \(plan.target.shelf.books.count) 部作品，\(plan.target.shelf.categories.count) 个分类，\(plan.target.shelf.sources.count) 个书源。"
             } else {
@@ -284,7 +287,7 @@ final class WebDAVSync: ObservableObject {
                 self.startSourceInstall(device: device, account: saved, expectedLibraryID: baseline.libraryID)
             }
         }
-        if plan.downloads {
+        if plan.downloadsCoreData {
             try await CommunityLocalBackups.shared.protect(library: device.library, history: device.history, covers: device.covers, apply: apply)
         } else {
             try await apply()
@@ -302,6 +305,7 @@ final class WebDAVSync: ObservableObject {
             message = "同步清单中的书源已全部安装。"
             failed = false
             device.library.refreshMissingCovers(overrides: device.covers)
+            device.updates.scheduleMissingCataloguesBackfill(in: device.library)
             return
         }
         startSourceInstall(device: device, account: current, expectedLibraryID: nil)
@@ -338,6 +342,7 @@ final class WebDAVSync: ObservableObject {
                 if CommunitySourceLoader.isInstalled(sourceID) {
                     recordInstalledSource(sourceID, for: currentAccount, expectedLibraryID: expectedLibraryID)
                     device.library.refreshMissingCovers(overrides: device.covers, installedSource: sourceID)
+                    device.updates.scheduleMissingCataloguesBackfill(in: device.library, sourceID: sourceID, clearFailures: true)
                     installedCount += 1
                 } else if let entry = entries[sourceID] {
                     do {
@@ -349,6 +354,7 @@ final class WebDAVSync: ObservableObject {
                         guard !Task.isCancelled, let latestAccount = self.account, latestAccount.id == accountID else { return }
                         recordInstalledSource(sourceID, for: latestAccount, expectedLibraryID: expectedLibraryID)
                         device.library.refreshMissingCovers(overrides: device.covers, installedSource: sourceID)
+                        device.updates.scheduleMissingCataloguesBackfill(in: device.library, sourceID: sourceID, clearFailures: true)
                         installedCount += 1
                     } catch {
                         if !Task.isCancelled {

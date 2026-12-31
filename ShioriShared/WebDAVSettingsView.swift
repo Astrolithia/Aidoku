@@ -12,17 +12,20 @@ struct DAVTriggers: ViewModifier {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
 
     func body(content: Content) -> some View {
         content
             .onChange(of: phase, initial: true) { _, value in if value == .active { schedule() } }
             .onChange(of: library.entries.map(\.id)) { _, _ in schedule() }
             .onReceive(NotificationCenter.default.publisher(for: CommunityChapterProgress.marksChanged)) { _ in schedule() }
+            .onReceive(NotificationCenter.default.publisher(for: CommunityLibraryUpdates.cataloguesDidChange)) { _ in schedule() }
             .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { note in
                 let fromSync = note.userInfo?[CommunitySourceLoader.fromSyncUserInfoKey] as? Bool ?? false
                 let sourceID = note.userInfo?[CommunitySourceLoader.sourceIDUserInfoKey] as? String
                 if !fromSync, let sourceID, CommunitySourceLoader.isAvailable(sourceID) {
                     library.refreshMissingCovers(overrides: covers, installedSource: sourceID)
+                    libraryUpdates.scheduleMissingCataloguesBackfill(in: library, sourceID: sourceID, clearFailures: true)
                 }
                 guard !fromSync else { return }
                 WebDAVSync.shared.handleLocalSourceChange(sourceID: sourceID)
@@ -31,11 +34,13 @@ struct DAVTriggers: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { note in
                 if let sourceID = note.object as? String, CommunitySourceLoader.isAvailable(sourceID) {
                     library.refreshMissingCovers(overrides: covers, installedSource: sourceID)
+                    libraryUpdates.scheduleMissingCataloguesBackfill(in: library, sourceID: sourceID, clearFailures: true)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: CommunitySourceSession.sessionChanged)) { note in
                 if let sourceID = note.object as? String, CommunitySourceLoader.isAvailable(sourceID) {
                     library.refreshMissingCovers(overrides: covers, installedSource: sourceID)
+                    libraryUpdates.scheduleMissingCataloguesBackfill(in: library, sourceID: sourceID, clearFailures: true)
                 }
             }
             .onChange(of: library.categoryIndex) { _, _ in schedule() }
@@ -44,7 +49,7 @@ struct DAVTriggers: ViewModifier {
 
     private func schedule() {
         guard phase == .active else { return }
-        WebDAVSync.shared.schedule(.init(library: library, history: history, covers: covers))
+        WebDAVSync.shared.schedule(.init(library: library, history: history, covers: covers, updates: libraryUpdates))
     }
 }
 
@@ -54,13 +59,14 @@ struct DAVReaderTrigger: ViewModifier {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
 
     func body(content: Content) -> some View {
         content.onAppear { WebDAVSync.shared.reader(id, active: true) }
             .onDisappear {
                 WebDAVSync.shared.reader(id, active: false)
                 guard policy.recordsActivity else { return }
-                WebDAVSync.shared.schedule(.init(library: library, history: history, covers: covers))
+                WebDAVSync.shared.schedule(.init(library: library, history: history, covers: covers, updates: libraryUpdates))
             }
     }
 }
@@ -102,6 +108,7 @@ struct WebDAVSettingsView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var username = ""
@@ -110,7 +117,7 @@ struct WebDAVSettingsView: View {
     @State private var confirming = false
     @State private var copied = false
 
-    private var device: DAVDevice { .init(library: library, history: history, covers: covers) }
+    private var device: DAVDevice { .init(library: library, history: history, covers: covers, updates: libraryUpdates) }
 
     var body: some View {
 #if os(macOS)
@@ -210,8 +217,9 @@ struct WebDAVSettingsView: View {
                 Label("图源收藏、分类与归属", systemImage: "books.vertical")
                 Label("已安装社区书源清单（自动补装，不含登录态）", systemImage: "puzzlepiece.extension")
                 Label("已读状态、漫画页码、小说位置", systemImage: "bookmark")
+                Label("作品章节目录快照（跨设备统计未读，缺失项自动后台补齐）", systemImage: "list.bullet.rectangle")
                 Label("收藏作品的近期历史（最多 100 条）", systemImage: "clock")
-                Text("两端请使用同一专用目录。服务器可读取书名、书源清单和阅读信息，请仅使用可信的私人目录。同步书源时从社区官方目录下载安装并自动补全缺图封面，不同步登录会话、Cookie、封面图片、下载或本地文件。")
+                Text("两端请使用同一专用目录。服务器可读取书名、书源清单、章节目录和阅读信息，请仅使用可信的私人目录。同步书源时从社区官方目录下载安装并自动补全缺图封面与缺失章节目录，不同步登录会话、Cookie、封面图片、下载或本地文件。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -292,6 +300,7 @@ struct WebDAVSettingsView: View {
             LabeledContent("书源", value: "\(plan.local.sources.count) / \(server.sources.count) → \(target.sources.count)")
             LabeledContent("分类", value: "\(plan.local.categories.count) / \(server.categories.count) → \(target.categories.count)")
             LabeledContent("章节进度", value: "\(plan.local.progress.count) / \(server.progress.count) → \(target.progress.count)")
+            LabeledContent("章节目录", value: "\(plan.local.catalogues.count) / \(server.catalogues.count) → \(target.catalogues.count)")
             LabeledContent("历史", value: "\(plan.local.recent.count) / \(server.recent.count) → \(target.recent.count)")
             if !plan.sourcesToInstall.isEmpty {
                 DisclosureGroup("同步后将补装的书源（\(plan.sourcesToInstall.count)）") {

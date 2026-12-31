@@ -139,10 +139,12 @@ struct CommunityMacBackupRestoreView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var covers: CommunityCoverOverrides
     @EnvironmentObject private var history: CommunityReadingHistory
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @Environment(\.dismiss) private var dismiss
     @State private var request: Request?
     @State private var stage: Stage = .empty
     @State private var detectedExternalFormat: String?
+    @State private var pendingCatalogues: [CommunityMacBackup.Work: Set<String>] = [:]
     @State private var restoreSourcePreferences = false
     @State private var showsImporter = false
     @State private var isRestoring = false
@@ -310,10 +312,12 @@ struct CommunityMacBackupRestoreView: View {
 
     private func inspect(_ url: URL) async {
         detectedExternalFormat = nil
+        pendingCatalogues = [:]
         do {
             if let mihonBackup = try await MihonBackupImporter.openIfSupported(url) {
                 guard !Task.isCancelled else { return }
                 detectedExternalFormat = mihonBackup.format.rawValue
+                pendingCatalogues = mihonBackup.catalogues
                 stage = .preview(try CommunityMacBackupRestore(mihonBackup.snapshot, library: library, history: history, covers: covers))
                 return
             }
@@ -334,13 +338,19 @@ struct CommunityMacBackupRestoreView: View {
     private func restore(_ plan: CommunityMacBackupRestore) {
         guard !isRestoring else { return }
         isRestoring = true
+        let catalogues = pendingCatalogues
         Task {
             defer { isRestoring = false }
             do {
-                stage = .finished(try await plan.apply(
+                let summary = try await plan.apply(
                     library: library, history: history, covers: covers,
                     includeSourcePreferences: restoreSourcePreferences
-                ))
+                )
+                if !catalogues.isEmpty {
+                    libraryUpdates.recordMissingCatalogues(catalogues, allowedWorks: Set(library.entries.map(\.id)))
+                }
+                libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
+                stage = .finished(summary)
             }
             catch { stage = .failed(error.localizedDescription) }
         }

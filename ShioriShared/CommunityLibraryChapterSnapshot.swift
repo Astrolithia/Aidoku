@@ -16,14 +16,26 @@ nonisolated struct CommunityLibraryChapterSnapshot: Codable, Equatable, Sendable
     private(set) var known: Set<String>?
     private(set) var new: Set<String> = []
     private(set) var readable: Set<String>?
+    private(set) var catalogueUpdatedAt: Date? = nil
 
     init(sourceID: String, mangaKey: String) {
         self.sourceID = sourceID
         self.mangaKey = mangaKey
     }
 
-    mutating func replaceCatalogue(with keys: Set<String>) {
+    mutating func replaceCatalogue(with keys: Set<String>, observedAt: Date? = nil) {
+        let changed = readable != keys
         readable = keys
+        if let observedAt {
+            if changed || catalogueUpdatedAt == nil {
+                catalogueUpdatedAt = observedAt
+            }
+        }
+    }
+
+    mutating func applySyncedCatalogue(keys: Set<String>, updatedAt: Date?) {
+        readable = keys
+        catalogueUpdatedAt = updatedAt
     }
 
     mutating func updateBadgeBaseline(with keys: Set<String>) -> BadgeCheck {

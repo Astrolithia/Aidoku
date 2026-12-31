@@ -8,6 +8,7 @@ struct DAVDevice {
     let library: CommunityLibrary
     let history: CommunityReadingHistory
     let covers: CommunityCoverOverrides
+    let updates: CommunityLibraryUpdates
 
     func capture() throws -> DAVShelf {
         guard history.storageError == nil else { throw DAVFailure.localData }
@@ -24,7 +25,8 @@ struct DAVDevice {
                 guard ids.contains(entry.manga.id) else { return nil }
                 return .init(work: entry.manga.id, chapterKey: entry.chapterKey, title: entry.chapterTitle, date: entry.lastReadAt)
             },
-            sources: installedSources
+            sources: installedSources,
+            catalogues: updates.syncedCatalogues(for: ids)
         )
         try result.normalize()
         return result
@@ -58,6 +60,9 @@ struct DAVDevice {
                 if (rows[row.syncID]?.date ?? .distantPast) < row.date { rows[row.syncID] = row }
             }
             try history.installSyncedHistory(rows.values.sorted { $0.date > $1.date }, library: library.entries)
+        }
+        if plan.downloadsCatalogues {
+            updates.installSyncedCatalogues(shelf.catalogues, allowedWorks: works)
         }
         for sourceID in plan.sourcesToUninstall {
             try CommunitySourceLoader.uninstall(sourceID, fromSync: true)

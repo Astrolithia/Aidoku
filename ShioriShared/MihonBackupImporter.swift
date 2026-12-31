@@ -56,6 +56,7 @@ nonisolated enum MihonBackupImporter {
         let format: Format
         let snapshot: CommunityMacBackup
         let repositoryURLs: [String]
+        let catalogues: [CommunityMacBackup.Work: Set<String>]
     }
 
     private struct RawChapter {
@@ -730,6 +731,7 @@ nonisolated enum MihonBackupImporter {
         var categoryMemberSets: [Int: Set<CommunityMacBackup.Work>] = [:]
         var progressByChapter: [CommunityBackupReconciliation.ChapterID: CommunityMacBackup.Progress] = [:]
         var historyCandidates: [CommunityBackupReconciliation.ChapterID: CommunityMacBackup.Recent] = [:]
+        var cataloguesByWork: [CommunityMacBackup.Work: Set<String>] = [:]
 
         for m in mangas where m.favorite {
             try Task.checkCancellation()
@@ -790,9 +792,11 @@ nonisolated enum MihonBackupImporter {
                 historyDateByChapterURL[key] = max(historyDateByChapterURL[key] ?? .distantPast, date)
             }
 
+            var workChapterKeys: Set<String> = []
             for ch in rows.lazy.flatMap(\.chapters) {
                 let cleanChKey = sanitizeBoundedText(ch.url, maxBytes: 4096)
                 guard !cleanChKey.isEmpty else { continue }
+                workChapterKeys.insert(cleanChKey)
                 if !ch.name.isEmpty {
                     chapterTitleByURL[cleanChKey] = sanitizeBoundedText(ch.name, maxBytes: 4096)
                 }
@@ -853,6 +857,9 @@ nonisolated enum MihonBackupImporter {
                 }
                 historyCandidates[cid] = recent
             }
+            if !workChapterKeys.isEmpty {
+                cataloguesByWork[work] = workChapterKeys
+            }
         }
 
         let finalCategories = names.enumerated().map { idx, name in
@@ -882,7 +889,12 @@ nonisolated enum MihonBackupImporter {
         try snapshot.validate()
 
         let normalizedRepos = normalizeBackupRepositories(rawRepos)
-        return ParsedBackup(format: format, snapshot: snapshot, repositoryURLs: normalizedRepos)
+        return ParsedBackup(
+            format: format,
+            snapshot: snapshot,
+            repositoryURLs: normalizedRepos,
+            catalogues: cataloguesByWork
+        )
     }
 
     // External categories have no portable UUID. A namespaced UUIDv8 lets the native

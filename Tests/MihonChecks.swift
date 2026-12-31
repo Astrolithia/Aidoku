@@ -484,6 +484,7 @@ struct MihonChecks {
             return
         }
         precondition(parsed.snapshot.progress.count == 2)
+        precondition(parsed.catalogues[book.id] == ["/manga/shiori-tmb/ch-1", "/manga/shiori-tmb/ch-2"])
         let resume = parsed.snapshot.progress.first { $0.chapterKey.hasSuffix("ch-2") }
         precondition(resume?.pageIndex == 5 && resume?.pageCount == (schema == .compact ? nil : 24))
         precondition(resume?.dateRead == Date(timeIntervalSince1970: 1766000000))
@@ -513,12 +514,14 @@ struct MihonChecks {
 
         let ch1 = pbString(1, "/manga/proto-work/ch-1") + pbString(2, "第1话") + pbInt(4, 1) + pbInt(6, 12) + pbInt(11, 1766000000000)
         let ch2 = pbString(1, "/manga/proto-work/ch-2") + pbString(2, "第2话") + pbInt(4, 0) + pbInt(6, 7) + pbInt(11, 1766100000000)
+        let ch3 = pbString(1, "/manga/proto-work/ch-3") + pbString(2, "第3话") + pbInt(4, 0) + pbInt(6, 0) + pbInt(11, 1766200000000)
         let hist = pbString(1, "/manga/proto-work/ch-2") + pbInt(2, 1766100000000)
         let manga = pbInt(1, 2499283573021220255)
             + pbString(2, "/manga/proto-work")
             + pbString(3, "Mihon Protobuf 作品")
             + pbBytes(16, ch1)
             + pbBytes(16, ch2)
+            + pbBytes(16, ch3)
             + pbBytes(17, pbVarint(0)) // packed category index 0
             + pbInt(100, 1)
             + pbInt(103, 5) // Webtoon viewer_flags -> Shiori viewer 4
@@ -540,6 +543,11 @@ struct MihonChecks {
         precondition(book.id.sourceID == "mihon.2499283573021220255" && book.viewer == 4 && book.title == "Mihon Protobuf 作品")
         precondition(parsed.snapshot.categories.map(\.name) == ["条漫精选"])
         precondition(parsed.snapshot.progress.count == 2 && parsed.snapshot.recent?.count == 1)
+        precondition(parsed.catalogues[book.id] == [
+            "/manga/proto-work/ch-1",
+            "/manga/proto-work/ch-2",
+            "/manga/proto-work/ch-3"
+        ])
 
         let aibBytes = try parsed.snapshot.encodeAIB(appVersion: "2.6.0")
         let decodedAIB = try CommunityMacBackup.decodeIfSupported(aibBytes)

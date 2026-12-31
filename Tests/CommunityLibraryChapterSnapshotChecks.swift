@@ -41,6 +41,24 @@ struct CommunityLibraryChapterSnapshotChecks {
         fromDetails.replaceCatalogue(with: [])
         try expect(fromDetails.hasCatalogue && fromDetails.unreadCount(completed: []) == 0
                    && fromDetails.unreadState { _ in false } == .noUnread, "a known empty catalogue is not fetched repeatedly")
+
+        // Timestamps track catalogue freshness without churning when identical keys are re-observed.
+        var stamped = Snapshot(sourceID: "zh.source", mangaKey: "stamped")
+        let t1 = Date(timeIntervalSince1970: 1_800_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_800_000_120)
+        let t3 = Date(timeIntervalSince1970: 1_800_000_240)
+        stamped.replaceCatalogue(with: ["1", "2"], observedAt: t1)
+        try expect(stamped.catalogueUpdatedAt == t1, "initial observation records timestamp")
+        stamped.replaceCatalogue(with: ["1", "2"], observedAt: t2)
+        try expect(stamped.catalogueUpdatedAt == t1, "re-observing identical catalogue does not churn timestamp")
+        stamped.replaceCatalogue(with: ["1", "2", "3"], observedAt: t2)
+        try expect(stamped.catalogueUpdatedAt == t2, "changed catalogue advances timestamp")
+        let decodedStamped = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(stamped))
+        try expect(decodedStamped == stamped && decodedStamped.catalogueUpdatedAt == t2, "timestamp persists across JSON coding")
+        stamped.applySyncedCatalogue(keys: ["1", "2", "3", "4"], updatedAt: t3)
+        try expect(stamped.readable == ["1", "2", "3", "4"] && stamped.catalogueUpdatedAt == t3 && stamped.known == nil && stamped.new.isEmpty,
+                   "synced catalogue updates readable keys and timestamp without altering badge baselines")
+
         let partial = CommunityLibraryUnreadSummary([nil, 3, 0, nil, 17])
         try expect(partial.chapterCount == 20 && partial.knownWorks == 3 && partial.unknownWorks == 2,
                    "the shelf totals known works and reports how many are still uncounted")

@@ -27,6 +27,7 @@ struct CommunityBackupPreviewView: View {
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var covers: CommunityCoverOverrides
+    @EnvironmentObject private var libraryUpdates: CommunityLibraryUpdates
     @State private var importing = false
     @State private var showsPicker = false
     @State private var request: Request?
@@ -214,6 +215,9 @@ struct CommunityBackupPreviewView: View {
             defer { importing = false }
             do {
                 let added = try await action.apply(library: library, history: history, covers: covers)
+                if action.kind == .library, added > 0 {
+                    libraryUpdates.scheduleMissingCataloguesBackfill(in: library)
+                }
                 finishedImports.insert(action.kind)
                 importFeedback = .completed(action.kind, added: added, remaining: action.count - added)
             } catch { importFeedback = .failed(error.localizedDescription) }

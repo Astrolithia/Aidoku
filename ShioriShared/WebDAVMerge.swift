@@ -30,11 +30,24 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
         let work: Work
         let key: String
     }
+    struct Catalogue: Hashable, Codable, Sendable {
+        let work: Work
+        var chapters: [String]
+        var updatedAt: Date?
+
+        init(work: Work, chapters: [String], updatedAt: Date? = nil) {
+            self.work = work
+            self.chapters = chapters
+            self.updatedAt = updatedAt
+        }
+    }
+    static let maxCatalogueChapters = 250_000
     var books: [Backup.Book] = []
     var categories: [Backup.Category] = []
     var progress: [Backup.Progress] = []
     var recent: [Backup.Recent] = []
     var sources: [String] = []
+    var catalogues: [Catalogue] = []
     var ids: Set<Work> { Set(books.map(\.id)) }
     var sourceIDs: Set<String> { Set(sources) }
 
@@ -43,17 +56,19 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
         categories: [Backup.Category] = [],
         progress: [Backup.Progress] = [],
         recent: [Backup.Recent] = [],
-        sources: [String] = []
+        sources: [String] = [],
+        catalogues: [Catalogue] = []
     ) {
         self.books = books
         self.categories = categories
         self.progress = progress
         self.recent = recent
         self.sources = sources
+        self.catalogues = catalogues
     }
 
     enum CodingKeys: String, CodingKey {
-        case books, categories, progress, recent, sources
+        case books, categories, progress, recent, sources, catalogues
     }
 
     init(from decoder: Decoder) throws {
@@ -63,6 +78,7 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
         progress = try container.decode([Backup.Progress].self, forKey: .progress)
         recent = try container.decode([Backup.Recent].self, forKey: .recent)
         sources = try container.decodeIfPresent([String].self, forKey: .sources) ?? []
+        catalogues = try container.decodeIfPresent([Catalogue].self, forKey: .catalogues) ?? []
     }
 
     static func isValidSourceID(_ id: String) -> Bool {
@@ -83,9 +99,27 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
         if !books.isEmpty || !categories.isEmpty {
             try Backup(format: Backup.identifier, version: Backup.currentVersion, createdAt: .now,
                        books: books, categories: categories, progress: progress, covers: [], recent: recent).validate()
-        } else if !progress.isEmpty || !recent.isEmpty { throw DAVFailure.invalid }
+        } else if !progress.isEmpty || !recent.isEmpty || !catalogues.isEmpty { throw DAVFailure.invalid }
         guard sources.allSatisfy(Self.isValidSourceID), Set(sources).count == sources.count else {
             throw DAVFailure.invalid
+        }
+        let bookIDs = ids
+        var seenCatalogueWorks = Set<Work>()
+        var totalCatalogueChapters = 0
+        for item in catalogues {
+            guard bookIDs.contains(item.work), seenCatalogueWorks.insert(item.work).inserted else {
+                throw DAVFailure.invalid
+            }
+            var seenKeys = Set<String>()
+            for key in item.chapters {
+                guard !key.isEmpty, key.utf8.count <= 4096, seenKeys.insert(key).inserted else {
+                    throw DAVFailure.invalid
+                }
+            }
+            totalCatalogueChapters += item.chapters.count
+            guard totalCatalogueChapters <= Self.maxCatalogueChapters else {
+                throw DAVFailure.tooLarge
+            }
         }
         let names = Set(categories.map { CommunityLibraryCategories.nameKey($0.name) })
         guard names.count == categories.count else { throw DAVFailure.categoryConflict }
@@ -95,6 +129,8 @@ nonisolated struct DAVShelf: Codable, Equatable, Sendable {
         progress.sort { Self.ordered($0.syncID, $1.syncID) }
         recent.sort { $0.date == $1.date ? Self.ordered($0.syncID, $1.syncID) : $0.date > $1.date }
         sources.sort()
+        catalogues = catalogues.map { .init(work: $0.work, chapters: $0.chapters.sorted(), updatedAt: $0.updatedAt) }
+            .sorted { Self.ordered($0.work, $1.work) }
     }
 }
 
@@ -168,13 +204,15 @@ nonisolated struct DAVDocument: Codable, Equatable, Sendable {
     }
 
     /// Only records actually installed on this device can later count as local deletions.
-    /// Private history may occupy slots and some source installs may still be pending.
+    /// Private history may occupy slots and some source installs or catalogue saves may still be pending.
     func projectedBaseline(for installed: DAVShelf) -> Self {
         let visible = Set(installed.recent.map(\.syncID))
         let sources = installed.sourceIDs
+        let catalogues = Set(installed.catalogues)
         var baseline = self
         baseline.shelf.recent.removeAll { !visible.contains($0.syncID) }
         baseline.shelf.sources.removeAll { !sources.contains($0) }
+        baseline.shelf.catalogues.removeAll { !catalogues.contains($0) }
         return baseline
     }
 
@@ -220,11 +258,17 @@ nonisolated struct DAVPlan: Sendable {
         return local.sources.filter { !targetSources.contains($0) }
     }
     // Display metadata belongs to the originating source, not the sync protocol's edit set.
-    var downloads: Bool {
+    var downloadsCoreData: Bool {
         let result = target.shelf
         return local.ids != result.ids || local.categories != result.categories ||
             local.progress != result.progress || local.recent != result.recent ||
             !sourcesToUninstall.isEmpty
+    }
+    var downloadsCatalogues: Bool {
+        local.catalogues != target.shelf.catalogues
+    }
+    var downloads: Bool {
+        downloadsCoreData || downloadsCatalogues
     }
     var needsReview: Bool {
         let server = remote?.shelf ?? DAVShelf()
@@ -431,6 +475,56 @@ nonisolated struct DAVPlan: Sendable {
         next.shelf.recent = Array(history.sorted {
             $0.date == $1.date ? DAVShelf.ordered($0.syncID, $1.syncID) : $0.date > $1.date
         }.prefix(CommunityBackupHistoryMerge.capacity))
+
+        // Chapter catalogues are non-destructive source caches: a device without a cached
+        // catalogue never deletes one from another device, and newer observations win without conflict.
+        let priorCatalogues = Dictionary(uniqueKeysWithValues: old.catalogues.map { ($0.work, $0) })
+        let localCatalogues = Dictionary(uniqueKeysWithValues: local.catalogues.map { ($0.work, $0) })
+        let remoteCatalogues = Dictionary(uniqueKeysWithValues: server.catalogues.filter { works.contains($0.work) }.map { ($0.work, $0) })
+        var mergedCatalogues: [DAVShelf.Catalogue] = []
+        mergedCatalogues.reserveCapacity(works.count)
+        for work in works.sorted(by: DAVShelf.ordered) {
+            let before = priorCatalogues[work]
+            let mine = localCatalogues[work]
+            let theirs = remoteCatalogues[work]
+            let chosen: DAVShelf.Catalogue?
+            switch (mine, theirs) {
+            case (nil, nil):
+                chosen = nil
+            case (let mine?, nil):
+                chosen = mine
+            case (nil, let theirs?):
+                chosen = theirs
+            case (let mine?, let theirs?):
+                if mine == theirs || mine == before {
+                    chosen = theirs
+                } else if theirs == before {
+                    chosen = mine
+                } else {
+                    let myDate = mine.updatedAt ?? .distantPast
+                    let theirDate = theirs.updatedAt ?? .distantPast
+                    if myDate != theirDate {
+                        chosen = myDate > theirDate ? mine : theirs
+                    } else if !mine.chapters.isEmpty && theirs.chapters.isEmpty {
+                        chosen = mine
+                    } else if mine.chapters.isEmpty && !theirs.chapters.isEmpty {
+                        chosen = theirs
+                    } else if mine.chapters.count != theirs.chapters.count {
+                        chosen = mine.chapters.count > theirs.chapters.count ? mine : theirs
+                    } else {
+                        chosen = theirs
+                    }
+                }
+            }
+            if let chosen { mergedCatalogues.append(chosen) }
+        }
+        var totalCatalogueChapters = 0
+        next.shelf.catalogues = mergedCatalogues.filter { item in
+            guard totalCatalogueChapters + item.chapters.count <= DAVShelf.maxCatalogueChapters else { return false }
+            totalCatalogueChapters += item.chapters.count
+            return true
+        }
+
         try next.shelf.normalize()
         if next != remote { next.generation += 1 }
         target = next

@@ -486,6 +486,107 @@ struct WebDAVSyncChecks {
         print("Source sync checks passed: validation, first union, partial install baseline, auto-install, uninstall review, tombstones, reinstall, legacy v1 compatibility")
     }
 
+    static func checkCatalogues() throws {
+        let t1 = date
+        let t2 = date.addingTimeInterval(120)
+        let t3 = date.addingTimeInterval(240)
+
+        // 1. Validation: orphan catalogue, duplicate work, empty key, duplicate key, catalogue on empty shelf
+        var orphan = DAVShelf(books: [book(a)], catalogues: [.init(work: b, chapters: ["1"], updatedAt: t1)])
+        do { try orphan.normalize(); fatalError("accepted orphan catalogue") } catch DAVFailure.invalid {}
+        var dupWork = DAVShelf(books: [book(a)], catalogues: [
+            .init(work: a, chapters: ["1"], updatedAt: t1),
+            .init(work: a, chapters: ["2"], updatedAt: t2)
+        ])
+        do { try dupWork.normalize(); fatalError("accepted duplicate work catalogue") } catch DAVFailure.invalid {}
+        var emptyKey = DAVShelf(books: [book(a)], catalogues: [.init(work: a, chapters: [""], updatedAt: t1)])
+        do { try emptyKey.normalize(); fatalError("accepted empty chapter key") } catch DAVFailure.invalid {}
+        var dupKey = DAVShelf(books: [book(a)], catalogues: [.init(work: a, chapters: ["1", "1"], updatedAt: t1)])
+        do { try dupKey.normalize(); fatalError("accepted duplicate chapter key") } catch DAVFailure.invalid {}
+        var emptyShelf = DAVShelf(catalogues: [.init(work: a, chapters: ["1"], updatedAt: t1)])
+        do { try emptyShelf.normalize(); fatalError("accepted catalogue without books") } catch DAVFailure.invalid {}
+
+        // 2. Device A uploads book + catalogue; Device B without local catalogue downloads it without deleting or conflicting
+        let shelfA = DAVShelf(
+            books: [book(a)],
+            catalogues: [.init(work: a, chapters: ["ch2", "ch1"], updatedAt: t1)]
+        )
+        let uploadA = try DAVPlan(local: shelfA, base: nil, remote: nil)
+        precondition(uploadA.target.shelf.catalogues == [.init(work: a, chapters: ["ch1", "ch2"], updatedAt: t1)])
+        let encodedA = try uploadA.target.encoded()
+        let decodedA = try DAVDocument.decode(encodedA)
+        precondition(decodedA == uploadA.target)
+
+        // Device B already has book(a) synced earlier without catalogue, or joins fresh
+        let shelfB = DAVShelf(books: [book(a)], catalogues: [])
+        let joinB = try DAVPlan(local: shelfB, base: nil, remote: decodedA)
+        precondition(joinB.target.shelf.catalogues == decodedA.shelf.catalogues)
+        precondition(!joinB.uploads && joinB.downloads && joinB.downloadsCatalogues && !joinB.downloadsCoreData)
+        precondition(joinB.conflicts == 0)
+
+        // Steady-state sync when Device B had no catalogue in baseline pulls remote catalogue without needsReview
+        var baselineNoCat = decodedA
+        baselineNoCat.shelf.catalogues = []
+        let pullCatOnly = try DAVPlan(local: shelfB, base: baselineNoCat, remote: decodedA)
+        precondition(!pullCatOnly.uploads && pullCatOnly.downloads && pullCatOnly.downloadsCatalogues && !pullCatOnly.downloadsCoreData)
+        precondition(!pullCatOnly.needsReview && pullCatOnly.conflicts == 0)
+        precondition(pullCatOnly.target.shelf.catalogues == decodedA.shelf.catalogues)
+
+        // 3. Three-way merge: newer catalogue wins on concurrent refresh without raising conflicts or needsReview
+        var localNewer = shelfA
+        localNewer.catalogues = [.init(work: a, chapters: ["ch1", "ch2", "ch3"], updatedAt: t3)]
+        var remoteOlder = decodedA
+        remoteOlder.shelf.catalogues = [.init(work: a, chapters: ["ch1", "ch2", "ch2b"], updatedAt: t2)]
+        remoteOlder.generation += 1
+        let mergeNewerLocal = try DAVPlan(local: localNewer, base: decodedA, remote: remoteOlder)
+        precondition(mergeNewerLocal.conflicts == 0 && !mergeNewerLocal.needsReview && mergeNewerLocal.uploads)
+        precondition(mergeNewerLocal.target.shelf.catalogues == [.init(work: a, chapters: ["ch1", "ch2", "ch3"], updatedAt: t3)])
+
+        // Non-empty beats empty when timestamps are nil/equal
+        let emptyLocal = DAVShelf(books: [book(a)], catalogues: [.init(work: a, chapters: [], updatedAt: nil)])
+        var nonEmptyRemote = decodedA
+        nonEmptyRemote.shelf.catalogues = [.init(work: a, chapters: ["ch1"], updatedAt: nil)]
+        nonEmptyRemote.generation += 1
+        let preferNonEmpty = try DAVPlan(local: emptyLocal, base: nil, remote: nonEmptyRemote)
+        precondition(preferNonEmpty.target.shelf.catalogues == [.init(work: a, chapters: ["ch1"], updatedAt: nil)])
+
+        // 4. Removing a book prunes its catalogue cleanly
+        let twoBooks = DAVShelf(
+            books: [book(a), book(b)],
+            catalogues: [
+                .init(work: a, chapters: ["ch1"], updatedAt: t1),
+                .init(work: b, chapters: ["b1", "b2"], updatedAt: t1)
+            ]
+        )
+        let seedTwo = try DAVPlan(local: twoBooks, base: nil, remote: nil).target
+        let removedB = DAVShelf(books: [book(a)], catalogues: [.init(work: a, chapters: ["ch1"], updatedAt: t1)])
+        let prunePlan = try DAVPlan(local: removedB, base: seedTwo, remote: seedTwo)
+        precondition(prunePlan.target.shelf.catalogues.map(\.work) == [a])
+
+        // 5. Legacy v1 payload lacking catalogues preserves local catalogues on mixed-version sync
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let legacyData = try encoder.encode(LegacyDocumentV1(
+            libraryID: decodedA.libraryID,
+            generation: decodedA.generation + 1,
+            shelf: LegacyShelfV1(books: [book(a)])
+        ))
+        let legacyDecoded = try DAVDocument.decode(legacyData)
+        precondition(legacyDecoded.shelf.catalogues.isEmpty)
+        let mixedSync = try DAVPlan(local: shelfA, base: decodedA, remote: legacyDecoded)
+        precondition(mixedSync.target.shelf.catalogues == decodedA.shelf.catalogues && mixedSync.uploads && mixedSync.conflicts == 0)
+
+        // 6. Divergent catalogue at the same generation is rejected
+        var divergent = decodedA
+        divergent.shelf.catalogues = [.init(work: a, chapters: ["ch1", "ch2", "ch9"], updatedAt: t2)]
+        do {
+            _ = try DAVPlan(local: decodedA.shelf, base: decodedA, remote: divergent)
+            fatalError("accepted divergent same-generation catalogue")
+        } catch DAVFailure.replaced {}
+
+        print("Catalogue sync checks passed: validation, download-only, three-way merge, pruning, legacy v1 compatibility, generation conflict")
+    }
+
     static func main() async throws {
         for address in ["http://example.invalid", "https://user@example.invalid", "https://example.invalid/dav?key=1", "https://example.invalid/#x"] {
             do { _ = try DAVEndpoint(address: address, username: "test"); fatalError("unsafe endpoint") }
@@ -613,7 +714,8 @@ struct WebDAVSyncChecks {
         let final = try await phone.read()
         precondition(final == rev4)
         try checkSources()
+        try checkCatalogues()
         try checkGenerationConflicts()
-        print("WebDAV checks passed: first union, categories, manga/novel, history, sources, concurrent 412, deletion, replay, rollback, bad data, unsafe servers, network errors")
+        print("WebDAV checks passed: first union, categories, manga/novel, history, sources, catalogues, concurrent 412, deletion, replay, rollback, bad data, unsafe servers, network errors")
     }
 }
