@@ -25,24 +25,6 @@ struct MobileGlobalSearchView: View {
         }
     }
 
-    private enum AdultFilter: String, CaseIterable, Hashable {
-        case all = "全部分级"
-        case safe = "无成人内容"
-        case partial = "部分含成人内容"
-        case adultOnly = "全是成人"
-        case hideAdultOnly = "隐藏全成人"
-
-        func matches(_ rating: CommunitySourceAdultRating) -> Bool {
-            switch self {
-            case .all: true
-            case .safe: rating == .safe
-            case .partial: rating == .partial
-            case .adultOnly: rating == .adultOnly
-            case .hideAdultOnly: rating != .adultOnly
-            }
-        }
-    }
-
     private struct UnifiedHit: Identifiable {
         let id: String
         let sourceID: String
@@ -63,12 +45,13 @@ struct MobileGlobalSearchView: View {
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
     @State private var policy = CommunitySourcePolicy()
-    @State private var adultFilter: AdultFilter = .all
+    @State private var showsSearchScope = false
+    @State private var searchRevision = UUID()
     @State private var selectedSourceFilterID: String?
     @State private var activeRequest: CommunityGlobalSearchRequest?
     @State private var groups: [SourceGroup] = []
     @State private var installedSourcesCount = 0
-    @State private var hasNoSources = false
+    @State private var emptyPlan: CommunitySourceLoader.GlobalSearchPlan?
     @State private var loadError: String?
 
     init() {}
@@ -90,32 +73,17 @@ struct MobileGlobalSearchView: View {
         .onSubmit(of: .search) { submitCurrentQuery() }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Picker("成人内容筛选", selection: $adultFilter) {
-                        ForEach(AdultFilter.allCases, id: \.self) { option in
-                            Text(option.rawValue).tag(option)
-                        }
-                    }
-                } label: {
-                    Label(
-                        adultFilter == .all ? "内容分级" : adultFilter.rawValue,
-                        systemImage: adultFilter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-                    )
+                Button("搜索范围", systemImage: "line.3.horizontal.decrease.circle") {
+                    dismissKeyboard()
+                    showsSearchScope = true
                 }
                 statusPill
             }
         }
-        .onAppear {
-            policy = CommunitySourcePolicy()
-            refreshInstalledCount()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in
-            refreshInstalledCount()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in
-            policy = CommunitySourcePolicy()
-            refreshInstalledCount()
-        }
+        .sheet(isPresented: $showsSearchScope) { CommunitySearchScopeView() }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySearchScope.changed)) { _ in invalidateSearch() }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in invalidateSearch() }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in invalidateSearch() }
         .onChange(of: navigation.pending, initial: true) { _, pending in
             guard let pending, navigation.take(pending) else { return }
             searchText = pending.query
@@ -127,9 +95,8 @@ struct MobileGlobalSearchView: View {
         .onChange(of: tabCoordinator.searchFocusRevision) { _, _ in
             focusSearchField()
         }
-        .task(id: activeRequest?.id) {
-            guard let request = activeRequest else { return }
-            await performSearch(request)
+        .task(id: [activeRequest?.id, searchRevision]) {
+            await performSearch(activeRequest, revision: searchRevision)
         }
     }
 
@@ -159,13 +126,8 @@ struct MobileGlobalSearchView: View {
         policy.effectiveRating(for: source.id, defaultRating: source.defaultAdultRating)
     }
 
-    private var filteredGroups: [SourceGroup] {
-        groups.filter { adultFilter.matches(effectiveRating(for: $0.source)) }
-    }
-
     private var sourceFilterPillStrip: some View {
-        let matchingGroups = filteredGroups
-        let totalHits = matchingGroups.reduce(0) { $0 + ($1.hitCount ?? 0) }
+        let totalHits = groups.reduce(0) { $0 + ($1.hitCount ?? 0) }
 
         return ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
@@ -180,7 +142,7 @@ struct MobileGlobalSearchView: View {
                         }
                     }
 
-                    ForEach(matchingGroups) { group in
+                    ForEach(groups) { group in
                         let countLabel = group.hitCount.map(String.init) ?? "…"
                         let rating = effectiveRating(for: group.source)
                         let ratingSuffix = rating == .safe ? "" : " · \(rating.shortTitle)"
@@ -209,12 +171,6 @@ struct MobileGlobalSearchView: View {
                 .padding(.horizontal, 16)
             }
         }
-        .onChange(of: adultFilter) { _, _ in
-            if let selectedSourceFilterID,
-               !filteredGroups.contains(where: { $0.id == selectedSourceFilterID }) {
-                self.selectedSourceFilterID = nil
-            }
-        }
     }
 
     @ViewBuilder
@@ -225,11 +181,11 @@ struct MobileGlobalSearchView: View {
                 systemImage: "exclamationmark.triangle",
                 description: Text(loadError)
             )
-        } else if hasNoSources {
+        } else if let emptyPlan {
             ContentUnavailableView(
-                "暂无已启用的图源",
+                emptyPlan.emptyTitle,
                 systemImage: "puzzlepiece.extension",
-                description: Text("请先前往「浏览」安装或启用图源，再来跨源搜索。")
+                description: Text(emptyPlan.emptyMessage)
             )
         } else if activeRequest == nil {
             idlePromptView
@@ -328,34 +284,17 @@ struct MobileGlobalSearchView: View {
 
     private var resultsGridBody: some View {
         let hits = displayedHits()
-        let isAnyPending = filteredGroups.contains {
+        let isAnyPending = groups.contains {
             if case .pending = $0.phase { return true }
             return false
         }
-        let selectedGroup = selectedSourceFilterID.flatMap { id in filteredGroups.first { $0.id == id } }
+        let selectedGroup = selectedSourceFilterID.flatMap { id in groups.first { $0.id == id } }
         let sidePadding: CGFloat = horizontalSizeClass == .regular ? 28 : 18
         let gridSpacing: CGFloat = horizontalSizeClass == .regular ? 18 : 12
 
         return GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if adultFilter != .all {
-                        HStack(spacing: 8) {
-                            Label("书源分级：\(adultFilter.rawValue)", systemImage: "line.3.horizontal.decrease.circle.fill")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("重置") {
-                                MobileHaptics.light()
-                                adultFilter = .all
-                            }
-                            .font(.footnote.weight(.semibold))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .shioriCardTray(cornerRadius: 14)
-                    }
-
                     if let selectedGroup {
                         selectedSourceBanner(selectedGroup)
                     }
@@ -453,7 +392,7 @@ struct MobileGlobalSearchView: View {
 
     @ViewBuilder
     private var moreResultsLinksTray: some View {
-        let expandable = filteredGroups.compactMap { group -> (InstalledCommunitySource, LoadedCommunitySource, SearchSeed)? in
+        let expandable = groups.compactMap { group -> (InstalledCommunitySource, LoadedCommunitySource, SearchSeed)? in
             guard case .results(let loaded, let seed) = group.phase, seed.canOpenFullResults else { return nil }
             return (group.source, loaded, seed)
         }
@@ -542,9 +481,9 @@ struct MobileGlobalSearchView: View {
     private func displayedHits() -> [UnifiedHit] {
         let targetGroups: [SourceGroup]
         if let selectedSourceFilterID {
-            targetGroups = filteredGroups.filter { $0.id == selectedSourceFilterID }
+            targetGroups = groups.filter { $0.id == selectedSourceFilterID }
         } else {
-            targetGroups = filteredGroups
+            targetGroups = groups
         }
 
         let perSourceLists: [[UnifiedHit]] = targetGroups.compactMap { group in
@@ -602,29 +541,33 @@ struct MobileGlobalSearchView: View {
         MobileKeyboard.dismiss()
     }
 
-    private func refreshInstalledCount() {
-        if let installed = try? CommunitySourceLoader.enabledSources() {
-            installedSourcesCount = installed.count
-            hasNoSources = installed.isEmpty
-        }
+    private func invalidateSearch() {
+        groups = []
+        selectedSourceFilterID = nil
+        searchRevision = UUID()
     }
 
-    private func performSearch(_ request: CommunityGlobalSearchRequest) async {
+    private func performSearch(_ request: CommunityGlobalSearchRequest?, revision: UUID) async {
+        guard !Task.isCancelled else { return }
         loadError = nil
-        hasNoSources = false
-        let installed: [InstalledCommunitySource]
+        emptyPlan = nil
+        groups = []
+        policy = CommunitySourcePolicy()
+        let plan: CommunitySourceLoader.GlobalSearchPlan
         do {
-            installed = try CommunitySourceLoader.enabledSources()
+            plan = try CommunitySourceLoader.GlobalSearchPlan()
         } catch {
-            loadError = error.localizedDescription
+            installedSourcesCount = 0
+            loadError = "读取已安装图源失败，请稍后重试。"
             return
         }
+        let installed = plan.sources
         installedSourcesCount = installed.count
         guard !installed.isEmpty else {
-            hasNoSources = true
-            groups = []
+            emptyPlan = plan
             return
         }
+        guard let request else { return }
         groups = installed.map { SourceGroup(source: $0) }
         let query = request.query
         await CommunitySearchBatch.run(installed, maximumConcurrent: 3) { source -> SourcePhase in
@@ -649,7 +592,7 @@ struct MobileGlobalSearchView: View {
                 return .failed("该图源未能完成搜索。")
             }
         } receive: { source, phase in
-            guard activeRequest?.id == request.id,
+            guard activeRequest?.id == request.id, revision == searchRevision, !Task.isCancelled,
                   let index = groups.firstIndex(where: { $0.id == source.id }) else { return }
             groups[index].phase = phase
         }

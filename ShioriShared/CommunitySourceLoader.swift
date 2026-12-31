@@ -161,6 +161,29 @@ enum CommunitySourceLoader {
         CommunitySourcePolicy.isEnabled(id) && isInstalled(id)
     }
 
+    struct GlobalSearchPlan {
+        let sources: [InstalledCommunitySource]
+        let emptyTitle: String
+        let emptyMessage: String
+
+        init() throws {
+            let installed = try CommunitySourceLoader.installedSources()
+            let policy = CommunitySourcePolicy()
+            let scope = CommunitySearchScope()
+            sources = scope.sources(from: installed, policy: policy, ratingKeyPath: \.defaultAdultRating)
+            if installed.allSatisfy({ policy.disabled.contains($0.id) }) {
+                emptyTitle = "暂无已启用的图源"
+                emptyMessage = "请先在「浏览」安装或启用图源，再进行跨图源搜索。"
+            } else if scope.pinnedOnly && !installed.contains(where: { policy.pinned.contains($0.id) && !policy.disabled.contains($0.id) }) {
+                emptyTitle = "暂无已启用的置顶图源"
+                emptyMessage = "请在「浏览」置顶图源，或在「搜索范围」关闭「仅搜索置顶图源」。"
+            } else {
+                emptyTitle = "没有符合条件的图源"
+                emptyMessage = "请在「搜索范围」检查内容分级和勾选的图源。"
+            }
+        }
+    }
+
     static func enabledSources() throws -> [InstalledCommunitySource] {
         CommunitySourcePolicy().ordered(try installedSources(), enabledOnly: true)
     }

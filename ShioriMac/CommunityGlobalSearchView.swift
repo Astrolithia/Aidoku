@@ -17,7 +17,8 @@ struct CommunityGlobalSearchView: View {
     }
 
     private enum SearchPhase {
-        case preparing, noSources, results
+        case preparing, results
+        case noSources(CommunitySourceLoader.GlobalSearchPlan)
         case failed(String)
     }
 
@@ -50,6 +51,7 @@ struct CommunityGlobalSearchView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
+    @State private var searchRevision = UUID()
     @State private var phase: SearchPhase = .preparing
     @State private var groups: [SourceGroup] = []
     @State private var onlyWithResults = false
@@ -86,10 +88,15 @@ struct CommunityGlobalSearchView: View {
             onTitleChange?(title ?? "搜索：\(activeRequest.query)")
         }
         .onExitCommand(perform: destination == nil ? onClose : nil)
-        .task(id: activeRequest.id) {
+        .onChange(of: activeRequest.id) { _, _ in
             destination = nil
             onlyWithResults = false
-            await performSearch(activeRequest)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySearchScope.changed)) { _ in invalidateSearch() }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourcePolicy.changed)) { _ in invalidateSearch() }
+        .onReceive(NotificationCenter.default.publisher(for: CommunitySourceLoader.sourcesChanged)) { _ in invalidateSearch() }
+        .task(id: [activeRequest.id, searchRevision]) {
+            await performSearch(activeRequest, revision: searchRevision)
         }
     }
 
@@ -105,15 +112,15 @@ struct CommunityGlobalSearchView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(ShioriMacPalette.canvas(for: colorScheme))
-        case .noSources:
+        case .noSources(let plan):
             VStack(spacing: 0) {
                 headerBar
                     .padding(.horizontal, contentInset)
                     .padding(.top, 14)
                 ContentUnavailableView(
-                    "暂无已启用的图源",
+                    plan.emptyTitle,
                     systemImage: "puzzlepiece.extension",
-                    description: Text("请先在「浏览」安装或启用扩展，再进行跨图源搜索。")
+                    description: Text(plan.emptyMessage)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -133,51 +140,67 @@ struct CommunityGlobalSearchView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            Button(action: onClose) {
-                Label("返回已安装图源", systemImage: "chevron.left")
-                    .shioriMacGlassPill(.regular)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                searchSummary.fixedSize()
+                Spacer(minLength: 8)
+                if !groups.isEmpty { resultFilters }
             }
-            .buttonStyle(.plain)
-            .help("返回已安装图源（Esc）")
-
-            HStack(spacing: 8) {
-                Text("「\(activeRequest.query)」的跨图源搜索结果")
-                    .font(.headline)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if !groups.isEmpty {
-                    ShioriMacGlassTag(text: "\(groups.count.formatted()) 个图源", tone: .rose)
-                }
+            VStack(alignment: .leading, spacing: 10) {
+                searchSummary
+                if !groups.isEmpty { resultFilters }
             }
-
-            Spacer(minLength: 8)
-
-            if !groups.isEmpty {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            onlyWithResults = false
-                        } label: {
-                            Text("全部图源")
-                                .shioriMacGlassPill(onlyWithResults ? .regular : .prominent)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            onlyWithResults = true
-                        } label: {
-                            Text("仅看有结果 (\(matchingGroupCount.formatted()))")
-                                .shioriMacGlassPill(onlyWithResults ? .prominent : .regular)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .shioriMacGlassPanel(cornerRadius: 16)
+    }
+
+    private var searchSummary: some View {
+        HStack(spacing: 12) {
+            Button(action: onClose) {
+                Label("返回图源", systemImage: "chevron.left")
+                    .shioriMacGlassPill(.regular)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("返回已安装图源（Esc）")
+
+            Text("「\(activeRequest.query)」的跨图源搜索结果")
+                .font(.headline)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(activeRequest.query)
+                .accessibilityAddTraits(.isHeader)
+            if !groups.isEmpty {
+                ShioriMacGlassTag(text: "\(groups.count.formatted()) 个图源", tone: .rose)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var resultFilters: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    onlyWithResults = false
+                } label: {
+                    Text("全部图源")
+                        .shioriMacGlassPill(onlyWithResults ? .regular : .prominent)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onlyWithResults = true
+                } label: {
+                    Text("仅看有结果 (\(matchingGroupCount.formatted()))")
+                        .shioriMacGlassPill(onlyWithResults ? .prominent : .regular)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .fixedSize()
     }
 
     private var resultsPage: some View {
@@ -287,19 +310,26 @@ struct CommunityGlobalSearchView: View {
         }
     }
 
-    private func performSearch(_ active: Request) async {
+    private func invalidateSearch() {
+        groups = []
+        phase = .preparing
+        searchRevision = UUID()
+    }
+
+    private func performSearch(_ active: Request, revision: UUID) async {
         guard !Task.isCancelled else { return }
         groups = []
         phase = .preparing
-        let installed: [InstalledCommunitySource]
+        let plan: CommunitySourceLoader.GlobalSearchPlan
         do {
-            installed = try CommunitySourceLoader.enabledSources()
+            plan = try CommunitySourceLoader.GlobalSearchPlan()
         } catch {
             phase = .failed("读取已安装图源失败，请稍后重试。")
             return
         }
+        let installed = plan.sources
         guard !installed.isEmpty else {
-            phase = .noSources
+            phase = .noSources(plan)
             return
         }
         groups = installed.map { SourceGroup(source: $0) }
@@ -308,7 +338,7 @@ struct CommunityGlobalSearchView: View {
         await CommunitySearchBatch.run(installed, search: { source in
             await Self.searchSource(id: source.id, query: query)
         }) { source, result in
-            guard activeRequest.id == active.id, !Task.isCancelled else { return }
+            guard activeRequest.id == active.id, revision == searchRevision, !Task.isCancelled else { return }
             guard let index = groups.firstIndex(where: { $0.id == source.id }) else { return }
             groups[index].phase = result
         }

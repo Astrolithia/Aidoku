@@ -75,6 +75,7 @@ struct CommunitySourcesView: View {
 
     @State private var globalSearchText = ""
     @State private var isGlobalSearchPresented = false
+    @State private var showsSearchScope = false
     @State private var activeGlobalSearch: CommunityGlobalSearchRequest?
     @State private var globalSearchTitle: String?
 
@@ -135,6 +136,8 @@ struct CommunitySourcesView: View {
         .toolbar {
             if loadedSource == nil {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button("搜索范围…", systemImage: "line.3.horizontal.decrease.circle") { showsSearchScope = true }
+                        .help("设置跨图源搜索范围")
                     Button("Mihon 扩展…", systemImage: "puzzlepiece.extension.fill") { showsMihonExtensions = true }
                         .disabled(isBusy)
                         .help("管理 Mihon 图源扩展仓库、.apk 插件与运行时")
@@ -176,6 +179,7 @@ struct CommunitySourcesView: View {
                 showsIndexes = true
             }
         }
+        .sheet(isPresented: $showsSearchScope) { CommunitySearchScopeView() }
         .sheet(isPresented: $showsIndexes) { CommunityCustomIndexesView() }
         .sheet(isPresented: $showsMihonExtensions) {
             MihonExtensionsView { sourceID in

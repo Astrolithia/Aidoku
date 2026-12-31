@@ -41,6 +41,77 @@ nonisolated enum CommunitySourceAdultRating: Int, CaseIterable, Codable, Sendabl
     }
 }
 
+/// Local to cross-source searches. Browsing, migration and single-source searches are unaffected.
+nonisolated struct CommunitySearchScope: Equatable, Sendable {
+    enum Rating: String, CaseIterable, Sendable {
+        case hideAdultOnly, safe, partial, adultOnly, all
+
+        var title: String {
+            switch self {
+            case .hideAdultOnly: "屏蔽全成人图源"
+            case .safe: "仅无成人内容"
+            case .partial: "仅部分含成人内容"
+            case .adultOnly: "仅全成人图源"
+            case .all: "全部分级"
+            }
+        }
+
+        func includes(_ rating: CommunitySourceAdultRating) -> Bool {
+            switch self {
+            case .hideAdultOnly: rating != .adultOnly
+            case .safe: rating == .safe
+            case .partial: rating == .partial
+            case .adultOnly: rating == .adultOnly
+            case .all: true
+            }
+        }
+    }
+
+    static let changed = Notification.Name("CommunitySearchScope.changed")
+    private static let ratingKey = "community.search.rating"
+    private static let pinnedKey = "community.search.pinnedOnly"
+    fileprivate static let excludedKey = "community.search.excludedIDs"
+    var rating: Rating
+    var pinnedOnly: Bool
+    var excluded: Set<String>
+
+    init(in defaults: UserDefaults = .standard) {
+        rating = defaults.string(forKey: Self.ratingKey).flatMap(Rating.init) ?? .hideAdultOnly
+        pinnedOnly = defaults.bool(forKey: Self.pinnedKey)
+        excluded = Set(defaults.stringArray(forKey: Self.excludedKey) ?? [])
+    }
+
+    /// Commit one sheet edit in a single notification, preserving unrelated edits in other windows.
+    @MainActor func save(comparedTo original: Self, in defaults: UserDefaults = .standard) {
+        guard self != original else { return }
+        if rating != original.rating { defaults.set(rating.rawValue, forKey: Self.ratingKey) }
+        if pinnedOnly != original.pinnedOnly { defaults.set(pinnedOnly, forKey: Self.pinnedKey) }
+        if excluded != original.excluded {
+            var ids = Self(in: defaults).excluded
+            ids.subtract(original.excluded.subtracting(excluded))
+            ids.formUnion(excluded.subtracting(original.excluded))
+            defaults.set(ids.sorted(), forKey: Self.excludedKey)
+        }
+        NotificationCenter.default.post(name: Self.changed, object: nil)
+    }
+
+    func matchesFilters(pinned: Bool, effectiveRating: CommunitySourceAdultRating) -> Bool {
+        (!pinnedOnly || pinned) && rating.includes(effectiveRating)
+    }
+
+    /// This is the input to the batch, not a display filter: rejected plugins never see the query.
+    func sources<Source: Identifiable>(
+        from installed: [Source], policy: CommunitySourcePolicy, ratingKeyPath: KeyPath<Source, CommunitySourceAdultRating>
+    ) -> [Source] where Source.ID == String {
+        policy.ordered(installed, enabledOnly: true).filter { source in
+            !excluded.contains(source.id) && matchesFilters(
+                pinned: policy.pinned.contains(source.id),
+                effectiveRating: policy.effectiveRating(for: source.id, defaultRating: source[keyPath: ratingKeyPath])
+            )
+        }
+    }
+}
+
 /// Device preferences, independent of the set of installed plugins synced by WebDAV.
 nonisolated struct CommunitySourcePolicy {
     static let changed = Notification.Name("CommunitySourcePolicy.changed")
@@ -113,6 +184,7 @@ nonisolated struct CommunitySourcePolicy {
         case .uninstall:
             set(pinnedKey, false)
             set(disabledKey, false)
+            set(CommunitySearchScope.excludedKey, false)
             setRating(nil)
         }
         NotificationCenter.default.post(name: changed, object: id)
