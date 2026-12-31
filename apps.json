@@ -20,11 +20,11 @@
       "iconURL": "https://raw.githubusercontent.com/Astrolithia/Shiori/altstore/icon.png",
       "tintColor": "#D5203B",
       "category": "entertainment",
-      "version": "2.21.0",
-      "versionDate": "2026-12-31T09:56:40Z",
-      "versionDescription": "新功能与体验优化\n\niPhone / iPad 交互优化\n- 书库左右滑动切换：支持在书库中通过左右滑动切换「全部 / 有新章 / 本地 / 历史 / 自定义分类」，顶部胶囊条自动居中跟随，统一 iPhone 与 iPad 分区顺序，并保持原有分区保活与滚动位置。\n- 浏览页内嵌标签左右滑动：将「全部图源 / Mihon 扩展 / 待更新 / Komga / Kavita / Suwayomi / OPDS 书库」整合为可左右滑动切换的标签页，按需懒加载并保留各页状态，不与纵向滚动、横向胶囊条或列表左滑操作冲突。\n- 搜索键盘收起与双击拉起：新增点按空白处收起键盘（同步支持交互式滚动收起），收起后双击搜索框或底部搜索入口可稳定重新拉起键盘，同时不影响编辑时双击选词及取消/清空操作。\n\nWebDAV 章节目录同步与自动未读补齐（macOS、iPhone 与 iPad）\n- 章节目录快照同步：WebDAV 向后兼容地同步在库作品的可读章节目录快照（不含新章红点基线），跨设备同步后无需逐个点开作品详情即可直接显示未读章节数并参与「有未读章节」筛选。\n- 缺失目录后台自动补齐：同步、补装书源或导入备份后若仍有作品缺少目录，客户端会在后台按图源限速自动补齐并逐本落盘，并在「有未读章节」筛选下显示补齐进度与引导提示。\n\n安装说明\n\n- macOS 27+（Apple Silicon）：Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+（arm64）：未签名 IPA，需自行签名侧载。\n- 构建号：107。两端安装包可用附件 `SHA256SUMS.txt` 校验。\n\n提交：fc653cef4c4a1ba74ebd5248b995e61e658bba49",
-      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.21.0/Shiori-2.21.0-iOS.ipa",
-      "size": 15429670,
+      "version": "2.21.1",
+      "versionDate": "2026-12-31T10:25:48Z",
+      "versionDescription": "书库与浏览顶栏布局修复及 1:1 连续跟手分页重设计（iPhone / iPad）\n\n- 彻底修复滑动后顶部大段空白：书库与浏览页统一改用固定高度（46pt）左对齐粗体顶栏与常驻胶囊条，不再在「全部」与「本地 / 历史」间动态切换 `.inline / .large` 导航栏形态，彻底消除 ~104pt 顶部空白断层与胶囊上下跳动；内嵌历史页的「阅读统计」收纳入顶栏玻璃图标按钮，多释放一排列表空间。\n- 消除浏览页长标题与按钮重叠：左对齐标题自带省略保护，浏览页右侧精简为单组最多 2 键的 Liquid Glass 胶囊（`🔍` + `⋯`，Komga / Kavita / Suwayomi / OPDS 自动隐藏搜索键）；点击 `🔍` 在顶栏原地展开紧凑玻璃搜索框，不增加顶部高度。\n- 全新 1:1 原生连续跟手分页动效：书库（`全部 / 有新章 / 本地 / 历史 / 分类`）与浏览（`全部图源 / Mihon 扩展 / 待更新 / Komga / Kavita / Suwayomi / OPDS`）全面改用 iOS 26 原生水平分页滚动容器，双页 1:1 紧贴并排滑行、支持中途打断与边界橡皮筋回弹；顶部白胶囊高亮块随滑动进度 120Hz 连续插值滑移变形，「全部」页 Hero 氛围背景随左滑渐变淡出。\n- Mihon 内嵌二级栏分层：内嵌 `Mihon 扩展` 改用轻量次级分段条与同行紧凑导入/同步按钮，与顶部主标签胶囊拉开视觉层次，且各远端标签页仍按需懒加载与保活。\n\n安装说明\n\n- macOS 27+（Apple Silicon）：Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+（arm64）：未签名 IPA，需自行签名侧载。\n- 构建号：108。两端安装包可用附件 `SHA256SUMS.txt` 校验。\n\n提交：104084039d60431aecf59ff8628dbed3cd2d8de3",
+      "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.21.1/Shiori-2.21.1-iOS.ipa",
+      "size": 15488162,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -34,6 +34,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.21.1",
+          "buildVersion": "108",
+          "date": "2026-12-31T10:25:48Z",
+          "localizedDescription": "书库与浏览顶栏布局修复及 1:1 连续跟手分页重设计（iPhone / iPad）\n\n- 彻底修复滑动后顶部大段空白：书库与浏览页统一改用固定高度（46pt）左对齐粗体顶栏与常驻胶囊条，不再在「全部」与「本地 / 历史」间动态切换 `.inline / .large` 导航栏形态，彻底消除 ~104pt 顶部空白断层与胶囊上下跳动；内嵌历史页的「阅读统计」收纳入顶栏玻璃图标按钮，多释放一排列表空间。\n- 消除浏览页长标题与按钮重叠：左对齐标题自带省略保护，浏览页右侧精简为单组最多 2 键的 Liquid Glass 胶囊（`🔍` + `⋯`，Komga / Kavita / Suwayomi / OPDS 自动隐藏搜索键）；点击 `🔍` 在顶栏原地展开紧凑玻璃搜索框，不增加顶部高度。\n- 全新 1:1 原生连续跟手分页动效：书库（`全部 / 有新章 / 本地 / 历史 / 分类`）与浏览（`全部图源 / Mihon 扩展 / 待更新 / Komga / Kavita / Suwayomi / OPDS`）全面改用 iOS 26 原生水平分页滚动容器，双页 1:1 紧贴并排滑行、支持中途打断与边界橡皮筋回弹；顶部白胶囊高亮块随滑动进度 120Hz 连续插值滑移变形，「全部」页 Hero 氛围背景随左滑渐变淡出。\n- Mihon 内嵌二级栏分层：内嵌 `Mihon 扩展` 改用轻量次级分段条与同行紧凑导入/同步按钮，与顶部主标签胶囊拉开视觉层次，且各远端标签页仍按需懒加载与保活。\n\n安装说明\n\n- macOS 27+（Apple Silicon）：Ad Hoc 签名，未公证。\n- iOS / iPadOS 26+（arm64）：未签名 IPA，需自行签名侧载。\n- 构建号：108。两端安装包可用附件 `SHA256SUMS.txt` 校验。\n\n提交：104084039d60431aecf59ff8628dbed3cd2d8de3",
+          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.21.1/Shiori-2.21.1-iOS.ipa",
+          "size": 15488162,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "2.21.0",
           "buildVersion": "107",
@@ -293,15 +302,6 @@
           "localizedDescription": "本地书库与书签修复\n\n- macOS 与 iOS 移除前均会提示影响范围。移出外部文件保留原文件、路径续读位置与本地书签；移除下载则清理该副本的进度、书签、页面旋转和阅读设置，不删除服务器数据。\n- 移除正在阅读的下载副本时关闭阅读器，避免延迟回调或旧的同步响应重新写入本机记录。\n- 校验远端书签的书籍、版本、格式与位置范围，允许向前文跳转，不把跳转当作已经阅读。\n\n安装\n\n- macOS 27+（Apple Silicon）：DMG，Ad Hoc 签名，未经公证。\n- iPhone / iPad（iOS 26+、arm64）：未签名 IPA，需自行签名侧载。\n- 可下载 SHA256SUMS.txt 核对两个安装包。\n\n构建：2.4.1 (79) · 提交：08a8f065c2692fbd470cbf86bcc7fd947dd6c52f",
           "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.4.1/Shiori-2.4.1-iOS.ipa",
           "size": 13917797,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "2.4.0",
-          "buildVersion": "78",
-          "date": "2026-12-29T12:20:37Z",
-          "localizedDescription": "Shiori v2.4.0 (Build 78)\n\n对应提交：`ed5ec7c3b40be67cfb445d466e089fbaf6a948c2`（配套 `shiori-server` 提交 `89d82e2`）\n\n主要更新\n\n1. 双端漫画/条漫阅读器原生页内书签：\n   - macOS（支持 `⌘D` 快捷键与顶栏胶囊）、iPhone 与 iPad（影院模式与紧凑模式）漫画/条漫阅读器均新增原生 Liquid Glass 页内书签开关与书签面板，支持一键标记当前页、编辑书签备注并秒级跳转；无痕模式下自动隔离不落盘。\n2. 本机阅读器书签与 Shiori Server 版本绑定书签双向同步：\n   - 在已下载卷的「进度与书签」面板中，支持将本机阅读器新增的漫画页或轻小说字符偏移书签批量上传至 Shiori Server（绑定 `asset_version`），或将其他设备保存在服务端的书签一键导入本机阅读器。\n3. OPDS / Shiori Server 体验增强：\n   - 已下载直接阅读：已下载到本地书库的卷在双端 OPDS 卡片与列表中直接提供「阅读」主按钮，原地启动沉浸阅读器。\n   - 整页未下载一键批量入队：进入系列目录后可点击「下载未下载（N 册）」按顺序批量加入后台校验下载队列。\n   - 令牌权限实时徽标：连接 Shiori Server 原生接口时自动识别并展示「读写令牌」或「只读令牌」（`token_scope`），只读连接下自动禁用并说明入库与分类改写操作。\n4. 全量原生 Liquid Glass 控件清零与文档补齐：\n   - 清理双端残留的旧版 `.roundedBorder`、`.borderedProminent`、`.bordered` 与 `.borderless` 按钮样式，并将 Mac 拖拽入库升级为原生 `Transferable` `dropDestination(for: URL.self)`；新增 [docs/shiori-server.md](https://github.com/Astrolithia/Shiori/blob/main/docs/shiori-server.md)。\n\n安装包与签名状态\n\n- `Shiori-2.4.0-macOS.dmg`：Apple Silicon（arm64）、macOS 27+、Ad Hoc 签名（未公证）。SHA-256：`aad987847a4c12e4a9e3daa32436c8ce99d25e8f98d6b4893f510a38ae61b0ec`\n- `Shiori-2.4.0-iOS.ipa`：iPhone / iPad（arm64）、iOS / iPadOS 26+、未签名（需自行签名侧载）。SHA-256：`3df5dc619f938882a22a8c965e147d613d0ea70d02df812379f5d02eaf0b2d01`",
-          "downloadURL": "https://github.com/Astrolithia/Shiori/releases/download/shiori-v2.4.0/Shiori-2.4.0-iOS.ipa",
-          "size": 13895138,
           "minOSVersion": "26.0"
         }
       ]
