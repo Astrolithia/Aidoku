@@ -99,6 +99,37 @@ struct MobileLibraryView: View {
         }.prefix(3).map { $0 }
     }
 
+    private var swipeableScopes: [SmartScope] {
+        var scopes: [SmartScope] = [.all]
+        if updatedWorksCount > 0 || smartScope == .updates {
+            scopes.append(.updates)
+        }
+        scopes.append(.local)
+        scopes.append(.history)
+        if horizontalSizeClass != .regular {
+            scopes.append(contentsOf: library.categoryIndex.categories.map { .category($0.id) })
+        }
+        return scopes
+    }
+
+    private var canSwipeBackward: Bool {
+        initialScope == .all
+            && MobileHorizontalSwipePolicy.adjacentItem(in: swipeableScopes, from: smartScope, step: -1) != nil
+    }
+
+    private var canSwipeForward: Bool {
+        initialScope == .all
+            && MobileHorizontalSwipePolicy.adjacentItem(in: swipeableScopes, from: smartScope, step: 1) != nil
+    }
+
+    private func stepSmartScope(by step: Int) {
+        guard initialScope == .all,
+              let next = MobileHorizontalSwipePolicy.adjacentItem(in: swipeableScopes, from: smartScope, step: step) else {
+            return
+        }
+        smartScope = next
+    }
+
     private func showsContinueStage(for scope: SmartScope) -> Bool {
         scope == .all
             && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -158,6 +189,13 @@ struct MobileLibraryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mobileHorizontalSwipeSwitch(
+                isEnabled: initialScope == .all,
+                canStepBackward: canSwipeBackward,
+                canStepForward: canSwipeForward
+            ) { step in
+                stepSmartScope(by: step)
+            }
         }
         .onChange(of: smartScope) { _, next in
             if Self.isCommunityScope(next) {
@@ -168,6 +206,8 @@ struct MobileLibraryView: View {
             }
         }
         .background(ShioriTheme.canvas)
+        .scrollDismissesKeyboard(.interactively)
+        .mobileTapBlankToDismissKeyboard()
         .navigationTitle(showsHeroInline ? "" : scopeTitle)
         .navigationBarTitleDisplayMode(showsHeroInline ? .inline : .large)
         .toolbarBackground(showsHeroInline ? .hidden : .automatic, for: .navigationBar)
@@ -328,8 +368,8 @@ struct MobileLibraryView: View {
             if updatedWorksCount > 0 || smartScope == .updates {
                 list.append(("有新章 \(updatedWorksCount)", .updates, true))
             }
-            list.append(("历史", .history, false))
             list.append(("本地", .local, false))
+            list.append(("历史", .history, false))
             return list
         }()
 
@@ -396,56 +436,69 @@ struct MobileLibraryView: View {
     }
 
     private var smartPillStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    ShioriSmartPill(
-                        title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)",
-                        isSelected: smartScope == .all
-                    ) {
-                        MobileHaptics.selection()
-                        smartScope = .all
-                    }
-
-                    if updatedWorksCount > 0 || smartScope == .updates {
+        ScrollViewReader { scrollProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
                         ShioriSmartPill(
-                            title: "有新章 \(updatedWorksCount)",
-                            isSelected: smartScope == .updates,
-                            style: .alertDot
+                            title: library.entries.isEmpty ? "全部" : "全部 \(library.entries.count)",
+                            isSelected: smartScope == .all
                         ) {
                             MobileHaptics.selection()
-                            smartScope = .updates
+                            smartScope = .all
                         }
-                    }
+                        .id(SmartScope.all)
 
-                    ShioriSmartPill(
-                        title: localShelf.entries.isEmpty ? "本地书架" : "本地 \(localShelf.entries.count)",
-                        isSelected: smartScope == .local
-                    ) {
-                        MobileHaptics.selection()
-                        smartScope = .local
-                    }
+                        if updatedWorksCount > 0 || smartScope == .updates {
+                            ShioriSmartPill(
+                                title: "有新章 \(updatedWorksCount)",
+                                isSelected: smartScope == .updates,
+                                style: .alertDot
+                            ) {
+                                MobileHaptics.selection()
+                                smartScope = .updates
+                            }
+                            .id(SmartScope.updates)
+                        }
 
-                    ShioriSmartPill(
-                        title: "历史",
-                        isSelected: smartScope == .history
-                    ) {
-                        MobileHaptics.selection()
-                        smartScope = .history
-                    }
-
-                    ForEach(library.categoryIndex.categories) { category in
                         ShioriSmartPill(
-                            title: category.name,
-                            isSelected: smartScope == .category(category.id)
+                            title: localShelf.entries.isEmpty ? "本地书架" : "本地 \(localShelf.entries.count)",
+                            isSelected: smartScope == .local
                         ) {
                             MobileHaptics.selection()
-                            smartScope = .category(category.id)
+                            smartScope = .local
+                        }
+                        .id(SmartScope.local)
+
+                        ShioriSmartPill(
+                            title: "历史",
+                            isSelected: smartScope == .history
+                        ) {
+                            MobileHaptics.selection()
+                            smartScope = .history
+                        }
+                        .id(SmartScope.history)
+
+                        ForEach(library.categoryIndex.categories) { category in
+                            let scope = SmartScope.category(category.id)
+                            ShioriSmartPill(
+                                title: category.name,
+                                isSelected: smartScope == scope
+                            ) {
+                                MobileHaptics.selection()
+                                smartScope = scope
+                            }
+                            .id(scope)
                         }
                     }
+                    .animation(.snappy(duration: 0.2), value: smartScope)
+                    .padding(.horizontal, 16)
                 }
-                .animation(.snappy(duration: 0.2), value: smartScope)
-                .padding(.horizontal, 16)
+            }
+            .onChange(of: smartScope) { _, next in
+                withAnimation(.snappy(duration: 0.22)) {
+                    scrollProxy.scrollTo(next, anchor: .center)
+                }
             }
         }
     }

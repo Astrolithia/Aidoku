@@ -64,6 +64,7 @@ struct MobileRootView: View {
                         tabCoordinator.handleReselect(of: destination)
                     }
                 } else {
+                    MobileKeyboard.dismiss()
                     selection = next
                     MobileHaptics.selection()
                 }
@@ -184,11 +185,19 @@ struct MobileRootView: View {
             }
         }
         .background {
-            MobileTabBarReselectObserver {
-                if case .main(let current) = selection {
-                    tabCoordinator.handleReselect(of: current)
+            MobileTabBarReselectObserver(
+                isSearchTabActive: {
+                    selection == .main(.search)
+                },
+                onReselectCurrentTab: {
+                    if case .main(let current) = selection {
+                        tabCoordinator.handleReselect(of: current)
+                    }
+                },
+                onSearchDoubleTap: {
+                    tabCoordinator.requestSearchFocus()
                 }
-            }
+            )
             .frame(width: 0, height: 0)
         }
     }

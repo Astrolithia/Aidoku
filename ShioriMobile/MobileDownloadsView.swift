@@ -187,6 +187,8 @@ struct MobileDownloadsView: View {
             }
         }
         .background(ShioriTheme.canvas)
+        .scrollDismissesKeyboard(.interactively)
+        .mobileTapBlankToDismissKeyboard()
         .navigationTitle(isPushedFromSettings ? "离线与清理" : "下载")
         .navigationBarTitleDisplayMode(isPushedFromSettings ? .inline : .large)
         .searchable(text: $query, prompt: "搜索已下载的作品")

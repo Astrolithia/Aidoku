@@ -66,6 +66,10 @@ struct MobileGlobalSearchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(ShioriTheme.canvas)
+        .scrollDismissesKeyboard(.interactively)
+        .mobileTapBlankToDismissKeyboard {
+            dismissKeyboard()
+        }
         .navigationTitle("搜索")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, prompt: "搜索漫画、小说或作者")
@@ -210,9 +214,13 @@ struct MobileGlobalSearchView: View {
 
     private func focusSearchField() {
         isSearchFocused = true
+        _ = MobileKeyboard.focusVisibleSearchField()
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(60))
-            isSearchFocused = true
+            try? await Task.sleep(for: .milliseconds(70))
+            if !MobileKeyboard.hasActiveTextInput() {
+                isSearchFocused = true
+                _ = MobileKeyboard.focusVisibleSearchField()
+            }
         }
     }
 
@@ -271,12 +279,8 @@ struct MobileGlobalSearchView: View {
                 ContentUnavailableView(
                     "跨图源并发搜索",
                     systemImage: "magnifyingglass",
-                    description: Text("输入作品名、作者或标签，并发检索所有已启用图源；双击右下角搜索键可快速拉起键盘。")
+                    description: Text("输入作品名、作者或标签，并发检索所有已启用图源；双击搜索框可拉起键盘，点按空白处收起。")
                 )
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    focusSearchField()
-                }
                 .padding(.top, recentSearches.isEmpty ? 72 : 24)
             }
         }

@@ -2,10 +2,12 @@ import SwiftUI
 
 struct ReadingServerView: View {
     let service: ReadingServer
+    let embedded: Bool
     private let store: ReadingServerAccountStore
 
-    init(service: ReadingServer) {
+    init(service: ReadingServer, embedded: Bool = false) {
         self.service = service
+        self.embedded = embedded
         store = ReadingServerAccountStore(service: service)
     }
     @State private var address = ""
@@ -189,7 +191,7 @@ struct ReadingServerView: View {
                 .disabled(busy)
             }
         }
-        .navigationTitle(service.rawValue)
+        .modifier(ReadingServerNavigationTitleModifier(title: service.rawValue, enabled: !embedded))
         .task {
             guard !loaded else { return }
             loaded = true
@@ -261,6 +263,20 @@ struct ReadingServerView: View {
                 libraries = result
                 client = connection
             } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct ReadingServerNavigationTitleModifier: ViewModifier {
+    let title: String
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.navigationTitle(title)
+        } else {
+            content
         }
     }
 }

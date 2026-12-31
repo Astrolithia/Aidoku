@@ -96,6 +96,9 @@ struct MihonExtensionsView: View {
     private typealias LanguageBucket = MihonExtensionMarket.LanguageBucket
     private typealias InstallScope = MihonExtensionMarket.InstallScope
 
+    var embedded: Bool = false
+    var isEmbeddedActive: Bool = true
+    var externalSearchQuery: String = ""
     var onOpenInstalledSource: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -1264,33 +1267,62 @@ struct MihonExtensionsView: View {
 
             switch activeTab {
             case .extensions:
-                iOSExtensionsTab
-                    .searchable(text: $marketQuery, prompt: "搜索 Mihon 扩展名称或包名")
+                if embedded {
+                    iOSExtensionsTab
+                } else {
+                    iOSExtensionsTab
+                        .searchable(text: $marketQuery, prompt: "搜索 Mihon 扩展名称或包名")
+                }
             case .sources:
-                iOSSourcesTab
-                    .searchable(text: $sourceQuery, prompt: "搜索已装图源名称或 ID")
+                if embedded {
+                    iOSSourcesTab
+                } else {
+                    iOSSourcesTab
+                        .searchable(text: $sourceQuery, prompt: "搜索已装图源名称或 ID")
+                }
             case .runtime:
                 iOSRuntimeTab
             }
         }
         .background(ShioriTheme.canvas)
-        .navigationTitle("Mihon 图源扩展")
-        .navigationBarTitleDisplayMode(.inline)
-
+        .modifier(MihonEmbeddedNavigationModifier(embedded: embedded))
+        .onChange(of: externalSearchQuery, initial: true) { _, query in
+            guard embedded else { return }
+            marketQuery = query
+            sourceQuery = query
+        }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("导入备份", systemImage: "arrow.down.doc") {
-                    showsBackupImportSheet = true
-                }
-                if activeClient != nil {
-                    Button("导入 .apk", systemImage: "square.and.arrow.down") {
-                        isImportingAPK = true
+            if !embedded || isEmbeddedActive {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if embedded {
+                        Menu("导入", systemImage: "square.and.arrow.down") {
+                            Button("导入备份", systemImage: "arrow.down.doc") {
+                                showsBackupImportSheet = true
+                            }
+                            if activeClient != nil {
+                                Button("导入 .apk", systemImage: "square.and.arrow.down") {
+                                    isImportingAPK = true
+                                }
+                                .disabled(connectionBusy || aboutServer == nil)
+                            }
+                        }
+                    } else {
+                        Button("导入备份", systemImage: "arrow.down.doc") {
+                            showsBackupImportSheet = true
+                        }
+                        if activeClient != nil {
+                            Button("导入 .apk", systemImage: "square.and.arrow.down") {
+                                isImportingAPK = true
+                            }
+                            .disabled(connectionBusy || aboutServer == nil)
+                        }
                     }
-                    .disabled(connectionBusy || aboutServer == nil)
-                    Button("刷新并同步", systemImage: "arrow.clockwise") {
-                        Task { await refreshRuntimeData(syncToBrowse: true) }
+                    if activeClient != nil {
+                        Button("刷新并同步", systemImage: "arrow.clockwise") {
+                            Task { await refreshRuntimeData(syncToBrowse: true) }
+                        }
+                        .disabled(connectionBusy)
                     }
-                    .disabled(connectionBusy)
                 }
             }
         }
@@ -2057,3 +2089,20 @@ struct MihonExtensionsView: View {
         }
     }
 }
+
+#if !os(macOS)
+private struct MihonEmbeddedNavigationModifier: ViewModifier {
+    let embedded: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if embedded {
+            content
+        } else {
+            content
+                .navigationTitle("Mihon 图源扩展")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+#endif

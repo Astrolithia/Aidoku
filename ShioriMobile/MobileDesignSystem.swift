@@ -3,6 +3,7 @@ import UIKit
 
 // MARK: - Keyboard Helper
 
+@MainActor
 enum MobileKeyboard {
     static func dismiss() {
         UIApplication.shared.sendAction(
@@ -11,6 +12,194 @@ enum MobileKeyboard {
             from: nil,
             for: nil
         )
+    }
+
+    static func activeKeyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first
+    }
+
+    static func hasActiveTextInput(in window: UIWindow? = nil) -> Bool {
+        guard let root = window ?? activeKeyWindow() else { return false }
+        return findFirstResponderTextInput(in: root) != nil
+    }
+
+    static func isTextInputOrSearchChrome(_ view: UIView?) -> Bool {
+        var cursor = view
+        while let current = cursor {
+            if current is UISearchBar
+                || current is UISearchTextField
+                || current is UITextField
+                || current is UITextView
+                || current is UITabBar {
+                return true
+            }
+            let typeName = String(describing: type(of: current))
+            if typeName.contains("SearchBar") || typeName.contains("SearchField") {
+                return true
+            }
+            cursor = current.superview
+        }
+        return false
+    }
+
+    static func isSearchBarArea(_ view: UIView?) -> Bool {
+        var cursor = view
+        while let current = cursor {
+            if current is UISearchBar || current is UISearchTextField {
+                return true
+            }
+            let typeName = String(describing: type(of: current))
+            if typeName.contains("SearchBar") || typeName.contains("SearchField") {
+                return true
+            }
+            cursor = current.superview
+        }
+        return false
+    }
+
+    @discardableResult
+    static func focusVisibleSearchField(in window: UIWindow? = nil, preferredView: UIView? = nil) -> Bool {
+        if let preferredField = findSearchField(near: preferredView), isVisibleInWindow(preferredField) {
+            return activate(searchField: preferredField, searchController: nil)
+        }
+
+        guard let targetWindow = window ?? preferredView?.window ?? activeKeyWindow() else {
+            return false
+        }
+
+        if let rootVC = targetWindow.rootViewController,
+           let controller = findActiveSearchController(from: rootVC) {
+            if !controller.isActive {
+                controller.isActive = true
+            }
+            if activate(searchField: controller.searchBar.searchTextField, searchController: controller) {
+                return true
+            }
+        }
+
+        if let visibleField = findVisibleSearchField(in: targetWindow) {
+            return activate(searchField: visibleField, searchController: nil)
+        }
+        return false
+    }
+
+    private static func activate(searchField: UISearchTextField, searchController: UISearchController?) -> Bool {
+        if searchField.isFirstResponder {
+            return true
+        }
+        if let searchController, !searchController.isActive {
+            searchController.isActive = true
+        }
+        if searchField.becomeFirstResponder() {
+            return true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            if let searchController, !searchController.isActive {
+                searchController.isActive = true
+            }
+            if !searchField.isFirstResponder {
+                _ = searchField.becomeFirstResponder()
+            }
+        }
+        return true
+    }
+
+    private static func findFirstResponderTextInput(in view: UIView) -> UIView? {
+        if view.isFirstResponder, (view is UITextField || view is UITextView) {
+            return view
+        }
+        for subview in view.subviews {
+            if let hit = findFirstResponderTextInput(in: subview) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    private static func findSearchField(near view: UIView?) -> UISearchTextField? {
+        var cursor = view
+        while let current = cursor {
+            if let field = current as? UISearchTextField {
+                return field
+            }
+            if let bar = current as? UISearchBar {
+                return bar.searchTextField
+            }
+            cursor = current.superview
+        }
+        if let view {
+            return findVisibleSearchField(in: view)
+        }
+        return nil
+    }
+
+    private static func findActiveSearchController(from controller: UIViewController) -> UISearchController? {
+        if let presented = controller.presentedViewController, !presented.isBeingDismissed {
+            if let hit = findActiveSearchController(from: presented) {
+                return hit
+            }
+        }
+        if let tbc = controller as? UITabBarController, let selected = tbc.selectedViewController {
+            if let hit = findActiveSearchController(from: selected) {
+                return hit
+            }
+        }
+        if let nav = controller as? UINavigationController, let top = nav.topViewController {
+            if let hit = findActiveSearchController(from: top) {
+                return hit
+            }
+        }
+        if let split = controller as? UISplitViewController {
+            for child in split.viewControllers.reversed() {
+                if let hit = findActiveSearchController(from: child) {
+                    return hit
+                }
+            }
+        }
+        if let search = controller.navigationItem.searchController,
+           isVisibleInWindow(search.searchBar) {
+            return search
+        }
+        for child in controller.children.reversed() {
+            if let hit = findActiveSearchController(from: child) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    private static func findVisibleSearchField(in root: UIView) -> UISearchTextField? {
+        var best: UISearchTextField?
+        var queue: [UIView] = [root]
+        var index = 0
+        while index < queue.count {
+            let current = queue[index]
+            index += 1
+            guard !current.isHidden, current.alpha > 0.01 else { continue }
+            if let field = current as? UISearchTextField, isVisibleInWindow(field) {
+                best = field
+            } else if let bar = current as? UISearchBar, isVisibleInWindow(bar) {
+                best = bar.searchTextField
+            }
+            queue.append(contentsOf: current.subviews)
+        }
+        return best
+    }
+
+    private static func isVisibleInWindow(_ view: UIView) -> Bool {
+        guard let window = view.window, !view.isHidden, view.alpha > 0.01 else { return false }
+        let frame = view.convert(view.bounds, to: window)
+        guard frame.width > 1, frame.height > 1 else { return false }
+        return window.bounds.intersects(frame)
     }
 }
 

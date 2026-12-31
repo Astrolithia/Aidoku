@@ -152,6 +152,7 @@ struct MobileSourceContentView: View {
         }
         .background(ShioriTheme.canvas)
         .scrollDismissesKeyboard(.immediately)
+        .mobileTapBlankToDismissKeyboard()
         .navigationTitle(loaded.source.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)

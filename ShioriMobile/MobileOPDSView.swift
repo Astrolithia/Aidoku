@@ -2,6 +2,7 @@ import AidokuMacRunner
 import SwiftUI
 
 struct MobileOPDSView: View {
+    var isActive: Bool = true
     @Environment(MobileReaderPresentation.self) private var readerPresentation
     @EnvironmentObject private var opdsServers: OPDSServerStore
     @EnvironmentObject private var localShelf: LocalComicShelf
@@ -263,7 +264,7 @@ struct MobileOPDSView: View {
                 .padding(.bottom, 28)
             }
             .background(ShioriTheme.canvas)
-            .opdsPageSearch(session)
+            .modifier(MobileOPDSActiveSearchModifier(isActive: isActive, session: session))
             .refreshable { await session.pullToRefresh() }
             .task(id: page.id) {
                 if let client = session.client, client.library != nil {
@@ -752,6 +753,20 @@ private struct MobileOPDSCoverView: View {
             await client.loadCard(for: entry) { _, loadedImage in
                 if let loadedImage { image = loadedImage }
             }
+        }
+    }
+}
+
+private struct MobileOPDSActiveSearchModifier: ViewModifier {
+    let isActive: Bool
+    let session: OPDSWindowSession
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isActive {
+            content.opdsPageSearch(session)
+        } else {
+            content
         }
     }
 }
