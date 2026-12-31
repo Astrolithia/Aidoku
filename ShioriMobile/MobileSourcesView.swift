@@ -145,14 +145,18 @@ struct MobileSourcesView: View {
                 filter = .all
             }
         }
-        .alert("卸载图源？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { source in
+        .alert(removing?.isMihon == true ? "从本机移除图源？" : "卸载图源？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { source in
             Button("取消", role: .cancel) {}
-            Button("卸载", role: .destructive) {
+            Button(source.isMihon ? "从本机移除" : "卸载", role: .destructive) {
                 guard !activeSourceIDs.contains(source.id) else { return }
                 uninstall(source.id)
             }
         } message: { source in
-            Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」。收藏、历史、阅读进度和已下载章节会保留。重新安装前无法在线阅读或检查新章。")
+            if source.isMihon {
+                Text(source.localRemovalMessage)
+            } else {
+                Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」。收藏、历史、阅读进度和已下载章节会保留。重新安装前无法在线阅读或检查新章。")
+            }
         }
         .alert("图源操作失败", isPresented: Binding(
             get: { errorMessage != nil },
@@ -227,7 +231,7 @@ struct MobileSourcesView: View {
                         .overlay(alignment: .topTrailing) { pinBadge(source.id) }
                     Text(source.name).font(.headline).lineLimit(1)
                     if source.isMihon {
-                        ShioriTagPill(text: "Mihon", tone: .indigo)
+                        ShioriTagPill(text: SuwayomiConnections.shared.browseLabel, tone: .indigo)
                     }
                 }
             }.buttonStyle(.plain).disabled(disabled)
@@ -245,7 +249,7 @@ struct MobileSourcesView: View {
                     if !disabled, let entry, entry.version > source.version {
                         Button("更新到 v\(entry.version)", systemImage: "arrow.down.circle") { Task { await updateSource(entry) } }
                     }
-                    Button("卸载图源", systemImage: "trash", role: .destructive) { removing = source }
+                    Button(source.isMihon ? "从本机移除" : "卸载图源", systemImage: "trash", role: .destructive) { removing = source }
                 } label: {
                     Text(disabled ? "已停用" : ((entry?.version ?? 0) > source.version ? "可更新" : "v\(source.version)"))
                     Image(systemName: "ellipsis")
@@ -578,7 +582,7 @@ struct MobileSourcesView: View {
 
             HStack(spacing: 5) {
                 if source.isMihon {
-                    ShioriTagPill(text: "Mihon", tone: .indigo)
+                    ShioriTagPill(text: SuwayomiConnections.shared.browseLabel, tone: .indigo)
                 }
                 ShioriTagPill(
                     text: adultRating.shortTitle,
@@ -624,7 +628,7 @@ struct MobileSourcesView: View {
                     Task { await updateSource(entry) }
                 }
             }
-            Button("卸载图源", systemImage: "trash", role: .destructive) {
+            Button(source.isMihon ? "从本机移除" : "卸载图源", systemImage: "trash", role: .destructive) {
                 removing = source
             }
             .disabled(isBusy)
@@ -983,6 +987,10 @@ struct MobileSourcesView: View {
     }
 
     private func openInstalled(_ sourceID: String) async {
+        if MihonSourceStore.isMihonSourceID(sourceID), SuwayomiConnections.shared.needsAttention {
+            showsMihonExtensions = true
+            return
+        }
         activeSourceIDs.insert(sourceID)
         defer { activeSourceIDs.remove(sourceID) }
         do {

@@ -246,17 +246,24 @@ struct WebDAVSettingsView: View {
                 LabeledContent("账号", value: account.endpoint.username)
             } else {
                 TextField("https://服务器/已有目录/", text: $address)
-#if os(iOS)
+#if os(macOS)
+                    .textFieldStyle(.roundedBorder)
+#else
                     .keyboardType(.URL).textInputAutocapitalization(.never)
 #endif
                     .autocorrectionDisabled()
                 TextField("账号", text: $username)
-#if os(iOS)
+#if os(macOS)
+                    .textFieldStyle(.roundedBorder)
+#else
                     .textInputAutocapitalization(.never)
 #endif
                     .autocorrectionDisabled()
             }
             SecureField(sync.account == nil ? "密码或应用专用密码" : "留空使用已存密码", text: $password)
+#if os(macOS)
+                .textFieldStyle(.roundedBorder)
+#endif
             Button(sync.account == nil ? "测试连接并保存" : "测试连接或更新密码") {
                 sync.connect(address: sync.account?.endpoint.directory.absoluteString ?? address,
                              username: sync.account?.endpoint.username ?? username, password: password)

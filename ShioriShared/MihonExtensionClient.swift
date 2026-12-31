@@ -90,6 +90,9 @@ nonisolated enum MihonRuntimeActiveOrigin {
 
     static func authenticatedRequest(for url: URL) -> URLRequest? {
         guard let snap = snapshot(), MihonOrigin(url) == snap.origin else { return nil }
+        let base = snap.root.standardized.path
+        let path = url.standardized.path
+        guard base.isEmpty || base == "/" || path == base || path.hasPrefix(base + "/") else { return nil }
         var req = URLRequest(url: url)
         if let auth = snap.authorizationHeader {
             req.setValue(auth, forHTTPHeaderField: "Authorization")
@@ -129,7 +132,6 @@ nonisolated struct MihonRuntimeAccountStore: Sendable {
         _ = try account.root(for: .suwayomi)
         let encoded = try JSONEncoder().encode(account)
         try await vault.save(String(decoding: encoded, as: UTF8.self), for: itemID)
-        MihonRuntimeActiveOrigin.update(account: account)
     }
 
     func load() async throws -> ReadingServerClient.Account? {
@@ -137,7 +139,6 @@ nonisolated struct MihonRuntimeAccountStore: Sendable {
             guard let decoded = try? JSONDecoder().decode(ReadingServerClient.Account.self, from: Data(raw.utf8)) else {
                 throw ReadingServerClient.Failure.invalid
             }
-            MihonRuntimeActiveOrigin.update(account: decoded)
             return decoded
         }
         return nil
@@ -145,7 +146,6 @@ nonisolated struct MihonRuntimeAccountStore: Sendable {
 
     func forget() async throws {
         try await vault.forget(itemID)
-        MihonRuntimeActiveOrigin.update(account: nil)
     }
 }
 
@@ -307,6 +307,7 @@ nonisolated struct MihonExtensionClient: Sendable {
         var id: String { "\(position):\(key)" }
     }
 
+    let connectionID = UUID()
     let account: ReadingServerClient.Account
     let root: URL
     let origin: MihonOrigin

@@ -114,7 +114,10 @@ struct MihonExtensionsView: View {
     @State private var hasPickedInitialLanguage = false
     @State private var installScope: InstallScope = .all
     @State private var includeNSFW = false
-    @State private var searchQuery = ""
+    @State private var marketQuery = ""
+    @State private var sourceQuery = ""
+    @State private var confirmRestore = false
+    @State private var isUploading = false
     @State private var syncScope: MihonSourceStore.SyncLanguageScope = MihonSourceStore.currentSyncLanguageScope()
 
     // Connection Form State
@@ -124,7 +127,39 @@ struct MihonExtensionsView: View {
     @State private var repoInput = ""
 
     // Live Runtime State
-    @State private var activeClient: MihonExtensionClient?
+    private let connections = SuwayomiConnections.shared
+    private var activeClient: MihonExtensionClient? { connections.runtime }
+    @State private var savedLogin: SuwayomiConnections.Login?
+    @State private var rememberRuntime = true
+    private var connectionBusy: Bool {
+        isSavingConnection || isRefreshing || isSyncingSources || !busyPkgNames.isEmpty || isUpdatingAll || isAddingRepo || removingRepoURL != nil || isUploading || isImportingAPK
+    }
+    private var connectionLabel: String {
+        if isRefreshing { return "同步中" }
+        if connections.status == .unknown { return activeClient == nil ? "未连接" : "待验证" }
+        return connections.status.rawValue
+    }
+
+    @State private var pendingRemoval: ServerRemoval?
+
+    private struct ServerRemoval {
+        let item: MihonExtensionClient.ExtensionItem
+        let connection: UUID
+        let message: String
+    }
+
+    private func requestRemoval(_ item: MihonExtensionClient.ExtensionItem) {
+        guard let client = activeClient else { return }
+        let installed = extensions.filter(\.installed)
+        let names = liveSources.filter {
+            MihonSourceStore.matchExtension(for: $0, in: installed)?.pkgName == item.pkgName
+        }.map(\.displayName)
+        let impact = names.isEmpty ? "此扩展提供的全部图源" : names.joined(separator: "、")
+        pendingRemoval = ServerRemoval(
+            item: item, connection: client.connectionID,
+            message: "服务器：\(client.root.absoluteString)\n将卸载「\(item.name)」及其所有语言版本。\n受影响的图源：\(impact)。使用该服务器的其他设备也将无法使用这些图源。若只想从本机移除，请在浏览页操作。"
+        )
+    }
     @State private var aboutServer: MihonExtensionClient.ServerAbout?
     @State private var repositories: [MihonExtensionClient.Repository] = []
     @State private var extensions: [MihonExtensionClient.ExtensionItem] = []
@@ -169,12 +204,36 @@ struct MihonExtensionsView: View {
     private var extensionMarket: MihonExtensionMarket {
         MihonExtensionMarket(
             extensions: activeTab == .extensions ? extensions : [],
-            query: searchQuery, language: selectedLanguage, includeNSFW: includeNSFW
+            query: marketQuery, language: selectedLanguage, includeNSFW: includeNSFW
         )
     }
 
+    private var sourceEmptyTitle: String {
+        if activeClient == nil { return "尚未连接 Mihon 运行时" }
+        if connections.needsAttention { return connectionLabel }
+        if isRefreshing { return "正在获取图源…" }
+        return liveSources.isEmpty ? "暂无已装 Mihon 图源" : "没有匹配的已装图源"
+    }
+
+    private var sourceEmptyHint: String {
+        if activeClient == nil { return "请先在「运行时与仓库」连接服务器。" }
+        if connections.needsAttention { return "请检查连接或重试图源同步。" }
+        if isRefreshing { return "" }
+        return liveSources.isEmpty ? "请在扩展市场安装扩展，或导入本地 .apk。" : "请更换关键词或清空搜索。"
+    }
+
+    private func tabTitle(_ tab: SectionTab) -> String {
+        switch tab {
+        case .extensions where !updatableExtensions.isEmpty:
+            return "\(tab.title) (\(updatableExtensions.count))"
+        case .sources where !liveSources.isEmpty:
+            return "\(tab.title) (\(filteredLiveSources.count))"
+        default: return tab.title
+        }
+    }
+
     private var filteredLiveSources: [MihonExtensionClient.SourceItem] {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = sourceQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return liveSources }
         return liveSources.filter { src in
             src.name.localizedStandardContains(trimmed)
@@ -191,6 +250,22 @@ struct MihonExtensionsView: View {
 #else
             iOSContainer
 #endif
+        }
+        .alert("从服务器卸载扩展？", isPresented: Binding(
+            get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+        ), presenting: pendingRemoval) { removal in
+            Button("取消", role: .cancel) {}
+            Button("从服务器卸载", role: .destructive) {
+                Task { await performExtensionAction(removal.item, action: .uninstall(removal.connection)) }
+            }
+        } message: { removal in
+            Text(removal.message)
+        }
+        .alert("恢复本机移除的图源？", isPresented: $confirmRestore) {
+            Button("取消", role: .cancel) {}
+            Button("恢复图源") { Task { await syncSourcesNow(resetExclusions: true) } }
+        } message: {
+            Text("将清除本机的图源移除记录，并按当前语言范围重新同步。不会在服务器上安装或卸载扩展。")
         }
         .fileImporter(
             isPresented: $isImportingAPK,
@@ -272,7 +347,7 @@ struct MihonExtensionsView: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 if let aboutServer {
-                    Text("已连接 \(aboutServer.name) \(aboutServer.version) · \(liveSources.count.formatted()) 个活跃图源")
+                    Text(connections.status == .syncFailed ? "已连接 \(aboutServer.name) \(aboutServer.version) · 图源同步失败" : "已连接 \(aboutServer.name) \(aboutServer.version) · \(liveSources.count.formatted()) 个活跃图源")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -298,11 +373,8 @@ struct MihonExtensionsView: View {
 
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
-                        if aboutServer != nil {
-                            ShioriMacGlassTag(text: "在线", systemImage: "checkmark.circle.fill", tone: .teal, size: .regular)
-                        } else {
-                            ShioriMacGlassTag(text: "未连接", systemImage: "bolt.slash", tone: .amber, size: .regular)
-                        }
+                        ShioriMacGlassTag(text: connectionLabel, systemImage: connections.status == .ready ? "checkmark.circle.fill" : "bolt.slash", tone: connections.status == .ready ? .teal : .amber, size: .regular)
+                            .fixedSize(horizontal: true, vertical: false)
 
                         Button {
                             Task { await refreshRuntimeData(syncToBrowse: true) }
@@ -317,7 +389,7 @@ struct MihonExtensionsView: View {
                             .shioriMacGlassCircle()
                         }
                         .buttonStyle(.plain)
-                        .disabled(isRefreshing || isSyncingSources || activeClient == nil)
+                        .disabled(connectionBusy || activeClient == nil)
                         .accessibilityLabel("刷新并同步图源")
                         .help("刷新扩展列表并将已装图源同步到 Shiori 浏览页")
                     }
@@ -333,37 +405,31 @@ struct MihonExtensionsView: View {
                     HStack(spacing: 8) {
                         ForEach(SectionTab.allCases) { tab in
                             let selected = activeTab == tab
-                            let title: String = {
-                                switch tab {
-                                case .extensions where !updatableExtensions.isEmpty:
-                                    return "\(tab.title) (\(updatableExtensions.count))"
-                                case .sources where !liveSources.isEmpty:
-                                    return "\(tab.title) (\(liveSources.count))"
-                                default:
-                                    return tab.title
-                                }
-                            }()
+                            let title = tabTitle(tab)
                             Button {
                                 activeTab = tab
                             } label: {
                                 Label(title, systemImage: tab.systemImage)
                                     .shioriMacGlassPill(selected ? .prominent : .regular)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
 
                 Spacer(minLength: 8)
 
                 if activeTab != .runtime {
                     ShioriMacGlassSearchBar(
                         prompt: activeTab == .extensions ? "搜索 Mihon 扩展名称或包名" : "搜索已装图源名称或 ID",
-                        text: $searchQuery,
+                        text: activeTab == .sources ? $sourceQuery : $marketQuery,
                         isFocused: $searchFocused
                     )
-                    .frame(maxWidth: 270)
+                    .frame(minWidth: 180, maxWidth: 250)
                 }
             }
 
@@ -445,12 +511,12 @@ struct MihonExtensionsView: View {
     @ViewBuilder
     private func macOSExtensionsTab(market: MihonExtensionMarket) -> some View {
         let boxShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        if aboutServer == nil {
+        if aboutServer == nil || (connections.status == .syncFailed && extensions.isEmpty) {
             VStack(spacing: 14) {
                 Image(systemName: "server.rack")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(isRefreshing ? "正在连接 Mihon 运行时…" : "尚未连接 Mihon 运行时")
+                Text(isRefreshing ? "正在连接 Mihon 运行时…" : sourceEmptyTitle)
                     .font(.headline)
                 Text("可在「运行时与仓库」一键启动 macOS 本机托管运行时，或连接自建 HTTPS Suwayomi 实例。")
                     .font(ShioriMacGlass.controlFont(weight: .regular))
@@ -617,6 +683,7 @@ struct MihonExtensionsView: View {
                             Text("处理中…")
                         }
                         .shioriMacGlassPill(.tinted, minWidth: 96)
+                        .fixedSize(horizontal: true, vertical: false)
                     } else if item.installed {
                         if item.hasUpdate {
                             Button {
@@ -624,17 +691,20 @@ struct MihonExtensionsView: View {
                             } label: {
                                 Text("更新")
                                     .shioriMacGlassPill(.prominent, minWidth: 76)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .buttonStyle(.plain)
                         } else {
                             ShioriMacGlassTag(text: "已安装", systemImage: "checkmark", tone: .teal, size: .regular)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
 
                         Button {
-                            Task { await performExtensionAction(item, action: .uninstall) }
+                            requestRemoval(item)
                         } label: {
-                            Text("卸载")
+                            Text("从服务器卸载…")
                                 .shioriMacGlassPill(.regular)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .buttonStyle(.plain)
                     } else {
@@ -643,14 +713,18 @@ struct MihonExtensionsView: View {
                         } label: {
                             Text("安装")
                                 .shioriMacGlassPill(.regular, minWidth: 82)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .disabled(connectionBusy || aboutServer == nil)
     }
 
     @ViewBuilder
@@ -678,27 +752,29 @@ struct MihonExtensionsView: View {
                         }
                     }
                 }
+                .disabled(connectionBusy || aboutServer == nil)
 
                 Spacer()
 
                 Button {
-                    Task { await syncSourcesNow(resetExclusions: true) }
+                    confirmRestore = true
                 } label: {
-                    Label(isSyncingSources ? "同步中…" : "重新同步全部到浏览", systemImage: "arrow.triangle.2.circlepath")
+                    Label(isSyncingSources ? "同步中…" : "恢复已移除图源…", systemImage: "arrow.uturn.backward")
                         .shioriMacGlassPill(.regular)
                 }
                 .buttonStyle(.plain)
-                .disabled(isSyncingSources || activeClient == nil)
+                .disabled(connectionBusy || aboutServer == nil)
             }
 
-            if filteredLiveSources.isEmpty {
+            let results = filteredLiveSources
+            if results.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "globe")
                         .font(.system(size: 28))
                         .foregroundStyle(.secondary)
-                    Text(aboutServer == nil ? "尚未连接 Mihon 运行时" : "当前没有已安装的 Mihon 图源")
+                    Text(sourceEmptyTitle)
                         .font(.headline)
-                    Text("在「扩展市场」安装任意 Mihon 扩展或导入本地 .apk 后，图源会自动出现在这里和「浏览」页。")
+                    Text(sourceEmptyHint)
                         .font(ShioriMacGlass.controlFont(weight: .regular))
                         .foregroundStyle(.secondary)
                 }
@@ -708,7 +784,7 @@ struct MihonExtensionsView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(filteredLiveSources.enumerated()), id: \.element.id) { index, src in
+                        ForEach(Array(results.enumerated()), id: \.element.id) { index, src in
                             let isSynced = cachedSourceIDs.contains(src.shioriSourceID)
                             HStack(spacing: 14) {
                                 MihonRemoteIconView(iconPath: src.iconUrl, size: 40, client: activeClient)
@@ -769,7 +845,7 @@ struct MihonExtensionsView: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
 
-                            if index < filteredLiveSources.count - 1 {
+                            if index < results.count - 1 {
                                 Divider().padding(.leading, 68)
                             }
                         }
@@ -972,28 +1048,7 @@ struct MihonExtensionsView: View {
                             .shioriMacGlassPanel(cornerRadius: 10)
                     }
 
-                    GlassEffectContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            Button {
-                                Task { await saveAndConnectManualAccount() }
-                            } label: {
-                                Label(isSavingConnection ? "正在验证…" : "保存并连接", systemImage: "checkmark.circle")
-                                    .shioriMacGlassPill(.prominent)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isSavingConnection || serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                            if activeClient != nil {
-                                Button {
-                                    Task { await disconnectRuntime() }
-                                } label: {
-                                    Label("断开并清除凭据", systemImage: "trash")
-                                        .shioriMacGlassPill(.regular)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    runtimeConnectionControls
                 }
                 .padding(16)
                 .background(ShioriMacPalette.cardSurface(for: colorScheme), in: cardShape)
@@ -1094,7 +1149,7 @@ struct MihonExtensionsView: View {
                             .shioriMacGlassPill(.regular)
                     }
                     .buttonStyle(.plain)
-                    .disabled(aboutServer == nil || isRefreshing)
+                    .disabled(aboutServer == nil || connectionBusy)
 
                     Button {
                         showsBackupImportSheet = true
@@ -1115,7 +1170,7 @@ struct MihonExtensionsView: View {
                             .shioriMacGlassPill(.prominent)
                         }
                         .buttonStyle(.plain)
-                        .disabled(isUpdatingAll)
+                        .disabled(connectionBusy)
                     }
                 }
             }
@@ -1141,6 +1196,11 @@ struct MihonExtensionsView: View {
         portText = String(managedRuntime.port)
     }
 
+    private func reloadSavedAccountIntoForm() async {
+        savedLogin = try? await connections.savedLogin(for: .runtime)
+        if let savedLogin { showAccount(savedLogin.account) }
+    }
+
     private func downloadOfficialMacJAR() async {
         errorMessage = nil
         noticeMessage = nil
@@ -1162,10 +1222,8 @@ struct MihonExtensionsView: View {
         noticeMessage = nil
         do {
             let info = try await managedRuntime.startRuntimeAndWait()
-            await reloadSavedAccountIntoForm()
-            aboutServer = info
-            await refreshRuntimeData(syncToBrowse: true)
-            noticeMessage = "本机 Mihon 运行时已就绪（\(info.name) \(info.version)）。"
+            guard let account = try await MihonRuntimeAccountStore().load() else { return }
+            try await useConnection(MihonExtensionClient(account: account), info: info, remember: false, owner: .runtime)
         } catch is CancellationError {
             return
         } catch {
@@ -1183,16 +1241,7 @@ struct MihonExtensionsView: View {
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
                         ForEach(SectionTab.allCases) { tab in
-                            let title: String = {
-                                switch tab {
-                                case .extensions where !updatableExtensions.isEmpty:
-                                    return "\(tab.title) (\(updatableExtensions.count))"
-                                case .sources where !liveSources.isEmpty:
-                                    return "\(tab.title) (\(liveSources.count))"
-                                default:
-                                    return tab.title
-                                }
-                            }()
+                            let title = tabTitle(tab)
                             ShioriSmartPill(title: title, isSelected: activeTab == tab) {
                                 withAnimation(.snappy(duration: 0.2)) { activeTab = tab }
                             }
@@ -1216,8 +1265,10 @@ struct MihonExtensionsView: View {
             switch activeTab {
             case .extensions:
                 iOSExtensionsTab
+                    .searchable(text: $marketQuery, prompt: "搜索 Mihon 扩展名称或包名")
             case .sources:
                 iOSSourcesTab
+                    .searchable(text: $sourceQuery, prompt: "搜索已装图源名称或 ID")
             case .runtime:
                 iOSRuntimeTab
             }
@@ -1225,23 +1276,21 @@ struct MihonExtensionsView: View {
         .background(ShioriTheme.canvas)
         .navigationTitle("Mihon 图源扩展")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(
-            text: $searchQuery,
-            prompt: activeTab == .sources ? "搜索已装 Mihon 图源" : "搜索 Mihon 扩展名称或包名"
-        )
+
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("导入备份", systemImage: "arrow.down.doc") {
                     showsBackupImportSheet = true
                 }
-                if aboutServer != nil {
+                if activeClient != nil {
                     Button("导入 .apk", systemImage: "square.and.arrow.down") {
                         isImportingAPK = true
                     }
+                    .disabled(connectionBusy || aboutServer == nil)
                     Button("刷新并同步", systemImage: "arrow.clockwise") {
                         Task { await refreshRuntimeData(syncToBrowse: true) }
                     }
-                    .disabled(isRefreshing || isSyncingSources)
+                    .disabled(connectionBusy)
                 }
             }
         }
@@ -1273,12 +1322,12 @@ struct MihonExtensionsView: View {
         let market = extensionMarket
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if aboutServer == nil {
+                if aboutServer == nil || (connections.status == .syncFailed && extensions.isEmpty) {
                     VStack(spacing: 12) {
                         Image(systemName: "server.rack")
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
-                        Text(isRefreshing ? "正在连接 Mihon 运行时…" : "尚未连接 Mihon 运行时")
+                        Text(isRefreshing ? "正在连接 Mihon 运行时…" : sourceEmptyTitle)
                             .font(.headline)
                         Text("连接你在 Mac 或自建服务器上运行的 HTTPS Suwayomi / Mihon 运行时后，即可在 iPhone 与 iPad 上安装 .apk 扩展并直接融入「浏览 / 书库 / 下载」。")
                             .font(.footnote)
@@ -1328,7 +1377,7 @@ struct MihonExtensionsView: View {
                             }
                             .font(.footnote.weight(.bold))
                             .buttonStyle(.glassProminent)
-                            .disabled(isUpdatingAll)
+                            .disabled(connectionBusy)
                         }
                         .padding(12)
                         .shioriCardTray(cornerRadius: 14)
@@ -1404,8 +1453,8 @@ struct MihonExtensionsView: View {
                                                     .font(.footnote.weight(.bold))
                                                     .buttonStyle(.glassProminent)
                                                 }
-                                                Button("卸载", role: .destructive) {
-                                                    Task { await performExtensionAction(item, action: .uninstall) }
+                                                Button("从服务器卸载…", role: .destructive) {
+                                                    requestRemoval(item)
                                                 }
                                                 .font(.footnote)
                                                 .buttonStyle(.glass)
@@ -1420,6 +1469,7 @@ struct MihonExtensionsView: View {
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 12)
+                                    .disabled(connectionBusy || aboutServer == nil)
 
                                     if idx < list.count - 1 {
                                         Divider().padding(.leading, 70)
@@ -1445,6 +1495,7 @@ struct MihonExtensionsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .disabled(connectionBusy || aboutServer == nil)
                     .onChange(of: syncScope) { _, newScope in
                         MihonSourceStore.setSyncLanguageScope(newScope)
                         Task { await syncSourcesNow(resetExclusions: false) }
@@ -1452,24 +1503,25 @@ struct MihonExtensionsView: View {
                 }
 
                 Button {
-                    Task { await syncSourcesNow(resetExclusions: true) }
+                    confirmRestore = true
                 } label: {
-                    Label(isSyncingSources ? "正在同步…" : "重新同步全部图源到浏览", systemImage: "arrow.triangle.2.circlepath")
+                    Label(isSyncingSources ? "正在同步…" : "恢复已移除图源…", systemImage: "arrow.uturn.backward")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass)
-                .disabled(isSyncingSources || activeClient == nil)
+                .disabled(connectionBusy || aboutServer == nil)
 
-                if filteredLiveSources.isEmpty {
+                let results = filteredLiveSources
+                if results.isEmpty {
                     ContentUnavailableView(
-                        "暂无已装 Mihon 图源",
+                        sourceEmptyTitle,
                         systemImage: "globe",
-                        description: Text("在「扩展市场」安装 .apk 扩展后，图源会自动同步到 Shiori 浏览页。")
+                        description: Text(sourceEmptyHint)
                     )
                     .padding(.vertical, 24)
                 } else {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(filteredLiveSources.enumerated()), id: \.element.id) { idx, src in
+                        ForEach(Array(results.enumerated()), id: \.element.id) { idx, src in
                             let isSynced = cachedSourceIDs.contains(src.shioriSourceID)
                             HStack(spacing: 12) {
                                 MihonRemoteIconView(iconPath: src.iconUrl, size: 42, client: activeClient)
@@ -1511,7 +1563,7 @@ struct MihonExtensionsView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
 
-                            if idx < filteredLiveSources.count - 1 {
+                            if idx < results.count - 1 {
                                 Divider().padding(.leading, 68)
                             }
                         }
@@ -1527,10 +1579,10 @@ struct MihonExtensionsView: View {
         Form {
             Section {
                 if let aboutServer {
-                    LabeledContent("连接状态", value: "在线 · \(aboutServer.name) \(aboutServer.version)")
+                    LabeledContent("连接状态", value: "\(connectionLabel) · \(aboutServer.name) \(aboutServer.version)")
                     LabeledContent("已缓存图源", value: "\(cachedSourceIDs.count) 个")
                 } else {
-                    LabeledContent("连接状态", value: "未连接")
+                    LabeledContent("连接状态", value: connectionLabel)
                 }
 
                 TextField("https://mihon.example.com", text: $serverAddress)
@@ -1544,16 +1596,7 @@ struct MihonExtensionsView: View {
 
                 SecureField("Basic Auth 密码（可选）", text: $password)
 
-                Button(isSavingConnection ? "正在连接…" : "保存并连接") {
-                    Task { await saveAndConnectManualAccount() }
-                }
-                .disabled(isSavingConnection || serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                if activeClient != nil {
-                    Button("断开并清除凭据", role: .destructive) {
-                        Task { await disconnectRuntime() }
-                    }
-                }
+                runtimeConnectionControls
             } header: {
                 Text("Mihon 运行时连接（Suwayomi）")
             } footer: {
@@ -1621,7 +1664,7 @@ struct MihonExtensionsView: View {
     private enum ExtensionMutation {
         case install
         case update
-        case uninstall
+        case uninstall(UUID)
     }
 
     private func localizedLang(_ code: String) -> String {
@@ -1639,23 +1682,56 @@ struct MihonExtensionsView: View {
         cachedSourceIDs = Set(ids)
     }
 
-    private func reloadSavedAccountIntoForm() async {
-        let store = MihonRuntimeAccountStore()
-        if let saved = try? await store.load() {
-            serverAddress = saved.address
-            username = saved.email
-            password = saved.secret
-            activeClient = try? MihonExtensionClient(account: saved)
-            MihonRuntimeActiveOrigin.update(account: saved)
-            return
+    @ViewBuilder
+    private var runtimeConnectionControls: some View {
+        if let client = activeClient {
+            Text("\(connections.runtimeOwner == .library ? "复用书库" : connections.runtimeOwner == nil ? "临时连接" : "Mihon")：\(client.root.absoluteString)")
+                .foregroundStyle(.secondary)
         }
-        if let fallback = try? await ReadingServerAccountStore(service: .suwayomi).load() {
-            serverAddress = fallback.address
-            username = fallback.email
-            password = fallback.secret
-            activeClient = try? MihonExtensionClient(account: fallback)
-            MihonRuntimeActiveOrigin.update(account: fallback)
+        if connections.needsAttention, activeClient != nil {
+            Button(connections.status == .syncFailed ? "重试图源同步" : "重试连接", systemImage: "arrow.clockwise") {
+                Task { await refreshRuntimeData(syncToBrowse: true) }
+            }
+            .buttonStyle(.glass)
+            .disabled(connectionBusy)
         }
+        Toggle("用钥匙串记住连接", isOn: $rememberRuntime)
+        #if os(macOS)
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) { connectionButtons }
+                .font(ShioriMacGlass.controlFont(weight: .regular))
+                .buttonStyle(.glass)
+                .frame(height: ShioriMacGlass.controlHeight)
+                .disabled(connectionBusy)
+        }
+        #else
+        Group { connectionButtons }.disabled(connectionBusy)
+        #endif
+    }
+
+    @ViewBuilder
+    private var connectionButtons: some View {
+        Button(isSavingConnection ? "正在验证…" : rememberRuntime ? "保存并连接" : "临时连接") {
+            Task { await saveAndConnectManualAccount() }
+        }
+        .disabled(serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        if activeClient != nil {
+            Button("断开连接") { Task { await disconnectRuntime(forget: false) } }
+        } else if let savedLogin {
+            Button(savedLogin.owner == .library ? "复用书库连接" : "重新连接") {
+                Task { await reconnect() }
+            }
+        }
+        if savedLogin?.owner == .runtime {
+            Button("忘记 Mihon 连接", role: .destructive) { Task { await disconnectRuntime(forget: true) } }
+        }
+    }
+
+    private func showAccount(_ account: ReadingServerClient.Account) {
+        serverAddress = account.address
+        username = account.email
+        // Never put saved secrets in an editable form that may be pointed at another host.
+        password = ""
     }
 
     private func initializeAndLoad() async {
@@ -1664,36 +1740,53 @@ struct MihonExtensionsView: View {
         portText = String(managedRuntime.port)
 #endif
         refreshCachedManifests()
-        await reloadSavedAccountIntoForm()
-        if activeClient != nil {
-            await refreshRuntimeData(syncToBrowse: true)
-        } else {
+        do {
+            savedLogin = try await connections.savedLogin(for: .runtime)
+            if let client = try await connections.restoreRuntime() {
+                showAccount(client.account)
+                await refreshRuntimeData(syncToBrowse: true)
+                if connections.needsAttention { activeTab = .runtime }
+            } else {
+                if let savedLogin { showAccount(savedLogin.account) }
+                activeTab = .runtime
+            }
+        } catch {
             activeTab = .runtime
+            errorMessage = "无法读取已保存的连接：\(error.localizedDescription)"
         }
     }
 
-    private func saveAndConnectManualAccount() async {
+    private func reconnect() async {
+        do {
+            guard let login = try await connections.savedLogin(for: .runtime) else {
+                savedLogin = nil
+                return
+            }
+            await saveAndConnectManualAccount(login: login)
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func saveAndConnectManualAccount(login: SuwayomiConnections.Login? = nil) async {
+        guard !connectionBusy else { return }
         isSavingConnection = true
         errorMessage = nil
         noticeMessage = nil
         defer { isSavingConnection = false }
-
-        let account = ReadingServerClient.Account(
+        let account = login?.account ?? ReadingServerClient.Account(
             address: serverAddress.trimmingCharacters(in: .whitespacesAndNewlines),
             email: username.trimmingCharacters(in: .whitespacesAndNewlines),
-            secret: password,
-            apiKey: false
+            secret: password, apiKey: false
         )
+        if login == nil, rememberRuntime, password.isEmpty,
+           let savedLogin, savedLogin.owner == .runtime, !savedLogin.account.secret.isEmpty,
+           savedLogin.account.address == account.address, savedLogin.account.email == account.email {
+            errorMessage = "如需重新保存此连接，请输入密码；使用原凭据请点重新连接或刷新。"
+            return
+        }
         do {
             let client = try MihonExtensionClient(account: account)
             let info = try await client.about()
-            try await MihonRuntimeAccountStore().save(account)
-            MihonRuntimeActiveOrigin.update(account: account)
-            activeClient = client
-            aboutServer = info
-            await refreshRuntimeData(syncToBrowse: true)
-            noticeMessage = "已连接 \(info.name) \(info.version)，并同步图源至浏览页。"
-            activeTab = .extensions
+            try await useConnection(client, info: info, remember: login == nil && rememberRuntime, owner: login?.owner)
         } catch is CancellationError {
             return
         } catch {
@@ -1701,32 +1794,57 @@ struct MihonExtensionsView: View {
         }
     }
 
-    private func disconnectRuntime() async {
-        errorMessage = nil
-        noticeMessage = nil
-        do {
-            try await MihonRuntimeAccountStore().forget()
-            MihonRuntimeActiveOrigin.clear()
-            activeClient = nil
-            aboutServer = nil
-            repositories = []
-            extensions = []
-            liveSources = []
-            password = ""
-            noticeMessage = "已断开运行时连接并清除保存的钥匙串凭据。"
-        } catch {
-            errorMessage = "清除凭据失败：\(error.localizedDescription)"
+    private func clearDirectory() {
+        aboutServer = nil
+        repositories = []
+        extensions = []
+        liveSources = []
+        pendingRemoval = nil
+        hasPickedInitialLanguage = false
+    }
+
+    private func useConnection(_ client: MihonExtensionClient, info: MihonExtensionClient.ServerAbout,
+                               remember: Bool, owner: SuwayomiConnections.Entry?) async throws {
+        try await connections.connectRuntime(client, remember: remember, owner: owner)
+        clearDirectory()
+        showAccount(client.account)
+        savedLogin = try await connections.savedLogin(for: .runtime)
+        await refreshRuntimeData(syncToBrowse: true, verified: info)
+        if connections.status == .ready {
+            noticeMessage = "已连接 \(info.name) \(info.version)，并同步图源至浏览页。"
+            activeTab = .extensions
         }
     }
 
-    private func refreshRuntimeData(syncToBrowse: Bool) async {
-        guard let client = activeClient else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
-
+    private func disconnectRuntime(forget: Bool) async {
+        guard !connectionBusy else { return }
+        isSavingConnection = true
+        defer { isSavingConnection = false }
+        errorMessage = nil
+        noticeMessage = nil
         do {
-            let info = try await client.about()
+            try await connections.disconnect(.runtime, forget: forget)
+            clearDirectory()
+            password = ""
+            savedLogin = try await connections.savedLogin(for: .runtime)
+            noticeMessage = forget ? "已忘记 Mihon 连接，不影响独立书库。" : "已断开，不会自动重连。"
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+
+    private func refreshRuntimeData(syncToBrowse: Bool, verified: MihonExtensionClient.ServerAbout? = nil) async {
+        guard let client = activeClient, !isRefreshing else { return }
+        isRefreshing = true
+        errorMessage = nil
+        noticeMessage = nil
+        defer { isRefreshing = false }
+        var connected = false
+        do {
+            let info: MihonExtensionClient.ServerAbout
+            if let verified { info = verified } else { info = try await client.about() }
+            guard activeClient?.connectionID == client.connectionID else { return }
             aboutServer = info
+            connected = true
             async let reposTask = client.listRepositories()
             async let extsTask = client.listExtensions()
             async let srcsTask = client.listSources()
@@ -1736,6 +1854,7 @@ struct MihonExtensionsView: View {
                 extsTask,
                 srcsTask
             )
+            guard activeClient?.connectionID == client.connectionID else { return }
             repositories = fetchedRepos
             extensions = fetchedExts
             liveSources = fetchedSrcs
@@ -1749,7 +1868,8 @@ struct MihonExtensionsView: View {
             if syncToBrowse {
                 let synced = try await MihonSourceStore.syncInstalledSources(
                     using: client,
-                    extensions: fetchedExts
+                    extensions: fetchedExts, sources: fetchedSrcs,
+                    requireActiveConnection: true
                 )
                 cachedSourceIDs = Set(synced.map(\.shioriID))
                 for item in synced {
@@ -1758,27 +1878,41 @@ struct MihonExtensionsView: View {
             } else {
                 refreshCachedManifests()
             }
+            connections.update(.ready, for: client)
         } catch is CancellationError {
             return
         } catch {
-            aboutServer = nil
-            errorMessage = "无法从 Mihon 运行时获取数据：\(error.localizedDescription)"
+            guard activeClient?.connectionID == client.connectionID else { return }
+            if connected {
+                connections.update(.syncFailed, for: client)
+                errorMessage = "已连接，图源同步失败：\(error.localizedDescription)"
+            } else {
+                aboutServer = nil
+                let loginFailed = (error as? ReadingServerClient.Failure) == .login
+                connections.update(loginFailed ? .authentication : .unavailable, for: client)
+                errorMessage = "连接失败：\(error.localizedDescription)"
+            }
         }
     }
 
     private func syncSourcesNow(resetExclusions: Bool) async {
-        guard let client = activeClient else { return }
+        guard let client = activeClient, !connectionBusy else { return }
         isSyncingSources = true
         errorMessage = nil
         defer { isSyncingSources = false }
         do {
+            let sources = try await client.listSources()
+            guard activeClient?.connectionID == client.connectionID else { return }
             let synced = try await MihonSourceStore.syncInstalledSources(
                 using: client,
-                extensions: extensions.isEmpty ? nil : extensions,
+                extensions: extensions.isEmpty ? nil : extensions, sources: sources,
                 languageScope: syncScope,
-                resetExclusions: resetExclusions
+                resetExclusions: resetExclusions,
+                requireActiveConnection: true
             )
-            liveSources = (try? await client.listSources()) ?? liveSources
+            guard activeClient?.connectionID == client.connectionID else { return }
+            liveSources = sources
+            connections.update(.ready, for: client)
             cachedSourceIDs = Set(synced.map(\.shioriID))
             for item in synced {
                 library.refreshMissingCovers(overrides: coverOverrides, installedSource: item.shioriID)
@@ -1787,6 +1921,7 @@ struct MihonExtensionsView: View {
         } catch is CancellationError {
             return
         } catch {
+            connections.update(.syncFailed, for: client)
             errorMessage = "同步图源失败：\(error.localizedDescription)"
         }
     }
@@ -1829,7 +1964,7 @@ struct MihonExtensionsView: View {
     }
 
     private func performExtensionAction(_ item: MihonExtensionClient.ExtensionItem, action: ExtensionMutation) async {
-        guard let client = activeClient, !busyPkgNames.contains(item.pkgName) else { return }
+        guard let client = activeClient, busyPkgNames.isEmpty, !isRefreshing, !isSyncingSources, !isUploading else { return }
         busyPkgNames.insert(item.pkgName)
         errorMessage = nil
         noticeMessage = nil
@@ -1838,30 +1973,41 @@ struct MihonExtensionsView: View {
         do {
             switch action {
             case .install:
-                MihonSourceStore.clearExcludedRawSourceIDs()
                 try await client.installExtension(pkgName: item.pkgName)
             case .update:
                 try await client.updateExtension(pkgName: item.pkgName)
-            case .uninstall:
+            case .uninstall(let connection):
+                guard connection == client.connectionID else {
+                    errorMessage = "连接已更换，请重新确认卸载。"
+                    return
+                }
                 try await client.uninstallExtension(pkgName: item.pkgName)
             }
             async let extsTask = client.listExtensions()
             async let srcsTask = client.listSources()
             let (updatedExts, updatedSrcs) = try await (extsTask, srcsTask)
+            guard activeClient?.connectionID == client.connectionID else { return }
+            if case .uninstall = action, updatedExts.contains(where: { $0.pkgName == item.pkgName && $0.installed }) {
+                errorMessage = "服务器仍显示该扩展已安装，请刷新后重试。"
+                return
+            }
             extensions = updatedExts
             liveSources = updatedSrcs
             let synced = try await MihonSourceStore.syncInstalledSources(
                 using: client,
-                extensions: updatedExts,
-                languageScope: syncScope
+                extensions: updatedExts, sources: updatedSrcs,
+                languageScope: syncScope,
+                requireActiveConnection: true
             )
+            guard activeClient?.connectionID == client.connectionID else { return }
+            connections.update(.ready, for: client)
             cachedSourceIDs = Set(synced.map(\.shioriID))
             for manifest in synced {
                 library.refreshMissingCovers(overrides: coverOverrides, installedSource: manifest.shioriID)
             }
             switch action {
             case .install:
-                noticeMessage = "已安装「\(item.name)」，对应图源已融入浏览页。"
+                noticeMessage = "已安装「\(item.name)」，已按当前同步范围更新浏览页。"
             case .update:
                 noticeMessage = "已更新「\(item.name)」。"
             case .uninstall:
@@ -1891,8 +2037,8 @@ struct MihonExtensionsView: View {
         }
         errorMessage = nil
         noticeMessage = nil
-        isRefreshing = true
-        defer { isRefreshing = false }
+        isUploading = true
+        defer { isUploading = false }
 
         do {
             let access = fileURL.startAccessingSecurityScopedResource()
@@ -1901,9 +2047,9 @@ struct MihonExtensionsView: View {
                 throw MihonExtensionClient.Failure.invalidAPKPackage("所选文件不是有效的 .apk 扩展包。")
             }
             let apkData = try Data(contentsOf: fileURL)
-            MihonSourceStore.clearExcludedRawSourceIDs()
             try await client.installAPKFile(data: apkData, filename: fileURL.lastPathComponent)
             await refreshRuntimeData(syncToBrowse: true)
+            guard connections.status == .ready else { return }
             noticeMessage = "已上传并安装本地扩展包「\(fileURL.lastPathComponent)」。"
         } catch {
             if Task.isCancelled { return }

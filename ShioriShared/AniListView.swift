@@ -149,7 +149,9 @@ struct AniListView: View {
             Link("在 AniList 开发者设置获取 OAuth 访问令牌", destination: URL(string: "https://anilist.co/settings/developer")!)
             SecureField("AniList OAuth 访问令牌（Bearer Token）", text: $token)
                 .autocorrectionDisabled()
-                #if os(iOS)
+                #if os(macOS)
+                .textFieldStyle(.roundedBorder)
+                #else
                 .textInputAutocapitalization(.never)
                 #endif
             Button(renewing ? "验证并更新" : "连接 AniList") {

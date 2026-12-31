@@ -662,6 +662,7 @@ private struct LocalHardcoverTile: View {
         Button(action: action) {
             ShioriMacHardcoverTile(
                 title: title,
+                titleLineLimit: 2,
                 subtitleText: subtitleText,
                 isHovered: isHovered
             ) {
@@ -724,12 +725,13 @@ private struct LocalGroupHardcoverTile: View {
                     Text(group.title)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     Text(group.opdsDirectoryKey == nil ? "本地多卷" : "OPDS 多卷")
                         .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.72 : 0.66))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

@@ -88,7 +88,13 @@ struct CommunityLocalBackupControls: View {
                                 Button("导出副本…", systemImage: "square.and.arrow.up") { exportCopy(item) }
                                 Button("删除副本…", systemImage: "trash", role: .destructive) { pendingDeletion = item }
                             } label: {
+                                #if os(macOS)
+                                Label("管理", systemImage: "ellipsis.circle")
+                                    .labelStyle(.titleAndIcon)
+                                    .font(.callout)
+                                #else
                                 Label("管理副本", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                                #endif
                             }
                             .fixedSize()
                         }

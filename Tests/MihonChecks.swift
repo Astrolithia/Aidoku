@@ -98,6 +98,44 @@ struct MihonChecks {
         print("PASS: Mihon market search, package names, language, visibility and scope counts")
     }
 
+    @MainActor
+    private static func verifyLoginSharing(_ account: ReadingServerClient.Account) async throws {
+        let name = "Tests.Mihon.\(UUID())"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let vault = LocalKeychainStore(service: name, label: name, inMemoryOnly: true)
+        let runtime = MihonRuntimeAccountStore(vault: vault)
+        let library = ReadingServerAccountStore(service: .suwayomi, vault: vault)
+        let state = SuwayomiConnections(runtimeStore: runtime, libraryStore: library, defaults: defaults)
+        let other = ReadingServerClient.Account(address: "https://other.example/app", email: "", secret: "", apiKey: false)
+        let client = try MihonExtensionClient(account: account)
+        try await state.connectRuntime(client, remember: false)
+        let temporary = try await state.savedLogin(for: .library)
+        precondition(temporary == nil)
+        try await state.connectRuntime(client, remember: true)
+        let borrowed = try await state.savedLogin(for: .library)
+        precondition(borrowed?.owner == .runtime && borrowed?.account.address == account.address)
+        try await state.connectLibrary(other, remember: true)
+        let independent = try await state.savedLogin(for: .library)
+        precondition(independent?.owner == .library && independent?.account.address == other.address)
+        precondition(state.runtime?.root == client.root)
+        try await state.disconnect(.runtime, forget: true)
+        let reopened = SuwayomiConnections(runtimeStore: runtime, libraryStore: library, defaults: defaults)
+        let paused = try await reopened.restoreRuntime()
+        precondition(paused == nil && reopened.isPaused(.runtime) && MihonRuntimeActiveOrigin.snapshot() == nil)
+        guard let fallback = try await reopened.savedLogin(for: .runtime) else { fatalError("lost library") }
+        precondition(fallback.owner == .library && fallback.account.address == other.address)
+        let restored = try MihonExtensionClient(account: fallback.account)
+        try await reopened.connectRuntime(restored, remember: false, owner: fallback.owner)
+        reopened.update(.syncFailed, for: restored)
+        reopened.update(.ready, for: client)
+        precondition(reopened.status == .syncFailed)
+        try await reopened.disconnect(.library)
+        precondition(reopened.isPaused(.library) && reopened.runtime?.root == restored.root)
+        try await reopened.disconnect(.runtime)
+        print("PASS: temporary, borrowed, independent and paused Suwayomi sessions and stale responses")
+    }
+
     static func main() async throws {
         verifyExtensionMarketSearch()
         defer {
@@ -157,6 +195,7 @@ struct MihonChecks {
         }
 
         let validAccount = ReadingServerClient.Account(address: baseURL, email: mockUser, secret: mockPass, apiKey: false)
+        try await verifyLoginSharing(validAccount)
         try await store.save(validAccount)
         let loadedAccount = try await store.load()
         precondition(loadedAccount?.address == baseURL)
@@ -231,6 +270,35 @@ struct MihonChecks {
         // Sync with .common (CJK + EN) scope -> FR automatically pruned, ZH retained!
         let syncedCommon = try await MihonSourceStore.syncInstalledSources(using: client, languageScope: .common)
         precondition(syncedCommon.map(\.shioriID) == ["mihon.2499283573021220255"])
+
+        let otherRuntime = try MihonExtensionClient(
+            account: .init(address: "https://other.example", email: "", secret: "", apiKey: false)
+        )
+        do {
+            _ = try await MihonSourceStore.openInstalled(syncedCommon[0].shioriID, clientOverride: otherRuntime)
+            preconditionFailure("Cached sources should not open against a different server")
+        } catch MihonExtensionClient.Failure.extensionOperationFailed { }
+
+        // Neither a local removal nor WebDAV may uninstall a multilingual server package.
+        let previousExclusions = MihonSourceStore.excludedRawSourceIDs()
+        precondition(previousExclusions.isEmpty)
+        defer { MihonSourceStore.clearExcludedRawSourceIDs() }
+        for fromSync in [false, true] {
+            try CommunitySourceLoader.uninstall(syncedCommon[0].shioriID, fromSync: fromSync)
+            let cached = try await MihonSourceStore.syncInstalledSources(using: client, languageScope: .common)
+            let serverSources = try await client.listSources()
+            precondition(cached.isEmpty && serverSources.count == 2)
+            do {
+                _ = try await MihonSourceStore.syncInstalledSources(using: badClient, resetExclusions: true)
+                preconditionFailure("Restoring without valid authentication must fail")
+            } catch ReadingServerClient.Failure.login { }
+            precondition(MihonSourceStore.excludedRawSourceIDs().contains(syncedCommon[0].rawSourceID))
+            let restored = try await MihonSourceStore.syncInstalledSources(
+                using: client, languageScope: .common, resetExclusions: true
+            )
+            precondition(restored.count == 1)
+        }
+        print("PASS: device and WebDAV removal leave the entire server package installed")
 
         // Uninstall & reinstall via multipart local .apk upload (validates ZIP magic bytes)
         try await client.uninstallExtension(pkgName: pkgName)

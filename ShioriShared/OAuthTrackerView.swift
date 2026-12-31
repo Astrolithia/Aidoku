@@ -251,7 +251,9 @@ struct OAuthTrackerView: View {
             }
             TextField("你的公开 Client ID", text: $clientIDInput)
                 .autocorrectionDisabled()
-                #if os(iOS)
+                #if os(macOS)
+                .textFieldStyle(.roundedBorder)
+                #else
                 .textInputAutocapitalization(.never)
                 #endif
             Button("在系统浏览器中授权连接") {

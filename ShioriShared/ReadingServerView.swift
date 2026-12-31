@@ -17,6 +17,8 @@ struct ReadingServerView: View {
     private var username: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var remember = false
     @State private var saved: ReadingServerClient.Account?
+    @State private var borrowed = false
+    private let connections = SuwayomiConnections.shared
     @State private var client: ReadingServerClient?
     @State private var libraries: [ReadingServerClient.Library] = []
     @State private var busy = false
@@ -26,9 +28,29 @@ struct ReadingServerView: View {
     var body: some View {
         Group {
             if let client {
-                List {
+                Form {
                     Section("书库") {
-                        if libraries.isEmpty { Text("此账户没有可访问的书库").foregroundStyle(.secondary) }
+                        if libraries.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("此账户暂无可访问的书库", systemImage: "books.vertical")
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text(emptyLibraryGuidance)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button("重新拉取书库", systemImage: "arrow.clockwise") {
+                                    refreshConnectedLibraries(using: client)
+                                }
+                                #if os(macOS)
+                                .font(.callout)
+                                .frame(minHeight: 32)
+                                .buttonStyle(.glass)
+                                #endif
+                                .disabled(busy)
+                            }
+                            .padding(.vertical, 6)
+                        }
                         ForEach(libraries) { library in
                             NavigationLink {
                                 ReadingServerSeriesView(client: client, library: library)
@@ -37,36 +59,64 @@ struct ReadingServerView: View {
                             }
                         }
                     }
-                    Section {
-                        Text(client.root.absoluteString).foregroundStyle(.secondary)
-                        Button("断开连接") {
+                    Section("连接信息") {
+                        LabeledContent("服务器地址", value: client.root.absoluteString)
+                        if let error {
+                            Text(error)
+                                .font(.callout)
+                                .foregroundStyle(.red)
+                        }
+                        Button("断开连接", role: .destructive) {
                             self.client = nil
                             libraries = []
-                        }
-                    }
-                }
-            } else {
-                Form {
-                    if let saved {
-                        Section("已保存的连接") {
-                            Text(saved.address)
-                            Button("连接书库", systemImage: "network") { connect(saved, save: false) }
-                            Button("移除已保存的连接", role: .destructive) {
+                            if service == .suwayomi {
                                 busy = true
                                 Task {
                                     defer { busy = false }
                                     do {
-                                        try await store.forget()
-                                        self.saved = nil
-                                        error = nil
+                                        try await connections.disconnect(.library)
+                                        await reloadLogin()
                                     } catch { self.error = error.localizedDescription }
+                                }
+                            }
+                        }
+                        #if os(macOS)
+                        .font(.callout)
+                        .frame(minHeight: 32)
+                        .buttonStyle(.glass)
+                        #endif
+                    }
+                }
+                .formStyle(.grouped)
+            } else {
+                Form {
+                    if let saved {
+                        Section(borrowed ? "可复用的 Mihon 连接" : "已保存的连接") {
+                            Text(saved.address)
+                            Button(borrowed ? "使用 Mihon 连接书库" : "连接书库", systemImage: "network") { connect(saved, save: false) }
+                            if !borrowed {
+                                Button("移除已保存的连接", role: .destructive) {
+                                    busy = true
+                                    Task {
+                                        defer { busy = false }
+                                        do {
+                                            if service == .suwayomi {
+                                                try await connections.disconnect(.library, forget: true)
+                                            } else {
+                                                try await store.forget()
+                                            }
+                                            await reloadLogin()
+                                        } catch { self.error = error.localizedDescription }
+                                    }
                                 }
                             }
                         }
                     }
                     Section {
                         TextField("服务器地址", text: $address, prompt: Text("https://example.org/\(service.identifier)"))
-                            #if os(iOS)
+                            #if os(macOS)
+                            .textFieldStyle(.roundedBorder)
+                            #else
                             .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
                         if service == .komga {
@@ -82,14 +132,19 @@ struct ReadingServerView: View {
                         }
                         if !usesKey && !anonymous {
                             TextField(service == .suwayomi ? "用户名" : "邮箱", text: $email)
-                                #if os(iOS)
+                                #if os(macOS)
+                                .textFieldStyle(.roundedBorder)
+                                #else
                                 .keyboardType(service == .suwayomi ? .default : .emailAddress).textInputAutocapitalization(.never)
                                 #endif
                         }
                         if !anonymous {
                             SecureField(service == .kavita ? "Auth Key（认证密钥）" : (usesKey ? "API 密钥" : "密码"), text: $secret)
+                                #if os(macOS)
+                                .textFieldStyle(.roundedBorder)
+                                #endif
                         }
-                        Toggle(saved == nil ? "用钥匙串记住连接" : "用此连接替换钥匙串中的记录", isOn: $remember)
+                        Toggle(saved == nil || borrowed ? "用钥匙串记住连接" : "用此连接替换钥匙串中的记录", isOn: $remember)
                         Button(anonymous ? "连接并浏览" : "登录并浏览", systemImage: "arrow.right.circle") {
                             connect(.init(address: address.trimmingCharacters(in: .whitespacesAndNewlines),
                                           email: anonymous || usesKey ? "" : username,
@@ -118,10 +173,52 @@ struct ReadingServerView: View {
         .navigationTitle(service.rawValue)
         .task {
             guard !loaded else { return }
+            loaded = true
             busy = true
-            defer { busy = false; loaded = true }
-            do { saved = try await store.load() }
-            catch { self.error = error.localizedDescription }
+            await reloadLogin()
+            busy = false
+            if service == .suwayomi, !connections.isPaused(.library),
+               let account = connections.librarySession ?? saved {
+                connect(account, save: false)
+            }
+        }
+    }
+
+    private func reloadLogin() async {
+        error = nil
+        do {
+            if service == .suwayomi {
+                let login = try await connections.savedLogin(for: .library)
+                saved = login?.account
+                borrowed = login?.owner == .runtime
+            } else {
+                saved = try await store.load()
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private var emptyLibraryGuidance: String {
+        switch service {
+        case .suwayomi:
+            return "当前 Suwayomi 账号尚未添加任何书库作品。请先在 Suwayomi 服务端或「浏览 → Mihon 图源扩展」中将漫画加入书库，再点击「重新拉取书库」。"
+        case .komga:
+            return "当前 Komga 账号没有可见书库。请在 Komga 网页端检查该用户的书库访问权限后重新拉取。"
+        case .kavita:
+            return "当前 Kavita 账号没有可见书库。请在 Kavita 服务端为用户分配至少一个书库后重新拉取。"
+        }
+    }
+
+    private func refreshConnectedLibraries(using connection: ReadingServerClient) {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                libraries = try await connection.libraries()
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -133,10 +230,12 @@ struct ReadingServerView: View {
             do {
                 let connection = try ReadingServerClient(service: service, account: account)
                 let result = try await connection.libraries()
-                if save {
+                if service == .suwayomi {
+                    try await connections.connectLibrary(account, remember: save)
+                } else if save {
                     try await store.save(account)
-                    saved = account
                 }
+                if save { saved = account; borrowed = false }
                 secret = ""
                 remember = false
                 libraries = result

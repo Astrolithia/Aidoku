@@ -194,17 +194,21 @@ struct CommunitySourcesView: View {
             installer
         }
         .alert(
-            "卸载扩展？",
+            uninstallCandidate?.isMihon == true ? "从本机移除图源？" : "卸载扩展？",
             isPresented: Binding(
                 get: { uninstallCandidate != nil },
                 set: { if !$0 { uninstallCandidate = nil } }
             ),
             presenting: uninstallCandidate
         ) { source in
-            Button("卸载", role: .destructive) { uninstall(source) }
+            Button(source.isMihon ? "从本机移除" : "卸载", role: .destructive) { uninstall(source) }
             Button("取消", role: .cancel) { }
         } message: { source in
-            Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」的插件。收藏、历史、进度和下载会保留，重新安装前无法在线阅读。")
+            if source.isMihon {
+                Text(source.localRemovalMessage)
+            } else {
+                Text("\(library.sourceImpact(source.id))\n将移除「\(source.name)」的插件。收藏、历史、进度和下载会保留，重新安装前无法在线阅读。")
+            }
         }
         .onChange(of: globalSearchNavigation.pending, initial: true) { _, pending in
             guard let pending, globalSearchNavigation.take(pending) else { return }
@@ -405,7 +409,7 @@ struct CommunitySourcesView: View {
                 uniquingKeysWith: { first, _ in first }
             )
             let gridColumns = [
-                GridItem(.adaptive(minimum: 276, maximum: 390), spacing: 14, alignment: .top)
+                GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 14, alignment: .top)
             ]
 
             VStack(alignment: .leading, spacing: 12) {
@@ -461,7 +465,7 @@ struct CommunitySourcesView: View {
                             Button(role: .destructive) {
                                 uninstallCandidate = source
                             } label: {
-                                Label("卸载扩展…", systemImage: "trash")
+                                Label(source.isMihon ? "从本机移除…" : "卸载扩展…", systemImage: "trash")
                             }
                             .disabled(isBusy)
                         }
@@ -767,6 +771,7 @@ struct CommunitySourcesView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
                     ShioriMacGlassTag(text: "v\(source.version)", size: .compact)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 HStack(spacing: 6) {
@@ -874,6 +879,10 @@ struct CommunitySourcesView: View {
 
     private func openSource(_ source: InstalledCommunitySource) async {
         guard !isBusy else { return }
+        if source.isMihon && SuwayomiConnections.shared.needsAttention {
+            showsMihonExtensions = true
+            return
+        }
         loadingID = source.id
         sourceError = nil
         sourceNotice = nil
@@ -1019,8 +1028,8 @@ private struct InstalledSourceCard: View {
                     .opacity(isDisabled ? 0.5 : 1)
                     .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .center, spacing: 5) {
                             if isPinned {
                                 Image(systemName: "pin.fill")
                                     .font(.caption2)
@@ -1031,22 +1040,32 @@ private struct InstalledSourceCard: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(isDisabled ? .secondary : .primary)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+
+                        HStack(alignment: .center, spacing: 6) {
                             GlassEffectContainer(spacing: 5) {
                                 HStack(spacing: 5) {
                                     if source.isMihon {
-                                        ShioriMacGlassTag(text: "Mihon", tone: .indigo, size: .compact)
+                                        ShioriMacGlassTag(text: SuwayomiConnections.shared.browseLabel, tone: .indigo, size: .compact)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     }
                                     ShioriMacGlassTag(text: "v\(source.version)", tone: tone, size: .compact)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
-                        }
-                        Text(subtitleText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
 
-                    Spacer(minLength: 4)
+                            Text(subtitleText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(source.name)
                 }
                 .contentShape(Rectangle())
             }
@@ -1057,6 +1076,7 @@ private struct InstalledSourceCard: View {
                 Button(action: onEnable) {
                     Text("启用")
                         .shioriMacGlassPill(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
@@ -1067,10 +1087,12 @@ private struct InstalledSourceCard: View {
                     HStack(spacing: 8) {
                         if hasUpdate {
                             ShioriMacGlassTag(text: "有更新", tone: .amber, size: .compact)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         ShioriMacActionCircle(systemImage: "chevron.right", fontSize: 9.5, isHovered: isHovered)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .allowsHitTesting(false)
             }
         }

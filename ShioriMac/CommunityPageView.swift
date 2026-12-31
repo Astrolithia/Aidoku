@@ -128,6 +128,7 @@ struct CommunityPageView: View {
     @State private var pendingChapterTurn: CommunityMangaChapterTurn?
     @State private var isAutoScrolling: Bool
     let onToggleTools: () -> Void
+    let onSetToolsVisible: (Bool) -> Void
     let onToggleOCRInspector: () -> Void
     let onSelectChapter: (AidokuMacRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void
     let onBack: () -> Void
@@ -147,6 +148,9 @@ struct CommunityPageView: View {
     @State private var showsBookmarksPopover = false
     @State private var mangaBookmarkNoteDraft = ""
     @State private var imageZooms: [Int: CommunityImageZoom] = [:]
+    @State private var isHoveringTopChrome = false
+    @State private var isHoveringBottomChrome = false
+    @State private var chromeInteractionNonce = 0
     private var defaults = CommunityMangaPreferences()
     private var webtoonPreferences = CommunityWebtoonPreferences()
     private var novelPreferences = CommunityNovelPreferences()
@@ -187,6 +191,7 @@ struct CommunityPageView: View {
         chapterEntry: CommunityReaderChapterEntry,
         chapterHandoff: CommunityReaderChapterHandoff?,
         onToggleTools: @escaping () -> Void,
+        onSetToolsVisible: @escaping (Bool) -> Void = { _ in },
         onToggleOCRInspector: @escaping () -> Void,
         onSelectChapter: @escaping (AidokuMacRunner.Chapter, CommunityReaderChapterEntry, CommunityReaderChapterHandoff?) -> Void,
         onBack: @escaping () -> Void,
@@ -219,6 +224,7 @@ struct CommunityPageView: View {
         // Playback belongs to this chapter; the route hands its start intent to the next instance.
         _isAutoScrolling = State(initialValue: chapterEntry.startsPlayback)
         self.onToggleTools = onToggleTools
+        self.onSetToolsVisible = onSetToolsVisible
         self.onToggleOCRInspector = onToggleOCRInspector
         self.onSelectChapter = onSelectChapter
         self.onBack = onBack
@@ -355,7 +361,22 @@ struct CommunityPageView: View {
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                             }
+                            .onHover { hovering in
+                                isHoveringTopChrome = hovering
+                                if hovering { chromeInteractionNonce &+= 1 }
+                            }
                             .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    } else if novel == nil {
+                        Color.clear
+                            .frame(height: 16)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering {
+                                    isHoveringTopChrome = true
+                                    chromeInteractionNonce &+= 1
+                                    onSetToolsVisible(true)
+                                }
+                            }
                     }
                 }
                 .overlay(alignment: .trailing) {
@@ -385,7 +406,37 @@ struct CommunityPageView: View {
                         .padding(.leading, showsInspector ? 24 : 20)
                         .padding(.trailing, showsInspector ? 344 : 20)
                         .padding(.bottom, 18)
+                        .onHover { hovering in
+                            isHoveringBottomChrome = hovering
+                            if hovering { chromeInteractionNonce &+= 1 }
+                        }
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    } else if !showsTools, novel == nil, !needsReadingModeDetection, pageIndex != nil {
+                        Color.clear
+                            .frame(height: 16)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering {
+                                    isHoveringBottomChrome = true
+                                    chromeInteractionNonce &+= 1
+                                    onSetToolsVisible(true)
+                                }
+                            }
+                    }
+                }
+                .task(id: "\(showsTools):\(shouldKeepToolsVisible):\(chromeInteractionNonce)") {
+                    guard showsTools, !shouldKeepToolsVisible else { return }
+                    try? await Task.sleep(for: .seconds(3.5))
+                    guard !Task.isCancelled, showsTools, !shouldKeepToolsVisible else { return }
+                    guard RunLoop.current.currentMode != .eventTracking else { return }
+                    onSetToolsVisible(false)
+                }
+                .onChange(of: showsTools) { _, visible in
+                    if !visible {
+                        isHoveringTopChrome = false
+                        isHoveringBottomChrome = false
+                    } else {
+                        chromeInteractionNonce &+= 1
                     }
                 }
                 .onChange(of: geometry.size) { _, _ in clearTurns() }
@@ -997,33 +1048,23 @@ struct CommunityPageView: View {
                 }
 
                 if readingMode == .webtoon {
-                    let pill = HStack(spacing: 12) {
-                        Text("\(pageIndex + 1) / \(pages.count)")
-                            .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
-                        Button {
+                    CommunityPageScrubber(
+                        pageIndex: pageIndex,
+                        pageCount: pages.count,
+                        visibleSpread: pageIndex...pageIndex,
+                        isRightToLeft: false,
+                        onToggleOCR: {
                             isAutoScrolling = false
                             onToggleOCRInspector()
-                        } label: {
-                            Text("⌘F 查词")
-                                .font(ShioriMacGlass.controlFont(weight: .medium))
-                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                    ) { target in
+                        guard pages.indices.contains(target) else { return }
+                        chromeInteractionNonce &+= 1
+                        isAutoScrolling = false
+                        self.pageIndex = target
+                        webtoonJumpRevision &+= 1
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
-                    if reduceTransparency {
-                        pill
-                            .background(ShioriMacPalette.cardSurface(for: activeScheme), in: Capsule())
-                            .overlay {
-                                Capsule().strokeBorder(
-                                    ShioriMacPalette.cardBorder(for: activeScheme, contrast: colorSchemeContrast),
-                                    lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
-                                )
-                            }
-                    } else {
-                        pill.glassEffect(.regular, in: Capsule())
-                    }
+                    .frame(maxWidth: 560)
                 } else if let visibleSpread {
                     CommunityPageScrubber(
                         pageIndex: pageIndex,
@@ -1034,8 +1075,13 @@ struct CommunityPageView: View {
                             isAutoScrolling = false
                             onToggleOCRInspector()
                         }
-                    ) { seekPage($0, pairPages: pairPages) }
+                    ) {
+                        chromeInteractionNonce &+= 1
+                        seekPage($0, pairPages: pairPages)
+                    }
                     .frame(maxWidth: 560)
+
+                    readerZoomControlPill(for: visibleSpread, activeScheme: activeScheme)
                 }
 
                 if showsChapterStep {
@@ -1046,6 +1092,136 @@ struct CommunityPageView: View {
                     )
                 }
             }
+        }
+    }
+
+    private var shouldKeepToolsVisible: Bool {
+        novel != nil
+            || showsOCRInspector
+            || showsBookmarksPopover
+            || showsVocabulary
+            || isHoveringTopChrome
+            || isHoveringBottomChrome
+            || needsReadingModeDetection
+            || pages.isEmpty
+    }
+
+    private static let readerZoomSteps: [CGFloat] = [1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
+
+    private func currentSpreadZoomScale(for spread: ClosedRange<Int>) -> CGFloat {
+        spread.compactMap { imageZooms[$0]?.scale }.max() ?? 1.0
+    }
+
+    private func applySpreadZoom(_ scale: CGFloat, for spread: ClosedRange<Int>) {
+        chromeInteractionNonce &+= 1
+        let clamped = min(max(scale, 1.0), 4.0)
+        if clamped <= 1.01 {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                imageZooms.removeAll()
+            }
+            return
+        }
+        clearTurns()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            for idx in spread {
+                imageZooms[idx] = CommunityImageZoom(scale: clamped, offset: .zero)
+            }
+        }
+    }
+
+    private func stepSpreadZoom(increasing: Bool, for spread: ClosedRange<Int>) {
+        let current = currentSpreadZoomScale(for: spread)
+        if increasing {
+            let next = Self.readerZoomSteps.first(where: { $0 > current + 0.04 }) ?? 4.0
+            applySpreadZoom(next, for: spread)
+        } else {
+            let next = Self.readerZoomSteps.last(where: { $0 < current - 0.04 }) ?? 1.0
+            applySpreadZoom(next, for: spread)
+        }
+    }
+
+    @ViewBuilder
+    private func readerZoomControlPill(
+        for spread: ClosedRange<Int>,
+        activeScheme: ColorScheme
+    ) -> some View {
+        let scale = currentSpreadZoomScale(for: spread)
+        let isZoomed = scale > 1.01
+        let isDark = activeScheme == .dark
+        let zoomLabel = isZoomed ? "\(Int((scale * 100).rounded()))%" : "适应"
+
+        let pill = HStack(spacing: 6) {
+            Button {
+                stepSpreadZoom(increasing: false, for: spread)
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .font(ShioriMacGlass.controlFont(weight: .medium))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isZoomed)
+            .opacity(isZoomed ? 1 : 0.38)
+            .accessibilityLabel("缩小页面")
+            .help("缩小页面（⌘-）")
+            .keyboardShortcut("-", modifiers: .command)
+
+            Button {
+                applySpreadZoom(isZoomed ? 1.0 : 1.5, for: spread)
+            } label: {
+                Text(zoomLabel)
+                    .font(ShioriMacGlass.controlFont(weight: .semibold).monospacedDigit())
+                    .frame(minWidth: 42, minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isZoomed ? "恢复适应窗口（当前 \(zoomLabel)）" : "放大到 150%")
+            .help(isZoomed ? "点击恢复适应窗口（⌘0）" : "点击放大到 150%，再次点击或按 ⌘0 恢复适应窗口")
+            .keyboardShortcut("0", modifiers: .command)
+
+            Button {
+                stepSpreadZoom(increasing: true, for: spread)
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(ShioriMacGlass.controlFont(weight: .medium))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(scale >= 3.99)
+            .opacity(scale >= 3.99 ? 0.38 : 1)
+            .accessibilityLabel("放大页面")
+            .help("放大页面（⌘+）")
+            .keyboardShortcut("+", modifiers: .command)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .fixedSize(horizontal: true, vertical: false)
+        .contentShape(Capsule())
+
+        if reduceTransparency {
+            pill
+                .background(ShioriMacPalette.cardSurface(for: activeScheme), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        ShioriMacPalette.cardBorder(for: activeScheme, contrast: colorSchemeContrast),
+                        lineWidth: colorSchemeContrast == .increased ? 1.25 : 0.75
+                    )
+                }
+                .shadow(color: .black.opacity(isDark ? 0.55 : 0.14), radius: 18, y: 8)
+        } else {
+            pill
+                .glassEffect(.regular, in: Capsule())
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        Capsule().strokeBorder(
+                            ShioriMacPalette.cardBorder(for: activeScheme, contrast: .increased),
+                            lineWidth: 1
+                        )
+                    }
+                }
+                .shadow(color: .black.opacity(isDark ? 0.45 : 0.12), radius: 18, y: 8)
         }
     }
 

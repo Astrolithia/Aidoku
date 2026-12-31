@@ -17,7 +17,7 @@ xcrun swiftc -O -swift-version 5 -default-isolation MainActor -enable-upcoming-f
     ShioriShared/CommunityLegacy{Module,Runner}.swift \
     ShioriShared/CommunityLocalSourcePackage.swift \
     ShioriShared/CommunityCustomIndex.swift \
-    ShioriShared/{MihonExtensionClient,MihonExtensionMarket,MihonSourceBridge,MihonBackupImporter}.swift \
+    ShioriShared/{MihonExtensionClient,SuwayomiConnections,MihonExtensionMarket,MihonSourceBridge,MihonBackupImporter}.swift \
     ShioriMac/MihonManagedRuntime.swift \
     Tests/MihonChecks.swift \
     -I "$p" -Xcc -I"$packages/checkouts/Wasm3/Sources/wasm3-c/include" \

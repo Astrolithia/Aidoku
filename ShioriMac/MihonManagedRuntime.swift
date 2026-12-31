@@ -338,7 +338,6 @@ final class MihonManagedRuntime {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcherURL.path)
 
         try await accountStore.save(account)
-        MihonRuntimeActiveOrigin.update(account: account)
         return account
     }
 

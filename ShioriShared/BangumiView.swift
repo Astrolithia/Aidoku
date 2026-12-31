@@ -58,8 +58,23 @@ struct BangumiView: View {
                     Section("Bangumi 账号") {
                         LabeledContent(account.user.nickname, value: "@" + account.user.username)
                         if entry == nil {
+                            #if os(macOS)
+                            GlassEffectContainer(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Button(renewing ? "取消更新" : "更新令牌") { renewing.toggle(); token = "" }
+                                        .font(.callout)
+                                        .frame(minHeight: 32)
+                                        .buttonStyle(.glass)
+                                    Button("退出账号", role: .destructive) { confirmLogout = true }
+                                        .font(.callout)
+                                        .frame(minHeight: 32)
+                                        .buttonStyle(.glass)
+                                }
+                            }
+                            #else
                             Button(renewing ? "取消更新" : "更新令牌") { renewing.toggle(); token = "" }
                             Button("退出账号", role: .destructive) { confirmLogout = true }
+                            #endif
                         }
                     }
                     if renewing { credentials }
@@ -90,7 +105,13 @@ struct BangumiView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.disabled(working)
+                    Button("完成") { dismiss() }
+                        #if os(macOS)
+                        .font(.callout)
+                        .frame(minHeight: 32)
+                        .buttonStyle(.glass)
+                        #endif
+                        .disabled(working)
                 }
             }
             .overlay { if working { ProgressView().padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
@@ -118,7 +139,9 @@ struct BangumiView: View {
             Link("在 Bangumi 创建个人访问令牌", destination: URL(string: "https://next.bgm.tv/demo/access-token")!)
             SecureField("个人访问令牌", text: $token)
                 .autocorrectionDisabled()
-                #if os(iOS)
+                #if os(macOS)
+                .textFieldStyle(.roundedBorder)
+                #else
                 .textInputAutocapitalization(.never)
                 #endif
             Button(renewing ? "验证并更新" : "连接 Bangumi") {
@@ -129,6 +152,11 @@ struct BangumiView: View {
                     renewing = false
                 }
             }
+            #if os(macOS)
+            .font(.callout)
+            .frame(minHeight: 32)
+            .buttonStyle(.glassProminent)
+            #endif
             .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } header: { Text("授权") } footer: {
             Text("需要读取和修改收藏的权限。令牌保存在本机钥匙串。只有手动绑定的作品会上报进度。")

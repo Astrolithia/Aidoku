@@ -831,6 +831,7 @@ struct ShioriBookSpineCrease: View {
 /// Editorial artwork-first hardcover book tile for the Shiori macOS Library and Browse views.
 struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
     let title: String
+    var titleLineLimit: Int = 1
     var tagText: String? = nil
     var tagTone: ShioriMacPalette.SourceTone? = nil
     var tagHelp: String? = nil
@@ -895,7 +896,8 @@ struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
                 Text(title)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(titleLineLimit)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let tagText, !tagText.isEmpty {
@@ -904,7 +906,7 @@ struct ShioriMacHardcoverTile<Artwork: View, Badges: View>: View {
                 } else if let subtitleText, !subtitleText.isEmpty {
                     Text(subtitleText)
                         .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.primary.opacity(isDark ? 0.72 : 0.66))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

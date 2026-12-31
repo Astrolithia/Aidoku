@@ -43,6 +43,7 @@ struct ShioriMobileApp: App {
             .environmentObject(coverOverrides)
             .environmentObject(localShelf)
             .environmentObject(opdsServers)
+            .task { await MihonSourceStore.bootstrapActiveOrigin() }
             .onAppear {
                 CommunityNovelFontStore.ensureDropInFontsDirectory()
                 if UIApplication.shared.applicationState != .background {

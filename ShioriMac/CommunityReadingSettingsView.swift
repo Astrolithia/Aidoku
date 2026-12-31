@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 struct CommunityNovelPreferences: DynamicProperty {
@@ -304,7 +305,7 @@ struct CommunityReadingSettingsView: View {
 
     private var novelPane: some View {
         Form {
-            Section("小说阅读") {
+            Section {
                 Picker("阅读方式", selection: preferences.$layout) {
                     ForEach(CommunityNovelPreferences.Layout.allCases, id: \.self) { layout in
                         Text(layout.title).tag(layout)
@@ -353,6 +354,10 @@ struct CommunityReadingSettingsView: View {
                     "\($0.formatted()) pt"
                 }
                 Toggle("首行缩进（两字）", isOn: preferences.$firstLineIndent)
+            } header: {
+                Text("小说阅读")
+            } footer: {
+                Text("这些是所有轻小说的全局默认排版与阅读设置，修改后会即时生效。")
             }
         }
         .formStyle(.grouped)
@@ -391,7 +396,7 @@ struct CommunityReadingSettingsView: View {
     }
 
     private var displayFont: String {
-        NSFont(name: preferences.fontName, size: 13)?.displayName ?? "系统字体"
+        CommunityNovelFontDisplay.localizedName(for: preferences.fontName)
     }
 }
 
@@ -494,7 +499,7 @@ private struct NovelFontPicker: View {
         .task {
             let names = NSFontManager.shared.availableFonts
             fonts = Set(names).map { name in
-                FontChoice(id: name, name: NSFont(name: name, size: 13)?.displayName ?? name)
+                FontChoice(id: name, name: CommunityNovelFontDisplay.localizedName(for: name))
             }.sorted { a, b in
                 let order = a.name.localizedStandardCompare(b.name)
                 return order == .orderedSame ? a.id < b.id : order == .orderedAscending
@@ -517,5 +522,58 @@ private struct NovelFontPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private enum CommunityNovelFontDisplay {
+    static func localizedName(for fontName: String) -> String {
+        guard !fontName.isEmpty, let font = NSFont(name: fontName, size: 13) else {
+            return "系统字体"
+        }
+        if let localized = chineseOpenTypeName(for: font as CTFont) {
+            return localized
+        }
+        return font.displayName ?? fontName
+    }
+
+    private static func chineseOpenTypeName(for ctFont: CTFont) -> String? {
+        guard let table = CTFontCopyTable(ctFont, CTFontTableTag(kCTFontTableName), []) as Data?,
+              table.count >= 6 else { return nil }
+        func u16(_ offset: Int) -> Int {
+            Int(table[offset]) << 8 | Int(table[offset + 1])
+        }
+        let count = u16(2)
+        let stringOffset = u16(4)
+        guard table.count >= 6 + count * 12 else { return nil }
+
+        let preferredLangs = [0x0804, 0x0404, 0x0C04, 0x1004, 0x1404]
+        var bestRank = Int.max
+        var bestName: String?
+
+        for i in 0..<count {
+            let rec = 6 + i * 12
+            let platformID = u16(rec)
+            let encodingID = u16(rec + 2)
+            let languageID = u16(rec + 4)
+            let nameID = u16(rec + 6)
+            let length = u16(rec + 8)
+            let offset = u16(rec + 10)
+            guard platformID == 3, (encodingID == 1 || encodingID == 10),
+                  (nameID == 4 || nameID == 1),
+                  let langRank = preferredLangs.firstIndex(of: languageID) else { continue }
+            let start = stringOffset + offset
+            let end = start + length
+            guard start >= 0, end <= table.count, length > 0 else { continue }
+            let slice = table.subdata(in: start..<end)
+            guard let decoded = String(data: slice, encoding: .utf16BigEndian)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !decoded.isEmpty else { continue }
+            let rank = langRank * 2 + (nameID == 4 ? 0 : 1)
+            if rank < bestRank {
+                bestRank = rank
+                bestName = decoded
+            }
+        }
+        return bestName
     }
 }

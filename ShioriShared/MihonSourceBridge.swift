@@ -16,6 +16,7 @@ nonisolated struct MihonCachedSourceManifest: Codable, Equatable, Sendable {
     let isConfigurable: Bool
     let baseUrl: String?
     let pkgName: String?
+    var runtimeRoot: URL?
 }
 
 nonisolated enum MihonSourceStore {
@@ -157,16 +158,25 @@ nonisolated enum MihonSourceStore {
     static func syncInstalledSources(
         using client: MihonExtensionClient,
         extensions: [MihonExtensionClient.ExtensionItem]? = nil,
+        sources: [MihonExtensionClient.SourceItem]? = nil,
         overrideRoot: URL? = nil,
         languageScope: SyncLanguageScope? = nil,
-        resetExclusions: Bool = false
+        resetExclusions: Bool = false,
+        requireActiveConnection: Bool = false
     ) async throws -> [MihonCachedSourceManifest] {
-        if resetExclusions && overrideRoot == nil {
-            clearExcludedRawSourceIDs()
+        func checkCurrentConnection() async throws {
+            try Task.checkCancellation()
+            if requireActiveConnection {
+                guard await SuwayomiConnections.shared.runtime?.connectionID == client.connectionID else {
+                    throw CancellationError()
+                }
+            }
         }
+        try await checkCurrentConnection()
         let activeScope = languageScope ?? (overrideRoot == nil ? currentSyncLanguageScope() : .all)
-        let excludedIDs = overrideRoot == nil ? excludedRawSourceIDs() : []
-        let liveSources = try await client.listSources()
+        let excludedIDs = overrideRoot == nil && !resetExclusions ? excludedRawSourceIDs() : []
+        let liveSources: [MihonExtensionClient.SourceItem]
+        if let sources { liveSources = sources } else { liveSources = try await client.listSources() }
         let extList: [MihonExtensionClient.ExtensionItem]
         if let extensions {
             extList = extensions
@@ -204,7 +214,8 @@ nonisolated enum MihonSourceStore {
                 supportsLatest: src.supportsLatest,
                 isConfigurable: src.isConfigurable,
                 baseUrl: src.baseUrl,
-                pkgName: matchedExt?.pkgName
+                pkgName: matchedExt?.pkgName,
+                runtimeRoot: client.root
             )
 
             let destFolder = root.appendingPathComponent(shioriID, isDirectory: true)
@@ -226,6 +237,11 @@ nonisolated enum MihonSourceStore {
                 try fallbackPNG.write(to: iconTarget, options: .atomic)
             }
 
+            try await checkCurrentConnection()
+            if overrideRoot == nil, !resetExclusions, excludedRawSourceIDs().contains(src.id) {
+                liveIDs.remove(shioriID)
+                continue
+            }
             if manager.fileExists(atPath: destFolder.path) {
                 try? manager.removeItem(at: destFolder)
             }
@@ -233,6 +249,8 @@ nonisolated enum MihonSourceStore {
             synced.append(manifest)
         }
 
+        try await checkCurrentConnection()
+        if resetExclusions && overrideRoot == nil { clearExcludedRawSourceIDs() }
         // Prune Mihon sources that were uninstalled on the runtime.
         if let existingFolders = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             for folder in existingFolders {
@@ -253,7 +271,7 @@ nonisolated enum MihonSourceStore {
         return synced
     }
 
-    private static func matchExtension(
+    static func matchExtension(
         for source: MihonExtensionClient.SourceItem,
         in extensions: [MihonExtensionClient.ExtensionItem]
     ) -> MihonExtensionClient.ExtensionItem? {
@@ -271,52 +289,26 @@ nonisolated enum MihonSourceStore {
         guard isMihonSourceID(sourceID) else { throw MihonExtensionClient.Failure.invalidSourceID }
         let root = try rootDirectory(overrideRoot: overrideRoot)
         let folder = root.appendingPathComponent(sourceID, isDirectory: true)
-        var removedManifest: MihonCachedSourceManifest?
-        if let data = try? Data(contentsOf: folder.appendingPathComponent("mihon-source.json")) {
-            removedManifest = try? JSONDecoder().decode(MihonCachedSourceManifest.self, from: data)
-        }
+        // Cache eviction (including WebDAV) must never mutate the shared server.
         if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
         }
-        guard overrideRoot == nil, let removedManifest else { return }
-        addExcludedRawSourceID(removedManifest.rawSourceID)
-        if let pkg = removedManifest.pkgName, !pkg.isEmpty {
-            let remainingSamePkg = ((try? installedManifests()) ?? []).contains { $0.pkgName == pkg }
-            if !remainingSamePkg {
-                Task.detached {
-                    if let client = try? await resolveActiveClient() {
-                        try? await client.uninstallExtension(pkgName: pkg)
-                    }
-                }
-            }
+        if overrideRoot == nil, let id = rawSourceID(from: sourceID) {
+            addExcludedRawSourceID(id)
         }
     }
 
     @MainActor
-    static func bootstrapActiveOrigin(store: MihonRuntimeAccountStore = .init()) async {
-        if MihonRuntimeActiveOrigin.snapshot() != nil { return }
-        if let account = try? await store.load() {
-            MihonRuntimeActiveOrigin.update(account: account)
-            return
-        }
-        // Seamless fallback if the user already configured Suwayomi in ReadingServerAccountStore.
-        if let fallback = try? await ReadingServerAccountStore(service: .suwayomi).load() {
-            MihonRuntimeActiveOrigin.update(account: fallback)
-        }
+    static func bootstrapActiveOrigin() async {
+        _ = try? await SuwayomiConnections.shared.restoreRuntime()
     }
 
-    static func resolveActiveClient(
-        accountStore: MihonRuntimeAccountStore = .init(),
-        session: URLSession? = nil
-    ) async throws -> MihonExtensionClient {
-        if let saved = try await accountStore.load() {
-            return try MihonExtensionClient(account: saved, session: session)
+    @MainActor
+    static func resolveActiveClient() async throws -> MihonExtensionClient {
+        guard let client = try await SuwayomiConnections.shared.restoreRuntime() else {
+            throw MihonExtensionClient.Failure.runtimeUnconfigured
         }
-        if let suwayomiAccount = try? await ReadingServerAccountStore(service: .suwayomi).load() {
-            MihonRuntimeActiveOrigin.update(account: suwayomiAccount)
-            return try MihonExtensionClient(account: suwayomiAccount, session: session)
-        }
-        throw MihonExtensionClient.Failure.runtimeUnconfigured
+        return client
     }
 
     @MainActor
@@ -343,6 +335,9 @@ nonisolated enum MihonSourceStore {
             client = try await resolveActiveClient()
         }
 
+        if let savedRoot = manifest.runtimeRoot, savedRoot != client.root {
+            throw MihonExtensionClient.Failure.extensionOperationFailed("服务器已切换，请先同步新服务器的图源。")
+        }
         let runner = MihonSourceRunner(manifest: manifest, client: client)
         let lang = normalizeLanguageCode(manifest.lang)
         var urls: [URL] = []

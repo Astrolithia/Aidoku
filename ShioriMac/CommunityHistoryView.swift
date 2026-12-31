@@ -15,8 +15,37 @@ struct CommunityHistoryView: View {
             .toolbar { ToolbarItem { CommunityStatisticsButton() } }
     }
 
+    private struct HistoryDayGroup: Identifiable {
+        let id: Date
+        let title: String
+        let entries: [CommunityHistoryEntry]
+    }
+
+    private func groupedByDay(_ entries: [CommunityHistoryEntry]) -> [HistoryDayGroup] {
+        let calendar = Calendar.current
+        var order: [Date] = []
+        var buckets: [Date: [CommunityHistoryEntry]] = [:]
+        for entry in entries {
+            let day = calendar.startOfDay(for: entry.lastReadAt)
+            if buckets[day] == nil { order.append(day) }
+            buckets[day, default: []].append(entry)
+        }
+        return order.map { day in
+            let title: String
+            if calendar.isDateInToday(day) {
+                title = "今天"
+            } else if calendar.isDateInYesterday(day) {
+                title = "昨天"
+            } else {
+                title = day.formatted(date: .abbreviated, time: .omitted)
+            }
+            return HistoryDayGroup(id: day, title: title, entries: buckets[day] ?? [])
+        }
+    }
+
     private var historyList: some View {
         let latestWorks = history.latestWorks
+        let groups = groupedByDay(latestWorks)
         return VStack(alignment: .leading, spacing: 8) {
             if let error = openError ?? history.storageError {
                 Text(error).foregroundStyle(.red)
@@ -31,8 +60,18 @@ struct CommunityHistoryView: View {
                     )
                 }
             } else {
-                List(latestWorks, id: \.manga.id) { entry in
-                    historyRow(entry)
+                List {
+                    ForEach(groups) { group in
+                        Section {
+                            ForEach(group.entries, id: \.manga.id) { entry in
+                                historyRow(entry)
+                            }
+                        } header: {
+                            Text(group.title)
+                                .font(ShioriMacGlass.controlFont(weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 .listStyle(.inset)
             }
@@ -40,20 +79,30 @@ struct CommunityHistoryView: View {
     }
 
     private func historyRow(_ entry: CommunityHistoryEntry) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             Button {
                 Task { await open(entry) }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     CommunityLibraryCover(entry: entry.manga, isHistory: true, cornerRadius: 5, placeholderFont: .callout)
                         .frame(width: 40, height: 60)
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.manga.title).lineLimit(2)
-                        Text("\(entry.chapterTitle) · \(entry.manga.sourceName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.manga.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                        HStack(spacing: 6) {
+                            Text("\(entry.chapterTitle) · \(entry.manga.sourceName)")
+                                .lineLimit(1)
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+                            Text(entry.lastReadAt.formatted(date: .omitted, time: .shortened))
+                                .monospacedDigit()
+                                .fixedSize()
+                        }
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.primary.opacity(0.68))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -65,11 +114,18 @@ struct CommunityHistoryView: View {
             if openingID == entry.id {
                 ProgressView().controlSize(.small)
             } else {
-                Text(entry.lastReadAt.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Button {
+                    Task { await open(entry) }
+                } label: {
+                    Label("继续阅读", systemImage: "play.fill")
+                        .shioriMacGlassPill(.regular, horizontalPadding: 12)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(.plain)
+                .disabled(openingID != nil)
             }
         }
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .contextMenu {
             Button(role: .destructive) {

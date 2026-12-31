@@ -17,6 +17,10 @@ nonisolated struct InstalledCommunitySource: Identifiable, Sendable {
     var allowsCommunityUpdates = true
     var customReceipt: CommunityCustomIndex.Receipt? = nil
     var isMihon = false
+
+    var localRemovalMessage: String {
+        "将从本机浏览页移除「\(name)」。保留收藏、历史、进度和下载，不卸载服务器扩展。可在「已装图源」中恢复。"
+    }
 }
 
 extension CommunitySourceCatalog.Entry {

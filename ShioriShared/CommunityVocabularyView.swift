@@ -741,10 +741,11 @@ struct CommunityVocabularyView: View {
                 .foregroundStyle(.primary)
 
             Text(description)
-                .font(ShioriMacGlass.controlFont(weight: .regular))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.76 : 0.72))
+                .lineSpacing(3)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 400)
+                .frame(maxWidth: 420)
 
             actions()
                 .padding(.top, 4)

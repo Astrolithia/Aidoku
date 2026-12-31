@@ -117,6 +117,7 @@ struct CommunityImmersiveReader: View {
             chapterEntry: current.entry,
             chapterHandoff: current.handoff,
             onToggleTools: toggleTools,
+            onSetToolsVisible: setToolsVisible,
             onToggleOCRInspector: toggleOCRInspector,
             onSelectChapter: { next, entry, handoff in
                 guard route.chapter.key == current.chapter.key else { return }
@@ -157,11 +158,16 @@ struct CommunityImmersiveReader: View {
     }
 
     private func toggleTools() {
+        setToolsVisible(!showsTools)
+    }
+
+    private func setToolsVisible(_ visible: Bool) {
+        guard showsTools != visible else { return }
         if reduceMotion {
-            showsTools.toggle()
+            showsTools = visible
         } else {
             withAnimation(.easeInOut(duration: 0.22)) {
-                showsTools.toggle()
+                showsTools = visible
             }
         }
     }

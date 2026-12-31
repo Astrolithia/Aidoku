@@ -135,10 +135,11 @@ struct CommunityDownloadsView: View {
                         .disabled(!downloads.canSchedule)
                 }
             }
-            if !downloads.entries.isEmpty { storageSummary }
+            storageSummary
             if downloads.active == nil && downloads.pending.isEmpty && downloads.failures.isEmpty && downloads.entries.isEmpty {
                 ContentUnavailableView("还没有下载", systemImage: "arrow.down.circle",
                                        description: Text("在漫画详情的章节列表中下载一话，即可在这里离线阅读。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     // Keep the live download visible, even if the user is searching another work.
@@ -200,14 +201,15 @@ struct CommunityDownloadsView: View {
     private var storageSummary: some View {
         let total = CommunityDownloadStorage.estimate(for: downloads.entries.map(\.folderID), in: sizes)
         let unread = downloads.entries.filter { !$0.isRead }.count
+        let queuedCount = (downloads.active == nil ? 0 : 1) + downloads.pending.count
         return HStack(spacing: 8) {
-            Text("共 \(Set(downloads.entries.map { $0.manga.id }).count.formatted()) 本 · \(downloads.entries.count.formatted()) 话 · 未读 \(unread.formatted()) 话")
+            Text("队列 \(queuedCount.formatted()) · 已下载 \(Set(downloads.entries.map { $0.manga.id }).count.formatted()) 本（\(downloads.entries.count.formatted()) 话，未读 \(unread.formatted()) 话）")
             Spacer()
             if isMeasuring { ProgressView("统计占用…").controlSize(.small) }
-            Text(total.label).monospacedDigit()
+            Text("离线占用 \(downloads.entries.isEmpty ? "0 KB" : total.label)").monospacedDigit()
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .font(.system(size: 12.5))
+        .foregroundStyle(Color.primary.opacity(0.68))
         .help("整个图源下载库的估算占用，不随搜索和筛选变化；不含 OPDS、本地书籍或排队中的部分文件。")
     }
 
