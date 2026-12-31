@@ -58,8 +58,12 @@ final class CommunityLibraryUpdates: ObservableObject {
         }
     }
 
-    @Published private var snapshots: [CommunityLibraryEntry.ID: Snapshot] = [:]
+    @Published private var snapshots: [CommunityLibraryEntry.ID: Snapshot] = [:] {
+        didSet { rebuildNewChapterCache() }
+    }
     @Published private(set) var catalogueRevision = 0
+    private(set) var worksWithNewChapters: Set<CommunityLibraryEntry.ID> = []
+    private let unreadCache = CommunityUnreadCache<CommunityLibraryEntry.ID>()
     // Session-only evidence; recheck after relaunch instead of treating removal as permanent.
     @Published private(set) var unavailableWorks: Set<CommunityLibraryEntry.ID> = []
     @Published private(set) var activityTitle: String?
@@ -89,12 +93,19 @@ final class CommunityLibraryUpdates: ObservableObject {
             snapshots = Dictionary(items.map { item in
                 (CommunityLibraryEntry.ID(sourceID: item.sourceID, mangaKey: item.mangaKey), item)
             }, uniquingKeysWith: { _, last in last })
+            rebuildNewChapterCache()
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // The first successful check establishes the baseline.
         } catch {
             loadFailed = true
             storageError = "读取新章记录失败：\(error.localizedDescription)"
         }
+    }
+
+    private func rebuildNewChapterCache() {
+        worksWithNewChapters = Set(snapshots.compactMap { id, snapshot in
+            snapshot.new.isEmpty ? nil : id
+        })
     }
 
     func newChapterCount(for id: CommunityLibraryEntry.ID) -> Int {
@@ -104,15 +115,18 @@ final class CommunityLibraryUpdates: ObservableObject {
     func hasCatalogue(for id: CommunityLibraryEntry.ID) -> Bool { snapshots[id]?.hasCatalogue == true }
 
     func unreadCounts(for ids: [CommunityLibraryEntry.ID]) -> [CommunityLibraryEntry.ID: Int] {
-        let completed = CommunityChapterProgress.completedChapters()
-        var counts: [CommunityLibraryEntry.ID: Int] = [:]
-        for id in ids {
-            guard !unavailableWorks.contains(id), let catalogue = snapshots[id], let work = CommunityBackupReconciliation.WorkID(
-                sourceID: id.sourceID, mangaKey: id.mangaKey
-            ) else { continue }
-            counts[id] = catalogue.unreadCount(completed: completed[work] ?? [])
+        unreadCache.counts(for: ids, catalogue: catalogueRevision) {
+            let completed = CommunityChapterProgress.completedChapters()
+            var counts: [CommunityLibraryEntry.ID: Int] = [:]
+            counts.reserveCapacity(ids.count)
+            for id in ids {
+                guard !unavailableWorks.contains(id), let catalogue = snapshots[id], let work = CommunityBackupReconciliation.WorkID(
+                    sourceID: id.sourceID, mangaKey: id.mangaKey
+                ) else { continue }
+                counts[id] = catalogue.unreadCount(completed: completed[work] ?? [])
+            }
+            return counts
         }
-        return counts
     }
 
     func setOriginalUnavailable(_ unavailable: Bool, for id: CommunityLibraryEntry.ID) {

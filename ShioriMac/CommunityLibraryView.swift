@@ -72,7 +72,7 @@ struct CommunityLibraryView: View {
     }
 
     private struct UnreadRequest: Equatable {
-        let ids: [CommunityLibraryEntry.ID]
+        let shelfRevision: Int
         let catalogueRevision: Int
         let progressRevision: Int
         let showingLibrary: Bool
@@ -104,7 +104,7 @@ struct CommunityLibraryView: View {
 
     var body: some View {
         @Bindable var state = shelfState
-        let ids = library.entries.map(\.id)
+        let ids = library.shelfIndex.ids
         let unread = CommunityLibraryUnreadSummary(ids.lazy.map { state.unreadCounts[$0] })
         let showingCommunityGrid = !showingHistory && scope == .community && state.selection == nil
         let usesCommunityToolbarSearch = showingHistory || showingCommunityGrid
@@ -116,7 +116,7 @@ struct CommunityLibraryView: View {
             .none
         }
         let request = UnreadRequest(
-            ids: ids,
+            shelfRevision: library.shelfRevision,
             catalogueRevision: updates.catalogueRevision,
             progressRevision: unreadProgressRevision,
             showingLibrary: showingCommunityGrid
@@ -202,31 +202,18 @@ struct CommunityLibraryView: View {
         .navigationTitle(showingHistory ? "历史" : (state.selection?.entry.title ?? "书库"))
         .navigationSubtitle(showingHistory ? "" : navigationSubtitle(workCount: ids.count, unread: unread))
         .toolbar {
-            ToolbarItem {
-                CommunityStatisticsButton()
-            }
-            .hidden(!showingHistory)
-
             ToolbarItem(placement: .principal) {
                 CommunityShelfScopePicker(scope: $scope)
             }
             .hidden(showingHistory || state.selection != nil)
 
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
                 CommunityCategoryOptionsMenu(state: shelfState)
-            }
-            .hidden(!showingCommunityGrid)
-
-            ToolbarItem(placement: .primaryAction) {
                 CommunityLibraryOptionsMenu(
                     state: shelfState,
                     sortOrder: $sortOrder,
                     hasMissingCatalogues: unread.unknownWorks > 0
                 )
-            }
-            .hidden(!showingCommunityGrid)
-
-            ToolbarItem(placement: .primaryAction) {
                 CommunityCheckUpdatesToolbarButton()
             }
             .hidden(!showingCommunityGrid)
@@ -253,7 +240,7 @@ struct CommunityLibraryView: View {
         .task(id: request) {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
             guard request.showingLibrary, !Task.isCancelled else { return }
-            let counts = updates.unreadCounts(for: request.ids)
+            let counts = updates.unreadCounts(for: library.shelfIndex.ids)
             if counts != shelfState.unreadCounts { shelfState.unreadCounts = counts }
         }
         .sheet(item: $state.bangumiEntry) { entry in
@@ -353,7 +340,8 @@ private struct CommunityLibraryOptionsMenu: View {
 
     var body: some View {
         @Bindable var bindableState = state
-        let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
+        let index = library.shelfIndex
+        let sources = index.sources
         Menu {
             Picker("排序", selection: $sortOrder) {
                 ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
@@ -372,7 +360,12 @@ private struct CommunityLibraryOptionsMenu: View {
                     Text(filter.title).tag(filter)
                 }
             }
-            CommunityMigrationMenu(entries: library.entries, scope: $bindableState.migrationScope)
+            CommunityMigrationMenu(
+                entries: library.entries,
+                precomputedSources: sources,
+                precomputedCounts: index.sourceCounts,
+                scope: $bindableState.migrationScope
+            )
             if hasMissingCatalogues {
                 Button("补齐章节目录", systemImage: "list.bullet") {
                     Task { await updates.fillMissingCatalogues(in: library) }
@@ -436,12 +429,8 @@ private struct CommunityLibraryShelfPane: View {
         library.categoryIndex.categories.first { $0.id == state.categoryFilter }
     }
 
-    private var latestHistoryByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry] {
-        Dictionary(history.latestWorks.map { ($0.manga.id, $0) }, uniquingKeysWith: { first, _ in first })
-    }
-
     private var continueReadingItems: [ContinueReadingItem] {
-        let booksByID = Dictionary(library.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let booksByID = library.shelfIndex.byID
         return history.latestWorks.compactMap { item in
             guard let entry = booksByID[item.manga.id] else { return nil }
             return ContinueReadingItem(entry: entry, chapterTitle: item.chapterTitle, lastReadAt: item.lastReadAt)
@@ -457,19 +446,6 @@ private struct CommunityLibraryShelfPane: View {
     }
 
     private var visibleEntries: [CommunityLibraryEntry] {
-        let entries = library.entries
-        let lastRead = Dictionary(history.entries.map { ($0.manga.id, $0.lastReadAt) }, uniquingKeysWith: max)
-        let membership = library.categoryIndex.membershipByWork
-        let latest = updates.latestChapterCheck?.newChaptersByWork ?? [:]
-        let items = entries.map { entry in
-            CommunityLibraryQuery.Item(
-                title: entry.title,
-                sourceID: entry.sourceID,
-                lastReadAt: lastRead[entry.id],
-                categoryIDs: membership[entry.id] ?? [],
-                updatedInLatestCheck: latest[entry.id] != nil
-            )
-        }
         let query = CommunityLibraryQuery(
             text: state.librarySearchText,
             sourceID: state.sourceFilter,
@@ -477,15 +453,20 @@ private struct CommunityLibraryShelfPane: View {
             categoryID: activeCategory?.id,
             chapterFilter: state.chapterFilter
         )
-        return query.matchingIndices(in: items) { index in
-            guard let count = state.unreadCounts[entries[index].id] else { return .unknown }
-            return count > 0 ? .hasUnread : .noUnread
-        }.map { entries[$0] }
+        let updated: Set<CommunityLibraryEntry.ID> = state.chapterFilter == .latestUpdates
+            ? Set(updates.latestChapterCheck?.newChaptersByWork.keys.map { $0 } ?? [])
+            : []
+        return library.shelfIndex.matches(
+            query,
+            dates: history.latestReadAtByWork,
+            updated: updated,
+            unread: state.unreadCounts
+        )
     }
 
     var body: some View {
         let matches = visibleEntries
-        let historyByWork = latestHistoryByWork
+        let historyByWork = history.latestWorkByID
         let continueItems = showsContinueReading ? continueReadingItems : []
         Group {
             if let loadError = library.loadError {

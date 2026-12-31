@@ -1,7 +1,7 @@
 import Foundation
 
 /// Local-only library navigation; results are indices into the original, unchanged collection.
-nonisolated struct CommunityLibraryQuery: Sendable {
+nonisolated struct CommunityLibraryQuery: Equatable, Sendable {
     enum Order: String, CaseIterable, Sendable {
         case libraryOrder, title, recentRead
 
@@ -34,7 +34,7 @@ nonisolated struct CommunityLibraryQuery: Sendable {
         var updatedInLatestCheck = false
     }
 
-    struct SourceOption: Identifiable, Sendable {
+    struct SourceOption: Identifiable, Equatable, Sendable {
         let id: String
         let title: String
     }

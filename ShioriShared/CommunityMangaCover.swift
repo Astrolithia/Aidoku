@@ -47,7 +47,7 @@ struct CommunityLibraryCover: View {
     }
 
     var body: some View {
-        let saved = isHistory ? library.entries.first { $0.id == entry.id } : entry
+        let saved = isHistory ? library.entry(for: entry.id) : entry
         let cover = saved?.cover
         let wenkuFallback = CommunityWenkuCover.canonical(sourceID: entry.sourceID, mangaKey: entry.mangaKey)?.absoluteString
         let fallbackCover = (isHistory ? entry.cover : nil) ?? wenkuFallback

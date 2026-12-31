@@ -88,8 +88,21 @@ final class CommunityLibrary: ObservableObject {
         coverRefreshRevision &+= 1
     }
 
-    @Published private(set) var entries: [CommunityLibraryEntry] = []
-    @Published private(set) var categoryIndex = CommunityLibraryCategories()
+    @Published private(set) var entries: [CommunityLibraryEntry] = [] {
+        didSet { rebuildShelfIndex() }
+    }
+    @Published private(set) var categoryIndex = CommunityLibraryCategories() {
+        didSet { rebuildShelfIndex() }
+    }
+    private(set) var shelfRevision = 0
+    private(set) var shelfIndex = CommunityShelfIndex<CommunityLibraryEntry, CommunityLibraryEntry.ID>(
+        [],
+        id: \.id,
+        title: \.title,
+        source: \.sourceID,
+        name: \.sourceName,
+        membership: [:]
+    )
     private(set) var loadError: Error?
     private(set) var categoryLoadError: Error?
 
@@ -108,6 +121,23 @@ final class CommunityLibrary: ObservableObject {
         } catch {
             categoryLoadError = error
         }
+        rebuildShelfIndex()
+    }
+
+    func entry(for id: CommunityLibraryEntry.ID) -> CommunityLibraryEntry? {
+        shelfIndex.byID[id]
+    }
+
+    private func rebuildShelfIndex() {
+        shelfRevision &+= 1
+        shelfIndex = CommunityShelfIndex(
+            entries,
+            id: \.id,
+            title: \.title,
+            source: \.sourceID,
+            name: \.sourceName,
+            membership: categoryIndex.membershipByWork
+        )
     }
 
     func createCategory(named name: String) throws -> UUID {

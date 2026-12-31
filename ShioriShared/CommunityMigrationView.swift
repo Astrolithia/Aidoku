@@ -8,12 +8,15 @@ struct CommunityMigrationScope: Identifiable {
 
 struct CommunityMigrationMenu: View {
     let entries: [CommunityLibraryEntry]
+    var precomputedSources: [CommunityLibraryQuery.SourceOption]?
+    var precomputedCounts: [String: Int]?
     @Binding var scope: CommunityMigrationScope?
 
     var body: some View {
-        let groupedCounts = Dictionary(grouping: entries, by: \.sourceID).mapValues(\.count)
+        let sources = precomputedSources ?? CommunityLibraryQuery.sourceOptions(from: entries.map { ($0.sourceID, $0.sourceName) })
+        let groupedCounts = precomputedCounts ?? Dictionary(grouping: entries, by: \.sourceID).mapValues(\.count)
         Menu("批量迁移书源", systemImage: "arrow.triangle.2.circlepath") {
-            ForEach(CommunityLibraryQuery.sourceOptions(from: entries.map { ($0.sourceID, $0.sourceName) })) { source in
+            ForEach(sources) { source in
                 let count = groupedCounts[source.id] ?? 0
                 Button("\(source.title)（\(count) 部）") {
                     scope = .init(books: entries.filter { $0.sourceID == source.id })

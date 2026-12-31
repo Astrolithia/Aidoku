@@ -18,8 +18,14 @@ struct CommunityHistoryEntry: Codable, Identifiable, Equatable {
 
 @MainActor
 final class CommunityReadingHistory: ObservableObject {
-    @Published private(set) var entries: [CommunityHistoryEntry] = []
+    @Published private(set) var entries: [CommunityHistoryEntry] = [] {
+        didSet { rebuildCache() }
+    }
     @Published private(set) var storageError: String?
+    private(set) var revision = 0
+    private(set) var latestWorks: [CommunityHistoryEntry] = []
+    private(set) var latestWorkByID: [CommunityLibraryEntry.ID: CommunityHistoryEntry] = [:]
+    private(set) var latestReadAtByWork: [CommunityLibraryEntry.ID: Date] = [:]
 
     private static let storageKey = "reader.community.history.v1"
     private static let maximumEntries = CommunityBackupHistoryMerge.capacity
@@ -30,14 +36,28 @@ final class CommunityReadingHistory: ObservableObject {
         guard let data = defaults.data(forKey: Self.storageKey) else { return }
         do {
             entries = try JSONDecoder().decode([CommunityHistoryEntry].self, from: data)
+            rebuildCache()
         } catch {
             canSaveHistory = false
             storageError = "读取历史失败：\(error.localizedDescription)"
         }
     }
 
-    var latestWorks: [CommunityHistoryEntry] {
-        CommunityHistoryList.latestPerWork(entries, work: { $0.manga.id }, lastReadAt: { $0.lastReadAt })
+    private func rebuildCache() {
+        revision &+= 1
+        let latest = CommunityHistoryList.latestPerWork(entries, work: { $0.manga.id }, lastReadAt: { $0.lastReadAt })
+        latestWorks = latest
+        var byID: [CommunityLibraryEntry.ID: CommunityHistoryEntry] = [:]
+        var dates: [CommunityLibraryEntry.ID: Date] = [:]
+        byID.reserveCapacity(latest.count)
+        dates.reserveCapacity(latest.count)
+        for item in latest {
+            let workID = item.manga.id
+            byID[workID] = item
+            dates[workID] = item.lastReadAt
+        }
+        latestWorkByID = byID
+        latestReadAtByWork = dates
     }
 
     var backupChapterIDs: Set<CommunityBackupReconciliation.ChapterID>? {
