@@ -536,12 +536,10 @@ struct ContentView: View {
             }
         } detail: {
             switch selection ?? .library {
-            case .library:
-                CommunityLibraryView(scope: $shelfScope)
+            case .library, .history:
+                CommunityLibraryView(scope: $shelfScope, showingHistory: selection == .history)
             case .browse:
                 CommunitySourcesView()
-            case .history:
-                CommunityHistoryView()
             case .vocabulary:
                 CommunityVocabularyView()
             case .downloads:

@@ -2,6 +2,8 @@ import AidokuMacRunner
 import SwiftUI
 
 struct CommunityHistoryView: View {
+    var searchState: CommunityMacShelfState?
+
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var downloads: CommunityDownloads
     @Environment(CommunityReaderPresentation.self) private var reader
@@ -11,14 +13,22 @@ struct CommunityHistoryView: View {
     var body: some View {
         historyList
             .padding()
-            .navigationTitle("历史")
-            .toolbar { ToolbarItem { CommunityStatisticsButton() } }
     }
 
     private struct HistoryDayGroup: Identifiable {
         let id: Date
         let title: String
         let entries: [CommunityHistoryEntry]
+    }
+
+    private func filteredWorks(_ works: [CommunityHistoryEntry]) -> [CommunityHistoryEntry] {
+        let term = (searchState?.historySearchText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return works }
+        return works.filter {
+            $0.manga.title.localizedCaseInsensitiveContains(term)
+                || $0.chapterTitle.localizedCaseInsensitiveContains(term)
+                || $0.manga.sourceName.localizedCaseInsensitiveContains(term)
+        }
     }
 
     private func groupedByDay(_ entries: [CommunityHistoryEntry]) -> [HistoryDayGroup] {
@@ -45,7 +55,9 @@ struct CommunityHistoryView: View {
 
     private var historyList: some View {
         let latestWorks = history.latestWorks
-        let groups = groupedByDay(latestWorks)
+        let visibleWorks = filteredWorks(latestWorks)
+        let groups = groupedByDay(visibleWorks)
+        let term = (searchState?.historySearchText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 8) {
             if let error = openError ?? history.storageError {
                 Text(error).foregroundStyle(.red)
@@ -59,6 +71,8 @@ struct CommunityHistoryView: View {
                         description: Text("开始阅读一话在线漫画，它就会出现在这里。")
                     )
                 }
+            } else if visibleWorks.isEmpty {
+                ContentUnavailableView.search(text: term)
             } else {
                 List {
                     ForEach(groups) { group in

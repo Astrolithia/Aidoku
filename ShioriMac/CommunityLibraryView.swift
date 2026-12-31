@@ -1,19 +1,17 @@
 import Combine
 import Foundation
+import Observation
 import SwiftUI
 
-struct CommunityLibraryView: View {
-
-    enum ShelfScope {
-        case community, local
-    }
-
-    private struct Selection {
+@MainActor
+@Observable
+final class CommunityMacShelfState {
+    struct Selection {
         let entry: CommunityLibraryEntry
         let showsLatestUpdates: Bool
     }
 
-    private enum CategorySheet: Identifiable {
+    enum CategorySheet: Identifiable {
         enum ID: Hashable {
             case manage
             case assign(CommunityLibraryEntry.ID)
@@ -30,6 +28,49 @@ struct CommunityLibraryView: View {
         }
     }
 
+    var sortOrder: CommunityLibraryQuery.Order
+    var librarySearchText = ""
+    var historySearchText = ""
+    var sourceFilter: String?
+    var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
+    var categoryFilter: UUID?
+    var unreadCounts: [CommunityLibraryEntry.ID: Int] = [:]
+    var selection: Selection?
+    var bangumiEntry: CommunityLibraryEntry?
+    var aniListEntry: CommunityLibraryEntry?
+    var malEntry: CommunityLibraryEntry?
+    var shikimoriEntry: CommunityLibraryEntry?
+    var migrationScope: CommunityMigrationScope?
+    var categorySheet: CategorySheet?
+    var latestDownloadScope: CommunityLatestDownloadSelectionView.Scope?
+    var latestDownloadNotice: String?
+    var coverExportRequest: CommunityCoverExportRequest?
+    var errorMessage: String?
+
+    @ObservationIgnored let hoverCoordinator = ShioriMacShelfHoverCoordinator()
+
+    init(sortOrder: CommunityLibraryQuery.Order) {
+        self.sortOrder = sortOrder
+    }
+
+    func clearScopeFilters() {
+        librarySearchText = ""
+        sourceFilter = nil
+        categoryFilter = nil
+    }
+
+    func clearFilters() {
+        clearScopeFilters()
+        chapterFilter = .all
+    }
+}
+
+struct CommunityLibraryView: View {
+
+    enum ShelfScope {
+        case community, local
+    }
+
     private struct UnreadRequest: Equatable {
         let ids: [CommunityLibraryEntry.ID]
         let catalogueRevision: Int
@@ -37,134 +78,205 @@ struct CommunityLibraryView: View {
         let showingLibrary: Bool
     }
 
-    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var library: CommunityLibrary
     @EnvironmentObject private var updates: CommunityLibraryUpdates
     @EnvironmentObject private var downloads: CommunityDownloads
     @EnvironmentObject private var history: CommunityReadingHistory
     @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
+    @Environment(CommunityReaderPresentation.self) private var reader
     @Binding var scope: ShelfScope
+    let showingHistory: Bool
+
     @AppStorage("library.community.sortOrder") private var sortOrder = CommunityLibraryQuery.Order.libraryOrder
-    @State private var searchText = ""
-    @State private var bangumiEntry: CommunityLibraryEntry?
-    @State private var aniListEntry: CommunityLibraryEntry?
-    @State private var malEntry: CommunityLibraryEntry?
-    @State private var shikimoriEntry: CommunityLibraryEntry?
-    @State private var migrationScope: CommunityMigrationScope?
-    @State private var sourceFilter: String?
-    @State private var chapterFilter: CommunityLibraryQuery.ChapterFilter = .all
+    @State private var shelfState: CommunityMacShelfState
+    @State private var toolbarSearchText = ""
     @State private var unreadProgressRevision = 0
-    @State private var unreadCounts: [CommunityLibraryEntry.ID: Int] = [:]
-    @State private var categoryFilter: UUID?
-    @State private var categorySheet: CategorySheet?
-    @State private var latestDownloadScope: CommunityLatestDownloadSelectionView.Scope?
-    @State private var latestDownloadNotice: String?
-    @State private var coverExportRequest: CommunityCoverExportRequest?
-    @State private var selection: Selection?
-    @State private var errorMessage: String?
-
-    private struct ContinueReadingItem: Identifiable {
-        let entry: CommunityLibraryEntry
-        let chapterTitle: String
-        let lastReadAt: Date
-
-        var id: CommunityLibraryEntry.ID { entry.id }
-    }
 
     private let coverColumns = ShioriMacShelfGrid.columns
 
-    init(scope: Binding<ShelfScope>) {
+    init(scope: Binding<ShelfScope>, showingHistory: Bool) {
         _scope = scope
+        self.showingHistory = showingHistory
+        let storedOrder = UserDefaults.standard.string(forKey: "library.community.sortOrder")
+            .flatMap(CommunityLibraryQuery.Order.init(rawValue:)) ?? .libraryOrder
+        _shelfState = State(initialValue: CommunityMacShelfState(sortOrder: storedOrder))
     }
 
     var body: some View {
-        let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
+        @Bindable var state = shelfState
         let ids = library.entries.map(\.id)
-        let unread = CommunityLibraryUnreadSummary(ids.lazy.map { unreadCounts[$0] })
-        let request = UnreadRequest(ids: ids, catalogueRevision: updates.catalogueRevision,
-                                    progressRevision: unreadProgressRevision, showingLibrary: scope == .community && selection == nil)
-        Group {
-            if scope == .local {
+        let unread = CommunityLibraryUnreadSummary(ids.lazy.map { state.unreadCounts[$0] })
+        let showingCommunityGrid = !showingHistory && scope == .community && state.selection == nil
+        let usesCommunityToolbarSearch = showingHistory || showingCommunityGrid
+        let activePane: ShioriMacRetainedPane = if showingHistory {
+            .secondary
+        } else if showingCommunityGrid {
+            .primary
+        } else {
+            .none
+        }
+        let request = UnreadRequest(
+            ids: ids,
+            catalogueRevision: updates.catalogueRevision,
+            progressRevision: unreadProgressRevision,
+            showingLibrary: showingCommunityGrid
+        )
+
+        ZStack {
+            ShioriMacRetainedPairHost(
+                active: activePane,
+                makePrimary: {
+                    CommunityLibraryShelfPane(state: shelfState)
+                        .environmentObject(library)
+                        .environmentObject(updates)
+                        .environmentObject(downloads)
+                        .environmentObject(history)
+                        .environmentObject(coverOverrides)
+                },
+                makeSecondary: {
+                    CommunityHistoryView(searchState: shelfState)
+                        .environmentObject(library)
+                        .environmentObject(downloads)
+                        .environmentObject(history)
+                        .environmentObject(coverOverrides)
+                        .environment(reader)
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container, edges: .top)
+
+            if !showingHistory && scope == .local {
                 LocalComicShelfView(columns: coverColumns)
-            } else {
-                communityContent
+            }
+
+            if !showingHistory, let selection = state.selection {
+                CommunityChaptersView(
+                    saved: selection.entry,
+                    backTitle: "返回书库",
+                    showsLatestUpdates: selection.showsLatestUpdates
+                ) {
+                    state.selection = nil
+                }
+            }
+
+            if usesCommunityToolbarSearch {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .searchable(
+                        text: $toolbarSearchText,
+                        placement: .toolbar,
+                        prompt: showingHistory ? "搜索历史记录" : "搜索书库标题"
+                    )
             }
         }
-        .navigationTitle(selection?.entry.title ?? "书库")
-        .navigationSubtitle(navigationSubtitle(workCount: ids.count, unread: unread))
+        .onChange(of: showingHistory) { _, active in
+            shelfState.hoverCoordinator.clearAll()
+            if active { shelfState.selection = nil }
+            let targetText = active ? shelfState.historySearchText : shelfState.librarySearchText
+            if toolbarSearchText != targetText {
+                toolbarSearchText = targetText
+            }
+        }
+        .onChange(of: toolbarSearchText) { _, newValue in
+            if showingHistory {
+                if shelfState.historySearchText != newValue {
+                    shelfState.historySearchText = newValue
+                }
+            } else if shelfState.librarySearchText != newValue {
+                shelfState.librarySearchText = newValue
+            }
+        }
+        .onChange(of: shelfState.librarySearchText) { _, newValue in
+            if !showingHistory, toolbarSearchText != newValue {
+                toolbarSearchText = newValue
+            }
+        }
+        .onChange(of: sortOrder) { _, newOrder in
+            if shelfState.sortOrder != newOrder {
+                shelfState.sortOrder = newOrder
+            }
+        }
+        .onChange(of: shelfState.selection?.entry.id) { _, _ in
+            shelfState.hoverCoordinator.clearAll()
+        }
+        .navigationTitle(showingHistory ? "历史" : (state.selection?.entry.title ?? "书库"))
+        .navigationSubtitle(showingHistory ? "" : navigationSubtitle(workCount: ids.count, unread: unread))
         .toolbar {
-            if selection == nil {
-                ToolbarItem(placement: .principal) {
-                    Picker("书库范围", selection: $scope) {
-                        Text("图源").tag(ShelfScope.community)
-                        Text("本地").tag(ShelfScope.local)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 148)
-                    .accessibilityLabel("书库范围")
-                }
+            ToolbarItem {
+                CommunityStatisticsButton()
             }
-            if scope == .community && selection == nil {
-                ToolbarItem(placement: .primaryAction) {
-                    categoryOptions
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    libraryOptions(sources, hasMissingCatalogues: unread.unknownWorks > 0)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: checkNewChapters) {
-                        Label("检查新章", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(!updates.canRefresh || library.entries.isEmpty)
-                    .help("检查书库中的新章节，并尝试补齐缺失封面")
-                }
+            .hidden(!showingHistory)
+
+            ToolbarItem(placement: .principal) {
+                CommunityShelfScopePicker(scope: $scope)
             }
+            .hidden(showingHistory || state.selection != nil)
+
+            ToolbarItem(placement: .primaryAction) {
+                CommunityCategoryOptionsMenu(state: shelfState)
+            }
+            .hidden(!showingCommunityGrid)
+
+            ToolbarItem(placement: .primaryAction) {
+                CommunityLibraryOptionsMenu(
+                    state: shelfState,
+                    sortOrder: $sortOrder,
+                    hasMissingCatalogues: unread.unknownWorks > 0
+                )
+            }
+            .hidden(!showingCommunityGrid)
+
+            ToolbarItem(placement: .primaryAction) {
+                CommunityCheckUpdatesToolbarButton()
+            }
+            .hidden(!showingCommunityGrid)
         }
-        .modifier(CommunityCoverExport(request: $coverExportRequest))
-        .onChange(of: updates.latestChapterCheckID) { _, _ in latestDownloadNotice = nil }
-        .onChange(of: sources.map(\.id)) { _, sourceIDs in
-            if let sourceFilter, !sourceIDs.contains(sourceFilter) { self.sourceFilter = nil }
-        }
+        .modifier(CommunityCoverExport(request: $state.coverExportRequest))
+        .onChange(of: updates.latestChapterCheckID) { _, _ in shelfState.latestDownloadNotice = nil }
         .onChange(of: library.categoryIndex.categories.map(\.id)) { _, categoryIDs in
-            if let categoryFilter, !categoryIDs.contains(categoryFilter) { self.categoryFilter = nil }
+            if let categoryFilter = shelfState.categoryFilter, !categoryIDs.contains(categoryFilter) {
+                shelfState.categoryFilter = nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
             .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in
-            if scope == .community, selection == nil { unreadProgressRevision &+= 1 }
+            if !showingHistory, scope == .community, shelfState.selection == nil {
+                unreadProgressRevision &+= 1
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .shioriManageCategories)) { _ in
             if scope == .community {
-                selection = nil
-                categorySheet = .manage
+                shelfState.selection = nil
+                shelfState.categorySheet = .manage
             }
         }
         .task(id: request) {
             // Returning from details also refreshes counts if progress changed while the grid was hidden.
             guard request.showingLibrary, !Task.isCancelled else { return }
-            unreadCounts = updates.unreadCounts(for: request.ids)
+            let counts = updates.unreadCounts(for: request.ids)
+            if counts != shelfState.unreadCounts { shelfState.unreadCounts = counts }
         }
-        .sheet(item: $bangumiEntry) { entry in
+        .sheet(item: $state.bangumiEntry) { entry in
             BangumiView(entry: entry)
         }
-        .sheet(item: $aniListEntry) { entry in
+        .sheet(item: $state.aniListEntry) { entry in
             AniListView(entry: entry)
         }
-        .sheet(item: $malEntry) { entry in
+        .sheet(item: $state.malEntry) { entry in
             OAuthTrackerView(descriptor: .myAnimeList, tracker: MyAnimeListClient.shared, entry: entry)
         }
-        .sheet(item: $shikimoriEntry) { entry in
+        .sheet(item: $state.shikimoriEntry) { entry in
             OAuthTrackerView(descriptor: .shikimori, tracker: ShikimoriClient.shared, entry: entry)
         }
-        .sheet(item: $migrationScope) { scope in
+        .sheet(item: $state.migrationScope) { scope in
             CommunityMigrationView(scope: scope)
         }
-        .sheet(item: $latestDownloadScope) { scope in
+        .sheet(item: $state.latestDownloadScope) { scope in
             CommunityLatestDownloadSelectionView(scope: scope) { count in
-                latestDownloadNotice = "已将 \(count.formatted()) 话新章加入队列，可在「下载」查看。"
+                shelfState.latestDownloadNotice = "已将 \(count.formatted()) 话新章加入队列，可在「下载」查看。"
             }
         }
-        .sheet(item: $categorySheet) { sheet in
+        .sheet(item: $state.categorySheet) { sheet in
             switch sheet {
             case .manage:
                 CommunityLibraryCategoryManager()
@@ -175,7 +287,7 @@ struct CommunityLibraryView: View {
     }
 
     private func navigationSubtitle(workCount: Int, unread: CommunityLibraryUnreadSummary) -> String {
-        guard scope == .community, selection == nil, workCount > 0 else { return "" }
+        guard scope == .community, shelfState.selection == nil, workCount > 0 else { return "" }
         let works = "\(workCount.formatted()) 部作品"
         if unread.knownWorks == 0 {
             return works
@@ -187,41 +299,36 @@ struct CommunityLibraryView: View {
             return "\(works) · 全部已读"
         }
     }
+}
 
-    private var communityContent: some View {
-        ZStack {
-            // Keep the grid and its native scroll view mounted while details are open.
-            libraryList
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(selection == nil ? 1 : 0)
-                .allowsHitTesting(selection == nil)
-                .accessibilityHidden(selection != nil)
-                .disabled(selection != nil)
+private struct CommunityShelfScopePicker: View {
+    @Binding var scope: CommunityLibraryView.ShelfScope
 
-            if let selection {
-                CommunityChaptersView(
-                    saved: selection.entry,
-                    backTitle: "返回书库",
-                    showsLatestUpdates: selection.showsLatestUpdates
-                ) {
-                    self.selection = nil
-                }
-            } else {
-                Color.clear
-                    .frame(width: 0, height: 0)
-                    .searchable(text: $searchText, placement: .toolbar, prompt: "搜索书库标题")
-            }
+    var body: some View {
+        Picker("书库范围", selection: $scope) {
+            Text("图源").tag(CommunityLibraryView.ShelfScope.community)
+            Text("本地").tag(CommunityLibraryView.ShelfScope.local)
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 148)
+        .accessibilityLabel("书库范围")
     }
+}
+
+private struct CommunityCategoryOptionsMenu: View {
+    let state: CommunityMacShelfState
+    @EnvironmentObject private var library: CommunityLibrary
 
     private var activeCategory: CommunityLibraryCategories.Category? {
-        library.categoryIndex.categories.first { $0.id == categoryFilter }
+        library.categoryIndex.categories.first { $0.id == state.categoryFilter }
     }
 
-    private var categoryOptions: some View {
+    var body: some View {
+        @Bindable var bindableState = state
         Menu {
             if !library.categoryIndex.categories.isEmpty {
-                Picker("分类", selection: $categoryFilter) {
+                Picker("分类", selection: $bindableState.categoryFilter) {
                     Text("全部分类").tag(nil as UUID?)
                     ForEach(library.categoryIndex.categories) { category in
                         Text(category.name).tag(Optional(category.id))
@@ -229,11 +336,104 @@ struct CommunityLibraryView: View {
                 }
                 Divider()
             }
-            Button("管理分类…", systemImage: "tag") { categorySheet = .manage }
+            Button("管理分类…", systemImage: "tag") { state.categorySheet = .manage }
         } label: {
             Label(activeCategory?.name ?? "全部分类", systemImage: "tag")
         }
         .help(activeCategory.map { "当前分类：\($0.name)" } ?? "筛选或管理书库分类")
+    }
+}
+
+private struct CommunityLibraryOptionsMenu: View {
+    let state: CommunityMacShelfState
+    @Binding var sortOrder: CommunityLibraryQuery.Order
+    let hasMissingCatalogues: Bool
+    @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var updates: CommunityLibraryUpdates
+
+    var body: some View {
+        @Bindable var bindableState = state
+        let sources = CommunityLibraryQuery.sourceOptions(from: library.entries.map { ($0.sourceID, $0.sourceName) })
+        Menu {
+            Picker("排序", selection: $sortOrder) {
+                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+            Picker("图源", selection: $bindableState.sourceFilter) {
+                Text("全部图源").tag(nil as String?)
+                ForEach(sources) { source in
+                    Text(source.title).tag(Optional(source.id))
+                }
+            }
+            Divider()
+            Picker("章节筛选", selection: $bindableState.chapterFilter) {
+                ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
+                    Text(filter.title).tag(filter)
+                }
+            }
+            CommunityMigrationMenu(entries: library.entries, scope: $bindableState.migrationScope)
+            if hasMissingCatalogues {
+                Button("补齐章节目录", systemImage: "list.bullet") {
+                    Task { await updates.fillMissingCatalogues(in: library) }
+                }
+                .disabled(!updates.canRefresh)
+            }
+        } label: {
+            Label(
+                "书库排序与筛选",
+                systemImage: state.chapterFilter != .all
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease.circle"
+            )
+        }
+        .disabled(sources.isEmpty || library.loadError != nil)
+        .help("排序、图源和章节筛选")
+        .onChange(of: sources.map(\.id)) { _, sourceIDs in
+            if let sourceFilter = state.sourceFilter, !sourceIDs.contains(sourceFilter) {
+                state.sourceFilter = nil
+            }
+        }
+    }
+}
+
+private struct CommunityCheckUpdatesToolbarButton: View {
+    @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var updates: CommunityLibraryUpdates
+
+    var body: some View {
+        Button {
+            Task { await updates.refresh(library) }
+        } label: {
+            Label("检查新章", systemImage: "arrow.clockwise")
+        }
+        .disabled(!updates.canRefresh || library.entries.isEmpty)
+        .help("检查书库中的新章节，并尝试补齐缺失封面")
+    }
+}
+
+private struct CommunityLibraryShelfPane: View {
+    private struct ContinueReadingItem: Identifiable {
+        let entry: CommunityLibraryEntry
+        let chapterTitle: String
+        let lastReadAt: Date
+
+        var id: CommunityLibraryEntry.ID { entry.id }
+    }
+
+    let state: CommunityMacShelfState
+
+    @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var library: CommunityLibrary
+    @EnvironmentObject private var updates: CommunityLibraryUpdates
+    @EnvironmentObject private var downloads: CommunityDownloads
+    @EnvironmentObject private var history: CommunityReadingHistory
+    @EnvironmentObject private var coverOverrides: CommunityCoverOverrides
+
+    private let coverColumns = ShioriMacShelfGrid.columns
+
+    private var activeCategory: CommunityLibraryCategories.Category? {
+        library.categoryIndex.categories.first { $0.id == state.categoryFilter }
     }
 
     private var latestHistoryByWork: [CommunityLibraryEntry.ID: CommunityHistoryEntry] {
@@ -249,44 +449,11 @@ struct CommunityLibraryView: View {
     }
 
     private var showsContinueReading: Bool {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && sourceFilter == nil
+        state.librarySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && state.sourceFilter == nil
             && activeCategory == nil
-            && chapterFilter == .all
+            && state.chapterFilter == .all
             && !continueReadingItems.isEmpty
-    }
-
-    private func libraryOptions(_ sources: [CommunityLibraryQuery.SourceOption], hasMissingCatalogues: Bool) -> some View {
-        Menu {
-            Picker("排序", selection: $sortOrder) {
-                ForEach(CommunityLibraryQuery.Order.allCases, id: \.self) { order in
-                    Text(order.title).tag(order)
-                }
-            }
-            Picker("图源", selection: $sourceFilter) {
-                Text("全部图源").tag(nil as String?)
-                ForEach(sources) { source in
-                    Text(source.title).tag(Optional(source.id))
-                }
-            }
-            Divider()
-            Picker("章节筛选", selection: $chapterFilter) {
-                ForEach(CommunityLibraryQuery.ChapterFilter.allCases, id: \.self) { filter in
-                    Text(filter.title).tag(filter)
-                }
-            }
-            CommunityMigrationMenu(entries: library.entries, scope: $migrationScope)
-            if hasMissingCatalogues {
-                Button("补齐章节目录", systemImage: "list.bullet") {
-                    Task { await updates.fillMissingCatalogues(in: library) }
-                }
-                .disabled(!updates.canRefresh)
-            }
-        } label: {
-            Label("书库排序与筛选", systemImage: chapterFilter != .all ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        }
-        .disabled(sources.isEmpty || library.loadError != nil)
-        .help("排序、图源和章节筛选")
     }
 
     private var visibleEntries: [CommunityLibraryEntry] {
@@ -295,22 +462,32 @@ struct CommunityLibraryView: View {
         let membership = library.categoryIndex.membershipByWork
         let latest = updates.latestChapterCheck?.newChaptersByWork ?? [:]
         let items = entries.map { entry in
-            CommunityLibraryQuery.Item(title: entry.title, sourceID: entry.sourceID, lastReadAt: lastRead[entry.id],
-                                       categoryIDs: membership[entry.id] ?? [], updatedInLatestCheck: latest[entry.id] != nil)
+            CommunityLibraryQuery.Item(
+                title: entry.title,
+                sourceID: entry.sourceID,
+                lastReadAt: lastRead[entry.id],
+                categoryIDs: membership[entry.id] ?? [],
+                updatedInLatestCheck: latest[entry.id] != nil
+            )
         }
-        let query = CommunityLibraryQuery(text: searchText, sourceID: sourceFilter, order: sortOrder,
-                                          categoryID: activeCategory?.id, chapterFilter: chapterFilter)
+        let query = CommunityLibraryQuery(
+            text: state.librarySearchText,
+            sourceID: state.sourceFilter,
+            order: state.sortOrder,
+            categoryID: activeCategory?.id,
+            chapterFilter: state.chapterFilter
+        )
         return query.matchingIndices(in: items) { index in
-            guard let count = unreadCounts[entries[index].id] else { return .unknown }
+            guard let count = state.unreadCounts[entries[index].id] else { return .unknown }
             return count > 0 ? .hasUnread : .noUnread
         }.map { entries[$0] }
     }
 
-    private var libraryList: some View {
+    var body: some View {
         let matches = visibleEntries
         let historyByWork = latestHistoryByWork
         let continueItems = showsContinueReading ? continueReadingItems : []
-        return Group {
+        Group {
             if let loadError = library.loadError {
                 ContentUnavailableView(
                     "读取书库失败",
@@ -324,7 +501,7 @@ struct CommunityLibraryView: View {
                     description: Text("在「浏览」中打开一本漫画，再点「加入书库」。")
                 )
             } else {
-                let withoutCatalogue = chapterFilter == .unread ? library.entries.filter {
+                let withoutCatalogue = state.chapterFilter == .unread ? library.entries.filter {
                     !updates.hasCatalogue(for: $0.id) || updates.unavailableWorks.contains($0.id)
                 }.count : 0
 
@@ -336,7 +513,7 @@ struct CommunityLibraryView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 22) {
-                            if let errorMessage {
+                            if let errorMessage = state.errorMessage {
                                 Text(errorMessage).foregroundStyle(.red)
                             }
 
@@ -344,13 +521,13 @@ struct CommunityLibraryView: View {
 
                             updateStatus
 
-                            if chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
-                            if chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
+                            if state.chapterFilter == .unread { unreadFilterStatus(withoutCatalogue: withoutCatalogue) }
+                            if state.chapterFilter == .latestUpdates { latestUpdateFilterStatus(for: matches) }
 
-                            if matches.isEmpty && chapterFilter == .latestUpdates {
+                            if matches.isEmpty && state.chapterFilter == .latestUpdates {
                                 latestUpdateEmpty
                                     .padding(.top, 48)
-                            } else if matches.isEmpty && chapterFilter == .unread {
+                            } else if matches.isEmpty && state.chapterFilter == .unread {
                                 ContentUnavailableView {
                                     Label(withoutCatalogue > 0 ? "未读状态尚未查全" : "没有符合条件的未读作品", systemImage: "book.closed")
                                 } description: {
@@ -358,19 +535,21 @@ struct CommunityLibraryView: View {
                                          ? "已获取的目录中没有符合条件的作品。补齐章节目录后，可以判断其余作品是否有未读。"
                                          : "已获取的可读章节中，没有符合当前搜索和筛选条件的未读作品。")
                                 } actions: {
-                                    Button("清除搜索与筛选", action: clearFilters)
+                                    Button("清除搜索与筛选", action: state.clearFilters)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 48)
                             } else if matches.isEmpty {
-                                let isEmptyCategory = activeCategory != nil && searchText.isEmpty && sourceFilter == nil
+                                let isEmptyCategory = activeCategory != nil && state.librarySearchText.isEmpty && state.sourceFilter == nil
                                 ContentUnavailableView {
-                                    Label(isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
-                                          systemImage: isEmptyCategory ? "tag" : "magnifyingglass")
+                                    Label(
+                                        isEmptyCategory ? "这个分类还没有作品" : "没有符合条件的作品",
+                                        systemImage: isEmptyCategory ? "tag" : "magnifyingglass"
+                                    )
                                 } description: {
                                     Text(isEmptyCategory ? "在全部分类中右键点击作品，选择「归类…」。" : "试试其他标题，或清除图源和分类筛选。")
                                 } actions: {
-                                    Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: clearFilters)
+                                    Button(isEmptyCategory ? "显示全部分类" : "清除搜索与筛选", action: state.clearFilters)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 48)
@@ -396,6 +575,11 @@ struct CommunityLibraryView: View {
                         .padding(.bottom, 44)
                     }
                 }
+                .onScrollPhaseChange { _, newPhase in
+                    if newPhase.isScrolling {
+                        state.hoverCoordinator.clearAll()
+                    }
+                }
                 .ignoresSafeArea(.container, edges: showsHero ? .top : [])
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .background(ShioriMacPalette.canvas(for: colorScheme))
@@ -405,7 +589,7 @@ struct CommunityLibraryView: View {
 
     private var shelfHeadingTitle: String {
         if let activeCategory { return activeCategory.name }
-        switch chapterFilter {
+        switch state.chapterFilter {
         case .all: return "书架"
         case .unread: return "未读作品"
         case .latestUpdates: return "本次新章"
@@ -417,15 +601,15 @@ struct CommunityLibraryView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    filterPill("全部", systemImage: "books.vertical", selected: chapterFilter == .all && categoryFilter == nil) {
-                        chapterFilter = .all
-                        categoryFilter = nil
+                    filterPill("全部", systemImage: "books.vertical", selected: state.chapterFilter == .all && state.categoryFilter == nil) {
+                        state.chapterFilter = .all
+                        state.categoryFilter = nil
                     }
-                    filterPill("有未读", systemImage: "book.closed", selected: chapterFilter == .unread) {
-                        chapterFilter = chapterFilter == .unread ? .all : .unread
+                    filterPill("有未读", systemImage: "book.closed", selected: state.chapterFilter == .unread) {
+                        state.chapterFilter = state.chapterFilter == .unread ? .all : .unread
                     }
-                    filterPill("本次新章", systemImage: "sparkle", selected: chapterFilter == .latestUpdates) {
-                        chapterFilter = chapterFilter == .latestUpdates ? .all : .latestUpdates
+                    filterPill("本次新章", systemImage: "sparkle", selected: state.chapterFilter == .latestUpdates) {
+                        state.chapterFilter = state.chapterFilter == .latestUpdates ? .all : .latestUpdates
                     }
 
                     if !categories.isEmpty {
@@ -436,8 +620,8 @@ struct CommunityLibraryView: View {
                             .accessibilityHidden(true)
 
                         ForEach(categories) { category in
-                            filterPill(category.name, systemImage: nil, selected: categoryFilter == category.id) {
-                                categoryFilter = categoryFilter == category.id ? nil : category.id
+                            filterPill(category.name, systemImage: nil, selected: state.categoryFilter == category.id) {
+                                state.categoryFilter = state.categoryFilter == category.id ? nil : category.id
                             }
                         }
                     }
@@ -466,7 +650,7 @@ struct CommunityLibraryView: View {
     private func continueReadingSection(_ items: [ContinueReadingItem]) -> some View {
         let heroItems = items.map { item -> CinemaHeroEntry in
             let total = updates.readableChapterKeys(for: item.entry.id).count
-            let unread = unreadCounts[item.entry.id]
+            let unread = state.unreadCounts[item.entry.id]
             let unavailable = updates.unavailableWorks.contains(item.entry.id)
             return CinemaHeroEntry(
                 entry: item.entry,
@@ -479,12 +663,13 @@ struct CommunityLibraryView: View {
         }
         return CinemaHeroBanner(
             items: heroItems,
+            hoverCoordinator: state.hoverCoordinator,
             onOpen: { entry in
-                errorMessage = nil
-                selection = Selection(entry: entry, showsLatestUpdates: false)
+                state.errorMessage = nil
+                state.selection = .init(entry: entry, showsLatestUpdates: false)
             },
             onBangumi: { entry in
-                bangumiEntry = entry
+                state.bangumiEntry = entry
             },
             contextMenu: { entry in
                 entryContextMenu(for: entry)
@@ -498,7 +683,7 @@ struct CommunityLibraryView: View {
                 Label("有未读章节", systemImage: "book.closed")
                     .font(.subheadline.weight(.medium))
                 Spacer()
-                Button("清除未读筛选") { chapterFilter = .all }
+                Button("清除未读筛选") { state.chapterFilter = .all }
             }
             if withoutCatalogue > 0 {
                 HStack {
@@ -522,15 +707,15 @@ struct CommunityLibraryView: View {
                     .font(.subheadline.weight(.medium))
                 Spacer()
                 Button("批量下载新章…", systemImage: "arrow.down.circle") {
-                    latestDownloadNotice = nil
-                    latestDownloadScope = .init(checkID: updates.latestChapterCheckID, workIDs: entries.map(\.id))
+                    state.latestDownloadNotice = nil
+                    state.latestDownloadScope = .init(checkID: updates.latestChapterCheckID, workIDs: entries.map(\.id))
                 }
                 .buttonStyle(.glass)
                 .disabled(entries.isEmpty || !downloads.canSchedule)
                 .help("为当前筛选中的作品选择要加入队列的未读新章")
-                Button("清除新章筛选") { chapterFilter = .all }
+                Button("清除新章筛选") { state.chapterFilter = .all }
             }
-            if let latestDownloadNotice {
+            if let latestDownloadNotice = state.latestDownloadNotice {
                 Text(latestDownloadNotice).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -571,8 +756,9 @@ struct CommunityLibraryView: View {
                 Button("检查新章", action: checkNewChapters)
                     .disabled(!updates.canRefresh)
             }
-            if report?.newChaptersByWork.isEmpty == false && (activeCategory != nil || sourceFilter != nil || !searchText.isEmpty) {
-                Button("清除其他筛选", action: clearScopeFilters)
+            if report?.newChaptersByWork.isEmpty == false
+                && (activeCategory != nil || state.sourceFilter != nil || !state.librarySearchText.isEmpty) {
+                Button("清除其他筛选", action: state.clearScopeFilters)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -580,17 +766,6 @@ struct CommunityLibraryView: View {
 
     private func checkNewChapters() {
         Task { await updates.refresh(library) }
-    }
-
-    private func clearScopeFilters() {
-        searchText = ""
-        sourceFilter = nil
-        categoryFilter = nil
-    }
-
-    private func clearFilters() {
-        clearScopeFilters()
-        chapterFilter = .all
     }
 
     private var liveChapterCheckFailures: [CommunityLibraryUpdates.ChapterCheck.Failure] {
@@ -606,8 +781,8 @@ struct CommunityLibraryView: View {
             if let summary = updates.summary {
                 HStack(spacing: 10) {
                     Text(summary).foregroundStyle(.secondary)
-                    if chapterFilter != .latestUpdates, updates.latestChapterCheck?.newChaptersByWork.isEmpty == false {
-                        Button("只看本次更新") { chapterFilter = .latestUpdates }
+                    if state.chapterFilter != .latestUpdates, updates.latestChapterCheck?.newChaptersByWork.isEmpty == false {
+                        Button("只看本次更新") { state.chapterFilter = .latestUpdates }
                             .buttonStyle(.link)
                     }
                 }
@@ -655,8 +830,10 @@ struct CommunityLibraryView: View {
 
     private func coverTile(_ entry: CommunityLibraryEntry, lastChapterTitle: String?) -> some View {
         let newCount = updates.newChapterCount(for: entry.id)
-        let badgeCount = chapterFilter == .latestUpdates ? updates.latestChapterCheck?.newChaptersByWork[entry.id]?.count ?? 0 : newCount
-        let unreadCount = unreadCounts[entry.id]
+        let badgeCount = state.chapterFilter == .latestUpdates
+            ? updates.latestChapterCheck?.newChaptersByWork[entry.id]?.count ?? 0
+            : newCount
+        let unreadCount = state.unreadCounts[entry.id]
         let totalChapters = updates.readableChapterKeys(for: entry.id).count
         let unavailable = updates.unavailableWorks.contains(entry.id)
         let progressFraction: Double? = if !unavailable, totalChapters > 0, let unreadCount {
@@ -672,10 +849,11 @@ struct CommunityLibraryView: View {
             progressFraction: progressFraction,
             unavailable: unavailable,
             lastChapterTitle: lastChapterTitle,
-            unreadLabel: unreadLabel
+            unreadLabel: unreadLabel,
+            hoverCoordinator: state.hoverCoordinator
         ) {
-            errorMessage = nil
-            selection = Selection(entry: entry, showsLatestUpdates: false)
+            state.errorMessage = nil
+            state.selection = .init(entry: entry, showsLatestUpdates: false)
         }
         .contextMenu {
             entryContextMenu(for: entry)
@@ -687,16 +865,16 @@ struct CommunityLibraryView: View {
         let newCount = updates.newChapterCount(for: entry.id)
         let coverURL = coverOverrides.customURL(for: entry.id) ?? CommunityImageURL.coverAddress(entry.cover)
         Button("保存封面原图…", systemImage: "square.and.arrow.down") {
-            if let coverURL { coverExportRequest = .init(title: entry.title, url: coverURL) }
+            if let coverURL { state.coverExportRequest = .init(title: entry.title, url: coverURL) }
         }
-        .disabled(coverURL == nil || coverExportRequest != nil)
+        .disabled(coverURL == nil || state.coverExportRequest != nil)
         Divider()
-        Button("Bangumi 追踪…", systemImage: "bookmark.circle") { bangumiEntry = entry }
-        Button("AniList 追踪…", systemImage: "chart.line.uptrend.xyaxis.circle") { aniListEntry = entry }
-        Button("MyAnimeList 追踪…", systemImage: "list.star") { malEntry = entry }
-        Button("Shikimori 追踪…", systemImage: "sparkles.rectangle.stack") { shikimoriEntry = entry }
-        Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { migrationScope = .init(books: [entry]) }
-        Button("归类…", systemImage: "tag") { categorySheet = .assign(entry) }
+        Button("Bangumi 追踪…", systemImage: "bookmark.circle") { state.bangumiEntry = entry }
+        Button("AniList 追踪…", systemImage: "chart.line.uptrend.xyaxis.circle") { state.aniListEntry = entry }
+        Button("MyAnimeList 追踪…", systemImage: "list.star") { state.malEntry = entry }
+        Button("Shikimori 追踪…", systemImage: "sparkles.rectangle.stack") { state.shikimoriEntry = entry }
+        Button("更换书源…", systemImage: "arrow.triangle.2.circlepath") { state.migrationScope = .init(books: [entry]) }
+        Button("归类…", systemImage: "tag") { state.categorySheet = .assign(entry) }
         if newCount > 0 {
             Button("清除累计新章提示", systemImage: "checkmark.circle") {
                 updates.clearBadge(for: entry.id)
@@ -710,12 +888,12 @@ struct CommunityLibraryView: View {
     }
 
     private func remove(_ entry: CommunityLibraryEntry) {
-        errorMessage = nil
+        state.errorMessage = nil
         do {
             try library.remove(entry.id)
             updates.setOriginalUnavailable(false, for: entry.id)
         } catch {
-            errorMessage = "移出书库失败：\(error.localizedDescription)"
+            state.errorMessage = "移出书库失败：\(error.localizedDescription)"
         }
     }
 }
@@ -761,6 +939,7 @@ private struct CinemaHeroEntry: Identifiable {
 
 private struct CinemaHeroBanner<MenuContent: View>: View {
     let items: [CinemaHeroEntry]
+    let hoverCoordinator: ShioriMacShelfHoverCoordinator
     let onOpen: (CommunityLibraryEntry) -> Void
     let onBangumi: (CommunityLibraryEntry) -> Void
     @ViewBuilder let contextMenu: (CommunityLibraryEntry) -> MenuContent
@@ -787,7 +966,7 @@ private struct CinemaHeroBanner<MenuContent: View>: View {
         ZStack(alignment: .bottomLeading) {
             // Full-bleed atmospheric cover backdrop extending beneath macOS 26 Sidebar & Toolbar
             GeometryReader { proxy in
-                let fillWidth = max(proxy.size.width, proxy.size.height * (2.0 / 3.0))
+                let fillWidth = max(proxy.size.width, proxy.size.height * (2 / 3))
                 let fillHeight = fillWidth * 1.5
                 CommunityLibraryCover(entry: current.entry, cornerRadius: 0)
                     .id(current.id)
@@ -828,7 +1007,7 @@ private struct CinemaHeroBanner<MenuContent: View>: View {
                 stops: [
                     .init(color: .clear, location: 0.25),
                     .init(color: canvasColor.opacity(0.82), location: 0.76),
-                    .init(color: canvasColor, location: 1.0)
+                    .init(color: canvasColor, location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -962,7 +1141,7 @@ private struct CinemaHeroBanner<MenuContent: View>: View {
                                     isPosterHovered
                                         ? ShioriMacPalette.hoverBorder(for: colorScheme, contrast: colorSchemeContrast)
                                         : ShioriMacPalette.cardBorder(for: colorScheme, contrast: colorSchemeContrast),
-                                    lineWidth: isPosterHovered ? 1.0 : 0.5
+                                    lineWidth: isPosterHovered ? 1 : 0.5
                                 )
                             }
                             .shadow(
@@ -974,9 +1153,13 @@ private struct CinemaHeroBanner<MenuContent: View>: View {
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isPosterHovered)
                     }
                     .buttonStyle(.plain)
-                    .onHover { isPosterHovered = $0 }
+                    .onHover { hovered in
+                        isPosterHovered = hovered
+                        hoverCoordinator.setHovered(hovered) { isPosterHovered = false }
+                    }
+                    .onDisappear { isPosterHovered = false }
                     .contextMenu { contextMenu(current.entry) }
-                    .help("继续阅读《\(current.entry.title)》· \(current.chapterTitle)")
+                    .help(isPosterHovered ? "继续阅读《\(current.entry.title)》· \(current.chapterTitle)" : "")
                 }
             }
             .padding(.horizontal, 30)
@@ -998,6 +1181,7 @@ private struct LibraryCoverTile: View {
     let unavailable: Bool
     let lastChapterTitle: String?
     let unreadLabel: String
+    let hoverCoordinator: ShioriMacShelfHoverCoordinator
     let action: () -> Void
 
     @State private var isHovered = false
@@ -1008,6 +1192,10 @@ private struct LibraryCoverTile: View {
             return "\(lastChapterTitle) · \(entry.sourceName)"
         }
         return entry.sourceName
+    }
+
+    private var helpText: String {
+        lastChapterTitle.map { "\(entry.title) · \(unreadLabel) · 上次读到 \($0)" } ?? "\(entry.title) · \(unreadLabel)"
     }
 
     var body: some View {
@@ -1034,8 +1222,12 @@ private struct LibraryCoverTile: View {
             }
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(lastChapterTitle.map { "\(entry.title) · \(unreadLabel) · 上次读到 \($0)" } ?? "\(entry.title) · \(unreadLabel)")
+        .onHover { hovered in
+            isHovered = hovered
+            hoverCoordinator.setHovered(hovered) { isHovered = false }
+        }
+        .onDisappear { isHovered = false }
+        .help(isHovered ? helpText : "")
         .accessibilityValue(unreadLabel)
     }
 }
