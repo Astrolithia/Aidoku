@@ -93,57 +93,8 @@ struct MihonExtensionsView: View {
         }
     }
 
-    private enum LanguageBucket: String, CaseIterable, Identifiable {
-        case chinese
-        case all
-        case japanese
-        case english
-        case multi
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .chinese: "中文"
-            case .all: "全部语言"
-            case .japanese: "日文"
-            case .english: "英文"
-            case .multi: "多语言"
-            }
-        }
-
-        func matches(_ langCode: String) -> Bool {
-            let lower = langCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            switch self {
-            case .all:
-                return true
-            case .chinese:
-                return lower == "zh" || lower.hasPrefix("zh-") || lower.hasPrefix("zh_") || lower == "all"
-            case .japanese:
-                return lower == "ja" || lower.hasPrefix("ja-") || lower.hasPrefix("ja_")
-            case .english:
-                return lower == "en" || lower.hasPrefix("en-") || lower.hasPrefix("en_")
-            case .multi:
-                return lower == "all" || lower == "multi" || lower == "other"
-            }
-        }
-    }
-
-    private enum InstallScope: String, CaseIterable, Identifiable {
-        case all
-        case installed
-        case updates
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .all: "全部"
-            case .installed: "已安装"
-            case .updates: "可更新"
-            }
-        }
-    }
+    private typealias LanguageBucket = MihonExtensionMarket.LanguageBucket
+    private typealias InstallScope = MihonExtensionMarket.InstallScope
 
     var onOpenInstalledSource: ((String) -> Void)? = nil
 
@@ -215,30 +166,11 @@ struct MihonExtensionsView: View {
         repositories.contains { MihonExtensionClient.isKeiyoushiRepository($0.indexUrl) }
     }
 
-    private var filteredExtensions: [MihonExtensionClient.ExtensionItem] {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return extensions.filter { item in
-            if !includeNSFW && item.isNsfw && !item.installed {
-                return false
-            }
-            switch installScope {
-            case .all:
-                if !selectedLanguage.matches(item.lang) { return false }
-            case .installed:
-                if !item.installed { return false }
-            case .updates:
-                if !(item.installed && item.hasUpdate) { return false }
-            }
-            guard !trimmed.isEmpty else { return true }
-            return item.name.localizedStandardContains(trimmed)
-                || item.pkgName.localizedStandardContains(trimmed)
-                || item.lang.localizedStandardContains(trimmed)
-        }
-        .sorted { lhs, rhs in
-            if lhs.hasUpdate != rhs.hasUpdate { return lhs.hasUpdate && !rhs.hasUpdate }
-            if lhs.installed != rhs.installed { return lhs.installed && !rhs.installed }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-        }
+    private var extensionMarket: MihonExtensionMarket {
+        MihonExtensionMarket(
+            extensions: activeTab == .extensions ? extensions : [],
+            query: searchQuery, language: selectedLanguage, includeNSFW: includeNSFW
+        )
     }
 
     private var filteredLiveSources: [MihonExtensionClient.SourceItem] {
@@ -292,13 +224,14 @@ struct MihonExtensionsView: View {
 
 #if os(macOS)
     private var macOSContainer: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let market = extensionMarket
+        return VStack(alignment: .leading, spacing: 0) {
             macOSHeader
                 .padding(.horizontal, 22)
                 .padding(.top, 18)
                 .padding(.bottom, 14)
 
-            macOSTopControlBar
+            macOSTopControlBar(market: market)
                 .padding(.horizontal, 22)
                 .padding(.bottom, 12)
 
@@ -315,7 +248,7 @@ struct MihonExtensionsView: View {
             Group {
                 switch activeTab {
                 case .extensions:
-                    macOSExtensionsTab
+                    macOSExtensionsTab(market: market)
                 case .sources:
                     macOSSourcesTab
                 case .runtime:
@@ -393,7 +326,7 @@ struct MihonExtensionsView: View {
         }
     }
 
-    private var macOSTopControlBar: some View {
+    private func macOSTopControlBar(market: MihonExtensionMarket) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 GlassEffectContainer(spacing: 8) {
@@ -440,13 +373,8 @@ struct MihonExtensionsView: View {
                         HStack(spacing: 8) {
                             ForEach(InstallScope.allCases) { scope in
                                 let selected = installScope == scope
-                                let label: String = {
-                                    switch scope {
-                                    case .all: return "全部 (\(extensions.count.formatted()))"
-                                    case .installed: return "已装 (\(extensions.filter(\.installed).count.formatted()))"
-                                    case .updates: return "可更新 (\(updatableExtensions.count.formatted()))"
-                                    }
-                                }()
+                                let title = scope == .installed ? "已装" : scope.title
+                                let label = "\(title) (\(market.count(in: scope).formatted()))"
                                 Button {
                                     installScope = scope
                                 } label: {
@@ -515,7 +443,7 @@ struct MihonExtensionsView: View {
     }
 
     @ViewBuilder
-    private var macOSExtensionsTab: some View {
+    private func macOSExtensionsTab(market: MihonExtensionMarket) -> some View {
         let boxShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         if aboutServer == nil {
             VStack(spacing: 14) {
@@ -595,7 +523,7 @@ struct MihonExtensionsView: View {
             ProgressView("正在同步 Mihon 扩展目录…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            let list = filteredExtensions
+            let list = market.sortedItems(in: installScope)
             if list.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
@@ -1342,7 +1270,8 @@ struct MihonExtensionsView: View {
     }
 
     private var iOSExtensionsTab: some View {
-        ScrollView {
+        let market = extensionMarket
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if aboutServer == nil {
                     VStack(spacing: 12) {
@@ -1368,7 +1297,10 @@ struct MihonExtensionsView: View {
                         GlassEffectContainer(spacing: 8) {
                             HStack(spacing: 8) {
                                 ForEach(InstallScope.allCases) { scope in
-                                    ShioriSmartPill(title: scope.title, isSelected: installScope == scope) {
+                                    let title = market.isSearching
+                                        ? "\(scope.title) (\(market.count(in: scope).formatted()))"
+                                        : scope.title
+                                    ShioriSmartPill(title: title, isSelected: installScope == scope) {
                                         installScope = scope
                                     }
                                 }
@@ -1429,7 +1361,7 @@ struct MihonExtensionsView: View {
                         .padding(18)
                         .shioriCardTray(cornerRadius: 18)
                     } else {
-                        let list = filteredExtensions
+                        let list = market.sortedItems(in: installScope)
                         if list.isEmpty {
                             ContentUnavailableView(
                                 "没有匹配的 Mihon 扩展",

@@ -59,7 +59,47 @@ struct MihonChecks {
         }
     }
 
+    private static func verifyExtensionMarketSearch() {
+        func item(_ name: String, _ lang: String, _ slug: String, installed: Bool = false,
+                  update: Bool = false, nsfw: Bool = false) -> MihonExtensionMarket.Item {
+            .init(repo: nil, apkName: "", iconUrl: "", name: name,
+                  pkgName: "eu.kanade.tachiyomi.extension.\(lang).\(slug)",
+                  versionName: "1", versionCode: 1, lang: lang, isNsfw: nsfw,
+                  installed: installed, hasUpdate: update, obsolete: false)
+        }
+        let cubari = item("Cubari", "all", "cubari", installed: true)
+        let d9 = item("D9 Comics", "zh", "d9comics")
+        let titleMatch = item("Content", "en", "sample", installed: true, update: true, nsfw: true)
+        let slugMatch = item("漫画", "zh", "tensource")
+        let hidden = item("Ten", "zh", "hidden", nsfw: true)
+        let catalog = [cubari, d9, titleMatch, slugMatch, hidden]
+        func search(_ query: String, language: MihonExtensionMarket.LanguageBucket = .chinese,
+                    includeNSFW: Bool = false) -> MihonExtensionMarket {
+            MihonExtensionMarket(extensions: catalog, query: query, language: language, includeNSFW: includeNSFW)
+        }
+
+        let results = search("  TEN\n")
+        precondition(results.sortedItems(in: .all) == [slugMatch])
+        precondition(results.sortedItems(in: .installed) == [titleMatch])
+        precondition(results.sortedItems(in: .updates) == [titleMatch])
+        for scope in MihonExtensionMarket.InstallScope.allCases {
+            precondition(results.count(in: scope) == results.sortedItems(in: scope).count)
+        }
+        precondition(search("ten", language: .all).sortedItems(in: .all) == [titleMatch, slugMatch])
+        precondition(search("ten", includeNSFW: true).count(in: .all) == 2)
+        precondition(search("extension").count(in: .all) == 0)
+        precondition(search("zh").count(in: .all) == 0)
+        precondition(search("d9comics").sortedItems(in: .all) == [d9])
+        precondition(search(cubari.pkgName).sortedItems(in: .all) == [cubari])
+        precondition(search("cubari").count(in: .updates) == 0)
+        let empty = search("  ")
+        precondition(!empty.isSearching && empty.count(in: .all) == catalog.count)
+        precondition(empty.sortedItems(in: .all).count == 3)
+        print("PASS: Mihon market search, package names, language, visibility and scope counts")
+    }
+
     static func main() async throws {
+        verifyExtensionMarketSearch()
         defer {
             MihonRuntimeActiveOrigin.clear()
             try? FileManager.default.removeItem(at: CommunityMacStorage.folder)
